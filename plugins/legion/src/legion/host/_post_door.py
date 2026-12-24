@@ -1,38 +1,49 @@
 import asyncio
-import hashlib
+import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    contextmanager,
+    suppress,
+)
 from functools import partial
 from typing import Self
-from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
-from pydantic import ValidationError
-from starlette.datastructures import FormData, UploadFile
-from starlette.responses import JSONResponse, StreamingResponse
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+)
+from starlette.responses import JSONResponse
 
-from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
+from legion.core._launch_record import GuardianLaunch
+from legion.core._place import find_place
+from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_submission import PostSubmission
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
     Letter,
-    Mailbox,
-    PartStream,
     Post,
     PostError,
+    Reader,
+    Upload,
 )
 from legion.services.sessions._launch_session import current_guardian_launch
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session import CALL_ID_PATTERN
 from legion.services.sessions._session_removed import SessionRemovedError
 from legion.services.stores import Stores
 
+
 _LETTERS = "/post/letters"
-_CHUNK_BYTES = 64 * 1024
 
 
 class PostDoor:
@@ -40,7 +51,7 @@ class PostDoor:
         self.stores = stores
         self.post = post
         self.workers = workers
-        self.uploads = asyncio.Semaphore(2)
+        self.caller = GuardianCaller(stores.sessions, os.environ)
 
     @classmethod
     @contextmanager
@@ -59,136 +70,150 @@ class PostDoor:
         return self.post is not None and self.post.available
 
     def mount(self, app: FastAPI) -> None:
-        app.add_exception_handler(PostError, self._refused)
+        app.add_exception_handler(PostError, self.refused)
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
-        app.add_api_route(_LETTERS, self.pending, methods=["GET"])
+        app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/delivered", self.delivered, methods=["POST"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/handled", self.handled, methods=["POST"])
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/files/{{part_id}}", self.download, methods=["GET"])
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/take", self.take, methods=["POST"])
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/put-back", self.put_back, methods=["POST"], status_code=204)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/done", self.finish, methods=["POST"])
 
     @staticmethod
-    async def _refused(_request: Request, error: Exception) -> JSONResponse:
+    async def refused(_request: Request, error: Exception) -> JSONResponse:
         assert isinstance(error, PostError)
-        status = {"invalid": 400, "missing": 404, "conflict": 409, "oversized": 413, "unavailable": 503}[error.code]
+        status = {"invalid": 400, "missing": 404, "conflict": 409, "full": 507, "unavailable": 503}[error.code]
         return JSONResponse({"detail": str(error)}, status_code=status)
 
-    @staticmethod
-    def _identifier(request: Request) -> str:
-        values = request.headers.getlist("Legion-Launch-Id")
-        if len(values) != 1 or not LAUNCH_ID_PATTERN.fullmatch(values[0]):
-            raise HTTPException(403, "Post needs a verified Guardian launch")
-        return values[0]
-
-    def _verify(self, identifier: str) -> GuardianLaunch:
+    async def work[T](self, operation: Callable[[], T]) -> T:
+        future = asyncio.get_running_loop().run_in_executor(self.workers, operation)
         try:
-            launch = GuardianCaller(self.stores.sessions, os.environ).find(launch_id=identifier)
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # A form may close its stage as soon as this call returns.
+            with suppress(Exception):
+                await asyncio.shield(future)
+            raise
+
+    def verify(self, request: Request) -> GuardianLaunch:
+        values = request.headers.getlist("Legion-Call-Id")
+        if len(values) != 1 or not CALL_ID_PATTERN.fullmatch(values[0]):
+            raise HTTPException(403, "Post needs a verified Guardian session")
+        try:
+            launch = self.caller.find(values[0], local_call=True)
+            if launch is not None and self.registered(launch):
+                return launch
         except SessionRemovedError as error:
             raise HTTPException(403, str(error)) from None
         except (OSError, ValueError, RecursionError):
-            raise HTTPException(403, "Post needs a verified Guardian launch") from None
-        if launch is None or launch.pairing is not None:
-            raise HTTPException(403, "Post needs a verified Guardian launch")
-        return launch
+            pass
+        raise HTTPException(403, "Post needs a verified Guardian session")
 
-    def _require_post(self) -> Post:
-        if not self.available:
+    def registered(self, launch: GuardianLaunch) -> bool:
+        if launch.pairing is not None or not launch.session_id or not launch.conversation_id:
+            return False
+        session = self.stores.sessions.read(launch.session_id)
+        return (
+            session.guardian == launch.guardian
+            and any(item.id == launch.conversation_id and item.tool == launch.tool and item.account == launch.account for item in session.conversations)
+            and self.stores.guardians.guardian_profile(launch.guardian).is_file()
+        )
+
+    def recheck(self, launch: GuardianLaunch) -> None:
+        try:
+            current = current_guardian_launch(self.stores.sessions, launch)
+            if current == launch and self.registered(launch):
+                return
+        except SessionRemovedError as error:
+            raise HTTPException(403, str(error)) from None
+        except (OSError, ValueError, RecursionError):
+            pass
+        raise HTTPException(403, "Post needs a verified Guardian session")
+
+    def reader(self, launch: GuardianLaunch) -> Reader:
+        try:
+            places = Reads(self.stores.sessions, launch).places()
+            repositories = frozenset(find_place(path, self.stores.home).main for path in places if path.is_dir())
+        except (OSError, ValueError, RecursionError):
+            raise PostError("Post could not read the session's repositories", code="unavailable") from None
+        return Reader(launch.guardian, launch.session_id, launch.conversation_id, repositories)
+
+    def require_post(self) -> Post:
+        if self.post is None or not self.post.available:
             raise PostError("Post storage is unavailable", code="unavailable")
-        assert self.post is not None
         return self.post
 
-    @staticmethod
-    def _mailbox(launch: GuardianLaunch) -> Mailbox:
-        return Mailbox(repository=launch.repo, guardian=launch.guardian)
-
-    def _work[T](self, operation: Callable[[], T]) -> asyncio.Future[T]:
-        return asyncio.get_running_loop().run_in_executor(self.workers, operation)
-
     async def submit(self, request: Request) -> dict[str, str]:
-        identifier = self._identifier(request)
-        launch = await self._work(partial(self._verify, identifier))
-        self._require_post()
-        if self.uploads.locked():
-            raise HTTPException(503, "Post is receiving other packs. Retry with the same message ID")
-        await self.uploads.acquire()
+        launch = await self.work(partial(self.verify, request))
+        post = self.require_post()
+
+        def begin(submission: PostSubmission) -> AbstractContextManager[Upload]:
+            destination = submission.destination.known(self.stores.guardians)
+            return post.upload(self.reader(launch), destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
+
+        form = PostForm(request, begin)
+        return {"letter_id": await form.parse(self.work, partial(self.recheck, launch))}
+
+    def read_as(self, request: Request) -> Reader:
+        return self.reader(self.verify(request))
+
+    async def waiting(self, request: Request) -> list[Envelope]:
+        def read() -> list[Envelope]:
+            reader = self.read_as(request)
+            after, limit = request.query_params.get("after", "0"), request.query_params.get("limit", "100")
+            if not re.fullmatch(r"[0-9]{1,19}", after) or not re.fullmatch(r"[0-9]{1,3}", limit):
+                raise PostError("Post needs a valid cursor and a page size from 1 to 100")
+            return self.require_post().waiting(reader, after=int(after), limit=int(limit))
+
+        return await self.work(read)
+
+    async def fetch(self, request: Request, letter_id: str) -> Letter:
+        def read() -> Letter:
+            reader = self.read_as(request)
+            return self.require_post().fetch(reader, letter_id)
+
+        return await self.work(read)
+
+    async def download(self, request: Request, letter_id: str, part_id: str) -> PostFile:
+        with ExitStack() as resources:
+
+            def open_file() -> PostFile:
+                reader = self.read_as(request)
+                stream = self.require_post().attachment(reader, letter_id, part_id)
+                resources.enter_context(stream)
+                return PostFile(stream, request.headers.getlist("range"))
+
+            response = await self.work(open_file)
+            resources.pop_all()
+            return response
+
+    async def take(self, request: Request, letter_id: str) -> Letter:
+        def claim() -> Letter:
+            reader = self.read_as(request)
+            return self.require_post().take(reader, letter_id)
+
+        return await self.work(claim)
+
+    async def put_back(self, request: Request, letter_id: str) -> Response:
+        def release() -> None:
+            reader = self.read_as(request)
+            self.require_post().put_back(reader, letter_id)
+
+        await self.work(release)
+        return Response(status_code=204)
+
+    async def finish(self, request: Request, letter_id: str) -> Envelope:
+        reader = await self.work(partial(self.read_as, request))
         try:
-            form = await PostForm(request).parse()
-            work = self._work(partial(self._send, launch, form))
-        except BaseException:
-            self.uploads.release()
-            raise
-        # The worker keeps the form and its slot even if the request is cancelled.
-        work.add_done_callback(self._upload_finished)
-        return {"letter_id": await asyncio.shield(work)}
-
-    def _upload_finished(self, work: asyncio.Future[str]) -> None:
-        self.uploads.release()
-        # Retrieve failures even when the request has already gone away.
-        work.exception()
-
-    def _send(self, launch: GuardianLaunch, form: FormData) -> str:
-        uploads = form.multi_items()
-        try:
-            metadata = [value for value in form.getlist("metadata") if isinstance(value, str)]
-            if len(metadata) != 1:
-                raise PostError("Post needs one metadata field")
-            try:
-                submission = PostSubmission.model_validate_json(metadata[0])
-                streams = [PartStream(part_id=name, chunks=iter(lambda upload=upload: upload.file.read(_CHUNK_BYTES), b"")) for name, upload in uploads if isinstance(upload, UploadFile)]
-            except (ValidationError, ValueError):
-                raise PostError("Invalid Post metadata or part ID") from None
-            destination = submission.destination.known(guardians=self.stores.guardians)
-            try:
-                current = current_guardian_launch(self.stores.sessions, launch)
-            except SessionRemovedError as error:
-                raise HTTPException(403, str(error)) from None
-            if current is None or current.pairing is not None:
-                raise HTTPException(403, "Post needs a verified Guardian launch")
-            return self._require_post().send(self._mailbox(current), destination, submission.message_id, submission.manifest, streams, reply_to=submission.reply_to)
-        finally:
-            for _, upload in uploads:
-                if isinstance(upload, UploadFile):
-                    upload.file.close()
-
-    async def pending(self, request: Request) -> list[Envelope]:
-        return await self._work(partial(self._pending, self._identifier(request), request.query_params.get("after", "0"), request.query_params.get("limit", "100")))
-
-    def _pending(self, identifier: str, after: str, limit: str) -> list[Envelope]:
-        launch = self._verify(identifier)
-        if not re.fullmatch(r"[0-9]{1,19}", after) or not re.fullmatch(r"[0-9]{1,3}", limit):
-            raise PostError("Post needs a valid cursor and a page size from 1 to 100")
-        return self._require_post().pending(self._mailbox(launch), after=int(after), limit=int(limit))
-
-    async def fetch(self, request: Request, letter_id: str) -> StreamingResponse:
-        letter = await self._work(partial(self._fetch, self._identifier(request), letter_id))
-        boundary = uuid4().hex
-
-        async def pack() -> AsyncIterator[bytes]:
-            for field, value in {"envelope": letter.envelope, "manifest": letter.manifest}.items():
-                yield f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\nContent-Type: application/json\r\n\r\n'.encode("ascii")
-                yield value.model_dump_json().encode("utf-8")
-                yield b"\r\n"
-            for part_id, data in letter.parts.items():
-                yield f'--{boundary}\r\nContent-Disposition: form-data; name="{part_id}"; filename="part"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode("ascii")
-                yield data
-                yield b"\r\n"
-            yield f"--{boundary}--\r\n".encode("ascii")
-
-        return StreamingResponse(pack(), media_type=f"multipart/form-data; boundary={boundary}")
-
-    def _fetch(self, identifier: str, letter_id: str) -> Letter:
-        launch = self._verify(identifier)
-        return self._require_post().fetch(self._mailbox(launch), letter_id)
-
-    async def delivered(self, request: Request, letter_id: str) -> Envelope:
-        return await self._work(partial(self._confirm, self._identifier(request), letter_id, handling=False))
-
-    async def handled(self, request: Request, letter_id: str) -> Envelope:
-        return await self._work(partial(self._confirm, self._identifier(request), letter_id, handling=True))
-
-    def _confirm(self, identifier: str, letter_id: str, *, handling: bool) -> Envelope:
-        launch = self._verify(identifier)
-        post = self._require_post()
-        # Attribution can identify a repeated acknowledgement without exposing launch proof.
-        session = hashlib.sha256(identifier.encode("ascii")).hexdigest()
-        confirm = post.confirm_handling if handling else post.confirm_delivery
-        return confirm(self._mailbox(launch), letter_id, session)
+            body = await request.body()
+            data = json.loads(body) if body else {}
+            if not isinstance(data, dict) or data.keys() - {"note"}:
+                raise ValueError
+            note = data.get("note")
+            if note is not None:
+                if not isinstance(note, str):
+                    raise ValueError
+                note.encode("utf-8")
+        except (ValueError, RecursionError):
+            raise PostError("Post needs a JSON note or an empty body") from None
+        return await self.work(lambda: self.require_post().finish(reader, letter_id, note))

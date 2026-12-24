@@ -8,11 +8,7 @@ from pydantic import (
     model_validator,
 )
 
-from legion.services.post._part import (
-    MAX_FILES,
-    MAX_PACK_BYTES,
-    Part,
-)
+from legion.services.post._part import Part
 
 
 _EXPLICIT = re.compile(r"""(?i)(?<![\w:/])(?:file:[/\\]|cid:(?P<target>[^\s<>()\[\]"'`]+))""")
@@ -21,8 +17,8 @@ _EXPLICIT = re.compile(r"""(?i)(?<![\w:/])(?:file:[/\\]|cid:(?P<target>[^\s<>()\
 class Manifest(BaseModel):
     model_config = ConfigDict(frozen=True, hide_input_in_errors=True, extra="forbid")
 
-    text: str = Field(max_length=MAX_PACK_BYTES)
-    parts: list[Part] = Field(default_factory=list, max_length=MAX_FILES)
+    text: str
+    parts: list[Part] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_references(self) -> Self:

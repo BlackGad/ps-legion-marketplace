@@ -9,6 +9,7 @@ from legion.core._launch_record import (
     GuardianLaunch,
     is_member,
     read_guardian_launch,
+    session_launches,
 )
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import CALL_ID_PATTERN
@@ -21,23 +22,25 @@ class GuardianCaller:
         self.sessions = sessions
         self.environment = environment
 
-    def find(self, session: str | None = None, *, launch_id: str | None = None) -> GuardianLaunch | None:
+    def find(self, session: str | None = None, *, launch_id: str | None = None, local_call: bool = False) -> GuardianLaunch | None:
         if is_member(self.environment):
             raise ValueError(MEMBER)
-        identifier = self.environment.get(LAUNCH_ID, "") if launch_id is None else launch_id
+        identifier = launch_id
+        if identifier is None:
+            identifier = "" if local_call else self.environment.get(LAUNCH_ID, "")
         launch = read_guardian_launch(self.sessions.home, identifier) if identifier else None
         if launch is not None:
             if session and (not CALL_ID_PATTERN.fullmatch(session) or not compare_digest(session, launch.call_id)):
                 raise ValueError(REATTACH)
         elif session:
-            launch = self._open_chat(session)
+            launch = self._session_call(session, include_launches=local_call)
         if launch and launch.session_id:
             if self.sessions.session_removed(launch.session_id):
                 raise SessionRemovedError(launch.session_id)
             self.sessions.touch_conversation(launch.session_id, launch.conversation_id)
         return launch
 
-    def _open_chat(self, session: str) -> GuardianLaunch:
+    def _session_call(self, session: str, *, include_launches: bool) -> GuardianLaunch:
         if not CALL_ID_PATTERN.fullmatch(session):
             raise ValueError(REFUSAL)
         short_id = session[:4].lower()
@@ -51,5 +54,9 @@ class GuardianCaller:
             if conversation.open_launch_id:
                 launch = open_chat_launch(record, conversation)
                 if compare_digest(session, launch.call_id):
+                    return launch
+        if include_launches:
+            for launch in session_launches(self.sessions.home):
+                if launch.session_id == short_id and compare_digest(session, launch.call_id):
                     return launch
         raise ValueError(REFUSAL)

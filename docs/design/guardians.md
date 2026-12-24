@@ -174,7 +174,7 @@ A new session has no title and shows as "no work yet". The owner can use a full 
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
-- Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. **Not built.** Its unfinished letters [become new again](post.md#finishing-it).
+- Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. Its unfinished letters [become new again](post.md#finishing-it).
 
 The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
 

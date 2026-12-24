@@ -13,8 +13,6 @@ from legion.services.post._error import PostError
 
 
 PART_ID = r"[A-Za-z0-9_-]{1,64}"
-MAX_FILES = 16
-MAX_PACK_BYTES = 64 * 1024**2
 
 
 class Part(BaseModel):
@@ -22,7 +20,7 @@ class Part(BaseModel):
 
     part_id: str = Field(pattern=rf"^{PART_ID}$")
     display_name: str = Field(min_length=1, max_length=255)
-    size: int = Field(ge=0, le=MAX_PACK_BYTES)
+    size: int = Field(ge=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("display_name")
@@ -38,8 +36,8 @@ class Part(BaseModel):
         for chunk in chunks:
             size += len(chunk)
             if size > self.size:
-                raise PostError(f"Part {self.part_id} exceeds its declared size")
+                raise PostError("Attachment exceeds its declared size")
             digest.update(chunk)
             yield chunk
         if size != self.size or digest.hexdigest() != self.digest:
-            raise PostError(f"Part {self.part_id} does not match its size or digest")
+            raise PostError("Attachment does not match its size or digest")

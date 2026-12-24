@@ -16,7 +16,10 @@ class Envelope(BaseModel):
     reply_to: str | None
     saved_at: float
     authority: Literal["information"] = "information"
-    delivered_at: float | None
-    delivered_by: str | None
-    handled_at: float | None
-    handled_by: str | None
+    state: Literal["new", "taken", "done"]
+    taken_guardian: str | None
+    taken_session: str | None
+    taken_conversation: str | None
+    taken_at: float | None
+    done_at: float | None
+    note: str | None

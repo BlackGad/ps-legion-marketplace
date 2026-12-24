@@ -1,181 +1,202 @@
 import hashlib
-import re
+import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from threading import Lock
 from time import time
-from typing import Self
+from typing import BinaryIO, Self
 from uuid import uuid4
 
+from legion.core._home import resolve_directory
+
 from legion.services.post._envelope import Envelope
-from legion.services.post._error import PostError
+from legion.services.post._error import PostError, storage_error
 from legion.services.post._letter import Letter
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
-from legion.services.post._part import MAX_PACK_BYTES
-from legion.services.post._part_stream import PartStream
+from legion.services.post._reader import Reader
+from legion.services.post._upload import Upload
 
 
-_RETENTION_SECONDS = 7 * 24 * 60 * 60
-_MAX_PAGE = 100
+_RETENTION_SECONDS = 3 * 24 * 60 * 60
 
 
-def _check_reference(value: str, label: str) -> None:
-    if not value.strip() or len(value) > 256 or not value.isprintable():
-        raise PostError(f"Post needs a valid {label}")
+def _missing() -> PostError:
+    return PostError("Letter not found in this mailbox", code="missing")
 
 
-# One store per home. The caller holds the host lock for its lifetime.
+def _conflict(row: sqlite3.Row) -> PostError:
+    if row["state"] == "taken":
+        holder = f"{row['taken_guardian']}, session {row['taken_session']}"
+        return PostError(f"Letter is taken by {holder}", code="conflict")
+    return PostError(f"Letter is {row['state']}", code="conflict")
+
+
 class MailStore:
-    def __init__(self, home: Path, *, clock: Callable[[], float] = time) -> None:
+    def __init__(self, home: Path, *, session_exists: Callable[[str], bool], clock: Callable[[], float] = time) -> None:
         self._clock = clock
-        self._lock = Lock()
+        self._session_exists = session_exists
         self._closed = False
-        self._failed = False
         try:
             self._files = PackFiles(home)
             self._index = MailIndex(self._files.index())
-            try:
-                for row in self._index.incoming():
-                    self._discard_pack(row["letter_id"], row["part_count"])
-                self._cleanup(self._clock() - _RETENTION_SECONDS)
-            except BaseException:
-                self._index.close()
-                raise
-        except (OSError, sqlite3.Error):
-            raise PostError("Post storage is unavailable", code="unavailable") from None
+            for row in self._index.incoming():
+                self._discard(row["letter_id"], row["part_count"], incoming=True)
+            self._cleanup()
+        except OSError as error:
+            raise storage_error(error) from None
 
     def __enter__(self) -> Self:
         return self
 
     @property
     def available(self) -> bool:
-        return not (self._closed or self._failed)
+        return not self._closed and self._index.available
 
     def __exit__(self, *_error: object) -> None:
-        with self._lock:
-            self._closed = True
-            self._index.close()
+        self._closed = True
 
-    def _cleanup(self, cutoff: float, *, letter_id: str | None = None) -> None:
-        for expired in self._index.expire(cutoff, letter_id=letter_id):
-            self._discard_pack(expired)
+    def _cleanup(self, letter_id: str | None = None) -> float:
+        if not self.available:
+            raise PostError("Post storage is unavailable", code="unavailable")
+        cutoff = self._clock() - _RETENTION_SECONDS
+        for row in self._index.expire(cutoff, letter_id=letter_id):
+            self._discard(row["letter_id"], row["part_count"])
+        return cutoff
 
-    def _discard_pack(self, letter_id: str, part_count: int | None = None) -> None:
-        with suppress(OSError):
-            if part_count is None:
-                self._files.discard(letter_id)
-            else:
-                self._files.discard_incoming(letter_id, part_count)
-                self._index.forget_incoming(letter_id)
+    def _discard(self, letter_id: str, part_count: int, *, incoming: bool = False) -> None:
+        # Keep the row for recovery when Windows has the pack open or cleanup fails.
+        with suppress(OSError, PostError):
+            self._files.discard(letter_id, part_count, incoming=incoming)
+            self._index.forget(letter_id)
 
     @contextmanager
-    def _operation(self) -> Iterator[float]:
-        with self._lock:
-            if not self.available:
-                raise PostError("Post storage is unavailable", code="unavailable")
-            try:
-                cutoff = self._clock() - _RETENTION_SECONDS
-                self._cleanup(cutoff)
-                yield cutoff
-            except (OSError, sqlite3.Error):
-                self._failed = True
-                raise PostError("Post storage is unavailable", code="unavailable") from None
-
-    def _repeat(self, source: Mailbox, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, cutoff: float) -> str | None:
-        row = self._index.repeat(source, message_id)
-        if row is None:
-            return None
-        if row["handled_at"] is not None and row["handled_at"] <= cutoff:
-            self._cleanup(cutoff, letter_id=row["letter_id"])
-            return None
-        if row["destination"] != destination.key or row["reply_to"] != reply_to or row["manifest_digest"] != digest:
-            raise PostError("This message ID already names a different letter", code="conflict")
-        return row["letter_id"]
-
-    def send(self, source: Mailbox, destination: Mailbox, message_id: str, manifest: Manifest, streams: Iterable[PartStream], *, reply_to: str | None = None) -> str:
-        _check_reference(message_id, "message ID")
-        source, destination = source.resolved(), destination.resolved()
-        if reply_to is not None and not re.fullmatch(r"[0-9a-f]{32}", reply_to):
-            raise PostError("Letter not found in this mailbox", code="missing")
+    def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> Iterator[Upload]:
+        if not message_id.strip() or len(message_id) > 256 or not message_id.isprintable():
+            raise PostError("Post needs a valid message ID")
+        if destination.repository is not None:
+            destination = destination.model_copy(update={"repository": resolve_directory(destination.repository)})
         manifest = manifest.ordered()
-        data = manifest.model_dump_json().encode("utf-8")
-        size = len(data) + sum(part.size for part in manifest.parts)
-        if size > MAX_PACK_BYTES:
-            raise PostError("Post pack exceeds 64 MiB", code="oversized")
+        data = manifest.model_dump_json().encode()
         digest = hashlib.sha256(data).hexdigest()
+        cutoff = self._cleanup()
+        repeat = self._index.repeat(reader.guardian, message_id)
+        if repeat is not None and repeat["done_at"] is not None and repeat["done_at"] <= cutoff:
+            self._cleanup(repeat["letter_id"])
+            repeat = self._index.repeat(reader.guardian, message_id)
+        if repeat is not None:
+            if repeat["destination"] != destination.model_dump_json() or repeat["reply_to"] != reply_to or repeat["manifest_digest"] != digest:
+                raise PostError("This message ID already names a different letter", code="conflict")
+            upload = Upload(None, manifest)
+            yield upload
+            upload.complete()
+            upload.letter_id = repeat["letter_id"]
+            return
+
+        if reply_to is not None:
+            original = self._addressed(reader, reply_to, cutoff)
+            if original["state"] != "taken" or original["taken_session"] != reader.session:
+                raise _conflict(original)
+            if destination.guardian != original["source"]:
+                raise PostError("A reply goes to the original sender")
+
         letter_id = uuid4().hex
-        part_count = len(manifest.parts)
-        with self._operation() as cutoff:
-            repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
-            if repeat is not None:
-                return repeat
-            if reply_to is not None:
-                self._index.addressed(source, reply_to, cutoff)
-            self._index.check_capacity(source, size)
-            stage = self._files.staging_path(letter_id)
-            self._index.register(letter_id, source, destination, message_id, reply_to, digest, size, part_count)
+        count = len(manifest.parts)
+        registered = False
+        accepted = False
         try:
+            stage = self._files.staging_path(letter_id)
+            self._index.register(letter_id, reader.guardian, destination, message_id, reply_to, digest, count)
+            registered = True
             self._files.stage(stage, data)
-            self._files.receive(manifest, streams, stage)
-            with self._operation() as cutoff:
-                repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
-                if repeat is not None:
-                    return repeat
-                self._files.publish(stage, letter_id)
-                self._index.accept(letter_id, self._clock())
-                stage = None
-            return letter_id
-        except OSError:
-            raise PostError("Could not stage the letter pack", code="unavailable") from None
+            upload = Upload(stage, manifest)
+            try:
+                yield upload
+                upload.complete()
+            finally:
+                upload.close()
+            self._files.publish(stage, letter_id)
+            upload.letter_id = self._index.accept(letter_id, self._clock(), reader.session)
+            accepted = upload.letter_id == letter_id
+        except OSError as error:
+            raise storage_error(error) from None
         finally:
-            if stage is not None:
-                with self._lock:
-                    # On shutdown or an index fault, let recovery read the committed state.
-                    if not self._closed and not self._failed:
-                        try:
-                            self._discard_pack(letter_id, part_count)
-                        except sqlite3.Error:
-                            self._failed = True
-                            raise PostError("Could not clean up the letter staging folder", code="unavailable") from None
+            # After an ambiguous commit failure, leave an accepted pack intact.
+            if registered and not accepted:
+                with suppress(PostError):
+                    if self._index.is_incoming(letter_id):
+                        self._discard(letter_id, count, incoming=True)
 
-    def pending(self, mailbox: Mailbox, *, after: int = 0, limit: int = _MAX_PAGE) -> list[Envelope]:
-        if not 0 <= after < 2**63 or not 1 <= limit <= _MAX_PAGE:
+    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100) -> list[Envelope]:
+        if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise PostError("Post needs a valid cursor and a page size from 1 to 100")
-        with self._operation():
-            return self._index.pending(mailbox.resolved(), after, limit)
+        self._cleanup()
+        rows = self._index.waiting(json.dumps(reader.mailboxes), after, limit)
+        return [envelope(current) for row in rows if (current := self._current(row)) is not None and current["state"] != "done"]
 
-    def fetch(self, mailbox: Mailbox, letter_id: str) -> Letter:
-        with self._operation() as cutoff:
-            row = self._index.addressed(mailbox.resolved(), letter_id, cutoff)
-            manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
-            parts = self._files.read_parts(row["letter_id"], manifest, collect=True)
-            return Letter(envelope=self._index.envelope(row), manifest=manifest, parts=parts)
+    def _current(self, row: sqlite3.Row) -> sqlite3.Row | None:
+        try:
+            missing = row["state"] == "taken" and not self._session_exists(row["taken_session"])
+        except OSError as error:
+            raise storage_error(error) from None
+        except ValueError:
+            raise PostError("Post could not check the letter's session", code="unavailable") from None
+        if missing:
+            self._index.release_missing(row["letter_id"], row["taken_session"])
+            return self._index.lookup(row["letter_id"])
+        return row
 
-    def confirm_delivery(self, mailbox: Mailbox, letter_id: str, session: str) -> Envelope:
-        _check_reference(session, "session reference")
-        mailbox = mailbox.resolved()
-        with self._operation() as cutoff:
-            row = self._index.addressed(mailbox, letter_id, cutoff)
-            if row["delivered_at"] is None:
-                manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
-                self._files.read_parts(row["letter_id"], manifest, collect=False)
-                self._index.deliver(letter_id, session, self._clock())
-                row = self._index.addressed(mailbox, letter_id, cutoff)
-            return self._index.envelope(row)
+    def _addressed(self, reader: Reader, letter_id: str, cutoff: float, *, holder: bool = False) -> sqlite3.Row:
+        row = self._index.lookup(letter_id)
+        if row is None or (row["done_at"] is not None and row["done_at"] <= cutoff):
+            raise _missing()
+        visible = row["destination_key"] in reader.mailboxes
+        if not visible and not (holder and row["taken_guardian"] == reader.guardian):
+            raise _missing()
+        row = self._current(row)
+        if row is None or (not visible and row["taken_guardian"] != reader.guardian):
+            raise _missing()
+        return row
 
-    def confirm_handling(self, mailbox: Mailbox, letter_id: str, session: str) -> Envelope:
-        _check_reference(session, "session reference")
-        mailbox = mailbox.resolved()
-        with self._operation() as cutoff:
-            row = self._index.addressed(mailbox, letter_id, cutoff)
-            if row["delivered_at"] is None:
-                raise PostError("Confirm delivery before handling the letter", code="conflict")
-            if row["handled_at"] is None:
-                self._index.handle(letter_id, session, self._clock())
-                row = self._index.addressed(mailbox, letter_id, cutoff)
-            return self._index.envelope(row)
+    def fetch(self, reader: Reader, letter_id: str) -> Letter:
+        row = self._addressed(reader, letter_id, self._cleanup())
+        return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
+
+    def attachment(self, reader: Reader, letter_id: str, part_id: str) -> BinaryIO:
+        row = self._addressed(reader, letter_id, self._cleanup())
+        manifest = self._files.manifest(letter_id, row["manifest_digest"])
+        return self._files.attachment(letter_id, manifest, part_id)
+
+    def take(self, reader: Reader, letter_id: str) -> Letter:
+        cutoff = self._cleanup()
+        row = self._addressed(reader, letter_id, cutoff)
+        manifest = self._files.manifest(letter_id, row["manifest_digest"])
+        saved = self._index.take(letter_id, reader.guardian, reader.session, reader.conversation, self._clock())
+        if saved is None:
+            saved = self._addressed(reader, letter_id, cutoff)
+            if saved["state"] != "taken" or saved["taken_session"] != reader.session:
+                raise _conflict(saved)
+        return Letter(envelope=envelope(saved), manifest=manifest)
+
+    def put_back(self, reader: Reader, letter_id: str) -> None:
+        cutoff = self._cleanup()
+        self._addressed(reader, letter_id, cutoff, holder=True)
+        if not self._index.put_back(letter_id, reader.guardian):
+            row = self._addressed(reader, letter_id, cutoff)
+            if row["state"] != "new":
+                raise _conflict(row)
+
+    def finish(self, reader: Reader, letter_id: str, note: str | None = None) -> Envelope:
+        cutoff = self._cleanup()
+        row = self._addressed(reader, letter_id, cutoff, holder=True)
+        if row["taken_session"] != reader.session:
+            raise _conflict(row)
+        saved = self._index.finish(letter_id, reader.guardian, reader.session, self._clock(), note)
+        if saved is None:
+            saved = self._addressed(reader, letter_id, cutoff, holder=True)
+            if saved["state"] != "done" or saved["taken_session"] != reader.session:
+                raise _conflict(saved)
+        return envelope(saved)

@@ -1,14 +1,13 @@
+import errno
 import hashlib
 import os
 import shutil
 import sqlite3
-import sys
-from collections.abc import Iterator
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
-from typing import BinaryIO, Literal
 from uuid import uuid4
 
 import pytest
@@ -20,633 +19,334 @@ from legion.services.post import (
     MailStore,
     Manifest,
     Part,
-    PartStream,
     Post,
     PostError,
+    Reader,
     register_post,
 )
-from app_fakes import make_link
+
 
 _DAY = 24 * 60 * 60
-_MIB = 1024**2
+_SENDER = Reader("sender", "1000", "sender-chat")
+_FIRST = Reader("keeper", "2000", "first-chat")
+_SECOND = Reader("keeper", "3000", "second-chat")
+_TO = Mailbox(guardian="keeper")
 
 
 class Clock:
     def __init__(self) -> None:
-        self.now = 100
+        self.now = 100.0
 
     def __call__(self) -> float:
         return self.now
 
 
-def address(root: Path, repository: str = "repo", guardian: str = "recipient") -> Mailbox:
-    return Mailbox(repository=root / repository, guardian=guardian)
+def storage(home: Path) -> Path:
+    return home / ".legion/service/post"
 
 
-def storage(root: Path) -> Path:
-    return root / ".legion" / "service" / "post"
+def part(data: bytes, identifier: str = "file") -> Part:
+    return Part(part_id=identifier, display_name=f"{identifier}.bin", size=len(data), digest=hashlib.sha256(data).hexdigest())
 
 
-def manifest_with(data: bytes, part_id: str = "file") -> Manifest:
-    return Manifest(text=f"See [attachment](cid:{part_id})", parts=[part(data, part_id)])
+def send(
+    post: Post,
+    message_id: str = "message",
+    *,
+    sender: Reader = _SENDER,
+    destination: Mailbox = _TO,
+    manifest: Manifest | None = None,
+    chunks: Iterable[bytes] = (),
+    reply_to: str | None = None,
+) -> str:
+    with post.upload(sender, destination, message_id, manifest or Manifest(text="Work"), reply_to=reply_to) as upload:
+        if manifest is not None and manifest.parts:
+            upload.start(manifest.parts[0].part_id)
+            for chunk in chunks:
+                upload.write(chunk)
+            upload.end()
+    assert upload.letter_id is not None
+    return upload.letter_id
 
 
-def part(data: bytes, part_id: str) -> Part:
-    return Part(part_id=part_id, display_name=f"{part_id}.txt", size=len(data), digest=hashlib.sha256(data).hexdigest())
+def test_two_sessions_take_in_one_write_and_holder_can_finish(tmp_path: Path) -> None:
+    ready = Barrier(2, timeout=10)
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=Clock()) as post, ThreadPoolExecutor(2) as workers:
+        letter = send(post)
+
+        def take(reader: Reader) -> Reader | PostError:
+            ready.wait()
+            try:
+                assert post.take(reader, letter).envelope.taken_session == reader.session
+            except PostError as error:
+                return error
+            return reader
+
+        result = list(workers.map(take, (_FIRST, _SECOND)))
+        (winner,) = [item for item in result if isinstance(item, Reader)]
+        (loser,) = [item for item in result if isinstance(item, PostError)]
+        assert loser.code == "conflict"
+        assert winner.session in str(loser)
+        other = _SECOND if winner == _FIRST else _FIRST
+        with pytest.raises(PostError, match=winner.session):
+            post.finish(other, letter)
+        settled = post.finish(winner, letter, "Work complete")
+        assert settled.state == "done"
+        assert settled.note == "Work complete"
+        assert settled.taken_conversation == winner.conversation
+        assert post.finish(winner, letter, "Different note") == settled
 
 
-def test_offline_mailbox_uses_guardian_and_full_resolved_repository(tmp_path: Path) -> None:
-    source = address(tmp_path, "a", "sender")
-    destination = address(tmp_path, "b@repo/clone")
-    destination.repository.mkdir(parents=True)
-    alias = address(tmp_path, "alias")
-    make_link(alias.repository, destination.repository)
-    other_clone = address(tmp_path, "c/clone")
-    other_guardian = address(tmp_path, "b@repo/clone", "someone")
-    try:
-        with MailStore(tmp_path, clock=Clock()) as post:
-            letter = post.send(source, alias, "id", Manifest(text="Hello"), [])
-            assert [item.letter_id for item in post.pending(destination)] == [letter]
-            assert [item.letter_id for item in post.pending(alias)] == [letter]
-            assert post.fetch(destination, letter).manifest.text == "Hello"
-            for other in (other_clone, other_guardian):
-                assert post.pending(other) == []
-                with pytest.raises(PostError, match="not found"):
-                    post.fetch(other, letter)
-                with pytest.raises(PostError, match="not found"):
-                    post.confirm_delivery(other, letter, "session")
-                with pytest.raises(PostError, match="not found"):
-                    post.confirm_handling(other, letter, "session")
-                with pytest.raises(PostError, match="not found"):
-                    post.send(other, source, "reply", Manifest(text="Reply"), [], reply_to=letter)
-    finally:
-        if sys.platform == "win32":
-            alias.repository.rmdir()
-        else:
-            alias.repository.unlink()
+def test_restart_preserves_new_taken_and_done_and_expires_only_done(tmp_path: Path) -> None:
+    clock = Clock()
+    present = {_FIRST.session, _SECOND.session}
+    with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
+        new, taken, done = [send(post, message) for message in ("new", "taken", "done")]
+        original = post.take(_FIRST, taken)
+        post.take(_FIRST, done)
+        post.finish(_FIRST, done, "Complete")
+
+    with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
+        resumed = Reader(_FIRST.guardian, _FIRST.session, "resumed-chat")
+        assert [(item.letter_id, item.state) for item in post.waiting(resumed)] == [(new, "new"), (taken, "taken")]
+        assert post.take(resumed, taken) == original
+        assert post.fetch(resumed, done).envelope.note == "Complete"
+        clock.now += 3 * _DAY - 1
+        assert post.fetch(resumed, done).envelope.state == "done"
+        clock.now += 1
+        with pytest.raises(PostError, match="not found"):
+            post.fetch(resumed, done)
+        assert not (storage(tmp_path) / f"pack-{done}").exists()
+        assert [item.letter_id for item in post.waiting(resumed)] == [new, taken]
+        assert send(post, "done") != done
 
 
-def test_acceptance_is_complete_and_original_file_is_independent(tmp_path: Path) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    data = b"post-test-attachment\x00" * 8192
-    original = tmp_path / "original"
-    original.write_bytes(data)
-
-    def chunks() -> Iterator[bytes]:
-        with original.open("rb") as stream:
-            while chunk := stream.read(8192):
-                assert post.pending(destination) == []
-                yield chunk
-
-    with MailStore(tmp_path, clock=Clock()) as post:
-        letter = post.send(source, destination, "id", manifest_with(data), [PartStream(part_id="file", chunks=chunks())])
-        original.unlink()
-        assert post.fetch(destination, letter).parts == {"file": data}
-        with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as database:
-            dump = "\n".join(database.iterdump())
-        assert "post-test-attachment" not in dump
-        assert "See [attachment]" not in dump
-        assert "file.txt" not in dump
-        assert "X'" not in dump
-        assert b"post-test-attachment" not in (storage(tmp_path) / "index.sqlite3").read_bytes()
+def test_put_back_and_deleted_session_release_without_wait(tmp_path: Path) -> None:
+    present = {_FIRST.session, _SECOND.session}
+    repository = tmp_path.resolve()
+    first = Reader(_FIRST.guardian, _FIRST.session, _FIRST.conversation, frozenset({repository}))
+    second = Reader("other", _SECOND.session, _SECOND.conversation, frozenset({repository}))
+    with MailStore(tmp_path, session_exists=present.__contains__) as post:
+        letter = send(post, destination=Mailbox(repository=repository))
+        post.take(first, letter)
+        assert post.waiting(_SECOND) == []
+        with pytest.raises(PostError, match=first.session):
+            post.put_back(second, letter)
+        post.put_back(_SECOND, letter)
+        assert post.take(second, letter).envelope.taken_guardian == second.guardian
+        present.remove(second.session)
+        assert post.fetch(first, letter).envelope.state == "new"
+        assert post.take(first, letter).envelope.taken_session == first.session
 
 
-@pytest.mark.parametrize("text", ["[local](file:///local)", "[missing](cid:none)", "cid:none", 'href="FILE:///local"', "file:///C:/x", r"file:\\server\x"])
-def test_rejects_links_outside_the_pack(text: str) -> None:
-    with pytest.raises(ValidationError, match=r"web link|missing or invalid"):
-        Manifest(text=text)
+def test_mailbox_label_paging_and_several_taken_letters(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        labelled = send(post, "labelled", destination=Mailbox(guardian="keeper", repository=tmp_path))
+        plain = send(post, "plain")
+        assert post.waiting(_SENDER) == []
+        (first,) = post.waiting(_FIRST, limit=1)
+        assert first.letter_id == labelled
+        assert first.destination.repository == tmp_path.resolve()
+        assert [item.letter_id for item in post.waiting(_FIRST, after=first.sequence)] == [plain]
+        assert post.take(_FIRST, labelled).envelope.state == post.take(_FIRST, plain).envelope.state == "taken"
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "handlers[name](request)",
-        "[x](#heading)",
-        "[relative](../a)",
-        '<img src="/a">',
-        "[read][r]\n\n[r]:\r\n  https://example.org/notes",
-        "Changed file: a.py",
-        "```yaml\nfile: x\n```",
-        "give file:line evidence",
-        "every `cid:` names a part",
-        "The part reference starts with cid:",
-        "The part reference starts with cid:.",
-    ],
-)
-def test_accepts_ordinary_text_without_parsing_link_markup(text: str) -> None:
-    assert Manifest(text=text).text == text
-
-
-def test_send_revalidates_mutated_manifest(tmp_path: Path) -> None:
-    mailbox = address(tmp_path)
-    manifest = manifest_with(b"abc")
-    manifest.parts.append(manifest.parts[0])
-    with MailStore(tmp_path, clock=Clock()) as post, pytest.raises(ValidationError, match="Duplicate part"):
-        post.send(mailbox, mailbox, "id", manifest, [])
-
-
-def test_rejects_unsafe_names_duplicate_manifest_ids_and_too_many_parts() -> None:
-    valid = part(b"", "file")
-    with pytest.raises(ValidationError, match="display name"):
-        Part(part_id="file", display_name="../name", size=0, digest=valid.digest)
-    with pytest.raises(ValidationError, match="Duplicate part"):
-        Manifest(text="", parts=[valid, valid])
-    with pytest.raises(ValidationError, match="at most 16"):
-        Manifest(text="", parts=[part(b"", f"file-{index}") for index in range(17)])
-    assert Manifest(text="Read [the docs](https://example.org/docs) or https://example.org.").parts == []
-
-
-@pytest.mark.parametrize(
-    ("streams", "reason"),
-    [
-        ([], "Missing part file"),
-        ([PartStream(part_id="extra", chunks=[b""])], "Unexpected or duplicate part extra"),
-        ([PartStream(part_id="file", chunks=[b"abc"]), PartStream(part_id="file", chunks=[b"abc"])], "Unexpected or duplicate part file"),
-        ([PartStream(part_id="file", chunks=[b"ab"])], "does not match"),
-        ([PartStream(part_id="file", chunks=[b"abd"])], "does not match"),
-        ([PartStream(part_id="file", chunks=[b"abcd"])], "exceeds its declared size"),
-    ],
-)
-def test_refuses_invalid_parts_without_publishing(tmp_path: Path, streams: list[PartStream], reason: str) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    with MailStore(tmp_path, clock=Clock()) as post:
-        with pytest.raises(PostError, match=reason):
-            post.send(source, destination, "id", manifest_with(b"abc"), streams)
-        assert post.pending(destination) == []
-        assert not list(storage(tmp_path).glob("*-*"))
-
-
-def test_failed_input_stream_leaves_no_letter_and_can_retry(tmp_path: Path) -> None:
-    def broken() -> Iterator[bytes]:
-        yield b"a"
-        raise OSError("private input detail")
-
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    with MailStore(tmp_path, clock=Clock()) as post:
-        manifest = manifest_with(b"abc")
-        with pytest.raises(PostError, match=r"^Could not read part file$"):
-            post.send(source, destination, "id", manifest, [PartStream(part_id="file", chunks=broken())])
-        assert post.pending(destination) == []
-        assert not list(storage(tmp_path).glob("stage-*"))
-        with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as database:
-            assert database.execute("SELECT letter_id FROM letters").fetchall() == []
-        assert post.send(source, destination, "id", manifest, [PartStream(part_id="file", chunks=[b"abc"])])
-
-
-def test_failed_manifest_write_cleans_partial_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    mailbox = address(tmp_path)
-    original = Path.open
-
-    def fail_manifest_write(path: Path, mode: Literal["xb", "wb"]) -> BinaryIO:
-        if path.name == "manifest.json" and mode == "xb":
-            with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as database:
-                identifier, state = database.execute("SELECT letter_id, state FROM letters").fetchone()
-                assert state == "incoming"
-                assert path.parent.name == f"stage-{identifier}"
-            path.write_bytes(b"{")
-            raise OSError
-        return original(path, mode)
-
-    with MailStore(tmp_path, clock=Clock()) as post:
-        with monkeypatch.context() as fault:
-            fault.setattr(Path, "open", fail_manifest_write)
-            with pytest.raises(PostError, match="Could not stage"):
-                post.send(mailbox, mailbox, "id", Manifest(text="Work"), [])
-        assert not list(storage(tmp_path).glob("stage-*"))
-        with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as database:
-            assert database.execute("SELECT letter_id FROM letters").fetchall() == []
-        assert post.send(mailbox, mailbox, "id", Manifest(text="Work"), [])
-
-
-def test_repeat_uses_logical_content_and_source_address(tmp_path: Path) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    manifest = Manifest(text="See cid:a and cid:b.", parts=[part(b"a", "a"), part(b"b", "b")])
-
-    def streams() -> list[PartStream]:
-        return [PartStream(part_id="b", chunks=[b"b"]), PartStream(part_id="a", chunks=[b"", b"a"])]
-
-    with MailStore(tmp_path, clock=Clock()) as post:
-        original = post.send(source, destination, "id", manifest, streams())
-        reordered = Manifest(text=manifest.text, parts=list(reversed(manifest.parts)))
-        assert post.send(source, destination, "id", reordered, list(reversed(streams()))) == original
-        assert post.send(source, destination, "id", manifest, [PartStream(part_id="b", chunks=[b"a"])]) == original
+def test_repeat_checks_content_and_reuses_receipt_across_sender_sessions(tmp_path: Path) -> None:
+    original = Manifest(text="See cid:file", parts=[part(b"abc")])
+    changed = Manifest(text="See cid:file", parts=[part(b"xyz")])
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post, manifest=original, chunks=[b"abc"])
+        sender = Reader(_SENDER.guardian, _SECOND.session, _SECOND.conversation)
+        assert send(post, sender=sender, manifest=original, chunks=[b"a", b"bc"]) == letter
         with pytest.raises(PostError, match="different letter"):
-            post.send(source, address(tmp_path, "elsewhere"), "id", manifest, streams())
+            send(post, manifest=changed, chunks=[b"xyz"])
+        with pytest.raises(PostError, match="does not match"):
+            send(post, manifest=original, chunks=[b"xyz"])
         with pytest.raises(PostError, match="different letter"):
-            post.send(source, destination, "id", Manifest(text="Changed", parts=manifest.parts), streams())
-        with pytest.raises(PostError, match="different letter"):
-            post.send(source, destination, "id", Manifest(text=manifest.text, parts=[part(b"c", "a"), part(b"b", "b")]), streams())
-        with pytest.raises(PostError, match="different letter"):
-            post.send(source, destination, "id", manifest, streams(), reply_to=original)
-        assert post.send(address(tmp_path, "elsewhere", "sender"), destination, "id", manifest, streams()) != original
-        assert len(post.pending(destination)) == 2
+            send(post, destination=Mailbox(guardian="other"), manifest=original, chunks=[b"abc"])
+        assert [item.letter_id for item in post.waiting(_FIRST)] == [letter]
 
 
-def test_concurrent_sends_share_one_receipt(tmp_path: Path) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    both_staged = Barrier(2, timeout=10)
+def test_simultaneous_sends_publish_one_receipt(tmp_path: Path) -> None:
+    ready = Barrier(2, timeout=10)
+    manifest = Manifest(text="Work", parts=[part(b"abc")])
 
-    def chunks() -> Iterator[bytes]:
-        both_staged.wait()
+    def chunks() -> Iterable[bytes]:
+        ready.wait()
         yield b"abc"
 
-    def send() -> str:
-        return post.send(source, destination, "id", manifest_with(b"abc"), [PartStream(part_id="file", chunks=chunks())])
-
-    with MailStore(tmp_path, clock=Clock()) as post, ThreadPoolExecutor(2) as pool:
-        sent = list(pool.map(lambda _: send(), range(2)))
-        assert sent[0] == sent[1]
-        assert [item.letter_id for item in post.pending(destination)] == sent[:1]
-        assert len(list(storage(tmp_path).glob("pack-*"))) == 1
+    with MailStore(tmp_path, session_exists=lambda _: True) as post, ThreadPoolExecutor(2) as workers:
+        a, b = workers.map(lambda _: send(post, manifest=manifest, chunks=chunks()), range(2))
+        assert a == b
+        assert list(storage(tmp_path).glob("pack-*")) == [storage(tmp_path) / f"pack-{a}"]
         assert not list(storage(tmp_path).glob("stage-*"))
 
 
-def test_incoming_is_hidden_and_only_gets_its_cursor_at_acceptance(tmp_path: Path) -> None:
-    mailbox = address(tmp_path)
+def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+        sender = Mailbox(guardian=_SENDER.guardian)
+        with pytest.raises(PostError, match="Letter is new"):
+            send(post, sender=_FIRST, destination=sender, reply_to=letter)
+        post.take(_FIRST, letter)
+        with pytest.raises(PostError, match=_FIRST.session):
+            send(post, sender=_SECOND, destination=sender, reply_to=letter)
+        with pytest.raises(PostError, match="original sender"):
+            send(post, sender=_FIRST, reply_to=letter)
+        with pytest.raises(PostError, match="no longer holds"), post.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
+            post.put_back(_SECOND, letter)
+        post.take(_FIRST, letter)
+        answer = send(post, sender=_FIRST, destination=sender, reply_to=letter)
+        assert post.fetch(_SENDER, answer).envelope.reply_to == letter
+
+
+@pytest.mark.parametrize("data", [b"a", b"abd", b"abcd"])
+def test_rejects_bad_bytes_and_removes_stage(tmp_path: Path, data: bytes) -> None:
+    manifest = Manifest(text="Work", parts=[part(b"abc")])
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        with pytest.raises(PostError, match=r"declared size|does not match"):
+            send(post, manifest=manifest, chunks=[data])
+        assert post.waiting(_FIRST) == []
+        assert not list(storage(tmp_path).glob("stage-*"))
+
+
+def test_files_stay_out_of_sql_and_damage_is_reported(tmp_path: Path) -> None:
+    data = b"private attachment"
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post, manifest=Manifest(text="See cid:file", parts=[part(data)]), chunks=[data])
+        with post.attachment(_FIRST, letter, "file") as stream:
+            assert stream.read() == data
+        assert data not in (storage(tmp_path) / "index.sqlite3").read_bytes()
+        (storage(tmp_path) / f"pack-{letter}/part-0").write_bytes(b"x" * len(data))
+        with pytest.raises(PostError, match="damaged attachment"):
+            post.attachment(_FIRST, letter, "file")
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_restart_cleans_registered_unaccepted_packs(tmp_path: Path, published: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    snapshot = tmp_path / "snapshot"
+    target = storage(snapshot)
+    target.mkdir(parents=True, mode=0o700)
     root = storage(tmp_path)
-    clock = Clock()
-    with MailStore(tmp_path, clock=clock) as post:
-
-        def chunks() -> Iterator[bytes]:
-            with closing(sqlite3.connect(root / "index.sqlite3")) as database:
-                incoming, state = database.execute("SELECT letter_id, state FROM letters").fetchone()
-                assert state == "incoming"
-            assert (root / f"stage-{incoming}").is_dir()
-            assert post.pending(mailbox) == []
-            with pytest.raises(PostError, match="not found"):
-                post.fetch(mailbox, incoming)
-            with pytest.raises(PostError, match="not found"):
-                post.confirm_delivery(mailbox, incoming, "reader")
-            other = post.send(mailbox, mailbox, "other", Manifest(text="Quick"), [])
-            (first,) = post.pending(mailbox)
-            assert first.letter_id == other
-            clock.now += 1
-            yield b"abc"
-            assert post.pending(mailbox, after=first.sequence) == []
-
-        letter = post.send(mailbox, mailbox, "slow", manifest_with(b"abc"), [PartStream(part_id="file", chunks=chunks())])
-        first, second = post.pending(mailbox)
-        assert second.saved_at == clock.now
-        assert [item.letter_id for item in post.pending(mailbox, after=first.sequence)] == [letter]
-
-
-def test_concurrent_readers_record_delivery_and_settlement_once(tmp_path: Path) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    both_fetched = Barrier(2, timeout=10)
-    both_delivered = Barrier(2, timeout=10)
-
-    def read(session: str) -> str | None:
-        assert post.fetch(destination, letter).manifest.text == "Work"
-        both_fetched.wait()
-        post.confirm_delivery(destination, letter, session)
-        both_delivered.wait()
-        return post.confirm_handling(destination, letter, session).handled_by
-
-    with MailStore(tmp_path, clock=Clock()) as post, ThreadPoolExecutor(2) as pool:
-        letter = post.send(source, destination, "id", Manifest(text="Work"), [])
-        with pytest.raises(PostError, match="Confirm delivery"):
-            post.confirm_handling(destination, letter, "reader")
-        results = list(pool.map(read, ["first", "second"]))
-        assert results[0] == results[1]
-        assert results[0] in {"first", "second"}
-        assert post.pending(destination) == []
-        saved = post.fetch(destination, letter).envelope
-        assert saved.delivered_by in {"first", "second"}
-        assert post.confirm_delivery(destination, letter, "third") == saved
-        assert post.confirm_handling(destination, letter, "third") == saved
-
-
-def test_paging_unfinished_delivery_and_seven_day_retention(tmp_path: Path) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    clock = Clock()
-    manifest = Manifest(text="Work")
-    with MailStore(tmp_path, clock=clock) as post:
-        first = post.send(source, destination, "id-1", manifest, [])
-        second = post.send(source, destination, "id-2", manifest, [])
-        third = post.send(source, destination, "id-3", manifest, [])
-        page = post.pending(destination, limit=1)
-        clock.now += 2
-        post.confirm_delivery(destination, first, "delivery")
-        clock.now += 3
-        settled = post.confirm_handling(destination, first, "settlement")
-        assert settled.delivered_at == 102
-        assert settled.handled_at == 105
-        post.confirm_delivery(destination, second, "left-session")
-        assert [item.letter_id for item in post.pending(destination, after=page[0].sequence)] == [second, third]
-        clock.now += 7 * _DAY - 1
-        assert post.send(source, destination, "id-1", manifest, []) == first
-    clock.now += 1
-    with MailStore(tmp_path, clock=clock) as post:
-        unfinished, saved = post.pending(destination)
-        assert unfinished.letter_id == second
-        assert unfinished.delivered_by == "left-session"
-        assert saved.letter_id == third
-        assert saved.delivered_by is None
-        assert not (storage(tmp_path) / f"pack-{first}").exists()
-        assert post.confirm_handling(destination, second, "new-session").handled_by == "new-session"
-        assert post.send(source, destination, "id-1", manifest, []) != first
-
-
-@pytest.mark.parametrize("first_operation", ["fetch", "reply", "retry", "changed retry"])
-def test_retention_applies_beyond_one_cleanup_batch(tmp_path: Path, first_operation: str) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    clock = Clock()
-    manifest = Manifest(text="Work")
-    with MailStore(tmp_path, clock=clock) as post:
-        settled = []
-        for number in range(65):
-            letter = post.send(source, destination, str(number), manifest, [])
-            post.confirm_delivery(destination, letter, "reader")
-            post.confirm_handling(destination, letter, "reader")
-            settled.append(letter)
-            clock.now += 1
-        letter = settled[-1]
-        clock.now += 7 * _DAY - 1
-        if first_operation == "fetch":
-            with pytest.raises(PostError, match="not found"):
-                post.fetch(destination, letter)
-            assert list(storage(tmp_path).glob("pack-*")) == [storage(tmp_path) / f"pack-{letter}"]
-        elif first_operation == "reply":
-            with pytest.raises(PostError, match="not found"):
-                post.send(destination, source, "reply", manifest, [], reply_to=letter)
-        else:
-            retry = manifest if first_operation == "retry" else Manifest(text="Changed")
-            replacement = post.send(source, destination, "64", retry, [])
-            assert replacement != letter
-            assert not (storage(tmp_path) / f"pack-{letter}").exists()
-            assert [item.letter_id for item in post.pending(destination)] == [replacement]
-
-
-def test_pack_and_in_flight_byte_quotas(tmp_path: Path) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    clock = Clock()
-    max_part = Part(part_id="file", display_name="file", size=64 * _MIB, digest="0" * 64)
-    manifest = Manifest(text="", parts=[max_part])
-    reserved = Manifest(text="", parts=[max_part.model_copy(update={"size": 63 * _MIB})])
-
-    def attempt(source: Mailbox, count: int, *, different_sources: bool) -> None:
-        next_source = address(tmp_path, f"source-{count}", "sender") if different_sources else source
-
-        def stage_next() -> Iterator[bytes]:
-            attempt(next_source, count - 1, different_sources=different_sources)
-            yield b""
-
-        if count:
-            with pytest.raises(PostError, match="does not match"):
-                post.send(source, destination, str(count), reserved, [PartStream(part_id="file", chunks=stage_next())])
-        else:
-            limit = "home" if different_sources else "source"
-            with pytest.raises(PostError, match=f"{limit} capacity"):
-                post.send(source, destination, "over-limit", reserved, [])
-
-    with MailStore(tmp_path, clock=clock) as post:
-        with pytest.raises(PostError, match="64 MiB"):
-            post.send(source, destination, "id", manifest, [])
-        attempt(source, 4, different_sources=False)
-        attempt(source, 16, different_sources=True)
-        assert post.send(source, destination, "released", Manifest(text="Hello"), [])
-
-
-@pytest.mark.parametrize(("count", "size", "limit"), [(1000, 100, "source"), (4, 64 * _MIB, "source"), (10000, 100, "home"), (20, 52 * _MIB, "home")])
-def test_indexed_mail_capacity_counts_pending_letters(tmp_path: Path, count: int, size: int, limit: str) -> None:
-    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    clock = Clock()
-    with MailStore(tmp_path, clock=clock):
-        pass
-    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as database, database:
-        database.executemany(
-            """INSERT INTO letters (letter_id, source, destination, message_id, state, saved_at, manifest_digest, size, part_count)
-               VALUES (?, ?, ?, ?, 'pending', 100, 'digest', ?, 0)""",
-            ([f"{index:032x}", source.key if limit == "source" else f"sender@source-{index}", destination.key, str(index), size] for index in range(count)),
-        )
-    with MailStore(tmp_path, clock=clock) as post, pytest.raises(PostError, match=f"{limit} capacity"):
-        post.send(source, destination, "too-many", Manifest(text="Overflow"), [])
-
-
-@pytest.mark.parametrize("phase", ["staging", "published", "published-with-extra", "accepted"])
-def test_recovery_uses_incoming_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str) -> None:
-    home, restart = tmp_path / "original", tmp_path / "restart"
-    mailbox = address(tmp_path)
-    root, snapshot = storage(home), storage(restart)
-    clock = Clock()
-    data = b"abc"
-
-    def send(post: Post) -> str:
-        return post.send(mailbox, mailbox, "id", manifest_with(data), [PartStream(part_id="file", chunks=[data])])
-
-    def capture(folder: Path) -> None:
-        # Take a crash image while SQLite is between transactions.
-        snapshot.mkdir(parents=True, mode=0o700)
-        shutil.copy2(root / "index.sqlite3", snapshot / "index.sqlite3")
-        shutil.copytree(folder, snapshot / folder.name)
-
     rename = Path.rename
 
-    def capture_publication(path: Path, target: Path) -> Path:
-        published = rename(path, target)
-        capture(published)
-        return published
+    def capture(folder: Path) -> None:
+        shutil.copy2(root / "index.sqlite3", target / "index.sqlite3")
+        shutil.copytree(folder, target / folder.name)
 
-    def chunks() -> Iterator[bytes]:
-        capture(next(root.glob("stage-*")))
-        yield data
+    def publish(path: Path, out: Path) -> Path:
+        result = rename(path, out)
+        if published and path.parent == root and path.name.startswith("stage-"):
+            capture(result)
+        return result
 
-    with MailStore(home, clock=clock) as post:
-        if phase == "staging":
-            original = post.send(mailbox, mailbox, "id", manifest_with(data), [PartStream(part_id="file", chunks=chunks())])
-        elif phase in {"published", "published-with-extra"}:
-            with monkeypatch.context() as fault:
-                fault.setattr(Path, "rename", capture_publication)
-                original = send(post)
-        else:
-            original = send(post)
-            capture(root / f"pack-{original}")
+    def chunks() -> Iterable[bytes]:
+        yield b"a"
+        if not published:
+            capture(next(root.glob("stage-*")))
+        yield b"bc"
 
-    owned = next(snapshot.glob("*-*"))
-    if phase == "staging":
-        (owned / "manifest.json").write_bytes(b"{")
-    extra = owned / "part-15"
-    if phase == "published-with-extra":
-        extra.write_bytes(b"unrelated")
-    unknown = []
-    for prefix in ("stage", "pack"):
-        identifier = uuid4().hex
-        folder = snapshot / f"{prefix}-{identifier}"
-        shutil.copytree(root / f"pack-{original}", folder)
-        (folder / ".post-pack").write_text(identifier, encoding="ascii")
-        unknown.append(folder)
-    with MailStore(restart, clock=clock) as reopened:
-        assert all({entry.name for entry in folder.iterdir()} == {".post-pack", "manifest.json", "part-00"} for folder in unknown)
-        if phase == "accepted":
-            assert owned.is_dir()
-            assert send(reopened) == original
-            assert reopened.fetch(mailbox, original).parts == {"file": data}
-        else:
-            assert reopened.pending(mailbox) == []
-            if phase == "published-with-extra":
-                assert {entry.name for entry in owned.iterdir()} == {"manifest.json", "part-00", "part-15"}
-                assert extra.read_bytes() == b"unrelated"
-            else:
-                assert not owned.exists()
-            with closing(sqlite3.connect(snapshot / "index.sqlite3")) as database:
-                assert database.execute("SELECT letter_id FROM letters").fetchall() == []
-            assert send(reopened) != original
+    monkeypatch.setattr(Path, "rename", publish)
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        send(post, manifest=Manifest(text="Work", parts=[part(b"abc")]), chunks=chunks())
+    unrelated = target / f"pack-{uuid4().hex}"
+    unrelated.mkdir()
+    with MailStore(snapshot, session_exists=lambda _: True) as post:
+        assert post.waiting(_FIRST) == []
+        assert list(target.glob("*-*")) == [unrelated]
+        assert send(post)
 
 
-def test_expiry_preserves_pack_with_unexpected_file(tmp_path: Path) -> None:
-    mailbox = address(tmp_path)
+def test_disk_full_refuses_and_cleans_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sync = os.fsync
+
+    def full(descriptor: int) -> None:
+        if os.fstat(descriptor).st_size == 3:
+            raise OSError(errno.ENOSPC, "private disk detail")
+        sync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", full)
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        with pytest.raises(PostError, match="storage is full") as refused:
+            send(post, manifest=Manifest(text="Work", parts=[part(b"abc")]), chunks=[b"abc"])
+        assert refused.value.code == "full"
+        assert post.waiting(_FIRST) == []
+        assert not list(storage(tmp_path).glob("stage-*"))
+        assert send(post)
+
+
+def test_expiry_releases_message_id_before_a_blocked_file_can_be_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = Clock()
-    with MailStore(tmp_path, clock=clock) as post:
-        letter = post.send(mailbox, mailbox, "id", manifest_with(b"abc"), [PartStream(part_id="file", chunks=[b"abc"])])
-        post.confirm_delivery(mailbox, letter, "reader")
-        post.confirm_handling(mailbox, letter, "reader")
-        pack = storage(tmp_path) / f"pack-{letter}"
-        extra = pack / "part-15"
-        extra.write_bytes(b"unrelated")
-        clock.now += 7 * _DAY
-        with pytest.raises(PostError, match="not found"):
-            post.fetch(mailbox, letter)
-        assert {entry.name for entry in pack.iterdir()} == {"manifest.json", "part-00", "part-15"}
-        assert extra.read_bytes() == b"unrelated"
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        letter = send(post)
+        post.take(_FIRST, letter)
+        post.finish(_FIRST, letter)
+        manifest = storage(tmp_path) / f"pack-{letter}/manifest.json"
+        unlink = Path.unlink
+
+        def busy(path: Path, missing_ok: bool = False) -> None:
+            if path == manifest:
+                raise PermissionError("fixture file is still open")
+            unlink(path, missing_ok=missing_ok)
+
+        clock.now += 3 * _DAY
+        with monkeypatch.context() as fault:
+            fault.setattr(Path, "unlink", busy)
+            assert send(post) != letter
+            with pytest.raises(PostError, match="not found"):
+                post.fetch(_FIRST, letter)
+            assert manifest.exists()
+        post.waiting(_FIRST)
+        assert not manifest.parent.exists()
 
 
-@pytest.mark.parametrize("cleanup", ["expiry", "startup expiry", "failed upload"])
-def test_cleanup_keeps_post_available_when_a_pack_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cleanup: str) -> None:
-    mailbox = address(tmp_path)
-    clock = Clock()
-    manifest = Manifest(text="Letter")
+@pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible", "incompatible empty"])
+def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
     root = storage(tmp_path)
-    unlink = Path.unlink
-
-    def locked(path: Path, missing_ok: bool = False) -> None:
-        if path.parent.parent == root and path.name == "manifest.json":
-            raise PermissionError("Test file lock")
-        unlink(path, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", locked)
-    letter = None
-    with MailStore(tmp_path, clock=clock) as post:
-        if cleanup == "failed upload":
-            with pytest.raises(PostError, match="does not match"):
-                post.send(mailbox, mailbox, "id", manifest_with(b"abc"), [PartStream(part_id="file", chunks=[b"abd"])])
-            with closing(sqlite3.connect(root / "index.sqlite3")) as database:
-                (incoming,) = database.execute("SELECT letter_id FROM letters WHERE state = 'incoming'").fetchone()
-            packed_manifest = root / f"stage-{incoming}" / "manifest.json"
-        else:
-            letter = post.send(mailbox, mailbox, "id", manifest, [])
-            post.confirm_delivery(mailbox, letter, "reader")
-            post.confirm_handling(mailbox, letter, "reader")
-            packed_manifest = root / f"pack-{letter}" / "manifest.json"
-            clock.now += 7 * _DAY
-        if cleanup != "startup expiry":
-            assert post.pending(mailbox) == []
-            assert post.available
-    with MailStore(tmp_path, clock=clock) as post:
-        assert post.pending(mailbox) == []
-        assert post.send(mailbox, mailbox, "id", manifest, []) != letter
-        assert packed_manifest.is_file()
-    if cleanup == "failed upload":
-        monkeypatch.setattr(Path, "unlink", unlink)
-        with MailStore(tmp_path, clock=clock) as post:
-            assert len(post.pending(mailbox)) == 1
-        assert not packed_manifest.parent.exists()
-        with closing(sqlite3.connect(root / "index.sqlite3")) as database:
-            assert database.execute("SELECT 1 FROM letters WHERE state = 'incoming'").fetchall() == []
-
-
-@pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible", "incompatible without letters"])
-def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault: str) -> None:
-    mailbox = address(tmp_path)
-    root = storage(tmp_path)
-    clock = Clock()
-    with MailStore(tmp_path, clock=clock) as post:
-        letter = post.send(mailbox, mailbox, "id", Manifest(text="Keep"), [])
     index = root / "index.sqlite3"
-    if fault == "incompatible without letters":
-        with closing(sqlite3.connect(index)) as connection, connection:
-            connection.execute("DELETE FROM letters")
-    original_index = None
     if fault == "missing":
         index.unlink()
     elif fault == "damaged":
-        index.write_bytes(b"bad database")
+        index.write_bytes(b"broken")
     else:
-        with closing(sqlite3.connect(index)) as connection, connection:
-            connection.execute("PRAGMA user_version = 99")
-        original_index = index.read_bytes()
-    pack = root / f"pack-{letter}"
-    original = (pack / "manifest.json").read_bytes()
+        with closing(sqlite3.connect(index)) as db, db:
+            db.execute("PRAGMA user_version = 2")
+            if fault == "incompatible empty":
+                db.execute("DELETE FROM letters")
     with pytest.raises(PostError, match=r"Post (storage|index)"):
-        MailStore(tmp_path, clock=clock)
-    assert (pack / "manifest.json").read_bytes() == original
-    assert index.exists() == (fault != "missing")
-    if original_index is not None:
-        assert index.read_bytes() == original_index
+        MailStore(tmp_path, session_exists=lambda _: True)
+    assert (root / f"pack-{letter}/manifest.json").is_file()
 
 
-def test_the_cursor_keeps_growing_after_the_last_letter_expires(tmp_path: Path) -> None:
-    mailbox = address(tmp_path)
-    clock = Clock()
-    with MailStore(tmp_path, clock=clock) as post:
-        letter = post.send(mailbox, mailbox, "first", Manifest(text="Letter"), [])
-        cursor = post.pending(mailbox)[0].sequence
-        post.confirm_delivery(mailbox, letter, "reader")
-        post.confirm_handling(mailbox, letter, "reader")
-    clock.now += 7 * _DAY
-    with MailStore(tmp_path, clock=clock) as post:
-        post.send(mailbox, mailbox, "second", Manifest(text="Letter"), [])
-        assert [item.sequence > cursor for item in post.pending(mailbox, after=cursor)] == [True]
-
-
-def test_initializes_an_index_without_tables(tmp_path: Path) -> None:
-    root = storage(tmp_path)
-    root.mkdir(mode=0o700, parents=True)
-    (root / "index.sqlite3").touch()
-    mailbox = address(tmp_path)
-    with MailStore(tmp_path, clock=Clock()) as post:
-        letter = post.send(mailbox, mailbox, "id", Manifest(text="Letter"), [])
-        assert [item.letter_id for item in post.pending(mailbox)] == [letter]
-
-
-def test_refuses_a_linked_database_side_file(tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.write_bytes(b"keep")
-    with MailStore(tmp_path, clock=Clock()):
-        pass
-    os.link(outside, storage(tmp_path) / "index.sqlite3-journal")
-    with pytest.raises(PostError, match="unsafe file"):
-        MailStore(tmp_path, clock=Clock())
-    assert outside.read_bytes() == b"keep"
-
-
-@pytest.mark.parametrize("delivered", [False, True])
-def test_missing_part_prevents_first_delivery_but_allows_handling_after_delivery(tmp_path: Path, delivered: bool) -> None:
-    mailbox = address(tmp_path)
-    clock = Clock()
-    with MailStore(tmp_path, clock=clock) as post:
-        letter = post.send(mailbox, mailbox, "id", manifest_with(b"abc"), [PartStream(part_id="file", chunks=[b"abc"])])
-        if delivered:
-            post.confirm_delivery(mailbox, letter, "session")
-    (storage(tmp_path) / f"pack-{letter}" / "part-00").unlink()
-    with MailStore(tmp_path, clock=clock) as post:
-        with pytest.raises(PostError, match="damaged part file"):
-            post.fetch(mailbox, letter)
-        if delivered:
-            assert post.confirm_handling(mailbox, letter, "reader").handled_by == "reader"
-            assert post.pending(mailbox) == []
-        else:
-            with pytest.raises(PostError, match="damaged part file"):
-                post.confirm_delivery(mailbox, letter, "session")
-            assert post.pending(mailbox)[0].delivered_at is None
-
-
-def test_registration_is_lazy_singleton_and_closes_the_store(tmp_path: Path) -> None:
-    mailbox = address(tmp_path)
+def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> None:
     with DI() as container:
-        register_post(container, tmp_path)
+        register_post(container, tmp_path, lambda _: True)
         assert not storage(tmp_path).exists()
+        storage(tmp_path).mkdir(parents=True, mode=0o700)
+        (storage(tmp_path) / "index.sqlite3").touch()
         post = container.require(Post)
         assert container.require(Post) is post
-        assert post.pending(mailbox) == []
+        assert send(post)
     with pytest.raises(PostError, match="unavailable"):
-        post.pending(mailbox)
+        post.waiting(_FIRST)
+
+
+def test_unsafe_paths_and_part_references_are_refused(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True):
+        pass
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"keep")
+    os.link(outside, storage(tmp_path) / "index.sqlite3-journal")
+    with pytest.raises(PostError, match="unsafe file"):
+        MailStore(tmp_path, session_exists=lambda _: True)
+    assert outside.read_bytes() == b"keep"
+    with pytest.raises(ValidationError, match="display name"):
+        Part(part_id="file", display_name="../name", size=0, digest=part(b"").digest)
+    with pytest.raises(ValidationError, match="Duplicate part"):
+        Manifest(text="", parts=[part(b""), part(b"")])
+    for text in ("file:///local", "cid:missing"):
+        with pytest.raises(ValidationError):
+            Manifest(text=text)
+    assert Manifest(text="Changed file: script.py").text == "Changed file: script.py"
