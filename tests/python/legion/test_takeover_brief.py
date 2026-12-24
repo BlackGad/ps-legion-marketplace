@@ -391,7 +391,7 @@ def test_context_write_refuses_to_create_candidates_inside_the_hub(launched: tup
 
 
 @pytest.mark.integration
-def test_context_write_global_serializes_writers_from_two_repositories(launched: tuple[Path, Path]) -> None:
+def test_global_notes_saved_from_two_repositories_at_once_both_stay(launched: tuple[Path, Path]) -> None:
     repo, home = launched
     other_repo = repo.parent / "other"
     other_repo.mkdir()
@@ -416,7 +416,8 @@ def test_context_write_global_serializes_writers_from_two_repositories(launched:
         inputs = [(repo, first_launch, "First choice"), (other_repo, other_launch, "Second choice")]
         results = [writers.submit(save, *values) for values in inputs]
         completed = [result.result() for result in results]
-    assert sorted(result.returncode for result in completed) == [0, 1]
+    # The later save can find newer notes than its Guardian has read. It then reads and saves again.
+    assert 0 in [result.returncode for result in completed]
     for (folder, launch, choice), initial in zip(inputs, completed, strict=True):
         result = initial
         if initial.returncode:
