@@ -51,8 +51,9 @@ class ServerRunner:
             port = int(listener.getsockname()[1])
             state = make_state(port)
             post = resources.enter_context(self.open_door())
+            app = make_app(state, self._stop, post)
             config = uvicorn.Config(
-                make_app(state, self._stop, post),
+                app,
                 host=LOOPBACK,
                 port=port,
                 lifespan="on",
@@ -63,7 +64,7 @@ class ServerRunner:
                 log_level=logging.CRITICAL,
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS,
             )
-            self.server = Server(config, partial(ready, state))
+            self.server = Server(config, partial(ready, state), app.state.stop_program_events)
             try:
                 # A signal before assignment sets interrupted. After it, the handler can also stop the server.
                 if not self.interrupted:

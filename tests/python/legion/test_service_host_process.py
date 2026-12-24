@@ -392,3 +392,24 @@ def test_post_service_stops_with_a_hanging_wake(service_env: dict[str, str], tmp
         eventually((tmp_path / "wake-started").is_file, "the hanging wake to start")
         assert command(service_env, "stop").returncode == 0
         assert process.wait(timeout=5) == 0  # wait-ok: explicit child exit after a successful stop
+
+
+def test_program_exchanges_messages_and_files_across_restart_and_key_change(service_env: dict[str, str], tmp_path: Path) -> None:
+    repo = mailbox(tmp_path, "bridge-repo")
+    guardian = caller(tmp_path, repo)
+    service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
+    result = subprocess.run(
+        [
+            python_executable(),
+            "-c",
+            "from program_probe import exercise_program; from pathlib import Path; import os; exercise_program(Path(os.environ['LEGION_HOME']), input())",
+        ],
+        input=guardian.call_id,
+        env=service_env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not result.stdout

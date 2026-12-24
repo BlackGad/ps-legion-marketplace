@@ -8,11 +8,12 @@ from legion.services.post._attachment import Attachment
 
 
 _BLOCK_BYTES = 128 * 1024
+_MEDIA_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})")
 
 
 class PostFile(StreamingResponse):
-    def __init__(self, attachment: Attachment, ranges: list[str]) -> None:
+    def __init__(self, attachment: Attachment, ranges: list[str], *, use_part_type: bool = False) -> None:
         self.stream = attachment.stream
         size = attachment.part.size
         headers = {"Accept-Ranges": "bytes"}
@@ -38,7 +39,8 @@ class PostFile(StreamingResponse):
         headers["Content-Length"] = str(length)
         chunks = self.chunks(start, length)
         content = attachment.part.checked_chunks(chunks) if status == 200 else chunks
-        super().__init__(content, status_code=status, headers=headers, media_type="application/octet-stream")
+        media_type = attachment.part.type if use_part_type and _MEDIA_TYPE.fullmatch(attachment.part.type) else "application/octet-stream"
+        super().__init__(content, status_code=status, headers=headers, media_type=media_type)
 
     def chunks(self, start: int, length: int) -> Iterator[bytes]:
         if length:

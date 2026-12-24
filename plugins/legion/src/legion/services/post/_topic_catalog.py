@@ -1,3 +1,4 @@
+import json
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -29,6 +30,12 @@ class Addresses:
     revisions: frozenset[str]
 
 
+def read_channel(data: str) -> Channel:
+    fields = json.loads(data)
+    fields.pop("program", None)
+    return Channel.model_validate(fields)
+
+
 def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
     topic = command.topic or ""
     db.execute(
@@ -49,9 +56,11 @@ class TopicCatalog:
         self.guardian_exists = guardian_exists
         self.repository_root = repository_root
         self.ready = ready
+        self.on_ready: Callable[[str], None] = lambda _: None
 
     def signal(self, channel: str) -> None:
         try:
+            self.on_ready(channel)
             self.ready(channel)
         except Exception:
             logging.getLogger("legion.post").warning("Post could not signal waiting entries")
@@ -59,7 +68,22 @@ class TopicCatalog:
     @staticmethod
     def channel(db: sqlite3.Connection, channel: str) -> Channel | None:
         row = db.execute("SELECT data FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
-        return Channel.model_validate_json(row["data"]) if row is not None else None
+        return read_channel(row["data"]) if row is not None else None
+
+    def channel_list(self) -> list[Channel]:
+        with self.index.connection() as db:
+            return [read_channel(row["data"]) for row in db.execute("SELECT data FROM channels WHERE removed = 0 ORDER BY id")]
+
+    def configuration(self, channel: str) -> Channel:
+        with self.index.connection() as db:
+            config = self.channel(db, channel)
+        if config is None:
+            raise PostError("Choose a channel", code="missing")
+        return config
+
+    def saved_topics(self, channel: str) -> list[Topic]:
+        with self.index.connection() as db:
+            return [item.topic for item in self.topics(db, channel=channel)]
 
     def repository(self, path: Path | None) -> Path | None:
         if path is None:
@@ -71,20 +95,25 @@ class TopicCatalog:
             pass
         raise PostError("Post needs a known repository")
 
+    @staticmethod
+    def validate_channel(channel: Channel, *, check_mode: bool = True) -> None:
+        if not channel.capabilities.modes or not (channel.capabilities.incoming or channel.capabilities.outgoing):
+            raise PostError("A channel needs a direction and mode")
+        if check_mode and channel.mode not in channel.capabilities.modes:
+            raise PostError("The channel cannot use that mode")
+
     def save_channel(self, channel: Channel) -> None:
         caps = channel.capabilities
-        if not caps.modes or not (caps.incoming or caps.outgoing):
-            raise PostError("A channel needs a direction and mode")
         queued = False
         with self.index.transaction() as db:
             old = db.execute("SELECT * FROM channels WHERE id = ?", [channel.id]).fetchone()
             previous = self.channel(db, channel.id)
             if old is not None and previous is None:
                 raise PostError("This channel ID has been removed", code="conflict")
-            if (previous is None or previous.mode != channel.mode) and channel.mode not in caps.modes:
-                raise PostError("The channel cannot use that mode")
+            self.validate_channel(channel, check_mode=channel.own_program or previous is None or previous.mode != channel.mode)
             db.execute(
-                "INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+                """INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
+                   data = json_patch(excluded.data, json_object('program', json_extract(channels.data, '$.program')))""",
                 [channel.id, channel.model_dump_json()],
             )
             if previous is None or previous == channel:
@@ -265,7 +294,7 @@ class TopicCatalog:
         )
         return [
             SavedTopic(
-                Channel.model_validate_json(row["channel_data"]),
+                read_channel(row["channel_data"]),
                 Topic.model_validate_json(row["data"]),
                 row["revision"],
                 row["epoch"],

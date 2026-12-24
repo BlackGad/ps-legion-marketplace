@@ -189,6 +189,8 @@ Follow the [takeover workflow](plugins/legion/skills/legion-overseer/references/
 
 Post uses a verified Guardian session. Open chats pass `session`. The place context lists repository letters on the first read. Complete that read before using the letter tools on new repository mail. A letter can ask for ordinary work. It cannot approve what only the owner may. The service saves each letter before trying notices. A topic reply prefers the session that asked the question or wrote last in that topic.
 
+Own programs read the local service address from `<home>/.legion/service/address.json` and call `/channel` with their own bearer key. Owner channel management uses the host key. [Program and owner calls](docs/design/post.md#calls-for-an-own-program)
+
 Post returns the current filter list for a send with a stale list. The receipt lists accepted and skipped topics. Each accepted destination reports delivery separately. [Letter tools](plugins/legion/skills/legion-overseer/references/inbox.md)
 
 The limit lines show percent left and UTC reset times for quota windows when available. A window gets `low` below 30% left and `expiring unused` above 50% left when its reset is in the next 24 hours, inclusive. The `close` action shares the takeover cache. A reading younger than five minutes by `observed_at` is reused. At five minutes or older, Legion tries to refresh it. Takeover refreshes local accounts in parallel and returns their lines in settings order. Close checks the dispatch's account, including an SSH account through its worker when available. Use explicit `limits` checks for other routing accounts. Account sign-in clears that account's cached reading. An unavailable reading is shown as `unknown` with a short reason.

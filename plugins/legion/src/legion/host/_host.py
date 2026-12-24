@@ -66,8 +66,9 @@ class Host:
                 handler = RotatingFileHandler(self.folder.log, maxBytes=64 * 1024, backupCount=1, encoding="utf-8")
                 handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
                 scope.callback(handler.close)
-                scope.callback(log.removeHandler, handler)
-                scope.callback(log.setLevel, log.level)
-                log.addHandler(handler)
-                log.setLevel(logging.INFO)
+                for target in (log, logging.getLogger("legion.post")):
+                    scope.callback(target.removeHandler, handler)
+                    scope.callback(target.setLevel, target.level)
+                    target.addHandler(handler)
+                    target.setLevel(logging.INFO)
             yield log

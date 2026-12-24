@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing and the outgoing queue. A test channel brings and carries messages through Post's Python interface. Owner messages still use [channels](channels.md).
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing and the outgoing queue. Own programs connect through the local HTTP door. A test channel uses Post's Python interface. Owner messages through [channels](channels.md) use their existing path.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -187,7 +187,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Built** between Post and its test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text is information. Pairing and orders are **not built**.
+**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text is information. Pairing for channels from skills and orders are **not built**.
 
 ```mermaid
 sequenceDiagram
@@ -447,7 +447,7 @@ Every operation uses the host key. Guardian routes also require one `Legion-Call
 
 ## Connecting a channel
 
-Post stores capabilities, mode and topics and checks what the channel may carry. The wanted-state call, restoring topics from it, resending a command, pairing and console controls are **not built**.
+Post stores capabilities, mode and topics and checks what the channel may carry. An own program connects with its key and reads the wanted state. The owner's HTTP calls manage channels and topics and resend failed commands. Pairing for channels from skills and console controls are **not built**.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
@@ -590,6 +590,8 @@ Messages from anyone else are counted and dropped without an answer. [A new key]
 
 ### An own program
 
+**Built.**
+
 Legion makes the key, and the program proves to have it. The program runs by itself on the same computer. It always calls Legion, so it needs no server, and Legion does not start or stop it.
 
 ```mermaid
@@ -657,9 +659,11 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 
 ### Calls for an own program
 
+**Built.** Menu data waits for the menu feature.
+
 | Call | Meaning |
 | --- | --- |
-| `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its menu? |
+| `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode and its topics, each with ID and name? |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
 | `GET /channel/entries` | List what waits for this program: messages, [emojis](#emojis) and [commands](#commands-for-a-channel) |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
@@ -667,6 +671,10 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 | `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
+
+In the multipart form, the first part is `metadata` with JSON fields `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`.
+
+The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
 
@@ -772,7 +780,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Not built.**
+**Built** for own programs.
 
 Every call from a program carries its key:
 
@@ -796,6 +804,8 @@ The key alone says which channel is calling. A name inside a message proves noth
 No channel key or token is written to settings, state, logs, errors, letters or a Guardian's context. A computer without such a safe cannot pair a channel that needs a token. Legion says so instead of falling back to a plain file. While the safe is locked, for example before the owner has signed in, the channel shows "waiting for the safe" and Post tries again.
 
 ### Changing a key
+
+**Built** for own program key replacement and revocation.
 
 A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
@@ -825,7 +835,7 @@ sequenceDiagram
 
 ## Protecting the door
 
-**Built.** The checks for the host key and the Guardian's call ID. The rest is **not built**.
+**Built** for the local host, Guardian and own program calls.
 
 - Every path keeps the checks for the address and the origin from [the local door](service.md#the-local-door). Which key opens it depends on the path:
 
@@ -837,11 +847,26 @@ sequenceDiagram
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Limits for the rate and the number of messages apply per channel. There is no limit for [files](#size-and-number-of-files).
+- An own program can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per channel. Post answers `429` at either limit. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
-- The address of the service is written to a separate file without a key while it runs. A program reads it again after a restart, because the port can change.
+- While the service runs, `<home>/.legion/service/address.json` holds its `address` as `127.0.0.1:<port>`. A program reads it again after a restart, because the port can change.
 
 A channel that carries orders must be trusted: it can lie about who wrote a message. A program that runs as the same user can read that user's files. These checks do not protect against it.
+
+## Owner channel calls
+
+These calls use the same service key as Inbox. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Add and replace-key calls return the address and key once.
+
+| Call | Meaning |
+| --- | --- |
+| `GET /post/owner/channels` | List channels and their state |
+| `POST /post/owner/channels` | Add an own program with `id`, `name`, `mode` and `capabilities` |
+| `PUT /post/owner/channels/{channel}` | Save `name`, `mode` and `capabilities` |
+| `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
+| `DELETE /post/owner/channels/{channel}` | Remove the channel |
+| `PUT /post/owner/channels/{channel}/topics` | Save a topic with its ID, name and purpose |
+| `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic. Omit `id` to remove the topic outside the named topics |
+| `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send the latest failed command for its topic again |
 
 ## Service boundary and extension
 

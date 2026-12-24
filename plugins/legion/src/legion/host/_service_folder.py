@@ -18,11 +18,12 @@ class ServiceFolder:
         self.home = resolve_directory(home)
         self.path = self.home / SERVICE_FOLDER
         self.state = self.path / "state.json"
+        self.address = self.path / "address.json"
         self.lock = self.path / "service.lock"
         self.log = self.path / "service.log"
 
     def check(self) -> None:
-        for path in (self.state, self.lock, self.log, self.log.with_suffix(".log.1")):
+        for path in (self.state, self.address, self.lock, self.log, self.log.with_suffix(".log.1")):
             if not owner_path_safe(path, self.home):
                 raise OSError("service path contains a link")
 
@@ -40,9 +41,12 @@ class ServiceFolder:
     def publish(self, state: ServiceState) -> None:
         data = state.model_dump(mode="json", exclude={"key"})
         data["key"] = state.key.get_secret_value()
+        discovery = json.dumps({"address": state.address}).encode("utf-8")
+        retry_busy(lambda: atomic_write_bytes(self.address, discovery, keep_mode=False))
         retry_busy(lambda: atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False))
 
     def remove(self) -> None:
+        retry_busy(lambda: self.address.unlink(missing_ok=True))
         retry_busy(lambda: self.state.unlink(missing_ok=True))
 
     def acquire(self, *, timeout: float = 0) -> FileLock:

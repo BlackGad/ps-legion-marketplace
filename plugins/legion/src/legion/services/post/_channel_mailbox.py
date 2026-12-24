@@ -11,13 +11,18 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import Outgoing, carries
 from legion.services.post._pack_files import PackFiles
+from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog
-from legion.services.post._topic_data import OutsideMessage, OutsideReceipt
+from legion.services.post._topic_data import Channel, OutsideMessage, OutsideReceipt
 from legion.services.post._upload import Upload
 
 type LetterNotice = Callable[[Mailbox, str, str | None], object]
+
+
+PROGRAM_MESSAGES_PER_MINUTE = 60
+PROGRAM_WAITING_MESSAGES = 1000
 
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
@@ -34,11 +39,17 @@ class ChannelMailbox:
         self.notice = notice
 
     @contextmanager
-    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest) -> Iterator[Submission[OutsideReceipt]]:
+    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest, *, grant: ProgramGrant | None = None) -> Iterator[Submission[OutsideReceipt]]:
         with self.index.connection() as db:
+            if grant is not None:
+                ProgramKeys.check(db, grant)
             config = self.catalog.channel(db, channel)
             if config is None:
                 raise PostError("Channel not found", code="missing")
+            if grant is not None and not db.execute("SELECT 1 FROM outside_receipts WHERE channel = ? AND message_id = ?", [channel, message.id]).fetchone():
+                at = self.clock()
+                self.check_program(db, config, message, manifest, at)
+                self.limit_program(db, channel, at)
             if config.writer != message.writer or config.place != message.place:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
                 config = None
@@ -50,11 +61,13 @@ class ChannelMailbox:
             submission = Submission[OutsideReceipt](pack.upload)
             yield submission
             pack.upload.complete()
-            submission.receipt = self.accept(channel, message, manifest, pack)
+            submission.receipt = self.accept(channel, message, manifest, pack, grant=grant)
 
-    def accept(self, channel: str, message: OutsideMessage, manifest: Manifest, pack: StagedPack) -> OutsideReceipt:
+    def accept(self, channel: str, message: OutsideMessage, manifest: Manifest, pack: StagedPack, *, grant: ProgramGrant | None = None) -> OutsideReceipt:
         addresses = self.catalog.addresses(channel)
         with self.index.transaction() as db:
+            if grant is not None:
+                ProgramKeys.check(db, grant)
             config = self.catalog.channel(db, channel)
             if config is None:
                 raise PostError("Channel not found", code="missing")
@@ -71,10 +84,14 @@ class ChannelMailbox:
                 if digest != prior["fingerprint"]:
                     raise PostError("This message ID already names a different message", code="conflict")
                 return OutsideReceipt.model_validate_json(prior["receipt"])
-            if (config.own_program and message.written_at > at + 60) or (config.mode == "simple" and message.topic is not None):
-                raise PostError("The message time or topic is invalid")
-            if not carries(config.capabilities.incoming, manifest):
-                raise PostError("The channel cannot bring this message")
+            if grant is not None:
+                self.check_program(db, config, message, manifest, at)
+                self.limit_program(db, channel, at)
+            else:
+                if (config.own_program and message.written_at > at + 60) or (config.mode == "simple" and message.topic is not None):
+                    raise PostError("The message time or topic is invalid")
+                if not carries(config.capabilities.incoming, manifest):
+                    raise PostError("The channel cannot bring this message")
             self.catalog.refresh(db, addresses, channel=channel)
             receipt = self.deliver(db, channel, message, manifest, pack, at, addresses)
             db.execute("INSERT INTO outside_receipts VALUES (?, ?, ?, ?, ?)", [channel, message.id, digest, receipt.model_dump_json(), at])
@@ -87,6 +104,26 @@ class ChannelMailbox:
                 except Exception:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt
+
+    def check_program(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float) -> None:
+        if message.written_at > at + 60:
+            raise PostError("Set the message time to when it was written")
+        if (
+            config.mode not in config.capabilities.modes
+            or not config.capabilities.incoming
+            or not carries(config.capabilities.incoming, manifest)
+            or (message.topic is not None and (config.mode != "topics" or self.catalog.topic(db, config.id, message.topic) is None))
+        ):
+            raise PostError("Choose a topic and message format allowed for this channel", code="forbidden")
+
+    @staticmethod
+    def limit_program(db: sqlite3.Connection, channel: str, at: float) -> None:
+        recent = db.execute("SELECT count(*) FROM outside_receipts WHERE channel = ? AND saved_at > ?", [channel, at - 60]).fetchone()[0]
+        waiting = db.execute("SELECT count(*) FROM letters WHERE source_channel = ? AND state IN ('new', 'taken')", [channel]).fetchone()[0]
+        if recent >= PROGRAM_MESSAGES_PER_MINUTE:
+            raise PostError("Wait before sending more messages", code="rate")
+        if waiting >= PROGRAM_WAITING_MESSAGES:
+            raise PostError("Wait for existing messages to be handled", code="rate")
 
     def deliver(self, db: sqlite3.Connection, channel: str, message: OutsideMessage, manifest: Manifest, pack: StagedPack, at: float, addresses: Addresses) -> OutsideReceipt:
         item = self.catalog.topic(db, channel, message.topic)
