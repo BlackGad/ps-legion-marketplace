@@ -47,6 +47,7 @@ from legion.core._settings_models import (
     ResolvedWorker,
     WorkerSystem,
     container_name,
+    parse_worker,
     resolve_worker,
 )
 from legion.core._strategy_models import TaskKey
@@ -440,23 +441,17 @@ def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, desti
     return report, stdout, log, fallback, streams
 
 
-def _require_recorded_worker(launch: Mapping[str, object], id: str) -> None:
-    if not launch.get("worker"):
-        raise _RefusalError(f"dispatch {id} has no recorded worker. Start a fresh dispatch with a new id.")
-
-
 def matches_launch_account(launch: Mapping[str, object], worker: ResolvedWorker, bound_account: list[str | None]) -> bool:
     if launch.get("identity") != worker.identity or launch.get("fingerprint") != bound_account:
         return False
     if worker.alias is not None:
-        return _journal.recorded_ssh_alias(launch) == worker.alias
+        return parse_worker(launch.get("worker"))[1] == worker.alias
     return launch.get("worker") == worker.selector
 
 
 def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
-    _require_recorded_worker(launch, request.id)
     selected = account_and_worker(home, request.account)
     if selected is None or not matches_launch_account(launch, selected[1], fingerprint(home, *selected)) or launch.get("attachment_identity") != _attachments.identity(request.attachments):
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
@@ -538,7 +533,6 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
     prior = _journal.get(home, request.resume)
     if prior is not None:
         previous = json.loads(prior["launch"])
-        _require_recorded_worker(previous, request.resume)
         session = prior["session_id"]
         original = json.loads(prior["request"])
         if (

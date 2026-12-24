@@ -19,10 +19,6 @@ class SettingsError(Exception):
     pass
 
 
-class OldChannelRowsError(SettingsError):
-    pass
-
-
 def missing_settings_message(path: Path | str) -> str:
     return f'No legion settings yet at "{path}". Run legion account add <tool> to add an account.'
 
@@ -60,8 +56,6 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
     except (OSError, ValueError) as error:
         raise SettingsError(" ".join(str(error).split())) from None
     settings, problems = _validate.check_text(PersonalisationSettings, text, references=references)
-    if problems and problems[0]["fix"] == _validate.OLD_CHANNEL_FIX:
-        raise OldChannelRowsError(_validate.OLD_CHANNEL_ROWS)
     if problems or settings is None:
         raise SettingsError("; ".join(_validate.problem_line(problem) for problem in problems))
     return settings

@@ -368,32 +368,6 @@ def test_status_shows_session_activity_with_channel_binding_in_its_own_section(p
 
 
 @pytest.mark.integration
-def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _, home = parity_home
-    args = ["--home", str(home), "status"]
-    assert run([*args, "--json"]) == 0
-    keys = json.loads(capsys.readouterr().out)["data"].keys()
-    path = home / ".legion/configuration/personalisation.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude-a"]}]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    before = path.read_bytes()
-    assert run(args) == 0
-    output = capsys.readouterr()
-    assert output.out.splitlines().count("personalisation.json: channel rows still use accounts at channels[0] (channel main).") == 1
-    assert "Fix: Replace accounts in each channel row with its guardian in personalisation.json." in output.out
-    assert output.err == ""
-    assert any(line.split() == ["Repository", "Shared"] for line in output.out.splitlines())
-    assert "None available. See Problems." in output.out
-    assert run([*args, "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)["data"]
-    assert report.keys() == keys
-    assert report["settings"]["state"] == "outdated"
-    assert len(report["problems"]) == 1
-    assert path.read_bytes() == before
-
-
-@pytest.mark.integration
 def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     repo, home = parity_home
@@ -877,11 +851,11 @@ def test_status_keeps_a_guardian_with_a_broken_record_and_its_channel(tmp_path: 
 
 
 @pytest.mark.integration
-def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_status_combines_channel_row_guardian_and_project_problems(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     project = write(repo / _repository.PROJECT_FILE, '{"schemaVersion":42}')
     path = home / ".legion/configuration/personalisation.json"
-    shutil.copyfile(FIXTURES / "settings/old-channel-rows.json", path)
+    shutil.copyfile(FIXTURES / "settings/channel-rows.json", path)
     write(home / ".legion/guardians/incomplete/notes.md", "Notes without a profile.")
     nested = repo / "nested"
     nested.mkdir()
@@ -891,8 +865,10 @@ def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_h
     assert run([*args, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)["data"]
     expected = [
-        "personalisation.json: channel rows still use accounts",
+        "personalisation.json channels[0].guardian (channel old): Field required",
+        "personalisation.json channels[0] (channel old): unexpected setting",
         "personalisation.json channels[1].guardian",
+        "personalisation.json channels[1] (channel mixed): unexpected setting",
         "personalisation.json: unexpected setting",
         "incomplete/profile.md is missing",
         "project.json schemaVersion:",
@@ -905,7 +881,7 @@ def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_h
     problems = output.out.split("\nProblems ─", 1)[1].splitlines()[1:]
     assert [line for line in problems if line] == [
         *(line for item in report["problems"] for line in [item["problem"].rstrip(".") + ".", "Fix: " + item["fix"].rstrip(".") + "."]),
-        "5 problems found.",
+        "7 problems found.",
     ]
     assert {file: file.read_bytes() for file in originals} == originals
 
@@ -1016,44 +992,6 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     settings = json.loads(answer)["data"]["settings"]
     assert (settings["state"], settings["path"]) == ("unreadable" if broken == "unreadable" else "invalid", str(file))
     assert "private-sentinel" not in answer
-
-
-@pytest.mark.parametrize("guest", [True, False])
-def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], guest: bool) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    home = tmp_path / "home"
-    write(
-        home / ".legion/configuration/personalisation.json",
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "private\nsentinel", "tool": "codex", "guest": guest}], "channels": []}),
-    )
-
-    assert run(["--home", str(home), "status"]) == 0
-    output = capsys.readouterr()
-    if guest:
-        assert "set worker to container, use a dedicated configDir" in output.out
-    else:
-        assert "Remove guest from this local account row" in output.out
-    assert "sentinel" not in output.out + output.err
-    assert "legion install" not in output.out
-
-
-@pytest.mark.parametrize("value", ["contained", None])
-def test_status_flags_removed_project_security_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str | None) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    home = tmp_path / "home"
-    write(tmp_path / _repository.PROJECT_FILE, json.dumps({"schemaVersion": 1, "securityLevel": value}))
-
-    assert run(["--home", str(home), "status", "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)["data"]
-    assert report["warnings"] == []
-    assert report["problems"] == [
-        {
-            "problem": "project.json: securityLevel is no longer supported",
-            "fix": "Remove securityLevel from project.json. Choose where a member runs with its account's worker",
-        }
-    ]
 
 
 def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:

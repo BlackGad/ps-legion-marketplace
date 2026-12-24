@@ -2299,20 +2299,6 @@ def test_invalid_project_file_refuses_admission(dispatch: DispatchBench, contain
     assert containers.calls() == []
 
 
-def test_dispatch_without_a_recorded_worker_refuses_repeat_and_resume(dispatch: DispatchBench) -> None:
-    dispatch.start("old")
-    assert dispatch.wait("old").returncode == 0
-    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
-        db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker'), session_id = ?", (SESSION,))
-    message = "dispatch old has no recorded worker. Start a fresh dispatch with a new id."
-    with pytest.raises(DispatchError) as repeated:
-        dispatch.admit("old")
-    assert str(repeated.value) == message
-    with pytest.raises(DispatchError) as resumed:
-        dispatch.admit("next", resume="old")
-    assert str(resumed.value) == message
-
-
 def test_rejected_and_repeated_requests_build_nothing(containers: Containers, dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     configure_guest(dispatch)
     with monkeypatch.context() as caller:
@@ -2387,21 +2373,6 @@ def test_install_never_runs_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle)
     lifecycle.install()
     assert sorted(path.name for path in guest_folder.iterdir()) == []
     assert (lifecycle.account("claude") / "fake-cli.log").exists()
-
-
-def test_account_add_refuses_a_guest_setting(lifecycle: Lifecycle) -> None:
-    lifecycle.enable("claude")
-    lifecycle.add("claude")
-    folder = lifecycle.home / ".legion" / "agents" / "claude-g"
-    data = json.loads(lifecycle.settings.read_text(encoding="utf-8"))
-    data["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(folder), "guest": True})
-    settings = json.dumps(data)
-    lifecycle.settings.write_text(settings, encoding="utf-8")
-    result = lifecycle.invoke("account", "add", "claude", "claude-g", "--source", str(lifecycle.source), "--yes", code=1)
-    assert "agents[1] (account claude-g): guest is no longer supported" in result.output
-    assert "set worker to container, use a dedicated configDir" in result.output
-    assert lifecycle.settings.read_text(encoding="utf-8") == settings
-    assert not folder.exists()
 
 
 def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> None:

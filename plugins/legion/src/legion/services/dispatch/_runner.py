@@ -16,7 +16,7 @@ import psutil
 from pydantic import BaseModel
 
 from legion.core._launch_record import GuardianLaunch
-from legion.core import _home, _settings_io, _stop_event
+from legion.core import _home, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent, parse_worker
@@ -43,8 +43,6 @@ from legion.services.limits import check_account, limit_reached_line
 from legion.services.repository import _guard, _repository
 from legion.services.runs._named_run import RunRefusalError
 from legion.services.strategy import _activity
-from legion.services.workers._setup import enrolled_worker
-from legion.services.workers._ssh import WorkerError, require_system
 
 SILENCE_SECONDS = 15 * 60
 
@@ -75,29 +73,15 @@ class Placement(Protocol):
     def progress(self) -> str: ...
 
 
-def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool = False) -> Placement | None:
+def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | None:
     token, selector = launch.get("run_token"), launch.get("worker")
-    if token is None:
+    if token is None or selector is None:
         return None
-    if alias := _journal.recorded_ssh_alias(launch):
-        identity = launch.get("identity")
-        if not identity:
+    if alias := parse_worker(selector)[1]:
+        identity, system = launch.get("identity"), launch.get("os")
+        if not identity or not (system == "windows" or system == "linux" or system == "macos"):
             return None
-        system = launch.get("os")
-        if system == "windows" or system == "linux" or system == "macos":
-            return _remote_run.RemoteRun(alias, identity, token, system)
-        try:
-            enrolled = enrolled_worker(_settings_io.load_or_empty(home, references=False), alias)
-            known = enrolled.os if enrolled else None
-            system = known if recover else require_system(alias, known)
-        except (SettingsError, WorkerError) as error:
-            raise CollectError(str(error)) from None
         return _remote_run.RemoteRun(alias, identity, token, system)
-    if selector is None:
-        # A named exchange can still owe settlement from before host selectors were recorded.
-        if not recover or launch.get("identity") or not (launch.get("remote") or launch.get("remote_outcome")):
-            return None
-        selector = "container" if "engine" in launch else "local"
     if parse_worker(selector)[0] == "container":
         return _contained_run.ContainedRun(home, id)
     resume_session = launch.get("session") if launch.get("resume") else None
@@ -111,10 +95,7 @@ def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.m
         print(f"dispatch {id} could not claim the run", file=sys.stderr)
         return 0
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
-    try:
-        placement = _placement(home, id, launch)
-    except CollectError as error:
-        return _finish_exchange(home, id, pid, "failed", str(error))
+    placement = _placement(home, id, launch)
     if placement is not None:
         return _run_exchange(home, id, pid, request, launch, placement, monotonic)
     return _finish_exchange(home, id, pid, "failed", "the dispatch has no named member run", clear_pending=launch.get("remote") == "pending")
@@ -302,7 +283,7 @@ def _row(home: Path, id: str) -> _journal.Row:
 
 def progress(home: Path, id: str) -> str:
     launch = json.loads(_row(home, id)["launch"])
-    placement = _placement(home, id, launch, recover=True)
+    placement = _placement(home, id, launch)
     if placement is None:
         raise CollectError(f"dispatch {id} does not use a named member run.")
     if launch.get("remote") is None:
@@ -452,7 +433,7 @@ def _collect(home: Path, id: str, caller: GuardianLaunch | None, *, abandon: boo
         row = _row(home, id)
         launch = json.loads(row["launch"])
         phase = launch.get("remote")
-        placement = _placement(home, id, launch, recover=True)
+        placement = _placement(home, id, launch)
         if placement is None:
             raise CollectError(f"dispatch {id} does not use a named member run.")
         running = f"dispatch {id} is still running on {placement.location}; try again later."

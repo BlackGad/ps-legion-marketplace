@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 from conftest import Fence
 
-from legion.services.repository import _footprints
 from legion.core._home import (
+    tree_has_reparse,
     full_path,
     is_under,
     owner_path_safe,
@@ -77,8 +77,7 @@ def test_other_reparse_points_are_refused_by_walk_and_descendant_scans(tmp_path:
 
     monkeypatch.setattr(Path, "lstat", marked)
     assert not owner_path_safe(child, tmp_path)
-    entry = _footprints.Footprint(kind="folder", path="~/.legion/app/1.0.0", owners=["account:a"])
-    assert not _footprints.is_safe(entry, tmp_path)
+    assert tree_has_reparse(folder)
 
 
 def test_descendant_inspection_failure_refuses_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,8 +93,7 @@ def test_descendant_inspection_failure_refuses_tree(tmp_path: Path, monkeypatch:
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "lstat", denied)
-    entry = _footprints.Footprint(kind="folder", path="~/.legion/old", owners=["account:a"])
-    assert not _footprints.is_safe(entry, tmp_path)
+    assert tree_has_reparse(folder)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows drive relative path")

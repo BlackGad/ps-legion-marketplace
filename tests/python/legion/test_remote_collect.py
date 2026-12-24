@@ -31,7 +31,6 @@ from legion.services.dispatch import (
 )
 from legion.core._lifetime import administrator
 from legion.services.repository._repository import RepositoryError
-from legion.services.workers import _ssh
 
 pytestmark = pytest.mark.integration
 
@@ -148,7 +147,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     assert reserve(
         home,
-        launch={"worker": WORKER, "identity": IDENTITY, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
+        launch={"worker": WORKER, "identity": IDENTITY, "os": SYSTEM, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
         streams=_exchange.stream_destinations(str(output / "report.md.log")),
     )
     settings = _home.settings_path(home)
@@ -161,30 +160,6 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     (root / "identity").write_bytes(f"{IDENTITY}\n".encode("ascii"))
     workers.on_path(monkeypatch)
     return Bench(home, output, workers, root / TOKEN)
-
-
-@pytest.mark.parametrize("worker", ["same", "down", "changed"])
-def test_collect_legacy_row_without_a_recorded_system(bench: Bench, worker: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    if SYSTEM == "windows":
-        monkeypatch.setattr(_ssh, "_PROBE_SECONDS", 90)
-    path = _home.settings_path(bench.home)
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    del settings["workers"][0]["os"]
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    bench.claim("lost")
-    if worker == "down":
-        bench.workers.mark(f"down-{WORKER}")
-        assert bench.collect(abandon=True).message == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
-    elif worker == "changed":
-        (bench.run.parent / "identity").write_bytes(b"0" * 32 + b"\n")
-        with pytest.raises(_exchange.CollectError, match="now reaches a different machine or login"):
-            bench.collect()
-        assert bench.verbs() == ["state"]
-    else:
-        bench.seal()
-        assert bench.collect().message == f"collected: dispatch {ID}"
-        assert (bench.output / "report.md").read_bytes() == b"sealed report"
-        assert "state" in bench.verbs()
 
 
 @pytest.mark.parametrize(("previous", "code", "expected"), [("lost", 0, "done"), ("lost", 7, "failed"), ("stopped", 0, "stopped")])

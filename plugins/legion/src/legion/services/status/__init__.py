@@ -52,7 +52,6 @@ from legion.services.dispatch._security import SecurityError, container_folder, 
 from legion.services.workers._ssh import WorkerNeedsDeployError, require_system
 from legion.core._validate import (
     DESCRIPTOR_PROBLEM,
-    OLD_CHANNEL_FIX,
     Problem,
     check_text,
     finding,
@@ -66,7 +65,7 @@ from legion.core._validate import (
 class SettingsState(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["ok", "missing", "unreadable", "invalid", "outdated"]
+    state: Literal["ok", "missing", "unreadable", "invalid"]
     path: str
 
 
@@ -234,7 +233,7 @@ def _project_problems(repo: Path) -> list[Problem]:
 def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSettings | None, list[Problem]]:
     file = settings_path(home)
     settings = None
-    state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
+    state: Literal["ok", "missing", "unreadable", "invalid"] = "ok"
     problems: list[Problem] = []
     try:
         text = read_text(file)
@@ -249,7 +248,7 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
     else:
         settings, problems = check_text(PersonalisationSettings, text, references=False)
         if problems:
-            state = "outdated" if problems[0]["fix"] == OLD_CHANNEL_FIX else "invalid"
+            state = "invalid"
     return SettingsState(state=state, path=str(file)), settings, problems
 
 

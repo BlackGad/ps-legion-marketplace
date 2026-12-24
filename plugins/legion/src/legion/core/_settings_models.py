@@ -246,9 +246,6 @@ class Agent(SettingsModel):
         missing = False
         if isinstance(data, dict):
             worker = data.get("worker")
-            if "guest" in data:
-                use_container = data["guest"] is not False or parse_worker(worker)[0] != "local"
-                raise PydanticCustomError("removed_setting", "guest is no longer supported", {"use_container": use_container})
             missing = parse_worker(worker)[0] != "ssh" and "configDir" not in data
         try:
             agent = handler(data)
@@ -302,7 +299,7 @@ class PersonalisationSettings(SettingsModel):
             return data
         reserved = [row.get("id") for row in data["workers"] if isinstance(row, dict) and row.get("id") in _HOST_WORKERS]
         for index, row in enumerate(data["agents"]):
-            if isinstance(row, dict) and row.get("worker") in reserved and "configDir" not in row and "guest" not in row:
+            if isinstance(row, dict) and row.get("worker") in reserved and "configDir" not in row:
                 raise PydanticCustomError("reserved_worker", "SSH worker alias needs the ssh: prefix", {"index": index})
         return data
 
@@ -332,19 +329,9 @@ def resolve_worker(settings: PersonalisationSettings, selector: str | None) -> R
     raise UnknownWorkerError(alias)
 
 
-REMOVED_SECURITY_LEVEL = "Remove securityLevel from project.json. Choose where a member runs with its account's worker."
-
-
 class ProjectSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
-
-    @model_validator(mode="before")
-    @classmethod
-    def _removed_level(cls, data: object) -> object:
-        if isinstance(data, dict) and "securityLevel" in data:
-            raise PydanticCustomError("removed_setting", REMOVED_SECURITY_LEVEL)
-        return data
 
 
 class ChannelState(SettingsModel):

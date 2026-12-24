@@ -6,7 +6,10 @@ from typing import Any, Optional
 
 import pytest
 
-from legion.services.strategy import backlog_list
+from legion.core._launch_record import GuardianLaunch
+from legion.services.strategy import Target, backlog_list
+from legion.services.strategy._write import write_request
+from legion.services.strategy._write_inputs import Group
 
 GOAL = "20261101-100000-a001"
 SIDE = "20261101-100100-a002"
@@ -106,3 +109,22 @@ def paging_repo(shared_repo: Path) -> Path:
     entry["reason"] = "Café — parked detail.\n" * 2_000
     write_json(backlog, entry)
     return shared_repo
+
+
+def write_strategy(
+    repo: Path,
+    group: Group,
+    action: str,
+    item: Optional[dict[str, object]] = None,
+    why: Optional[str] = None,
+    target: Optional[Target] = None,
+    *,
+    intent: Optional[str] = None,
+    tags: dict[str, str],
+    home: Optional[Path] = None,
+    caller: Optional[GuardianLaunch],
+) -> dict[str, Any]:
+    # One write as the MCP tool sends it.
+    scope = target.model_dump(by_alias=True, exclude_unset=True) if target else None
+    sent = {"repo": str(repo), "action": action, "item": item, "why": why, "target": scope, "intent": intent, "tags": tags}
+    return write_request(group, {name: value for name, value in sent.items() if value is not None}, home, caller)

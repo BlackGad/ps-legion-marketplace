@@ -33,7 +33,7 @@ class Reads:
         marker = self.path / "generation"
         self._check_path(marker)
         try:
-            generation = retry_busy(lambda: marker.read_text(encoding="utf-8"), lambda error: error)
+            generation = retry_busy(lambda: marker.read_text(encoding="utf-8"))
             if LAUNCH_ID_PATTERN.fullmatch(generation):
                 return generation
         except (FileNotFoundError, UnicodeError):
@@ -45,7 +45,7 @@ class Reads:
     def reset(self) -> None:
         marker = self.path / "generation"
         self._check_path(marker)
-        retry_busy(lambda: atomic_write_bytes(marker, uuid4().hex.encode(), keep_mode=False), lambda error: error)
+        retry_busy(lambda: atomic_write_bytes(marker, uuid4().hex.encode(), keep_mode=False))
         # A generation is published before its first entry can be written.
         folders = list(self.path.iterdir())
         current = self.generation
@@ -64,7 +64,7 @@ class Reads:
     def _read(self, path: Path) -> dict:
         self._check_path(path)
         try:
-            entry = json.loads(retry_busy(path.read_bytes, lambda error: error))
+            entry = json.loads(retry_busy(path.read_bytes))
             if isinstance(entry, dict):
                 return entry
         except (FileNotFoundError, ValueError, RecursionError):
@@ -111,4 +111,4 @@ class Reads:
             atomic_write_bytes(path, data, keep_mode=False, verify=None if previous is None else lambda: self._read(path) == previous)
 
         with suppress(FileChangedError, FileNotFoundError):
-            retry_busy(save, lambda error: error)
+            retry_busy(save)

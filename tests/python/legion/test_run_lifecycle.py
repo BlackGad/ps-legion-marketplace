@@ -5,7 +5,6 @@ import errno
 import json
 import os
 import shutil
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
@@ -359,11 +358,6 @@ def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placeme
     launch = json.loads(row["launch"])
     assert launch["worker"] == {"standard": "local", "contained": "container", "ssh": "build-box"}[placement.name]
     placement.kill_runner()
-    if placement.name != "ssh":
-        # A format-1 host launch can owe settlement even though it never recorded a worker.
-        with sqlite3.connect(_home.dispatch_journal(placement.home)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (1,)
-            db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker') WHERE id = ?", (ID,))
     assert placement.wait().code == 4
     assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "pending")
     warnings: list[str] = []

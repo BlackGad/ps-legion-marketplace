@@ -587,26 +587,6 @@ def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault:
         assert index.read_bytes() == original_index
 
 
-def test_rebuilds_an_empty_index_without_reusing_a_cursor(tmp_path: Path) -> None:
-    mailbox = address(tmp_path)
-    clock = Clock()
-    manifest = Manifest(text="Letter")
-    with MailStore(tmp_path, clock=clock) as post:
-        letter = post.send(mailbox, mailbox, "first", manifest, [])
-        sequence = post.confirm_delivery(mailbox, letter, "reader").sequence
-        post.confirm_handling(mailbox, letter, "reader")
-        clock.now += 7 * _DAY
-        assert post.pending(mailbox) == []
-    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
-        db.execute("PRAGMA user_version = 99")
-        db.execute("ALTER TABLE letters ADD COLUMN obsolete TEXT")
-    with MailStore(tmp_path, clock=clock) as reopened:
-        letter = reopened.send(mailbox, mailbox, "second", manifest, [])
-        assert [item.letter_id for item in reopened.pending(mailbox, after=sequence)] == [letter]
-    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db:
-        assert "obsolete" not in {row[1] for row in db.execute("PRAGMA table_info(letters)")}
-
-
 def test_initializes_an_index_without_tables(tmp_path: Path) -> None:
     root = storage(tmp_path)
     root.mkdir(mode=0o700, parents=True)
