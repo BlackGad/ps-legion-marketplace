@@ -69,6 +69,8 @@ class InboxRequest(BaseModel):
     # None lists the whole time that finished letters are kept.
     days: int | None = Field(default=None, ge=1, le=MAX_FINISHED_LETTER_DAYS)
     part_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    # Deleting all finished letters takes only those that the page counted.
+    oldest: float | None = Field(default=None, allow_inf_nan=False)
     read_at: float | None = Field(default=None, allow_inf_nan=False)
 
 

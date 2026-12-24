@@ -56,16 +56,16 @@ class InboxIndex:
                 ).rowcount
             )
 
-    def delete(self, cutoff: float, *, selection: InboxSelection | None = None, read_at: float = 0) -> list[str]:
+    def delete(self, cutoff: float, *, selection: InboxSelection | None = None, oldest: float = 0, read_at: float = 0) -> list[str]:
         with self.connection() as db:
             return self._deleted_ids(
                 db,
                 """DELETE FROM letters
-                WHERE ((:id IS NULL AND state = 'done' AND done_at <= :read_at)
+                WHERE ((:id IS NULL AND state = 'done' AND done_at BETWEEN :oldest AND :read_at)
                     OR (letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision))
                 AND (done_at IS NULL OR done_at > :cutoff)
                 RETURNING letter_id""",
-                {"id": selection.letter_id if selection else None, "revision": selection.revision if selection else None, "cutoff": cutoff, "read_at": read_at},
+                {"id": selection.letter_id if selection else None, "revision": selection.revision if selection else None, "cutoff": cutoff, "oldest": oldest, "read_at": read_at},
             )
 
     def expire(self, db: sqlite3.Connection, cutoff: float, limit: int) -> list[str]:

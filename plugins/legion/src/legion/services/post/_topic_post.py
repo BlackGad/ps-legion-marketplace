@@ -1,9 +1,7 @@
-import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict
 
@@ -18,7 +16,7 @@ from legion.services.post._outgoing import (
 )
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
-from legion.services.post._receipts import RECEIPT_SECONDS
+from legion.services.post._receipts import RECEIPT_SECONDS, fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog
@@ -30,10 +28,6 @@ from legion.services.post._topic_data import (
     SendReceipt,
     SkippedTopic,
 )
-
-
-def fingerprint(*values: str | None) -> str:
-    return sha256(json.dumps(values, ensure_ascii=True).encode()).hexdigest()
 
 
 class ReceiptCounts(TypedDict):

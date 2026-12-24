@@ -328,8 +328,8 @@ class PostDoor:
                 return inbox.list(query, owner=owner)
             if owner and action == "expiring" and query.days is not None:
                 return post.inbox_expiring(query.days)
-            if owner and action == "delete_finished" and query.read_at is not None:
-                return InboxChanged(changed=post.inbox_delete_finished(query.read_at))
+            if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
+                return InboxChanged(changed=post.inbox_delete_finished(query.oldest, query.read_at))
             if action == "open" and query.letter_id:
                 return inbox.open(query.letter_id)
             if action in ("give", "put_back", "delete") and query.selection:

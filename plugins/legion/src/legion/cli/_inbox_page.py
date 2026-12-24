@@ -209,7 +209,8 @@ class InboxPage:
         box = DangerBox("Delete all finished letters?", {"Letters": str(len(data.letters)), "Size": file_size(data.finished_bytes)}, "This also deletes letters hidden by the filters.", "delete")
         if not confirm_danger(box, color=self.color):
             return InboxResult(selected="delete-finished")
-        return self.apply(InboxRequest(action="delete_finished", read_at=data.read_at), "delete-finished")
+        oldest = min(row.done_at for row in data.letters if row.done_at is not None)
+        return self.apply(InboxRequest(action="delete_finished", oldest=oldest, read_at=data.read_at), "delete-finished")
 
     def change(self, row: InboxRow, action: InboxMutation, *, guardian: str | None = None) -> InboxResult:
         return self.apply(InboxRequest(action=action, selection=selection(row), guardian=guardian), row.letter_id)

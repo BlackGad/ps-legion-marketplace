@@ -490,7 +490,7 @@ def test_finished_deletion_skips_gone_and_later_letters(tmp_path: Path) -> None:
         clock.now += 1
         post.take(_FIRST, ids[2])
         post.finish(_FIRST, ids[2])
-        assert post.inbox_delete_finished(page.read_at)
+        assert post.inbox_delete_finished(0, page.read_at)
         assert [row.letter_id for row in post.inbox_envelopes(finished=True)] == [ids[2]]
 
 

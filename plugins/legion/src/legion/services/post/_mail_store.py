@@ -68,19 +68,16 @@ class MailStore:
     ) -> None:
         self._clock = clock
         self._home = home
-        receipts = Receipts(clock)
         self._session_exists = session_exists
         try:
             self._files = PackFiles(home)
-            self._index = MailIndex(self._files.index(), receipts, has_packs=self._files.has_packs())
+            self._index = MailIndex(self._files.index(), Receipts(clock), has_packs=self._files.has_packs())
             self._files.recover(self._index.letter_ids())
             self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready)
             self.keys = ProgramKeys(self._index, self.catalog, clock)
             self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
             self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)
-            self.channel = ChannelMailbox(
-                self._index, self._files, self.catalog, clock, self.outgoing, receipts, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic
-            )
+            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
             self.maintain()
         except OSError as error:
             raise storage_error(error) from None
@@ -326,11 +323,11 @@ class MailStore:
             raise PostError("Choose a Guardian")
         return self._index.inbox.move(selection, Mailbox(guardian=guardian) if action == "give" else None, self._clock())
 
-    def inbox_delete_finished(self, read_at: float) -> bool:
-        return self._inbox_delete(read_at=read_at)
+    def inbox_delete_finished(self, oldest: float, read_at: float) -> bool:
+        return self._inbox_delete(oldest=oldest, read_at=read_at)
 
-    def _inbox_delete(self, *, selection: InboxSelection | None = None, read_at: float = 0) -> bool:
-        ids = self._index.inbox.delete(self._finished_cutoff(), selection=selection, read_at=read_at)
+    def _inbox_delete(self, *, selection: InboxSelection | None = None, oldest: float = 0, read_at: float = 0) -> bool:
+        ids = self._index.inbox.delete(self._finished_cutoff(), selection=selection, oldest=oldest, read_at=read_at)
         for letter_id in ids:
             self._files.release(letter_id)
         return bool(ids)

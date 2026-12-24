@@ -41,7 +41,12 @@ from legion.services.post import (
     Topic,
 )
 from legion.services.post._inbox import Inbox
-from legion.services.post._inbox_models import InboxRequest, InboxSelection
+from legion.services.post._inbox_models import (
+    InboxChanged,
+    InboxListing,
+    InboxRequest,
+    InboxSelection,
+)
 from legion.services.stores import Stores
 from post_fixtures import caller, mailbox
 from prompt_toolkit.application import get_app_session
@@ -458,3 +463,16 @@ def test_start_page_opens_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         checking = driver.submit(walk)
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0) == 0
         checking.result()
+
+
+def test_delete_all_takes_only_the_letters_that_the_page_counted(owner: PostClient, app: FastAPI, clock: Clock) -> None:
+    post: MailStore = app.state.mail
+    choose_days(owner.home, 1)
+    recent = finished(post, clock, "recent")
+    older = finished(post, clock, "older", days_ago=2)
+    page = owner.inbox(InboxRequest(action="finished"), InboxListing)
+    assert [row.letter_id for row in page.letters] == [recent]
+    choose_days(owner.home, 30)
+    [row] = page.letters
+    assert owner.inbox(InboxRequest(action="delete_finished", oldest=row.done_at, read_at=page.read_at), InboxChanged).changed
+    assert [row.letter_id for row in owner.inbox(InboxRequest(action="finished"), InboxListing).letters] == [older]

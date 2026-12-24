@@ -11,7 +11,7 @@ from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._outgoing import Outgoing, carries
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
-from legion.services.post._receipts import Receipts, fingerprint
+from legion.services.post._receipts import fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog
@@ -43,7 +43,6 @@ class ChannelMailbox:
         catalog: TopicCatalog,
         clock: Callable[[], float],
         outgoing: Outgoing,
-        receipts: Receipts,
         notice: LetterNotice,
         *,
         messages_per_minute: int,
@@ -54,7 +53,6 @@ class ChannelMailbox:
         self.catalog = catalog
         self.clock = clock
         self.outgoing = outgoing
-        self.receipts = receipts
         self.notice = notice
         self.messages_per_minute = messages_per_minute
         self.waiting_per_topic = waiting_per_topic
@@ -71,7 +69,7 @@ class ChannelMailbox:
             if config.writer != message.writer or config.place != message.place:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
                 config = None
-            elif self.receipts.find(db, source(channel), message.id) is None:
+            elif self.index.receipts.find(db, source(channel), message.id) is None:
                 self.check_message(db, config, message, manifest, self.clock(), item)
         prepared = PackManifest.prepare(manifest)
         if config is None:
@@ -96,8 +94,8 @@ class ChannelMailbox:
                 return OutsideReceipt(status="dropped")
             at = self.clock()
             content = fingerprint(message.model_dump_json(), pack.digest)
-            if prior := self.receipts.find(db, source(channel), message.id):
-                status, letter_id = self.receipts.check(prior, content)["status"], prior["letter_id"]
+            if prior := self.index.receipts.find(db, source(channel), message.id):
+                status, letter_id = self.index.receipts.check(prior, content)["status"], prior["letter_id"]
                 return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=letter_id)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
@@ -108,7 +106,7 @@ class ChannelMailbox:
                 receipt = _CHANGED
             else:
                 receipt = self.deliver(db, channel, message, manifest, pack, at, addresses, item)
-            self.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
+            self.index.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
             if row is not None:
@@ -124,7 +122,7 @@ class ChannelMailbox:
             raise PostError("The message time or topic is invalid")
         if not config.capabilities.incoming or not carries(config.capabilities.incoming, manifest) or (config.mode == "simple" and message.topic is not None):
             raise PostError("Choose a topic and message format allowed for this channel", code="forbidden")
-        recent = self.receipts.count_since(db, source(config.id), at - 60)
+        recent = self.index.receipts.count_since(db, source(config.id), at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
         if item is not None and self.catalog.active(item) and item.topic.purpose != "follow":
