@@ -3,7 +3,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from legion.core._process import live_legion_waits
 from legion.core._settings_models import NAME_PATTERN
 from legion.services.dispatch._journal import (
     ACTIVE,
@@ -11,6 +10,7 @@ from legion.services.dispatch._journal import (
     DispatchError,
     read_dispatches,
 )
+from legion.services.dispatch._wait_mark import WaitMark
 
 JOURNAL_BUSY_SECONDS = 0.25
 TIMEOUT = "dispatch attention check timed out"
@@ -42,14 +42,9 @@ def attention(home: Path, repo: Path, *, guardian: str = "", budget_seconds: flo
         return Attention((), (), "could not read the dispatch journal")
     active = tuple(row.id for row in rows if row.state in ACTIVE)
     collect = tuple(row.id for row in rows if row.state in TERMINAL)
-    try:
-        waiting = live_legion_waits(home, set(active), deadline=deadline) if active else set()
-        if time.monotonic() >= deadline:
-            raise TimeoutError
-    except TimeoutError:
+    waiting = {id for id in active if WaitMark(home, id).fresh()}
+    if time.monotonic() >= deadline:
         return Attention((), (), TIMEOUT)
-    except Exception:
-        return Attention((), (), "could not inspect live wait processes")
     return Attention(tuple(id for id in active if id not in waiting), collect, None)
 
 
