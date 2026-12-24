@@ -466,8 +466,8 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
 @pytest.mark.parametrize(
     ("sender", "forwarded", "preview", "authority"),
     [
-        ("", False, "bridge", "owner_word"),
-        ("", True, "bridge", "information"),
+        ("", False, "Bridge", "owner_word"),
+        ("", True, "Bridge", "information"),
         ("A" * 1000, False, "A" * 120, "information"),
         ("Reader\x1b[2J\u202e\nsecond line", True, "Reader [2J", "information"),
     ],
