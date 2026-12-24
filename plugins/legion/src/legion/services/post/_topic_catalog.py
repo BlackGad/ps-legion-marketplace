@@ -1,8 +1,9 @@
+import json
 import logging
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass, replace
 from contextlib import suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,7 +17,6 @@ from legion.services.post._topic_data import (
     Topic,
 )
 
-
 REPLACED_COMMAND = "Replaced by a newer command"
 _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
     text_id = NULL, provider_id = NULL, established = 0, last_session = NULL WHERE channel = ?"""
@@ -27,6 +27,12 @@ class Addresses:
     guardians: dict[str, bool | None]
     repositories: frozenset[Path]
     revisions: frozenset[str]
+
+
+def read_channel(data: str) -> Channel:
+    fields = json.loads(data)
+    fields.pop("program", None)
+    return Channel.model_validate(fields)
 
 
 def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
@@ -40,6 +46,12 @@ def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: fl
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         [uuid4().hex, channel, topic, command.model_dump_json(), provider_id, at, at],
     )
+
+
+class TopicStatus(Topic):
+    stopped: bool
+    reason: str | None
+    command_waiting: bool
 
 
 class TopicCatalog:
@@ -59,7 +71,34 @@ class TopicCatalog:
     @staticmethod
     def channel(db: sqlite3.Connection, channel: str) -> Channel | None:
         row = db.execute("SELECT data FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
-        return Channel.model_validate_json(row["data"]) if row is not None else None
+        return read_channel(row["data"]) if row is not None else None
+
+    def channel_list(self) -> list[Channel]:
+        with self.index.connection() as db:
+            return [read_channel(row["data"]) for row in db.execute("SELECT data FROM channels WHERE removed = 0 ORDER BY id")]
+
+    def configuration(self, channel: str) -> Channel:
+        with self.index.connection() as db:
+            config = self.channel(db, channel)
+        if config is None:
+            raise PostError("Choose a channel", code="missing")
+        return config
+
+    def saved_topics(self, channel: str) -> list[Topic]:
+        with self.index.connection() as db:
+            return [item.topic for item in self.topics(db, channel=channel)]
+
+    def topic_statuses(self, channel: str) -> list[TopicStatus]:
+        addresses = self.addresses(channel)
+        with self.index.connection() as db:
+            waiting = {row["topic"] for row in db.execute("SELECT topic FROM entries WHERE channel = ? AND json_extract(command, '$.topic') IS NOT NULL AND settled IS NULL", [channel])}
+            statuses = []
+            for item in self.topics(db, channel=channel):
+                reason = self.stopped_reason(item)
+                if reason is None and not self.usable(item, addresses):
+                    reason = "The Guardian or repository is unavailable"
+                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=(item.topic.id or "") in waiting))
+            return statuses
 
     def repository(self, path: Path | None) -> Path | None:
         if path is None:
@@ -71,20 +110,25 @@ class TopicCatalog:
             pass
         raise PostError("Post needs a known repository")
 
+    @staticmethod
+    def validate_channel(channel: Channel, *, check_mode: bool = True) -> None:
+        if not channel.capabilities.modes or not (channel.capabilities.incoming or channel.capabilities.outgoing):
+            raise PostError("A channel needs a direction and mode")
+        if check_mode and channel.mode not in channel.capabilities.modes:
+            raise PostError("The channel cannot use that mode")
+
     def save_channel(self, channel: Channel) -> None:
         caps = channel.capabilities
-        if not caps.modes or not (caps.incoming or caps.outgoing):
-            raise PostError("A channel needs a direction and mode")
         queued = False
         with self.index.transaction() as db:
             old = db.execute("SELECT * FROM channels WHERE id = ?", [channel.id]).fetchone()
             previous = self.channel(db, channel.id)
             if old is not None and previous is None:
                 raise PostError("This channel ID has been removed", code="conflict")
-            if (previous is None or previous.mode != channel.mode) and channel.mode not in caps.modes:
-                raise PostError("The channel cannot use that mode")
+            self.validate_channel(channel, check_mode=channel.own_program or previous is None or previous.mode != channel.mode)
             db.execute(
-                "INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+                """INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
+                   data = json_patch(excluded.data, json_object('program', json_extract(channels.data, '$.program')))""",
                 [channel.id, channel.model_dump_json()],
             )
             if previous is None or previous == channel:
@@ -105,6 +149,11 @@ class TopicCatalog:
                 )
             if previous.mode != channel.mode and channel.mode == "simple":
                 db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
+                db.execute(
+                    """UPDATE entries SET settled = ?, failure = ?
+                       WHERE channel = ? AND settled IS NULL AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
+                    [at, REPLACED_COMMAND, channel.id],
+                )
             if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
                 queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
                 queued = True
@@ -161,7 +210,7 @@ class TopicCatalog:
             )
             if topic.id is not None and (previous is None or previous.name != topic.name):
                 kind = "topic_update" if old is not None and old["established"] else "topic_add"
-                queue_command(db, channel, Command(kind=kind, topic=topic.id, name=topic.name), at)
+                queue_command(db, channel, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
                 queued = True
         if queued:
             self.signal(channel)
@@ -205,10 +254,19 @@ class TopicCatalog:
             raise PostError("A repository topic needs one repository")
 
     def active(self, item: SavedTopic) -> bool:
+        return self.stopped_reason(item) is None
+
+    def stopped_reason(self, item: SavedTopic) -> str | None:
         topic = item.topic
-        return (
-            topic.purpose is not None and self.supports(item.channel, topic.purpose) and (topic.guardians is None or bool(topic.guardians)) and (topic.repositories is None or bool(topic.repositories))
-        )
+        if topic.purpose is None:
+            return "Nobody reads this topic"
+        if not self.supports(item.channel, topic.purpose):
+            return "The channel cannot carry this purpose"
+        if topic.guardians == frozenset():
+            return "This topic needs a Guardian"
+        if topic.repositories == frozenset():
+            return "This topic needs a repository"
+        return None
 
     def addresses(self, channel: str | None = None) -> Addresses:
         with self.index.connection() as db:
@@ -265,7 +323,7 @@ class TopicCatalog:
         )
         return [
             SavedTopic(
-                Channel.model_validate_json(row["channel_data"]),
+                read_channel(row["channel_data"]),
                 Topic.model_validate_json(row["data"]),
                 row["revision"],
                 row["epoch"],

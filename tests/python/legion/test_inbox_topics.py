@@ -29,7 +29,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
         post.catalog.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post.channel, "example")
         channel.establish_topics()
-        message = OutsideMessage(id="from-outside", topic="talk", writer="owner", place="paired", sender="Named sender", written_at=clock.now)
+        message = OutsideMessage(id="from-outside", topic="talk", writer="owner", place="paired", written_at=clock.now)
         manifest = Manifest(text="Fixture private incoming text")
         for number in range(18):
             channel.bring(message.model_copy(update={"id": f"other-{number}", "sender": "Another sender"}), Manifest(text=f"Another letter {number}"))
@@ -42,7 +42,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
         assert post.inbox_change(InboxSelection(letter_id=letter_id, revision=first.revision), "give", "stone")
         moved = post.take(stone, letter_id).envelope
         assert moved.authority == "information"
-        assert (moved.source, moved.source_name, moved.topic_name) == (None, "Named sender", "Build chat")
+        assert (moved.source, moved.source_name, moved.topic_name) == (None, first.source_name, "Build chat")
         assert submit(post, stone, "reply-from-stone", reply_to=letter_id).status == "no_way_back"
 
         assert post.inbox_change(InboxSelection(letter_id=letter_id, revision=moved.revision), "give", "river")

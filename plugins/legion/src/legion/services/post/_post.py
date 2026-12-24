@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from legion.services.post._attachment import Attachment
+from legion.services.post._channel_mailbox import ChannelMailbox
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._inbox_models import (
     ExpiringLetters,
@@ -14,12 +15,23 @@ from legion.services.post._letter import Letter
 from legion.services.post._mail_group import MailGroup
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
+from legion.services.post._outgoing import Outgoing
+from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._reader import Reader
+from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
 from legion.services.post._upload import Upload
 
 
 class Post(Protocol):
+    @property
+    def catalog(self) -> TopicCatalog: ...
+    @property
+    def channel(self) -> ChannelMailbox: ...
+    @property
+    def outgoing(self) -> Outgoing: ...
+    @property
+    def keys(self) -> ProgramKeys: ...
     @property
     def topics(self) -> TopicPost: ...
 

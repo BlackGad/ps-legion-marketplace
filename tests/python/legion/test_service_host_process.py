@@ -368,7 +368,7 @@ def wake(_launch, _pointer, home, _warn):
 home = Path(os.environ["LEGION_HOME"])
 stores = Stores(home)
 post = partial(MailStore, home, session_exists=stores.sessions.session_exists)
-runner = ServerRunner(partial(PostDoor.open, stores, post, wake=wake))
+runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), wake=wake))
 result = Host(ServiceFolder(home), runner).run(pid=os.getpid(), version="1.2.3")
 raise SystemExit(result.code)
 """
@@ -392,3 +392,47 @@ def test_post_service_stops_with_a_hanging_wake(service_env: dict[str, str], tmp
         eventually((tmp_path / "wake-started").is_file, "the hanging wake to start")
         assert command(service_env, "stop").returncode == 0
         assert process.wait(timeout=5) == 0  # wait-ok: explicit child exit after a successful stop
+
+
+def test_program_exchanges_messages_and_files_across_restart_and_key_change(service_env: dict[str, str], tmp_path: Path) -> None:
+    repo = mailbox(tmp_path, "bridge-repo")
+    guardian = caller(tmp_path, repo)
+    service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
+    result = subprocess.run(
+        [
+            python_executable(),
+            "-c",
+            "from program_probe import exercise_program; from pathlib import Path; import os; exercise_program(Path(os.environ['LEGION_HOME']), input())",
+        ],
+        input=guardian.call_id,
+        env=service_env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows open file sharing")
+def test_service_restarts_and_republishes_address_held_by_reader(service_env: dict[str, str], tmp_path: Path) -> None:
+    state = tmp_path / ".legion/service/state.json"
+    discovery = state.with_name("address.json")
+    with running_host(service_env) as first:
+        reader = discovery.open("rb")
+        with reader:
+            old_address = json.load(reader)
+            assert command(service_env, "stop").returncode == 0
+            assert first.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+            assert not state.exists()
+            assert json.loads(discovery.read_bytes()) == old_address
+
+            with running_host(service_env) as second:
+                assert json.loads(discovery.read_bytes()) == old_address
+                wanted = {"address": f"127.0.0.1:{json.loads(state.read_bytes())['port']}"}
+                reader.close()
+                eventually(lambda: json.loads(discovery.read_bytes()) == wanted, "the current discovery address")
+                assert command(service_env, "stop").returncode == 0
+                assert second.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+                assert not discovery.exists()
