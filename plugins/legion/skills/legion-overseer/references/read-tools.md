@@ -2,13 +2,13 @@
 
 Use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, report the fallback and use `legion status --json` or `legion limits --id <id> --json`.
 
-At takeover, use the [takeover brief](takeover.md). Use the overview when the brief directs you to the full dispatch list or you need the wider inventory. Finish any [paged read](#paged-reads) before using it.
+At takeover, use the [takeover brief](takeover.md). Use the overview for Legion health. For a capped list, follow the takeover brief's full-read command. Finish any [paged read](#paged-reads) before using it.
 
-Status shows `accounts` and `outlanders` separately in JSON. Text status lists the outlanders under **Also on this computer, outside Legion**. These are the default folders of stock CLIs on PATH. Text abbreviates paths under the selected home with `~`. Use JSON for the original path values and IDs from `accounts` when choosing who runs a task or checking limits.
+Status shows Legion health, accounts and workers. Use account IDs from `accounts` when choosing who runs a task or checking limits.
 
-Read `problems` in the MCP overview or `data.problems` in CLI JSON status. Each item gives the problem and its fix. An empty list means the checks found no problems. Read `warnings` for notices such as stray bot-token files.
+Read `issues` in the MCP overview or `data.issues` in CLI JSON status. Each item gives a stable code, the affected item, a message and any fix. An empty list means the checks found no problems. Read `legion channel list --json` warnings for misplaced bot token files.
 
-Use `data.dispatches` in CLI JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `data.recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run.
+Read `dispatches.items` in the takeover brief for active runs and finished runs awaiting closure. `recent_dispatches` in the same brief gives up to 20 closed runs from the last 24 hours, newest first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run.
 
 ## Shell answers
 
@@ -20,7 +20,7 @@ For `context`, either `status` view, `goals`, `backlog` and `activity`, follow `
 
 ## Placement and system
 
-To look up an account or channel name, run `legion account list --json` or `legion channel list --json`; their `data` holds those rows, the same as `data.accounts` and `data.channels` in `legion status --json`. In an account row, each account has `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
+To look up an account or channel name, run `legion account list --json` or `legion channel list --json`; their `data` holds the requested roster. In an account row, each account has `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
 
 ## Account limits
 
@@ -35,7 +35,7 @@ Include the plan once per pool when `plan` is available.
 
 For `unlimited` accounts, route based on the machine's load without a subscription quota constraint.
 
-Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live quota check for missing windows or pool membership. Use the Accounts section of `legion status` for running counts, or read `running` in structured limits results. Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A failed check gives a short reason. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
+Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live quota check for missing windows or pool membership. Read `running` in structured Limits results for running counts. Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A failed check gives a short reason. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
 
 ## Overseer account warnings
 

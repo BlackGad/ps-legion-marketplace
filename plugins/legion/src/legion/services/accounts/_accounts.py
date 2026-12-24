@@ -265,9 +265,8 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     registration = " Register the account on this machine." if existing is None else ""
     lines.append(account_plan[before] + registration)
 
-    def record_account(after: _setup.Hello, say: Say) -> None:
+    def record_account(after: _setup.Hello, enrollment: Worker | None, say: Say) -> None:
         assert after.identity is not None
-        enrollment = Worker(id=alias, identity=after.identity, os=system)
         state = _remote_account_state(alias, system, after.identity, name, tool.id)
         if state == "mismatch" or (before != "unknown" and state != before):
             raise AccountError(mismatch)
@@ -291,8 +290,10 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
             _check_ssh_binding(_settings_io.load_or_empty(home), name, existing, alias, target.record)
             if can_lookup and lookup(name) != before:
                 raise AccountError(f"account {name} on {alias} changed; preview add again.")
-            after = target.prepare(home, say).hello if prepare else target.before
-            record_account(after, say)
+            prepared = target.prepare(home, say) if prepare else None
+            hello = prepared.hello if prepared else target.before
+            enrollment = prepared.record if prepared else target.record
+            record_account(hello, enrollment, say)
         return "verified"
 
     changes.steps.append(Step("\n".join(lines), name, settings_path(home).parent, provision))

@@ -20,6 +20,7 @@ from launch_fakes import authorize, fixture_caller
 from legion.cli import main
 from legion.core import _home, _plugin
 from legion.core._home import settings_path
+from legion.host._host_client import read_service
 from legion.services import status as status_service
 from legion.services.dispatch import (
     _contained,
@@ -30,7 +31,8 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._exchange import CollectError, settlement_lock, stream_destinations
 from legion.services.repository._repository import RepositoryError
-from legion.services.status import StatusReport, status
+from legion.services.status import status
+from legion.services.status._models import StatusReport
 from legion.services.stores import Stores
 from test_accounts import memory_authority
 from test_dispatch_failures import TOKEN, _seal
@@ -307,8 +309,8 @@ def test_busy_log_does_not_fail_collect(local: Path, pending_collect: Path, monk
 
 @pytest.mark.integration
 def test_cli_status_json_is_model_dump(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = parity_home
-    expected = status(repo, Stores(home)).model_dump(mode="json")
+    _repo, home = parity_home
+    expected = status(Stores(home), read_service).model_dump(mode="json")
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "data": expected, "warnings": [], "error": None}
 
@@ -578,9 +580,9 @@ def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Pat
 def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     received: list[Path] = []
-    report = status(tmp_path, Stores(tmp_path / "owner"))
+    report = status(Stores(tmp_path / "owner"), read_service)
 
-    def status_report(_repo: Path, stores: Stores, **_options: object) -> StatusReport:
+    def status_report(stores: Stores, _read_service: object, **_options: object) -> StatusReport:
         received.append(stores.home)
         return report
 
@@ -632,19 +634,16 @@ def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: P
     file.write_text(json.dumps(data), encoding="utf-8")
     valid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stdout + valid.stderr
-    assert json.loads(valid.stdout)["data"]["problems"] == []
+    assert json.loads(valid.stdout)["data"]["accounts"][0]["id"] == "member-a"
 
     account.pop("configDir")
     account["worker"] = "ssh:missing"
     file.write_text(json.dumps(data), encoding="utf-8")
     invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert invalid.returncode == 0
-    assert json.loads(invalid.stdout)["data"]["problems"] == [
-        {
-            "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
-            "fix": "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
-        }
-    ]
+    [issue] = [issue for issue in json.loads(invalid.stdout)["data"]["issues"] if issue["code"] == "settings.invalid"]
+    assert "Account member-a (agents[0]) uses an unknown worker" in issue["message"]
+    assert issue["fix"] == {"command": None, "needs_person": True}
     assert invalid.stderr == ""
 
 

@@ -65,6 +65,7 @@ class GuardRefusalError(WorkerError):
 @dataclass(frozen=True)
 class Prepared:
     hello: _setup.Hello
+    record: Worker
     installed_components: bool
     refreshed: tuple[str, ...] = ()
 
@@ -181,10 +182,11 @@ class Target:
             raise WorkerError(_INCOMPLETE.format(w=alias)) from None
         if after.protocol != int(_setup.PROTOCOL) or after.identity != pending.identity or after.version is None or not all(after.programs.get(tool) for tool in ["git", *self.tools]):
             raise WorkerError(_INCOMPLETE.format(w=alias))
-        _record(home, self, pending, pending.model_copy(update={"os": system}))
+        enrolled = pending.model_copy(update={"os": system, "version": after.version})
+        _record(home, self, pending, enrolled)
         if record is None:
             say(f"enrolled: worker {alias}")
-        return Prepared(after, installed, refreshed)
+        return Prepared(after, enrolled, installed, refreshed)
 
 
 def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:

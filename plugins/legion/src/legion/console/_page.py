@@ -64,7 +64,7 @@ class Page[T]:
 
         leave = "Leave" if first else "Back"
         groups: list[ActionGroup[T | None]] = [*self.groups, ActionGroup([Action("", Cell("Exit" if first else "Back", role="side"), close, enter=leave)], rule=True)]
-        actions = {action.id: action for group in groups for action in group.actions}
+        actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
         order = list(actions)
         at = selected if selected and selected in actions else order[0]
         keys = PageKeys()

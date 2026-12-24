@@ -42,9 +42,9 @@ from legion.services.repository._repository import (
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status._takeover import WORKFLOW
 from legion.services.stores import Stores
 from legion.services.strategy import _activity
+from legion.services.takeover.brief import WORKFLOW
 
 MemoryScope = Literal["repo", "guardian", "global", "team", "knowledge"]
 
