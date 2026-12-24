@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from typing import cast
 
 import pytest
@@ -310,13 +310,17 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
     report = status.status(tmp_path, home).model_copy(update={"problems": [{"problem": "Worker needs an update", "fix": "Deploy the worker"}]})
     started = Event()
     release = Event()
-    reads = []
+    reading = Lock()
+    overlaps = []
 
     def read(*_args: object, check_uv: bool = True) -> status.StatusReport:
         if not check_uv:
-            reads.append(check_uv)
+            if not reading.acquire(blocking=False):
+                overlaps.append("status")
+                return report
             started.set()
             release.wait()
+            reading.release()
         return report
 
     monkeypatch.setattr(status, "status", read)
@@ -334,7 +338,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
                 eventually(lambda: screen.getvalue().count("Legion views ─") >= 2, "start page reopened", timeout=5)
                 release.set()
                 eventually(lambda: "1 problem" in screen.getvalue(), "problem count appeared", timeout=5)
-                assert len(reads) == 1
+                assert overlaps == []
             finally:
                 release.set()
                 pipe.send_text("\x1b[A\x1b[A\r\x03")
