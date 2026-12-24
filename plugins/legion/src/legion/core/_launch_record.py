@@ -4,10 +4,8 @@ import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
-from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
-from hmac import compare_digest
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
@@ -18,14 +16,13 @@ from legion.core._home import (
     run_folder,
 )
 from legion.core._plugin import tool_file
-from legion.core._session import CALL_ID_PATTERN, Session, activity_text
+from legion.core._session import Session, activity_text
 from legion.core._session_removed import SessionRemovedError
 from legion.core._session_store import (
     SHORT_ID,
     read_session,
     save_thread,
     session_removed,
-    touch_session,
 )
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
@@ -73,39 +70,6 @@ class GuardianLaunch:
             return ""
         suffix = sha256(f"overseer\0{self.launch_id}".encode()).hexdigest()[:32]
         return f"{self.session_id}-{suffix}"
-
-
-guardian_call: ContextVar[GuardianLaunch | None] = ContextVar("guardian_call", default=None)
-
-
-def resolve_guardian_call(home: Path, environment: Mapping[str, str], session: str | None = None, *, launch_id: str | None = None) -> GuardianLaunch | None:
-    if is_member(environment):
-        raise ValueError(MEMBER)
-    identifier = environment.get(LAUNCH_ID, "") if launch_id is None else launch_id
-    launch = read_guardian_launch(home, identifier) if identifier else None
-    if launch is not None:
-        if session and (not CALL_ID_PATTERN.fullmatch(session) or not compare_digest(session, launch.call_id)):
-            raise ValueError(REATTACH)
-    elif session:
-        if not CALL_ID_PATTERN.fullmatch(session):
-            raise ValueError(REFUSAL)
-        short_id = session[:4].lower()
-        if session_removed(home, short_id):
-            raise SessionRemovedError(short_id)
-        try:
-            record = read_session(home, short_id)
-        except ValueError:
-            raise ValueError(REFUSAL) from None
-        launch = GuardianLaunch.from_open_chat(record) if record.open_launch_id else None
-        if launch is None or not compare_digest(session, launch.call_id):
-            raise ValueError(REFUSAL)
-    else:
-        launch = guardian_call.get() if launch_id is None else None
-    if launch and launch.session_id:
-        if session_removed(home, launch.session_id):
-            raise SessionRemovedError(launch.session_id)
-        touch_session(home, launch.session_id)
-    return launch
 
 
 # Either marker alone makes a session a member. The session-start hook needs this without third-party packages.
@@ -225,6 +189,22 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
     except (OSError, ValueError, TypeError):
         pass
     return None
+
+
+def current_guardian_launch(home: Path, launch: GuardianLaunch) -> GuardianLaunch | None:
+    # Recheck a known receipt at a write boundary without identifying the caller again.
+    if launch.open_chat:
+        if session_removed(home, launch.session_id):
+            raise SessionRemovedError(launch.session_id)
+        try:
+            record = read_session(home, launch.session_id)
+        except ValueError:
+            return None
+        return GuardianLaunch.from_open_chat(record) if record.open_launch_id == launch.launch_id else None
+    current = read_guardian_launch(home, launch.launch_id)
+    if current and current.session_id and session_removed(home, current.session_id):
+        raise SessionRemovedError(current.session_id)
+    return current
 
 
 def session_launches(home: Path) -> Iterator[GuardianLaunch]:

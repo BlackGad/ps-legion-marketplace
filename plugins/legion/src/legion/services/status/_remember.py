@@ -29,8 +29,7 @@ from legion.core._knowledge_index import knowledge_hub
 from legion.core._launch_record import (
     GuardianLaunch,
     is_member,
-    read_guardian_launch,
-    resolve_guardian_call,
+    current_guardian_launch,
 )
 from legion.core._pack import KNOWLEDGE_CANDIDATES, ContextPack
 from legion.core._place import Place, find_place
@@ -44,7 +43,7 @@ from legion.services.repository import _guard
 from legion.services.repository._repository import (
     MISSING_REPOSITORY_SETUP,
     RepositoryError,
-    calling_guardian,
+    require_launch,
     repository_mode,
     require_guardian,
 )
@@ -164,18 +163,16 @@ def _check_note(text: str, scope: MemoryScope, override: bool) -> None:
 
 
 def _same_launch(home: Path, receipt: GuardianLaunch) -> bool:
-    if not receipt.open_chat:
-        return read_guardian_launch(home, receipt.launch_id) == receipt
     with suppress(ValueError):
-        return resolve_guardian_call(home, os.environ, receipt.call_id) == receipt
+        return current_guardian_launch(home, receipt) == receipt
     return False
 
 
-def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, warn: Callable[[str], None] | None = None) -> MemoryReceipt:
+def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, caller: GuardianLaunch | None, *, override: bool = False, warn: Callable[[str], None] | None = None) -> MemoryReceipt:
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot save shared memory.")
     home = resolve_directory(legion_home(home))
-    receipt = calling_guardian(home, folder)
+    receipt = require_launch(caller, folder)
     place = find_place(folder, home)
     repo = place.worktree if scope == "team" else place.main
     _check_note(text, scope, override)
@@ -198,7 +195,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
             if not authorized():
                 raise RepositoryError("The Guardian launch receipt changed while waiting to save shared memory.")
             note_place = place if scope in ("repo", "team") else None
-            require_guardian(note_place.worktree if note_place else None, home)
+            require_guardian(note_place.worktree if note_place else None, home, receipt)
             reads = Reads(home, receipt)
             generation = reads.generation
             previous = overseer_pack(home, receipt, note_place) if scope != "knowledge" else None

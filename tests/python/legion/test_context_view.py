@@ -8,7 +8,7 @@ from threading import Barrier
 
 import pytest
 from cli_runner import run
-from launch_fakes import read_contexts, register_launch
+from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._context import context_call, overseer_pack, required_reads
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
@@ -126,12 +126,12 @@ def test_notes_from_a_plain_folder_do_not_seal_it(tmp_path: Path, monkeypatch: p
     notes.parent.mkdir(exist_ok=True)
     notes.touch()
     with pytest.raises(RepositoryError, match="Read current context"):
-        remember(plain, home, "Use short replies", scope)
+        remember(plain, home, "Use short replies", scope, fixture_caller(home))
     assert not (plain / ".legion").exists()
     read_contexts(home, launch_id)
-    assert remember(plain, home, "Use short replies", scope).status == "saved"
-    assert remember(plain, home, "Use plain words", scope).status == "saved"
-    assert remember(plain, home, "Use short replies", scope).status == "skipped"
+    assert remember(plain, home, "Use short replies", scope, fixture_caller(home)).status == "saved"
+    assert remember(plain, home, "Use plain words", scope, fixture_caller(home)).status == "saved"
+    assert remember(plain, home, "Use short replies", scope, fixture_caller(home)).status == "skipped"
     assert not (plain / ".legion").exists()
 
 

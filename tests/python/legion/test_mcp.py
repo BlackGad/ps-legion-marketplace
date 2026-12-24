@@ -286,7 +286,7 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
     [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("close", "close_dispatch", "closed: dispatch run-1")],
 )
 def test_mcp_string_results_keep_sdk_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str, service: str, text: str) -> None:
-    monkeypatch.setattr(f"legion.mcp.server.{service}", lambda _home, _id, **_kwargs: text)
+    monkeypatch.setattr(f"legion.mcp.server.{service}", lambda *_args, **_kwargs: text)
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:

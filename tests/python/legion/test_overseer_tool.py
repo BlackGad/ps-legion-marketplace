@@ -13,6 +13,7 @@ from launch_fakes import seed_guardian
 from legion.core import _session_store
 from legion.core._context import overseer_pack, required_reads
 from legion.core._guardian_store import guardian_notes
+from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -36,7 +37,6 @@ from legion.hook._hook import mode_text
 from legion.mcp.server import build
 from legion.services.channels._guardian_delete import delete_guardian
 from legion.services.repository._repository import RepositoryError
-from legion.services.sessions._overseer_requests import overseer_launch
 from legion.services.status._remember import remember
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
@@ -66,19 +66,20 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
             assert progress.isError
             assert "missing-run" in answer(progress)
             assert expected in answer(await client.call_tool("context"))
+            note = await client.call_tool("context_write", {"action": "add", "text": "Keep reviewing the work.", "scope": "guardian"})
+            assert note.isError
+            assert expected in answer(note)
             result = await client.call_tool("overseer")
             assert result.isError
             assert expected in answer(result)
 
     anyio.run(exercise, removed)
-    with pytest.raises(RepositoryError, match=removed):
-        remember(tmp_path, home, "Keep reviewing the work.", "guardian")
 
     # A launch that adds its session after the deletion sweep still has no profile to write to.
     late = create_session(home, "river", "codex", "account-a", tmp_path)
     publish_launch(launch_path(home, identifier), late.tool, late.account, guardian=late.guardian, repo=tmp_path, channel="", session_id=late.id)
     with pytest.raises(RepositoryError, match="Guardian river has no profile"):
-        remember(tmp_path, home, "Keep reviewing the work.", "guardian")
+        remember(tmp_path, home, "Keep reviewing the work.", "guardian", GuardianCaller(home, {LAUNCH_ID: identifier}).find())
     assert list(guardian_notes(home, "river").parent.iterdir()) == []
 
 
@@ -107,7 +108,7 @@ def test_call_succeeds_when_the_session_date_cannot_be_updated(tmp_path: Path, m
         raise PermissionError("session date is busy")
 
     monkeypatch.setattr(_session_store, "utime", deny_touch)
-    assert overseer_launch(tmp_path, {LAUNCH_ID: identifier}, launch.call_id) == launch
+    assert GuardianCaller(tmp_path, {LAUNCH_ID: identifier}).find(launch.call_id) == launch
 
 
 def test_guardian_rename_rechecks_an_owner_title_before_replacing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -156,7 +157,7 @@ def test_two_sessions_can_call_and_refresh_activity_together(tmp_path: Path) -> 
 
     def call(launch: GuardianLaunch) -> GuardianLaunch | None:
         barrier.wait(timeout=5)
-        return overseer_launch(tmp_path, {LAUNCH_ID: launch.launch_id}, launch.call_id)
+        return GuardianCaller(tmp_path, {LAUNCH_ID: launch.launch_id}).find(launch.call_id)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         assert list(executor.map(call, launches)) == launches

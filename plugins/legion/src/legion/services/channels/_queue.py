@@ -5,6 +5,7 @@ from typing import Literal
 from filelock import Timeout
 from pydantic import BaseModel
 
+from legion.core._launch_record import GuardianLaunch
 from legion.core._home import channel_folder, message_folder
 from legion.services.channels import _channel, _inbox
 
@@ -34,8 +35,10 @@ def has_pending(home: Path, guardian: str, channel: str) -> bool:
     return bool(channel) and _inbox.folder_has_pending(message_folder(home, guardian, channel))
 
 
-def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) -> ChannelBatch:
-    launch, row = _channel.owned_channel(home, "channel")
+def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None], caller: GuardianLaunch | None) -> ChannelBatch:
+    row = _channel.owned_channel(home, "channel", caller)
+    assert caller is not None
+    launch = caller
     descriptor = _channel._descriptor(row.kind)
     state = descriptor.states.get(launch.tool)
     filename = descriptor.receiver_pid_files.get(launch.tool)

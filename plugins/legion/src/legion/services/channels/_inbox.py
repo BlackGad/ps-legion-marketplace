@@ -35,7 +35,7 @@ from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.repository._repository import RepositoryError, calling_guardian
+from legion.services.repository._repository import RepositoryError, require_launch
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -148,8 +148,8 @@ def take[M: BaseModel](
     return messages, False
 
 
-def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) -> InboxBatch:
-    folder = _inbox_path(calling_guardian(home).guardian, home)
+def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None], caller: GuardianLaunch | None) -> InboxBatch:
+    folder = _inbox_path(require_launch(caller).guardian, home)
     try:
         messages, more = take(folder, Message, max_tokens, warn=warn)
     except Timeout:
@@ -163,8 +163,9 @@ def send_to_guardian(
     guardian: str,
     warn: Callable[[str], None],
     progress: Callable[[str], None] | None,
+    caller: GuardianLaunch | None,
 ) -> InboxReceipt:
-    sender = calling_guardian(home).guardian
+    sender = require_launch(caller).guardian
     try:
         exists = guardian_profile(home, guardian).is_file()
     except ValueError:

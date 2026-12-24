@@ -1,12 +1,20 @@
 import json
 from pathlib import Path
+from threading import Barrier
 
 import anyio
 import pytest
 from dispatch_fakes import reserve
 from launch_fakes import seed_guardian
+from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import settings_path
-from legion.core._launch_record import LAUNCH_ID
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    MEMBER,
+    GuardianLaunch,
+    launch_path,
+    publish_launch,
+)
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_rename import rename_session
 from legion.core._session_store import (
@@ -15,6 +23,7 @@ from legion.core._session_store import (
     list_sessions,
     read_session,
 )
+from legion.mcp import server
 from legion.mcp.server import build
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, Implementation, TextContent
@@ -27,6 +36,25 @@ def answer(result: CallToolResult) -> str:
 def attached(result: CallToolResult) -> str:
     assert not result.isError, answer(result)
     return answer(result).split("`")[1]
+
+
+def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> None:
+    opened = create_session(tmp_path, "river", "codex", "", tmp_path, open_chat=True)
+    launch_id = "a" * 32
+    record = create_session(tmp_path, "stone", "codex", "codex-a", tmp_path)
+    path = launch_path(tmp_path, launch_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    publish_launch(path, "codex", "codex-a", guardian="stone", repo=tmp_path, channel="", session_id=record.id)
+    call_id = GuardianLaunch.from_open_chat(opened).call_id
+
+    assert GuardianCaller(tmp_path, {}).find() is None
+    assert GuardianCaller(tmp_path, {}).find(call_id) == GuardianLaunch.from_open_chat(opened)
+    launched = GuardianCaller(tmp_path, {LAUNCH_ID: launch_id})
+    assert launched.require().guardian == "stone"
+    with pytest.raises(ValueError, match="This call ID is not for this launch"):
+        launched.find(call_id)
+    with pytest.raises(ValueError, match=MEMBER):
+        GuardianCaller(tmp_path, {LAUNCH_ID: launch_id, "LEGION_TASK": "task.md"}).find("wrong")
 
 
 def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,9 +130,18 @@ def test_short_id_copies_title_and_handoff(tmp_path: Path) -> None:
     anyio.run(exercise)
 
 
-def test_two_chats_keep_their_notes_separate_on_one_connection(tmp_path: Path) -> None:
+def test_two_chats_keep_their_notes_separate_on_one_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seed_guardian(tmp_path, "river", "Review the work.")
     seed_guardian(tmp_path, "stone", "Run the checks.")
+    both_writing = Barrier(2, timeout=10)
+    remember = server.remember
+
+    def overlapping_write(folder, home, text, scope, caller, **options):
+        assert caller is not None
+        both_writing.wait()
+        return remember(folder, home, text, scope, caller, **options)
+
+    monkeypatch.setattr(server, "remember", overlapping_write)
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as client:
