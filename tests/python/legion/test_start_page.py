@@ -24,6 +24,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
+from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -43,7 +44,6 @@ from legion.core._session_store import (
 from legion.core._settings_models import Agent
 from legion.services.repository._repository import RepositoryError
 from legion.services import limits, status
-from legion.services.sessions._overseer_requests import overseer_launch
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -267,7 +267,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     launch_id = "1" * 32
     publish_launch(launch_path(tmp_path, launch_id), entry.tool, entry.account, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id)
     environment = {LAUNCH_ID: launch_id}
-    assert overseer_launch(tmp_path, environment, None) is not None
+    assert GuardianCaller(tmp_path, environment).find() is not None
 
     exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
     with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
@@ -279,7 +279,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     if answer == "yes\r":
         assert list(folder.iterdir()) == []
         with pytest.raises(ValueError, match=f"Session {entry.id} was removed"):
-            overseer_launch(tmp_path, environment, None)
+            GuardianCaller(tmp_path, environment).find()
         save_thread(tmp_path, entry.id, "another-conversation")
         assert list(folder.iterdir()) == []
     else:
@@ -320,7 +320,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
     reading = Lock()
     overlaps = []
 
-    def read(*_args: object, check_uv: bool = True) -> status.StatusReport:
+    def read(*_args: object, check_uv: bool = True, **_options: object) -> status.StatusReport:
         if not check_uv:
             if not reading.acquire(blocking=False):
                 overlaps.append("status")

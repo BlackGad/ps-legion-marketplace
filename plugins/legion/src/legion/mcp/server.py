@@ -8,13 +8,18 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    Optional,
+)
 
 import anyio
 import psutil
+from click import ClickException
 from anyio.abc import (
     ByteReceiveStream,
     Process,
@@ -40,14 +45,15 @@ from pydantic import (
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
+from legion.core._guardian_caller import GuardianCaller
+from legion.core._place import find_place
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import (
     LAUNCH_ID,
     MEMBER,
     OPEN_CHAT_LIMITS,
-    guardian_call,
+    GuardianLaunch,
     is_member,
-    resolve_guardian_call,
 )
 from legion.core._session import CALL_ID_PATTERN
 from legion.core._run import hidden_creation_flags
@@ -62,6 +68,7 @@ from legion.mcp._paging import (
     paged,
 )
 from legion.mcp._threading import finish_in_thread
+from legion.mcp._tool_context import ToolContext
 from legion.services.channels import (
     _channel,
     _inbox,
@@ -81,13 +88,12 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
-from legion.services.repository._repository import calling_guardian
+from legion.services.repository._repository import require_launch
 from legion.services.status import StatusReport, repository_handoff
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import (
     TakeoverBrief,
     takeover_brief as read_takeover_brief,
-    takeover_launch,
 )
 from legion.services.strategy import StrategyError
 from legion.services.strategy import activity as read_activity
@@ -98,7 +104,6 @@ from legion.services.strategy._write_inputs import Group, input_schema
 CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
-_call_warnings: ContextVar[list[str]] = ContextVar("call_warnings")
 
 
 @dataclass(frozen=True)
@@ -201,13 +206,11 @@ def _progress_sender(ctx: Context, *, limit_check: bool = False) -> Callable[[st
     return send
 
 
-def _chat_folder() -> Path:
-    launch = guardian_call.get()
+def _chat_folder(launch: GuardianLaunch | None) -> Path:
     return launch.repo if launch and launch.open_chat else Path.cwd()
 
 
-def _page_launch() -> str | None:
-    launch = guardian_call.get()
+def _page_launch(launch: GuardianLaunch | None) -> str | None:
     return launch.launch_id if launch else os.environ.get(LAUNCH_ID)
 
 
@@ -216,9 +219,9 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         description="Read the base context, use path to read the place context, or use handoff_session with a short ID to read its full handoff. Follow next and join the page text.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def context(path: str | None = None, page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None, handoff_session: str | None = None) -> str | Page:
+    async def context(ctx: ToolContext, path: str | None = None, page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None, handoff_session: str | None = None) -> str | Page:
         context_home = resolve_directory(legion_home(_resolve_home(home)))
-        launch = await anyio.to_thread.run_sync(lambda: calling_guardian(context_home))
+        launch = require_launch(ctx.caller)
         if handoff_session is not None and path is not None:
             raise ValueError("Read a place by path or a handoff by short session ID in separate calls.")
         if handoff_session is not None:
@@ -229,12 +232,14 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         description="Save one durable owner choice or lesson. Requires current base context and, for repo or team notes, the current place context.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    async def context_write(action: Literal["add"], text: str, repo: str | None = None, scope: MemoryScope = "repo", override: bool = False) -> Annotated[CallToolResult, MemoryReceipt]:
+    async def context_write(
+        ctx: ToolContext, action: Literal["add"], text: str, repo: str | None = None, scope: MemoryScope = "repo", override: bool = False
+    ) -> Annotated[CallToolResult, MemoryReceipt]:
         del action  # The schema accepts only add.
-        folder = Path(repo) if repo is not None else _chat_folder()
+        folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
         selected_home = _resolve_home(home)
         warnings: list[str] = []
-        receipt = await finish_in_thread(lambda: remember(folder, selected_home, text, scope, override=override, warn=warnings.append))
+        receipt = await finish_in_thread(lambda: remember(folder, selected_home, text, scope, ctx.caller, override=override, warn=warnings.append))
         return CallToolResult(
             content=[TextContent(type="text", text=receipt.model_dump_json())],
             structuredContent=receipt.model_dump(mode="json"),
@@ -262,7 +267,7 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
     async def dispatch(
-        ctx: Context, action: Literal["start", "progress", "collect", "close"], request: Request | None = None, id: DispatchId | None = None, abandon: bool = False
+        ctx: ToolContext, action: Literal["start", "progress", "collect", "close"], request: Request | None = None, id: DispatchId | None = None, abandon: bool = False
     ) -> Receipt | CollectResult | str:
         dispatch_home = legion_home(_resolve_home(home))
         if action == "progress":
@@ -272,7 +277,7 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
         progress = _progress_sender(ctx, limit_check=action == "close")
         if action == "start":
             assert request is not None
-            return await finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
+            return await finish_in_thread(lambda: start(dispatch_home, request, ctx.caller, copy_progress=progress))
 
         assert id is not None
         if action == "collect":
@@ -280,10 +285,10 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
             def settle() -> CollectResult:
                 if progress is not None:
                     progress(f"Collecting dispatch {id}...")
-                return collect(dispatch_home, id, abandon=abandon, warn=_call_warnings.get().append)
+                return collect(dispatch_home, id, ctx.caller, abandon=abandon, warn=ctx.warnings.append)
 
             return await finish_in_thread(settle)
-        return await finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=progress, warn=_call_warnings.get().append))
+        return await finish_in_thread(lambda: close_dispatch(dispatch_home, id, ctx.caller, progress=progress, warn=ctx.warnings.append))
 
 
 class Sent(BaseModel):
@@ -295,9 +300,9 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
         description="Read this launch's channel receiver state and unread owner messages. Marks the returned batch read. Read again while more is true.",
         annotations=ToolAnnotations(readOnlyHint=True),
     )
-    async def channel(max_tokens: PageBudget = None) -> _queue.ChannelBatch:
+    async def channel(ctx: ToolContext, max_tokens: PageBudget = None) -> _queue.ChannelBatch:
         channel_home = legion_home(_resolve_home(home))
-        return await finish_in_thread(lambda: _queue.read_batch(channel_home, max_tokens, _call_warnings.get().append))
+        return await finish_in_thread(lambda: _queue.read_batch(channel_home, max_tokens, ctx.warnings.append, ctx.caller))
 
     @server.tool(
         description=(
@@ -310,6 +315,7 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     async def channel_write(
+        ctx: ToolContext,
         action: Literal["send", "react"],
         text: str | None = None,
         format: Literal["text", "markdown"] | None = None,
@@ -322,7 +328,7 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
         deadline = time.monotonic() + CALL_BUDGET
 
         def write() -> Sent:
-            _, row = _channel.owned_channel(channel_home, "channel_write")
+            row = _channel.owned_channel(channel_home, "channel_write", ctx.caller)
             if action == "send":
                 return Sent(ids=_telegram.send(row.id, row.target, text, format, reply_to, files or [], home=channel_home, deadline=deadline))
             assert message is not None  # Required by action validation.
@@ -340,16 +346,16 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
         description="Read this Guardian's unread messages and mark the returned batch read. Read again while more is true.",
         annotations=ToolAnnotations(readOnlyHint=True),
     )
-    async def inbox(max_tokens: PageBudget = None) -> _inbox.InboxBatch:
+    async def inbox(ctx: ToolContext, max_tokens: PageBudget = None) -> _inbox.InboxBatch:
         selected_home = legion_home(_resolve_home(home))
-        return await finish_in_thread(lambda: _inbox.read_batch(selected_home, max_tokens, _call_warnings.get().append))
+        return await finish_in_thread(lambda: _inbox.read_batch(selected_home, max_tokens, ctx.warnings.append, ctx.caller))
 
     @server.tool(
         description="Send a message as this Guardian to the Guardian named by guardian.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     async def inbox_write(
-        ctx: Context,
+        ctx: ToolContext,
         action: Literal["send"],
         text: Annotated[str, Field(min_length=1)],
         guardian: str,
@@ -357,7 +363,7 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
         del action
         selected_home = legion_home(_resolve_home(home))
         progress = _progress_sender(ctx)
-        return await finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, _call_warnings.get().append, progress))
+        return await finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, ctx.warnings.append, progress, ctx.caller))
 
     _close_tool_schemas(server, "inbox", "inbox_write")
 
@@ -367,17 +373,19 @@ def _folder_key(folder: Path) -> str:
 
 
 async def _read_strategy(
-    home: Path | None, group: str, action: str, identifier: str | None, all_items: bool, repo: str | None, page: int, tag: str | None, max_tokens: int | None
+    home: Path | None, launch: GuardianLaunch | None, group: str, action: str, identifier: str | None, all_items: bool, repo: str | None, page: int, tag: str | None, max_tokens: int | None
 ) -> dict[str, object] | Page:
     if (action == "show") != (identifier is not None):
         raise ValueError("id is required for show and not allowed for list")
-    folder = Path(repo) if repo is not None else _chat_folder()
+    folder = Path(repo) if repo is not None else _chat_folder(launch)
 
     async def produce() -> dict[str, object]:
         arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
         return TypeAdapter(dict[str, object]).validate_python(await _run_cli(arguments, home, folder))
 
-    return await paged(group, produce, home=legion_home(_resolve_home(home)), scope=[action, identifier, all_items, _folder_key(folder), _page_launch()], page=page, tag=tag, max_tokens=max_tokens)
+    return await paged(
+        group, produce, home=legion_home(_resolve_home(home)), scope=[action, identifier, all_items, _folder_key(folder), _page_launch(launch)], page=page, tag=tag, max_tokens=max_tokens
+    )
 
 
 def _add_status_tool(server: FastMCP, home: Path | None) -> None:
@@ -391,33 +399,34 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
     )
     async def status(
-        ctx: Context,
+        ctx: ToolContext,
         view: Literal["overview", "takeover"] = "overview",
         repo: str | None = None,
         page: PageNumber = 1,
         tag: str | None = None,
         max_tokens: PageBudget = None,
     ) -> StatusReport | TakeoverBrief | Page:
-        folder = Path(repo) if repo is not None else _chat_folder()
+        folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
         selected_home = _resolve_home(home)
         paging_home = resolve_directory(legion_home(selected_home))
-        launch_id = _page_launch()
+        launch_id = _page_launch(ctx.launch)
         if view == "takeover":
-            receipt = await anyio.to_thread.run_sync(lambda: takeover_launch(folder, paging_home))
-            launch_id = receipt.launch_id
+            place = await anyio.to_thread.run_sync(find_place, folder, paging_home)
+            launch_id = require_launch(ctx.caller, place.main).launch_id
         folder_key = _folder_key(folder)
 
         progress = _progress_sender(ctx, limit_check=True)
 
         async def produce() -> StatusReport | TakeoverBrief:
             if view == "overview":
+                launch = ctx.launch
+                open_chat = launch is not None and launch.open_chat
                 report = StatusReport.model_validate(await _run_cli(["status", "--json"], home, folder))
-                launch = guardian_call.get()
-                if launch and launch.open_chat:
+                if launch and open_chat:
                     handoff = await anyio.to_thread.run_sync(repository_handoff, paging_home, launch.session_id, report.warnings)
                     return report.model_copy(update={"repository": report.repository.model_copy(update={"handoff": handoff})})
                 return report
-            return await finish_in_thread(lambda: read_takeover_brief(folder, selected_home, progress=progress))
+            return await finish_in_thread(lambda: read_takeover_brief(folder, selected_home, ctx.caller, progress=progress))
 
         return await paged("status", produce, home=paging_home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
 
@@ -468,6 +477,17 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     return None
 
 
+class _CallArguments(JsonObject):
+    # The SDK passes the argument mapping through validation to its callback.
+    def __init__(self, arguments: JsonObject, context: ToolContext) -> None:
+        super().__init__(arguments)
+        self.context = context
+
+    def __bool__(self) -> bool:
+        # Keep the context even when the SDK receives a call with no arguments.
+        return True
+
+
 def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
     for tool in server._tool_manager.list_tools():
         if tool.name != "overseer":
@@ -477,9 +497,14 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
             }
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
-    protocol.call_tool(validate_input=False)(server.call_tool)
+
+    async def run_tool(name: str, arguments: JsonObject) -> Any:
+        assert isinstance(arguments, _CallArguments)
+        return await server._tool_manager.call_tool(name, arguments, context=arguments.context, convert_result=True)
+
+    protocol.call_tool(validate_input=False)(run_tool)
     roadmap_call = protocol.request_handlers[CallToolRequest]
-    protocol.call_tool(validate_input=True)(server.call_tool)
+    protocol.call_tool(validate_input=True)(run_tool)
     validated_call = protocol.request_handlers[CallToolRequest]
 
     async def checked_call(request: CallToolRequest) -> ServerResult:
@@ -487,46 +512,47 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
             return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
         tool = request.params.name
         arguments = dict(request.params.arguments or {})
-        launch = None
         session = arguments.pop("session", None) if tool != "overseer" else None
-        owner_home = legion_home(_resolve_home(home)) if session else None
-        if owner_home is not None:
+        ctx = ToolContext(server)
+        owner_home = None
+        if tool != "overseer":
             try:
-                launch = await anyio.to_thread.run_sync(resolve_guardian_call, owner_home, os.environ, session)
-            except ValueError as error:
-                return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))]))
-        warnings: list[str] = []
-        token = _call_warnings.set(warnings)
-        caller = guardian_call.set(launch)
-        try:
-            if launch and launch.open_chat and tool in _CHAT_MAIL_TOOLS:
-                result = ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=OPEN_CHAT_LIMITS)]))
-            elif tool in _ROADMAP_WRITES:
-                # Forward the whole payload so the strategy service can check every field together.
-                if launch and launch.open_chat:
-                    arguments.setdefault("repo", str(launch.repo))
-                params = request.params.model_copy(update={"arguments": {"arguments": arguments}})
-                result = await roadmap_call(request.model_copy(update={"params": params}))
-            else:
-                params = request.params.model_copy(update={"arguments": arguments})
-                result = await validated_call(request.model_copy(update={"params": params}))
-        finally:
-            guardian_call.reset(caller)
-            _call_warnings.reset(token)
-        if isinstance(result.root, CallToolResult):
-            if launch and owner_home is not None and (reason := await open_chat_reminder(owner_home, launch)):
-                result.root.content.append(TextContent(type="text", text=reason))
-                if result.root.structuredContent is not None:
-                    # Some tools show the model only the structured answer. The shell shows warnings.
-                    if not result.root.isError:
-                        result.root.structuredContent["attention"] = reason
-                    warnings.append(reason)
-            if warnings and not result.root.isError:
-                meta = result.root.meta or {}
-                result.root.meta = {**meta, "warnings": [*meta.get("warnings", []), *warnings]}
-        return result
+                owner_home = legion_home(_resolve_home(home))
+                ctx.launch = await anyio.to_thread.run_sync(GuardianCaller(owner_home, os.environ).find, session)
+            except (ClickException, ValueError) as error:
+                if session:
+                    return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))]))
+                ctx.lookup_error = str(error)
+        launch = ctx.launch
+        if launch and launch.open_chat and tool in _CHAT_MAIL_TOOLS:
+            result = ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=OPEN_CHAT_LIMITS)]))
+        elif tool in _ROADMAP_WRITES:
+            # Forward the whole payload so the strategy service can check every field together.
+            if launch and launch.open_chat:
+                arguments.setdefault("repo", str(launch.repo))
+            params = request.params.model_copy(update={"arguments": _CallArguments({"arguments": arguments}, ctx)})
+            result = await roadmap_call(request.model_copy(update={"params": params}))
+        else:
+            params = request.params.model_copy(update={"arguments": _CallArguments(arguments, ctx)})
+            result = await validated_call(request.model_copy(update={"params": params}))
+        return await _finish_call(result, owner_home, launch, ctx.warnings)
 
     protocol.request_handlers[CallToolRequest] = checked_call
+
+
+async def _finish_call(result: ServerResult, owner_home: Path | None, launch: GuardianLaunch | None, warnings: list[str]) -> ServerResult:
+    if isinstance(result.root, CallToolResult):
+        if launch and owner_home is not None and (reason := await open_chat_reminder(owner_home, launch)):
+            result.root.content.append(TextContent(type="text", text=reason))
+            if result.root.structuredContent is not None:
+                # Some tools show the model only the structured answer. The shell shows warnings.
+                if not result.root.isError:
+                    result.root.structuredContent["attention"] = reason
+                warnings.append(reason)
+        if warnings and not result.root.isError:
+            meta = result.root.meta or {}
+            result.root.meta = {**meta, "warnings": [*meta.get("warnings", []), *warnings]}
+    return result
 
 
 def build(home: Optional[Path] = None) -> FastMCP:
@@ -558,6 +584,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(
+        ctx: ToolContext,
         action: Literal["list", "show"],
         id: str | None = None,
         all: bool = False,
@@ -566,13 +593,14 @@ def build(home: Optional[Path] = None) -> FastMCP:
         tag: str | None = None,
         max_tokens: PageBudget = None,
     ) -> dict[str, object] | Page:
-        return await _read_strategy(home, "goals", action, id, all, repo, page, tag, max_tokens)
+        return await _read_strategy(home, ctx.launch, "goals", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="List the backlog, or show one item by id, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def backlog(
+        ctx: ToolContext,
         action: Literal["list", "show"],
         id: str | None = None,
         all: bool = False,
@@ -581,31 +609,32 @@ def build(home: Optional[Path] = None) -> FastMCP:
         tag: str | None = None,
         max_tokens: PageBudget = None,
     ) -> dict[str, object] | Page:
-        return await _read_strategy(home, "backlog", action, id, all, repo, page, tag, max_tokens)
+        return await _read_strategy(home, ctx.launch, "backlog", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def activity(
+        ctx: ToolContext,
         since: str,
         repo: str | None = None,
         page: PageNumber = 1,
         tag: str | None = None,
         max_tokens: PageBudget = None,
     ) -> ActivityLog | Page:
-        folder = Path(repo) if repo is not None else _chat_folder()
+        folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
         owner_home = legion_home(_resolve_home(home))
 
         async def produce() -> ActivityLog:
             return await anyio.to_thread.run_sync(read_activity, folder, since)
 
-        return await paged("activity", produce, home=owner_home, scope=[since, _folder_key(folder), _page_launch()], page=page, tag=tag, max_tokens=max_tokens)
+        return await paged("activity", produce, home=owner_home, scope=[since, _folder_key(folder), _page_launch(ctx.launch)], page=page, tag=tag, max_tokens=max_tokens)
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
-    async def change_strategy(group: Group, arguments: dict[str, object]) -> CallToolResult:
+    async def change_strategy(group: Group, arguments: dict[str, object], caller: GuardianLaunch | None) -> CallToolResult:
         try:
-            result = await anyio.to_thread.run_sync(lambda: write_request(group, arguments, _resolve_home(home)))
+            result = await anyio.to_thread.run_sync(lambda: write_request(group, arguments, _resolve_home(home), caller))
         except StrategyError as error:
             if str(error).startswith("Input validation error:"):
                 return CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))], structuredContent={})
@@ -618,15 +647,15 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description="Change goals, milestones or tasks and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
-    async def goals_write(arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
-        return await change_strategy("goals", arguments)
+    async def goals_write(ctx: ToolContext, arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
+        return await change_strategy("goals", arguments, ctx.caller)
 
     @server.tool(
         description="Change the backlog and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
-    async def backlog_write(arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
-        return await change_strategy("backlog", arguments)
+    async def backlog_write(ctx: ToolContext, arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
+        return await change_strategy("backlog", arguments, ctx.caller)
 
     for name, group in _ROADMAP_WRITES.items():
         registered = server._tool_manager.get_tool(name)

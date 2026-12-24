@@ -9,6 +9,7 @@ from mcp.types import ToolAnnotations
 from legion.cli import _resolve_home
 from legion.core import _launch_record
 from legion.core._atomic_write import FileChangedError
+from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import find_repo_root, legion_home, resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.core._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
@@ -92,8 +93,6 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
         path: str | None = None,
         tool: str | None = None,
     ) -> str:
-        if _launch_record.is_member(os.environ):
-            raise ValueError(_launch_record.MEMBER)
         owner_home = resolve_directory(legion_home(_resolve_home(home)))
         short_id = session.lower() if session and SHORT_ID.fullmatch(session.lower()) else None
         if title is not None and (not session or short_id):
@@ -105,7 +104,14 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
         start_requested = any(value is not None for value in (guardian, name, duty))
         if start_requested and (title is not None or handoff is not None or (session and not short_id)):
             raise ValueError("Start a session, or use its call ID on its own to attach, rename or save a handoff.")
-        launch = await anyio.to_thread.run_sync(_overseer_requests.overseer_launch, owner_home, os.environ, None if short_id else session)
+
+        def find_launch() -> GuardianLaunch | None:
+            launch = GuardianCaller(owner_home, os.environ).find(None if short_id else session)
+            if launch is not None:
+                _overseer_requests.check_overseer_launch(owner_home, launch)
+            return launch
+
+        launch = await anyio.to_thread.run_sync(find_launch)
         if launch and (short_id or start_requested):
             raise ValueError(_launch_record.REATTACH)
         if launch is None and (short_id or start_requested):

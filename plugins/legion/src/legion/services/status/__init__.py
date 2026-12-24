@@ -16,7 +16,6 @@ from legion.services.repository._repository import (
     RepositoryMode,
     code_root,
     repository_mode,
-    calling_guardian,
 )
 from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
 from legion.services.strategy import (
@@ -30,6 +29,7 @@ from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._stop_event import running_members
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
+from legion.core._launch_record import GuardianLaunch
 from legion.core._home import (
     guardian_profile,
     legion_home,
@@ -339,7 +339,7 @@ def repository_handoff(home: Path, session_id: str, warnings: list[str]) -> Hand
     return part.state
 
 
-def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) -> StatusReport:
+def status(repo: Path, home: Optional[Path] = None, *, caller: GuardianLaunch | None = None, check_uv: bool = True) -> StatusReport:
     home = legion_home(home)
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
@@ -383,11 +383,9 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
     channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)
     if repository.mode != "none":
         repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings)})
-    caller = ""
-    with suppress(RepositoryError):
-        caller = calling_guardian(home).session_id
+    session_id = caller.session_id if caller else ""
     sessions = list_sessions(home, warnings.append) if guardians else []
-    repository = repository.model_copy(update={"handoff": repository_handoff(home, caller, warnings)})
+    repository = repository.model_copy(update={"handoff": repository_handoff(home, session_id, warnings)})
     activity: dict[str, list[StatusSession]] = {guardian: [] for guardian in guardians}
     visible = [session for session in sessions if session.guardian in activity]
     preview = visible[:5]

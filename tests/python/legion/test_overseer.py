@@ -23,6 +23,7 @@ import pytest
 from cli_runner import run
 from cli_runner import terminal as terminal_keys
 from launch_fakes import (
+    fixture_caller,
     launch_payload,
     seed_guardian,
     start_prepared,
@@ -39,6 +40,7 @@ from legion.core import (
 )
 from legion.core._context import required_reads
 from legion.core._guardian import Guardian
+from legion.core._guardian_caller import GuardianCaller
 from legion.core._place import find_place
 from legion.core._session import Session
 from legion.core._session_handoff import read_handoff, save_handoff
@@ -726,10 +728,10 @@ def test_two_live_guardians_share_repository_operations(
             assert run(["--home", str(home), "mcp", "inbox_write", "-p", "action", "send", "-p", "guardian", "second", "-p", "text", "for the peer"]) == 0
             assert not _inbox.has_pending("fixture", home)
             assert _inbox.has_pending("second", home)
-            item = write_strategy(repo, "backlog", "add", {"title": "Idea", "origin": "owner", "reason": "Later"}, intent="Record the idea", tags={}, home=home)
+            item = write_strategy(repo, "backlog", "add", {"title": "Idea", "origin": "owner", "reason": "Later"}, intent="Record the idea", tags={}, home=home, caller=fixture_caller(home))
             entry = cast(dict[str, object], item["item"])
             seen = backlog_list(repo).tags
-            write_strategy(repo, "backlog", "set", {**entry, "reason": "First edit"}, tags=seen, home=home)
+            write_strategy(repo, "backlog", "set", {**entry, "reason": "First edit"}, tags=seen, home=home, caller=fixture_caller(home))
             assert dispatch_fakes.reserve(home, "prior-run", repo=repo, account="removed-account", tool="codex", launch_id=first.launch_id)
             _journal.fail_unclaimed(home, "prior-run", "fixture failed before starting")
 
@@ -739,10 +741,10 @@ def test_two_live_guardians_share_repository_operations(
             [message] = json.loads(capsys.readouterr().out)["data"]["messages"]
             assert (message["from"], message["text"]) == ("Guardian fixture", "for the peer")
             with pytest.raises(StrategyError, match="changed since you read it"):
-                write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home)
-            assert _admit.close_dispatch(home, "prior-run").splitlines()[0] == "closed: dispatch prior-run"
+                write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home, caller=fixture_caller(home))
+            assert _admit.close_dispatch(home, "prior-run", fixture_caller(home)).splitlines()[0] == "closed: dispatch prior-run"
         assert {row.id: [session.repository for session in row.sessions] for row in status(repo, home).guardians} == {"fixture": [root], "second": [root]}
-        assert _repository.require_guardian(repo, home).guardian == "second"
+        assert _repository.require_guardian(repo, home, fixture_caller(home)).guardian == "second"
 
 
 @pytest.fixture
@@ -953,7 +955,7 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
         os.utime(sessions_folder(home) / receipt.session_id / "session.json", (earlier, earlier))
         _inbox.send("fixture", "repo-a", "message for older launch with newer activity", home)
         assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[:3] == ["queue", "--thread", THREAD]
-        _repository.calling_guardian(home, launch_id=receipt.launch_id)
+        GuardianCaller(home, {}).find(launch_id=receipt.launch_id)
         _inbox.send("fixture", "repo-a", "message for the newest", home)
         pointer = queued.read_text(encoding="utf-8").splitlines()[-1]
         assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]

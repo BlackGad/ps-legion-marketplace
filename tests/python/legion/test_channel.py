@@ -71,14 +71,15 @@ def saved_channels(home: Path) -> list[dict[str, Any]]:
     return json.loads(settings_path(home).read_text(encoding="utf-8"))["channels"]
 
 
-def test_channel_tool_reports_a_deleted_session(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_channel_tool_reports_a_deleted_session(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     identifier = "a" * 32
     session = create_session(home, "keeper", "claude", "claude1", home)
     publish_launch(launch_path(home, identifier), "claude", "claude1", guardian="keeper", repo=home, channel="", session_id=session.id)
     monkeypatch.setenv(LAUNCH_ID, identifier)
     delete_session(home, session.id)
-    with pytest.raises(_channel.ChannelError, match=f"Session {session.id} was removed"):
-        _channel.owned_channel(home, "channel tool")
+    assert run(["--home", str(home), "mcp", "channel"]) == 1
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["error"]["message"] == f"Session {session.id} was removed."
 
 
 def test_add_binds_a_guardian_and_a_repeat_skips(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

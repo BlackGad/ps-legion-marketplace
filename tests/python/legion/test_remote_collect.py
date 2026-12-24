@@ -13,7 +13,7 @@ import anyio
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import authorize, register_launch
+from launch_fakes import fixture_caller, authorize, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from ssh_fake import SYSTEM, Workers
 
@@ -134,7 +134,7 @@ class Bench:
         assert self.row()["state"] == state
 
     def collect(self, *, abandon: bool = False) -> CollectResult:
-        return collect(self.home, ID, abandon=abandon)
+        return collect(self.home, ID, fixture_caller(self.home), abandon=abandon)
 
 
 @pytest.fixture
@@ -451,7 +451,7 @@ def test_collect_refuses_other_repository_before_any_ssh(bench: Bench, monkeypat
     bench.claim("lost")
     for abandon in (False, True):
         with pytest.raises(RepositoryError, match="Read current context"):
-            collect(bench.home, ID, abandon=abandon)
+            collect(bench.home, ID, fixture_caller(bench.home), abandon=abandon)
     assert bench.workers.calls() == []
     assert not list(bench.output.iterdir())
 

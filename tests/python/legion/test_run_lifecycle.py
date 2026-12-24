@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 import psutil
 import pytest
+from launch_fakes import fixture_caller
 from click.testing import CliRunner
 from container_fakes import Containers
 from filelock import FileLock
@@ -129,7 +130,7 @@ class Placement:
         return Waited(result.exit_code, result.output)
 
     def collect(self, *, abandon: bool = False) -> CollectResult:
-        return collect(self.home, ID, abandon=abandon)
+        return collect(self.home, ID, fixture_caller(self.home), abandon=abandon)
 
     def collect_when_sealed(self) -> str:
         def collect() -> str:
@@ -153,7 +154,7 @@ class Placement:
         assert _journal.reserved_outputs(self.home) == set()
         assert _journal.unsettled(self.home) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
-        close_result, limits = close_dispatch(self.home, ID).splitlines()
+        close_result, limits = close_dispatch(self.home, ID, fixture_caller(self.home)).splitlines()
         assert close_result == f"closed: dispatch {ID}"
         assert limits.strip()
         if os.name == "nt":
@@ -177,7 +178,7 @@ class Placement:
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is not None
         assert _journal.reserved_outputs(self.home)
         with pytest.raises(DispatchError, match=f"legion mcp dispatch -p action collect -p id {ID}"):
-            close_dispatch(self.home, ID)
+            close_dispatch(self.home, ID, fixture_caller(self.home))
 
 
 class Standard(Placement):
@@ -255,7 +256,7 @@ class Ssh(Placement):
             worktree=self.worktree,
             attachments=[attachment],
         )
-        self.launcher_pid = start(self.home, request).runner_pid
+        self.launcher_pid = start(self.home, request, fixture_caller(self.home)).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for(self.run_folder() / "progress.log", "member output")

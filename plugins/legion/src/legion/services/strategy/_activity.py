@@ -4,7 +4,7 @@ import hashlib
 import os
 import re
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +18,7 @@ from legion.core._home import (
     legion_home,
     resolve_directory,
 )
-from legion.core._launch_record import is_member
+from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._run import RunResult
 from legion.core._strategy_models import (
     ActivityEntry,
@@ -358,6 +358,7 @@ def _open(
     home: Path | None,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
+    caller: GuardianLaunch | None = None,
 ) -> StrategySession:
     legion = repo / ".legion"
     state, temp = legion / "state", legion / "temp"
@@ -365,7 +366,7 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error(_repository.MISSING_REPOSITORY_SETUP)
-    author = _repository.require_guardian(repo, legion_home(home)).guardian if operation in ("write", "repair") else ""
+    author = _repository.require_guardian(repo, legion_home(home), caller).guardian if operation in ("write", "repair") else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
     current.author = author
     if operation != "repair" and not current.interrupted:
@@ -400,6 +401,7 @@ def session(
     *,
     operation: Literal["write", "repair", "read", "activity"],
     resolved: bool = False,
+    caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None = None,
 ) -> Iterator[StrategySession]:
     if is_member(os.environ):
         raise StrategyError(f"Legion members cannot {MEMBER_REFUSAL[operation]}")
@@ -420,8 +422,9 @@ def session(
         # An ordinary Git repository, or one with copied or ignored scaffold files, never reaches the guard.
         if repository_mode(repo) == "none":
             raise refuse(_repository.MISSING_REPOSITORY_SETUP)
+        launch = caller() if callable(caller) else caller
         with _guard.guard(repo) as guard:
-            yield _open(repo, home, guard, operation)
+            yield _open(repo, home, guard, operation, launch)
     except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
@@ -430,8 +433,8 @@ def session(
         raise StrategyError(str(error)) from None
 
 
-def repair(repo: Path, home: Path) -> str:
-    with session(repo, home, operation="repair") as current:
+def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:
+    with session(repo, home, operation="repair", caller=caller) as current:
         # Both recoveries need the state folder reconciled with Git first: commit or restore what the write left.
         if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
             raise StrategyError(f"commit or restore {dirty} first")

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import os
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from legion.cli.reports._report import Reading, report_errors
+from legion.core._guardian_caller import GuardianCaller
+from legion.core._home import legion_home
 
 if TYPE_CHECKING:
     from legion.console import View
@@ -22,11 +26,13 @@ class StatusReport:
         from legion.services.strategy import StrategyError
 
         with report_errors(RepositoryError, StrategyError, OSError):
-            data = status(self.repo, self.home) if check_uv else status(self.repo, self.home, check_uv=False)
+            caller = None
+            with suppress(ValueError):
+                caller = GuardianCaller(legion_home(self.home), os.environ).find()
+            data = status(self.repo, self.home, caller=caller, check_uv=check_uv)
         return Reading(data, messages=data.warnings)
 
     def view(self, reading: Reading[StatusData]) -> View:
         from legion.cli._status_view import status_view
-        from legion.core._home import legion_home
 
         return status_view(reading.data, home=legion_home(self.home), legion=self.command)

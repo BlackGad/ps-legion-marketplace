@@ -11,6 +11,7 @@ from mcp.types import TextContent
 
 from legion.cli import main
 from legion.core._home import settings_path
+from legion.core._launch_record import GuardianLaunch
 from legion.mcp.server import build
 from legion.services.dispatch import Receipt, Request
 
@@ -54,7 +55,7 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     )
     entered: list[Request] = []
 
-    def record(_home: Path, value: Request, **_kwargs: object) -> Receipt:
+    def record(_home: Path, value: Request, _caller: GuardianLaunch | None, **_kwargs: object) -> Receipt:
         entered.append(value)
         return receipt
 
@@ -135,7 +136,7 @@ def test_dispatch_schema_exposes_optional_task_key(tmp_path: Path) -> None:
 def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[Request] = []
 
-    def record(_home: Path, request: Request, **_kwargs: object) -> Receipt:
+    def record(_home: Path, request: Request, _caller: GuardianLaunch | None, **_kwargs: object) -> Receipt:
         requests.append(request)
         return Receipt(
             id=request.id,

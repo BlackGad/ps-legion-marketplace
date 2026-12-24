@@ -12,7 +12,7 @@ import anyio
 import pytest
 from app_fakes import make_link
 from jsonschema import Draft202012Validator
-from launch_fakes import authorize, register_launch
+from launch_fakes import fixture_caller, authorize, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -1129,10 +1129,10 @@ def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: M
     hook.unlink()
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     with pytest.raises(StrategyError, match=r"commit or restore .* first"):
-        repair(repo, repo.parent)
+        repair(repo, repo.parent, fixture_caller(repo.parent))
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     git(owner, "commit", "--quiet", "-m", "Reconcile the interrupted write")
-    assert repair(repo, repo.parent).startswith("repaired:")
+    assert repair(repo, repo.parent, fixture_caller(repo.parent)).startswith("repaired:")
     mcp_write(repo, "backlog_write", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     assert subject(owner) == 'backlog: add "Retried"'
 
@@ -1840,7 +1840,9 @@ def test_tags_needed_per_write(
     intent = "Owner wants this." if action == "add" and target.get("kind") != "task" else None
 
     def run(tags: dict[str, str]) -> dict[str, object]:
-        return write_strategy(repo, group, action, None if action == "reorder" else payload, why, Target.model_validate(target), intent=intent, tags=tags, home=repo.parent)
+        return write_strategy(
+            repo, group, action, None if action == "reorder" else payload, why, Target.model_validate(target), intent=intent, tags=tags, home=repo.parent, caller=fixture_caller(repo.parent)
+        )
 
     for path in needed:
         with pytest.raises(StrategyError, match=re.escape(path)):
@@ -1849,11 +1851,11 @@ def test_tags_needed_per_write(
 
 
 def reorder_backlog(repo: Path, order: list[str], tags: dict[str, str]) -> dict[str, Any]:
-    return write_strategy(repo, "backlog", "reorder", target=Target(order=order), tags=tags, home=repo.parent)
+    return write_strategy(repo, "backlog", "reorder", target=Target(order=order), tags=tags, home=repo.parent, caller=fixture_caller(repo.parent))
 
 
 def set_reason(repo: Path, entry: dict[str, Any], reason: str, tags: dict[str, str]) -> dict[str, Any]:
-    return write_strategy(repo, "backlog", "set", {**entry, "reason": reason}, tags=tags, home=repo.parent)
+    return write_strategy(repo, "backlog", "set", {**entry, "reason": reason}, tags=tags, home=repo.parent, caller=fixture_caller(repo.parent))
 
 
 def test_empty_vs_none_order_tags(tagged_repo: Path) -> None:
@@ -1896,9 +1898,9 @@ def test_write_and_repair_without_a_guardian_launch_change_nothing(shared_repo: 
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")
     message = "Read current context" if kind == "other-repository" else "no Guardian launch for"
     with pytest.raises(StrategyError, match=message):
-        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent)
+        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent, caller=fixture_caller(shared_repo.parent))
     with pytest.raises(StrategyError, match=message):
-        repair(shared_repo, shared_repo.parent)
+        repair(shared_repo, shared_repo.parent, fixture_caller(shared_repo.parent))
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")) == before
     assert not (shared_repo / ".legion/temp/activity.json").exists()
 
@@ -1917,15 +1919,15 @@ def test_another_guardian_writes_with_current_tags(shared_repo: Path, monkeypatc
 def test_direct_writes_use_the_launched_home_and_an_explicit_home_wins(shared_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))  # The receipt lives here.
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "elsewhere")
-    assert write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={})["item"]
+    assert write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, caller=fixture_caller(shared_repo.parent))["item"]
     with pytest.raises(StrategyError, match="no Guardian launch for"):
-        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path / "other")
+        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path / "other", caller=fixture_caller(tmp_path / "other"))
 
 
 def test_write_through_an_alias_of_the_repository_uses_the_receipt(shared_repo: Path, tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     make_link(alias, shared_repo)
-    result = write_strategy(alias, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)
+    result = write_strategy(alias, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path, caller=fixture_caller(tmp_path))
     assert cast(dict[str, Any], result["item"])["title"] == "Idea"
 
 
@@ -1943,7 +1945,17 @@ def test_set_without_item_tag_is_refused(shared_repo: Path) -> None:
 
 
 def test_add_goal_with_empty_tags_succeeds(shared_repo: Path) -> None:
-    result = write_strategy(shared_repo, "goals", "add", {"title": "New"}, target=Target.model_validate(GOAL_TARGET), intent="Owner wants this.", tags={}, home=shared_repo.parent)
+    result = write_strategy(
+        shared_repo,
+        "goals",
+        "add",
+        {"title": "New"},
+        target=Target.model_validate(GOAL_TARGET),
+        intent="Owner wants this.",
+        tags={},
+        home=shared_repo.parent,
+        caller=fixture_caller(shared_repo.parent),
+    )
     assert result["tags"]
 
 
@@ -1954,11 +1966,11 @@ def test_first_task_add_needs_explicit_none_for_order_file(shared_repo: Path) ->
     git(repo, "commit", "--quiet", "-am", "Review has no tasks yet")
     task = Target.model_validate(TASK_TARGET)
     with pytest.raises(StrategyError, match=rf"^read {re.escape(REVIEW_ORDER)} first$"):
-        write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={}, home=repo.parent)
+        write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={}, home=repo.parent, caller=fixture_caller(repo.parent))
     assert not order_file.exists()
     first_order_tag = goals_list(repo).tags[REVIEW_ORDER]
     assert first_order_tag == "none"
-    assert write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={REVIEW_ORDER: first_order_tag}, home=repo.parent)["tags"]
+    assert write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={REVIEW_ORDER: first_order_tag}, home=repo.parent, caller=fixture_caller(repo.parent))["tags"]
 
 
 def test_stale_tag_is_refused_with_paths_and_log_tag(tagged_repo: Path) -> None:
@@ -2001,7 +2013,7 @@ def test_unnamed_file_under_removed_folder_is_refused(closing_repo: Path) -> Non
     git(repo, "commit", "--quiet", "-m", "Add a file inside the goal")
     before = commits(repo)
     with pytest.raises(StrategyError) as failure:
-        write_strategy(repo, "goals", "close", stored(repo, GOAL_FILE), "Done", Target(kind="goal", history_file="goals-2026.md"), tags=tags, home=repo.parent)
+        write_strategy(repo, "goals", "close", stored(repo, GOAL_FILE), "Done", Target(kind="goal", history_file="goals-2026.md"), tags=tags, home=repo.parent, caller=fixture_caller(repo.parent))
     assert str(failure.value).splitlines() == ["changed since you read it:", f"{note} (you saw no tag)", "read fresh"]
     assert (repo / ".legion/state" / note).is_file()
     assert commits(repo) == before
@@ -2018,7 +2030,7 @@ def test_unrelated_extra_tags_are_ignored(tagged_repo: Path) -> None:
 def test_close_with_merged_list_and_show_tags_succeeds(closing_repo: Path) -> None:
     repo = closing_repo
     shown = backlog_show(repo, ITEM_TWO)
-    result = write_strategy(repo, "backlog", "close", stored(repo, BACKLOG_ITEM), "Done", tags=backlog_list(repo).tags | shown.tags, home=repo.parent)
+    result = write_strategy(repo, "backlog", "close", stored(repo, BACKLOG_ITEM), "Done", tags=backlog_list(repo).tags | shown.tags, home=repo.parent, caller=fixture_caller(repo.parent))
     assert result["outcome"] == "removed"
     assert not (repo / ".legion/state" / BACKLOG_NOTE).exists()
     assert stored(repo, BACKLOG_ORDER) == []
@@ -2036,7 +2048,7 @@ def test_refusal_lists_all_conflicts_and_uses_the_oldest_seen_tag(closing_repo: 
     note.write_text("More details\n", encoding="utf-8")
     git(repo, "commit", "--quiet", "-am", "Save new details")
     with pytest.raises(StrategyError) as failure:
-        write_strategy(repo, "backlog", "close", stored(repo, BACKLOG_ITEM), "Done", tags=tags, home=repo.parent)
+        write_strategy(repo, "backlog", "close", stored(repo, BACKLOG_ITEM), "Done", tags=tags, home=repo.parent, caller=fixture_caller(repo.parent))
     assert str(failure.value).splitlines() == [
         "changed since you read it:",
         f"{BACKLOG_ITEM} (you saw none)",
@@ -2079,18 +2091,18 @@ def test_worked_example_reorder_refused_then_adjusted_retry_accepted(tagged_repo
     authorize(repo, monkeypatch, "a")
     tag = goals_show(repo, GOAL).tags[MILESTONE_ORDER]
     authorize(repo, monkeypatch, "b")
-    write_strategy(repo, "goals", "reorder", target=Target.model_validate(target), tags={MILESTONE_ORDER: tag}, home=repo.parent)
+    write_strategy(repo, "goals", "reorder", target=Target.model_validate(target), tags={MILESTONE_ORDER: tag}, home=repo.parent, caller=fixture_caller(repo.parent))
     authorize(repo, monkeypatch, "a")
     adjusted = Target.model_validate({**target, "order": [POLISH, REVIEW, DOCS]})
     with pytest.raises(StrategyError, match=f"read the log from {tag}$"):
-        write_strategy(repo, "goals", "reorder", target=adjusted, tags={MILESTONE_ORDER: tag}, home=repo.parent)
+        write_strategy(repo, "goals", "reorder", target=adjusted, tags={MILESTONE_ORDER: tag}, home=repo.parent, caller=fixture_caller(repo.parent))
     entries = read_activity(repo, tag).entries
     assert entries[0].tag == tag
     assert entries[-1].by == "guardian-b"
     assert entries[-1].what == 'goals: reorder "Build docs"'
     assert entries[-1].files == [MILESTONE_ORDER]
     fresh = goals_show(repo, GOAL).tags
-    assert write_strategy(repo, "goals", "reorder", target=adjusted, tags=fresh, home=repo.parent)["order"] == [POLISH, REVIEW, DOCS]
+    assert write_strategy(repo, "goals", "reorder", target=adjusted, tags=fresh, home=repo.parent, caller=fixture_caller(repo.parent))["order"] == [POLISH, REVIEW, DOCS]
 
 
 def test_backlog_add_by_other_does_not_refuse(tagged_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2098,10 +2110,10 @@ def test_backlog_add_by_other_does_not_refuse(tagged_repo: Path, monkeypatch: py
     authorize(repo, monkeypatch, "a")
     tags = goals_show(repo, GOAL).tags
     authorize(repo, monkeypatch, "b")
-    write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=repo.parent)
+    write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=repo.parent, caller=fixture_caller(repo.parent))
     authorize(repo, monkeypatch, "a")
     target = Target.model_validate({**ORDER_TARGET, "order": [REVIEW, DOCS]})
-    assert write_strategy(repo, "goals", "reorder", target=target, tags=tags, home=repo.parent)["order"] == [REVIEW, DOCS]
+    assert write_strategy(repo, "goals", "reorder", target=target, tags=tags, home=repo.parent, caller=fixture_caller(repo.parent))["order"] == [REVIEW, DOCS]
 
 
 @pytest.mark.integration
@@ -2113,7 +2125,7 @@ def test_matching_tags_keep_the_unsaved_edit_check(closing_repo: Path) -> None:
     entry = stored(repo, BACKLOG_ITEM)
     tags = backlog_list(repo).tags | backlog_show(repo, ITEM_TWO).tags
     with pytest.raises(StrategyError, match=f"commit or restore {BACKLOG_NOTE} first"):
-        write_strategy(repo, "backlog", "close", entry, "Done", tags=tags, home=repo.parent)
+        write_strategy(repo, "backlog", "close", entry, "Done", tags=tags, home=repo.parent, caller=fixture_caller(repo.parent))
     assert note.read_text(encoding="utf-8") == "Unsaved owner edit\n"
 
 

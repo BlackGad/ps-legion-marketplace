@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import logging
+import os
 import re
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -15,7 +16,9 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 from starlette.responses import JSONResponse, StreamingResponse
 
-from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
+from legion.core._guardian_caller import GuardianCaller
+from legion.core._session_removed import SessionRemovedError
+from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch, current_guardian_launch
 from legion.host._post_form import PostForm
 from legion.host._post_submission import PostSubmission
 from legion.services.post import (
@@ -26,7 +29,6 @@ from legion.services.post import (
     Post,
     PostError,
 )
-from legion.services.repository._repository import RepositoryError, calling_guardian
 
 _LETTERS = "/post/letters"
 _CHUNK_BYTES = 64 * 1024
@@ -78,13 +80,12 @@ class PostDoor:
 
     def _verify(self, identifier: str) -> GuardianLaunch:
         try:
-            launch = calling_guardian(self.home, launch_id=identifier)
-        except RepositoryError as error:
-            message = str(error) if error.removed_session else "Post needs a verified Guardian launch"
-            raise HTTPException(403, message) from None
+            launch = GuardianCaller(self.home, os.environ).find(launch_id=identifier)
+        except SessionRemovedError as error:
+            raise HTTPException(403, str(error)) from None
         except (OSError, ValueError, RecursionError):
             raise HTTPException(403, "Post needs a verified Guardian launch") from None
-        if launch.pairing is not None:
+        if launch is None or launch.pairing is not None:
             raise HTTPException(403, "Post needs a verified Guardian launch")
         return launch
 
@@ -103,14 +104,14 @@ class PostDoor:
 
     async def submit(self, request: Request) -> dict[str, str]:
         identifier = self._identifier(request)
-        await self._work(partial(self._verify, identifier))
+        launch = await self._work(partial(self._verify, identifier))
         self._require_post()
         if self.uploads.locked():
             raise HTTPException(503, "Post is receiving other packs. Retry with the same message ID")
         await self.uploads.acquire()
         try:
             form = await PostForm(request).parse()
-            work = self._work(partial(self._send, identifier, form))
+            work = self._work(partial(self._send, launch, form))
         except BaseException:
             self.uploads.release()
             raise
@@ -123,7 +124,7 @@ class PostDoor:
         # Retrieve failures even when the request has already gone away.
         work.exception()
 
-    def _send(self, identifier: str, form: FormData) -> str:
+    def _send(self, launch: GuardianLaunch, form: FormData) -> str:
         uploads = form.multi_items()
         try:
             metadata = [value for value in form.getlist("metadata") if isinstance(value, str)]
@@ -135,8 +136,13 @@ class PostDoor:
             except (ValidationError, ValueError):
                 raise PostError("Invalid Post metadata or part ID") from None
             destination = submission.destination.known(self.home)
-            launch = self._verify(identifier)
-            return self._require_post().send(self._mailbox(launch), destination, submission.message_id, submission.manifest, streams, reply_to=submission.reply_to)
+            try:
+                current = current_guardian_launch(self.home, launch)
+            except SessionRemovedError as error:
+                raise HTTPException(403, str(error)) from None
+            if current is None or current.pairing is not None:
+                raise HTTPException(403, "Post needs a verified Guardian launch")
+            return self._require_post().send(self._mailbox(current), destination, submission.message_id, submission.manifest, streams, reply_to=submission.reply_to)
         finally:
             for _, upload in uploads:
                 if isinstance(upload, UploadFile):

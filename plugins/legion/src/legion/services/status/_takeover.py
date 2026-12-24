@@ -24,7 +24,7 @@ from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
     RepositoryMode,
-    calling_guardian,
+    require_launch,
     repository_mode,
 )
 from legion.services.status import (
@@ -131,17 +131,12 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def takeover_launch(folder: Path, home: Path) -> GuardianLaunch:
+def takeover_brief(folder: Path, home: Path | None, caller: GuardianLaunch | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
+    home = resolve_directory(legion_home(home))
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot read a takeover brief.")
     place = find_place(folder, home)
-    return calling_guardian(home, place.main)
-
-
-def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
-    home = resolve_directory(legion_home(home))
-    receipt = takeover_launch(folder, home)
-    place = find_place(folder, home)
+    receipt = require_launch(caller, place.main)
     repo = place.main
     settings_state, settings, _ = read_settings_state(home)
     channel = receipt.channel if _channel.launch_binding(settings, receipt) is not None else ""

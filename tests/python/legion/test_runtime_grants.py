@@ -9,6 +9,7 @@ from typing import Any
 
 import psutil
 import pytest
+from launch_fakes import fixture_caller
 from container_fakes import Containers
 from test_contained import (
     CONTAINED_WAIT,
@@ -240,7 +241,7 @@ def test_detached_runtime_grants_cleanup_after_runner_loss(
     finally:
         hold.unlink(missing_ok=True)
     monkeypatch.delenv(name)
-    assert collect(dispatch.home, "boxed").model_dump() == {"state": "settled", "message": "collected: dispatch boxed"}
+    assert collect(dispatch.home, "boxed", fixture_caller(dispatch.home)).model_dump() == {"state": "settled", "message": "collected: dispatch boxed"}
     assert not list(containers.state.glob("*.container"))
     starts = [call for call in containers.calls() if "start" in call and "/opt/legion/guest.py" in call]
     assert len(starts) == 1

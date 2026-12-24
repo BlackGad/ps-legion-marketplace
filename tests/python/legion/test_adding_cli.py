@@ -25,6 +25,7 @@ from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
 from launch_fakes import (
+    fixture_caller,
     authorize,
     read_contexts,
     register_launch,
@@ -914,7 +915,7 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
         id="second", repo=repo, worktree=worktree, account=sample.id, mode="build", brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first"
     )
     with pytest.raises(DispatchError, match="cannot resume first"):
-        start(tmp_path, request)
+        start(tmp_path, request, fixture_caller(tmp_path))
     assert _journal.get(tmp_path, "second") is None
 
 
@@ -1163,7 +1164,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     # The first start created the owner's notes, so the base context changed.
     read_contexts(tmp_path, "a" * 32)
     with pytest.raises(DispatchError, match="cannot run as a member"):
-        start(tmp_path, member_request(repo, worktree, page_tool))
+        start(tmp_path, member_request(repo, worktree, page_tool), fixture_caller(tmp_path))
 
 
 @pytest.mark.parametrize("page_tool", ["Member only"], indirect=True)
@@ -1178,7 +1179,7 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     assert "cannot oversee" in capsys.readouterr().err
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, page_tool)
-    start(tmp_path, request)
+    start(tmp_path, request, fixture_caller(tmp_path))
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     launch = json.loads(row["launch"])
@@ -1190,7 +1191,7 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     assert _journal.claim(tmp_path, request.id, process.pid, process.create_time())
     assert _journal.finish(tmp_path, request.id, process.pid, "done", exit_code=0, session_id="13131313-1313-1313-1313-131313131313", settlement_cleanup=True, result_collected=True)
     with pytest.raises(DispatchError, match="quill plan failed: resume is not supported"):
-        start(tmp_path, request.model_copy(update={"id": "again", "resume": request.id}))
+        start(tmp_path, request.model_copy(update={"id": "again", "resume": request.id}), fixture_caller(tmp_path))
 
 
 def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1202,7 +1203,7 @@ def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, m
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, sample)
-    start(tmp_path, request)
+    start(tmp_path, request, fixture_caller(tmp_path))
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     assert json.loads(row["request"])["fallback"] == f"{request.report}.stdout.md"

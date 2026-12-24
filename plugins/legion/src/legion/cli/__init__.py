@@ -673,12 +673,17 @@ def _limit_check_progress(account: str) -> None:
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
+    from legion.core._guardian_caller import GuardianCaller
     from legion.services.repository import _dismiss
     from legion.services.repository._repository import RepositoryError
 
     try:
-        context.exit(_dismiss.dismiss(Path.cwd(), _home.legion_home(context.meta["session_home"]), yes))
-    except (RepositoryError, OSError, _home.LinkedGuardiansLockError) as error:
+        home = _home.legion_home(context.meta["session_home"])
+        caller = None
+        with suppress(ValueError):
+            caller = GuardianCaller(home, os.environ).find()
+        context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller))
+    except (RepositoryError, ValueError, OSError, _home.LinkedGuardiansLockError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 
@@ -687,12 +692,14 @@ def dismiss(context: click.Context, yes: bool) -> None:
 @_repo_option
 @click.pass_context
 def repair(context: click.Context, repo: Path | None) -> None:
+    from legion.core._guardian_caller import GuardianCaller
     from legion.services.strategy._activity import repair as repair_activity
     from legion.services.strategy._read import StrategyError
 
     try:
-        click.echo(repair_activity(repo or Path.cwd(), _home.legion_home(context.meta["session_home"])))
-    except StrategyError as error:
+        home = _home.legion_home(context.meta["session_home"])
+        click.echo(repair_activity(repo or Path.cwd(), home, GuardianCaller(home, os.environ).find))
+    except (StrategyError, ValueError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
 

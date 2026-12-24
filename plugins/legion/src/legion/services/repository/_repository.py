@@ -12,14 +12,11 @@ from legion.core._home import (
     REQUIRED_FILES,
     resolve_directory,
 )
-from legion.core._launch_record import (
-    GuardianLaunch,
-    is_member,
-    resolve_guardian_call,
-)
+from legion.core._launch_record import GuardianLaunch, current_guardian_launch
 from legion.core._place import find_place
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
+from legion.core._session_store import session_removed
 from legion.core._session_removed import SessionRemovedError
 from legion.core._settings_models import ToolDescriptor
 from legion.core._text import (
@@ -46,9 +43,7 @@ RepositoryMode = Literal["none", "Private", "Shared"]
 
 
 class RepositoryError(RuntimeError):
-    def __init__(self, message: str, *, removed_session: bool = False) -> None:
-        super().__init__(message)
-        self.removed_session = removed_session
+    pass
 
 
 class ExternalEdit(BaseModel):
@@ -181,27 +176,39 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     return _append(path, read_optional(path), "\n".join(missing) + "\n")
 
 
-def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | None = None) -> GuardianLaunch:
-    try:
-        launch = None if is_member(os.environ) else resolve_guardian_call(home, os.environ, launch_id=launch_id)
-    except ValueError as error:
-        raise RepositoryError(str(error), removed_session=isinstance(error, SessionRemovedError)) from None
+def require_launch(launch: GuardianLaunch | None, place: Path | None = None) -> GuardianLaunch:
     if launch is None:
-        message = f"no Guardian launch for {repo}" if repo is not None else "no Guardian launch"
+        message = f"no Guardian launch for {place}" if place is not None else "no Guardian launch"
         raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.")
     return launch
 
 
-def require_guardian(repo: Path | None, home: Path) -> GuardianLaunch:
+def recheck_launch(home: Path, launch: GuardianLaunch, place: Path | None) -> GuardianLaunch:
+    try:
+        if launch.open_chat:
+            if session_removed(home, launch.session_id):
+                raise SessionRemovedError(launch.session_id)
+            return launch
+        current = current_guardian_launch(home, launch)
+    except ValueError as error:
+        raise RepositoryError(str(error)) from None
+    return require_launch(current, place)
+
+
+def require_guardian(repo: Path | None, home: Path, caller: GuardianLaunch | None) -> GuardianLaunch:
     home = resolve_directory(home)
-    launch = calling_guardian(home, repo)
+    launch = recheck_launch(home, require_launch(caller, repo), repo)
+    require_context(repo, home, launch)
+    return launch
+
+
+def require_context(repo: Path | None, home: Path, launch: GuardianLaunch) -> None:
     try:
         calls = required_reads(home, launch, [find_place(repo, home)] if repo is not None else [])
     except ValueError as error:
         raise RepositoryError(str(error)) from None
     if calls:
         raise RepositoryError(read_prompt(calls))
-    return launch
 
 
 def _has_rules(path: Path) -> bool:

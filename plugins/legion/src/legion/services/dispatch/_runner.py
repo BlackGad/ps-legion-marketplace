@@ -15,6 +15,7 @@ from typing import IO, Literal, Protocol
 import psutil
 from pydantic import BaseModel
 
+from legion.core._launch_record import GuardianLaunch
 from legion.core import _home, _settings_io, _stop_event
 from legion.core._detach import DetachError
 from legion.core._settings_io import SettingsError
@@ -318,6 +319,7 @@ def _settle(
     *,
     warn: Callable[[str], None] | None = None,
     runner_pid: int | None = None,
+    caller: GuardianLaunch | None = None,
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
@@ -362,7 +364,7 @@ def _settle(
         note(f"dispatch: collected {id} {state}")
         return True
 
-    importing = _collection_guard(home, _repo(row), background=runner_pid is not None, warn=warn)
+    importing = _collection_guard(home, _repo(row), caller=caller, warn=warn)
     return _exchange.settle(home, id, directory, row, receive=placement.result, importing=importing, record=record, discard=placement.discard, stop_requested=stop_requested)
 
 
@@ -371,12 +373,14 @@ def _repo(row: _journal.Row) -> Path:
 
 
 @contextmanager
-def _collection_guard(home: Path, repo: Path, *, background: bool, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
+def _collection_guard(home: Path, repo: Path, *, caller: GuardianLaunch | None, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
     with _guard.guard(repo, timeout=60) as guard:
-        caller = "" if background else _repository.calling_guardian(home, repo).guardian
+        if caller is not None:
+            _repository.recheck_launch(home, caller, repo)
+        author = caller.guardian if caller else ""
 
         def note(what: str) -> None:
-            warning = _activity.note(repo, home, guard, what, caller)
+            warning = _activity.note(repo, home, guard, what, author)
             if warning and warn is not None:
                 warn(warning)
 
@@ -396,7 +400,7 @@ def collect_result(home: Path, id: str, placement: Placement, *, runner_pid: int
         return _settle(home, id, directory, row, placement, warn=warn, runner_pid=runner_pid, stop_requested=stop_requested)
 
 
-def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, warn: Callable[[str], None] | None) -> str:
+def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, caller: GuardianLaunch, warn: Callable[[str], None] | None) -> str:
     try:
         stopped = placement.stop()
     except CollectError:
@@ -412,7 +416,7 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, wa
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
     # Without the checkout there is no activity log to write.
-    with _collection_guard(home, repo, background=False, warn=warn) if repo_exists else nullcontext(lambda _what: None) as note:
+    with _collection_guard(home, repo, caller=caller, warn=warn) if repo_exists else nullcontext(lambda _what: None) as note:
         if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
             raise DispatchError(f"dispatch {id} changed during abandonment")
         note(f"dispatch: abandoned {id}")
@@ -428,9 +432,9 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, wa
     return f"abandoned: dispatch {id}; {placement.cleanup_label} not confirmed"
 
 
-def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str], None] | None = None) -> CollectResult:
+def collect(home: Path, id: str, caller: GuardianLaunch | None, *, abandon: bool = False, warn: Callable[[str], None] | None = None) -> CollectResult:
     try:
-        return _collect(home, id, abandon=abandon, warn=warn)
+        return _collect(home, id, caller, abandon=abandon, warn=warn)
     except CollectError as error:
         if error.exit_code == 4:
             return CollectResult(state="unreachable", message=str(error))
@@ -439,11 +443,11 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
         raise
 
 
-def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
+def _collect(home: Path, id: str, caller: GuardianLaunch | None, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
     with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
         repo = _repo(_row(home, id))
         # An abandoned run can outlive its checkout.
-        _repository.require_guardian(None if abandon and not repo.is_dir() else repo, home)
+        guardian = _repository.require_guardian(None if abandon and not repo.is_dir() else repo, home, caller)
         _journal.reconcile(home, recover_contained=False, dispatch_id=id)
         row = _row(home, id)
         launch = json.loads(row["launch"])
@@ -466,5 +470,5 @@ def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] 
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; {COLLECT_COMMAND} {id} -p abandon true gives it up.")
 
         if phase == "pending" and abandon:
-            return CollectResult(state="abandoned", message=_abandon(home, id, placement, row, warn=warn))
-        return CollectResult(state="settled", message=_settle(home, id, directory, row, placement, warn=warn))
+            return CollectResult(state="abandoned", message=_abandon(home, id, placement, row, caller=guardian, warn=warn))
+        return CollectResult(state="settled", message=_settle(home, id, directory, row, placement, caller=guardian, warn=warn))
