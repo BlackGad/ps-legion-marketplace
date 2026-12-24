@@ -52,7 +52,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
         assert [topic.name for topic in reply.topics] == ["Build chat"]
 
         if gone == "deleted":
-            clock.now += 4 * 86400
+            clock.now += 2 * 86400
             assert post.inbox_change(InboxSelection(letter_id=letter_id, revision=returned.revision), "delete")
         else:
             settings_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)

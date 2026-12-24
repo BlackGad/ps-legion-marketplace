@@ -13,10 +13,6 @@ TOPIC_SCHEMA = (
         guardian TEXT NOT NULL, message_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
         receipt TEXT NOT NULL, saved_at REAL NOT NULL, PRIMARY KEY (guardian, message_id)
     )""",
-    """CREATE TABLE outside_receipts (
-        channel TEXT NOT NULL, message_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-        receipt TEXT NOT NULL, saved_at REAL NOT NULL, PRIMARY KEY (channel, message_id)
-    )""",
     """CREATE TABLE outgoing_packs (
         id TEXT PRIMARY KEY, digest TEXT NOT NULL
     )""",

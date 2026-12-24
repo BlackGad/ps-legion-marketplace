@@ -68,10 +68,10 @@ def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSett
     return _load(home, references=references)
 
 
-# None while the settings cannot be read, so nothing is deleted on a guess.
+# None while the settings are missing or unreadable, so nothing is deleted on a guess.
 def finished_letter_days(home: Path) -> int | None:
     try:
-        return load_or_empty(home, references=False).finished_letter_days
+        return load_unchecked(home).finished_letter_days
     except (SettingsError, OSError):
         return None
 

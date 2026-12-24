@@ -2,7 +2,6 @@ import logging
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from hashlib import sha256
 from pathlib import Path
 
 from legion.services.post._error import PostError
@@ -12,6 +11,7 @@ from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._outgoing import Outgoing, carries
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
+from legion.services.post._receipts import Receipts, fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog
@@ -28,6 +28,11 @@ type LetterNotice = Callable[[Mailbox, str, str | None], object]
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
+_ANSWERS = {receipt.status: receipt for receipt in (_CHANGED, _UNREAD)}
+
+
+def source(channel: str) -> str:
+    return f"channel:{channel}"
 
 
 class ChannelMailbox:
@@ -38,6 +43,7 @@ class ChannelMailbox:
         catalog: TopicCatalog,
         clock: Callable[[], float],
         outgoing: Outgoing,
+        receipts: Receipts,
         notice: LetterNotice,
         *,
         messages_per_minute: int,
@@ -48,6 +54,7 @@ class ChannelMailbox:
         self.catalog = catalog
         self.clock = clock
         self.outgoing = outgoing
+        self.receipts = receipts
         self.notice = notice
         self.messages_per_minute = messages_per_minute
         self.waiting_per_topic = waiting_per_topic
@@ -64,7 +71,7 @@ class ChannelMailbox:
             if config.writer != message.writer or config.place != message.place:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
                 config = None
-            elif not db.execute("SELECT 1 FROM outside_receipts WHERE channel = ? AND message_id = ?", [channel, message.id]).fetchone():
+            elif self.receipts.find(db, source(channel), message.id) is None:
                 self.check_message(db, config, message, manifest, self.clock(), item)
         prepared = PackManifest.prepare(manifest)
         if config is None:
@@ -88,15 +95,10 @@ class ChannelMailbox:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ?", [channel])
                 return OutsideReceipt(status="dropped")
             at = self.clock()
-            digest = sha256((message.model_dump_json() + pack.digest).encode()).hexdigest()
-            prior = db.execute(
-                "SELECT fingerprint, receipt FROM outside_receipts WHERE channel = ? AND message_id = ?",
-                [channel, message.id],
-            ).fetchone()
-            if prior is not None:
-                if digest != prior["fingerprint"]:
-                    raise PostError("This message ID already names a different message", code="conflict")
-                return OutsideReceipt.model_validate_json(prior["receipt"])
+            content = fingerprint(message.model_dump_json(), pack.digest)
+            if prior := self.receipts.find(db, source(channel), message.id):
+                status, letter_id = self.receipts.check(prior, content)["status"], prior["letter_id"]
+                return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=letter_id)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
             self.check_message(db, config, message, manifest, at, item)
@@ -106,7 +108,7 @@ class ChannelMailbox:
                 receipt = _CHANGED
             else:
                 receipt = self.deliver(db, channel, message, manifest, pack, at, addresses, item)
-            db.execute("INSERT INTO outside_receipts VALUES (?, ?, ?, ?, ?)", [channel, message.id, digest, receipt.model_dump_json(), at])
+            self.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
             if row is not None:
@@ -122,7 +124,7 @@ class ChannelMailbox:
             raise PostError("The message time or topic is invalid")
         if not config.capabilities.incoming or not carries(config.capabilities.incoming, manifest) or (config.mode == "simple" and message.topic is not None):
             raise PostError("Choose a topic and message format allowed for this channel", code="forbidden")
-        recent = db.execute("SELECT count(*) FROM outside_receipts WHERE channel = ? AND saved_at > ?", [config.id, at - 60]).fetchone()[0]
+        recent = self.receipts.count_since(db, source(config.id), at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
         if item is not None and self.catalog.active(item) and item.topic.purpose != "follow":
@@ -163,7 +165,7 @@ class ChannelMailbox:
         insert_letter(
             db,
             letter_id=pack.id,
-            source=f"channel:{channel}",
+            source=source(channel),
             source_session="",
             destination=destination,
             message_id=message.id,

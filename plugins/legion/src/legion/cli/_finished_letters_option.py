@@ -20,16 +20,18 @@ from legion.services.post._inbox_models import ExpiringLetters, InboxRequest
 _WRONG = f"Type a whole number of days from 1 to {MAX_FINISHED_LETTER_DAYS}."
 
 
-def _check(value: str) -> None:
-    text = value.strip()
-    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= MAX_FINISHED_LETTER_DAYS):
+# The length is checked before converting, so a long paste is explained like any wrong value.
+def _days(value: str) -> int:
+    digits = value.strip().lstrip("0")
+    if not (digits.isascii() and digits.isdigit() and len(digits) <= len(str(MAX_FINISHED_LETTER_DAYS)) and int(digits) <= MAX_FINISHED_LETTER_DAYS):
         raise ValueError(_WRONG)
+    return int(digits)
 
 
 class FinishedLettersOption:
     id = "finished-letters"
     label = "Keep finished letters"
-    hint = "How long you can read them in the Inbox."
+    hint = "How long Inbox keeps them."
 
     def __init__(self, home: Path, client: PostClient, *, color: bool) -> None:
         self.home = home
@@ -37,14 +39,19 @@ class FinishedLettersOption:
         self.color = color
 
     def value(self) -> str:
-        days = _settings_io.finished_letter_days(self.home)
-        return "unknown" if days is None else days_count(days)
+        try:
+            return days_count(_settings_io.load_or_empty(self.home, references=False).finished_letter_days)
+        except _settings_io.SettingsError:
+            return "unknown"
 
     def change(self) -> str:
         try:
-            current = _settings_io.load_or_empty(self.home).finished_letter_days
-            days = self.ask(current)
-            if days is None or days == current or (days < current and not self.confirmed(current, days)):
+            days = self.ask(_settings_io.load_or_empty(self.home).finished_letter_days)
+            if days is None:
+                return ""
+            # Another window can have saved since the question. None: nothing is deleted now.
+            kept = _settings_io.finished_letter_days(self.home)
+            if days == kept or ((kept is None or days < kept) and not self.confirmed(kept, days)):
                 return ""
             self.save(days)
         except _settings_io.SettingsError as error:
@@ -55,11 +62,11 @@ class FinishedLettersOption:
 
     def ask(self, current: int) -> int | None:
         view = View([Section(f"Options / {self.label}"), Lines([f"Days, from 1 to {MAX_FINISHED_LETTER_DAYS}:"])])
-        typed = Page(view, color=self.color).read(str(current), prefill=True, validate=_check)
-        return None if typed is None else int(typed.strip())
+        typed = Page(view, color=self.color).read(str(current), prefill=True, validate=_days)
+        return None if typed is None else _days(typed)
 
     # Ask only when fewer days would delete letters now.
-    def confirmed(self, current: int, days: int) -> bool:
+    def confirmed(self, kept: int | None, days: int) -> bool:
         expiring = self.client.inbox(InboxRequest(action="expiring", days=days), ExpiringLetters)
         if not expiring.count:
             return True
@@ -67,7 +74,7 @@ class FinishedLettersOption:
         box = DangerBox(
             f"Keep finished letters for {days_count(days)}?",
             {
-                "Now": days_count(current),
+                "Now": "all kept" if kept is None else days_count(kept),
                 "New": days_count(days),
                 "Deleted": f"{expiring.count} {'letter' if expiring.count == 1 else 'letters'}, {file_size(expiring.size)}",
             },

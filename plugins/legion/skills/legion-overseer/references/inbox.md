@@ -19,7 +19,7 @@ Open chats pass their call ID as `session`. If Post is down, continue other work
 | `inbox_owner` action | What to pass |
 | --- | --- |
 | `list` | Lists letters that need the owner across Guardians |
-| `finished` | Lists finished letters. Filter with `days` (1, 2 or 3), `guardian` or `repo` |
+| `finished` | Lists finished letters. Filter with `days` (1 to 365; without it, the whole kept time), `guardian` or `repo` |
 | `open` | `letter_id` |
 | `give` | `letter_id`, its `revision`, and the receiving `guardian` |
 | `put_back` | `letter_id` and its `revision` |

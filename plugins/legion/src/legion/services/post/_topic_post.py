@@ -12,13 +12,13 @@ from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
-    RECEIPT_SECONDS,
     Outgoing,
     carries,
     queue_message,
 )
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
+from legion.services.post._receipts import RECEIPT_SECONDS
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog

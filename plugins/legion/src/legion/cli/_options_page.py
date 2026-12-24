@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from functools import partial
 
-from legion.cli._option import Option
+from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.console import (
     Action,
     Cell,
@@ -13,7 +13,7 @@ from legion.console._page import Page
 
 
 class OptionsPage:
-    def __init__(self, options: Sequence[Option], *, color: bool) -> None:
+    def __init__(self, options: Sequence[FinishedLettersOption], *, color: bool) -> None:
         self.options = {option.id: option for option in options}
         self.color = color
 

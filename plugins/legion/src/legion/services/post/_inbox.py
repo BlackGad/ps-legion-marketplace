@@ -98,7 +98,8 @@ def repository_matches(path: Path | None, selected: Path | None) -> bool:
 
 def finished_matches(row: InboxRow, query: InboxRequest, now: datetime, keep_days: int | None) -> bool:
     # The kept time counts in hours and can touch one date more, so asking for all of it filters nothing.
-    days = None if query.days is None or (keep_days is not None and query.days >= keep_days) else query.days
+    # With one day kept, 1 asks for today.
+    days = None if query.days is None or (keep_days is not None and query.days >= max(keep_days, 2)) else query.days
     return (
         row.done_at is not None
         and (days is None or datetime.fromtimestamp(row.done_at, UTC).astimezone().date() >= now.astimezone().date() - timedelta(days=days - 1))

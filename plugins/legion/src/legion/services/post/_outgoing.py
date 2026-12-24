@@ -14,6 +14,7 @@ from legion.services.post._pack_files import PackFiles
 from legion.services.post._part import Part
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._reader import Reader
+from legion.services.post._receipts import RECEIPT_SECONDS
 from legion.services.post._staged_pack import StagedPack
 from legion.services.post._topic_catalog import (
     REPLACED_COMMAND,
@@ -32,8 +33,6 @@ from legion.services.post._topic_data import (
 )
 
 
-# How long Post recognises a repeat, tries to send, keeps results of sending and keeps receipts.
-RECEIPT_SECONDS = 3 * 24 * 60 * 60
 RETRY_SECONDS = 5
 _RESULT_REASONS = {
     "unavailable": "The channel is unavailable",
@@ -339,12 +338,6 @@ class Outgoing:
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
             db.execute("DELETE FROM sends WHERE saved_at <= ?", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
-            db.execute(
-                """DELETE FROM outside_receipts WHERE saved_at <= ? AND NOT EXISTS (
-                    SELECT 1 FROM letters WHERE letter_id = json_extract(outside_receipts.receipt, '$.letter_id')
-                )""",
-                [cutoff],
-            )
             packs = db.execute("SELECT id FROM outgoing_packs WHERE NOT EXISTS (SELECT 1 FROM entries WHERE pack = outgoing_packs.id)").fetchall()
             for row in packs:
                 pack = row["id"]

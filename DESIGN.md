@@ -116,7 +116,7 @@ Status uses separate readers for Legion, accounts and workers. The CLI, MCP over
 
 Inbox, its Start preview, the list command, the context summary and the Guardian tool use the attention reasons from Post. The context adds up to five Inbox IDs when the attention check finishes within its time budget. The owner and verified Guardian sessions use separate service routes. A revision derived from the letter's state, time taken and receiver makes edits conditional on the state the caller read. [Post](docs/design/post.md#letters-that-need-the-owner)
 
-Post reads the owner's `finished_letter_days` each time it needs it. A finished letter whose time is over leaves the same receipt as a deleted one. The fixed three days for repeats, sending and receipts are separate. [Looking back](docs/design/post.md#looking-back)
+Post reads the owner's `finished_letter_days` each time it needs it. Only maintenance deletes letters whose time is over. The fixed three days for repeats, sending and receipts are separate. [Looking back](docs/design/post.md#looking-back)
 
 `legion mcp <tool>` is the shell route to the same tools. `call` in `mcp/server.py` opens an in-memory session with `build()` and shares MCP validation and request context. Dispatch progress goes to stderr. `mcp/_bridge.py` parses `-p` paths and types each value from the published schema. Either member marker blocks the shell bridge before home selection and blocks tool calls on a connected MCP server before validation. [Commands and answers](docs/design/commands.md). The approved design for one drawing of pages and command text is in [Console output](docs/design/console.md)
 

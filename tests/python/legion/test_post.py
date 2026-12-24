@@ -12,6 +12,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from legion.core._home import settings_path
 from legion.services.post import (
     Mailbox,
     MailStore,
@@ -70,6 +71,11 @@ def send(
     return upload.letter_id
 
 
+def default_settings(home: Path) -> None:
+    settings_path(home).parent.mkdir(parents=True, exist_ok=True)
+    settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+
+
 def test_two_sessions_take_in_one_write_and_holder_can_finish(tmp_path: Path) -> None:
     ready = Barrier(2, timeout=10)
     with MailStore(tmp_path, session_exists=lambda _: True, clock=Clock()) as post, ThreadPoolExecutor(2) as workers:
@@ -101,6 +107,7 @@ def test_two_sessions_take_in_one_write_and_holder_can_finish(tmp_path: Path) ->
 def test_restart_preserves_new_taken_and_done_and_expires_only_done(tmp_path: Path) -> None:
     clock = Clock()
     present = {_FIRST.session, _SECOND.session}
+    default_settings(tmp_path)
     with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
         new, taken, done = [send(post, message) for message in ("new", "taken", "done")]
         original = post.take(_FIRST, taken)
@@ -117,6 +124,7 @@ def test_restart_preserves_new_taken_and_done_and_expires_only_done(tmp_path: Pa
         clock.now += 1
         with pytest.raises(PostError, match="not found"):
             post.fetch(resumed, done)
+        post.maintain()
         assert not (storage(tmp_path) / f"pack-{done}").exists()
         assert [item.letter_id for item in post.waiting(resumed)] == [new, taken]
         assert send(post, "done") != done
@@ -297,8 +305,9 @@ def test_disk_full_refuses_and_cleans_up(tmp_path: Path, monkeypatch: pytest.Mon
         assert send(post)
 
 
-def test_expiry_releases_message_id_before_a_blocked_file_can_be_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_maintenance_retries_a_file_that_is_held_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = Clock()
+    default_settings(tmp_path)
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         letter = send(post)
         post.take(_FIRST, letter)
@@ -314,11 +323,14 @@ def test_expiry_releases_message_id_before_a_blocked_file_can_be_removed(tmp_pat
         clock.now += 3 * _DAY
         with monkeypatch.context() as fault:
             fault.setattr(Path, "unlink", busy)
+            post.maintain()
             assert send(post) != letter
             with pytest.raises(PostError, match="not found"):
                 post.fetch(_FIRST, letter)
             assert manifest.exists()
         post.waiting(_FIRST)
+        assert manifest.exists()
+        post.maintain()
         assert not manifest.parent.exists()
 
 
