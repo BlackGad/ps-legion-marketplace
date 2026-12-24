@@ -28,6 +28,11 @@ def test_services_are_grouped_by_area() -> None:
         assert (services / area / "__init__.py").is_file()
 
 
+def _imported_names(tree: ast.AST) -> list[str]:
+    names = [f"{node.module}.{alias.name}" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module for alias in node.names]
+    return names + [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
+
+
 def test_core_services_and_console_import_only_lower_layers() -> None:
     entry_points = ("legion.cli", "legion.hook", "legion.host", "legion.mcp")
     below_console = ("legion.services", *entry_points)
@@ -38,8 +43,7 @@ def test_core_services_and_console_import_only_lower_layers() -> None:
     ):
         for source in (PACKAGE / layer).rglob("*.py"):
             tree = ast.parse(source.read_text(encoding="utf-8"))
-            imported = [f"{node.module}.{alias.name}" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module for alias in node.names]
-            imported += [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
+            imported = _imported_names(tree)
             imported += [
                 node.args[0].value
                 for node in ast.walk(tree)
@@ -51,6 +55,22 @@ def test_core_services_and_console_import_only_lower_layers() -> None:
                 and isinstance(node.args[0].value, str)
             ]
             assert not any(name == prefix or name.startswith(prefix + ".") for name in imported for prefix in forbidden), source
+
+
+def test_mcp_takes_nothing_from_the_command_line_entry_point() -> None:
+    for source in (PACKAGE / "mcp").rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        assert "legion.cli" not in _imported_names(tree), source
+        assert not any(isinstance(node, ast.ImportFrom) and node.module == "legion.cli" for node in ast.walk(tree)), source
+
+
+def test_one_file_reaches_into_the_private_parts_of_fastmcp() -> None:
+    reaching = set()
+    for source in PACKAGE.rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        if any(isinstance(node, ast.Attribute) and node.attr in ("_mcp_server", "_tool_manager") for node in ast.walk(tree)):
+            reaching.add(source.relative_to(PACKAGE).as_posix())
+    assert reaching == {"mcp/_fastmcp.py"}
 
 
 def test_console_target_uses_cli_package() -> None:

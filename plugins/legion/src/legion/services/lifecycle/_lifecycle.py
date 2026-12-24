@@ -767,7 +767,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             binding.append(agent.model_dump_json())
             _profile_add_steps(changes, home, settings, tool, agent, source)
             changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
-            _notes_step(changes, home)
+            add_notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
         click.echo(f"{error_line(str(error))} Retry: {add_command(None)}", err=True)
@@ -942,7 +942,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         first.run = recheck
 
 
-def _notes_step(changes: Plan, home: Path) -> None:
+def add_notes_step(changes: Plan, home: Path) -> None:
     file = settings_path(home)
     notes = file.with_name("notes.md")
     if not notes.is_file():
@@ -990,7 +990,7 @@ def _home_steps(changes: Plan, home: Path) -> None:
         changes.notices.append("skip: settings (already done)")
     if file.with_name("notes.md").is_file():
         changes.notices.append("skip: notes (already done)")
-    _notes_step(changes, home)
+    add_notes_step(changes, home)
 
 
 def _install_target(

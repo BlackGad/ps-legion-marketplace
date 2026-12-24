@@ -11,6 +11,7 @@ from legion.core._home import find_repo_root
 from legion.core._launch_record import GuardianLaunch
 from legion.mcp._bridge import JsonObject
 from legion.mcp._context_view import read_context
+from legion.mcp._fastmcp import close_tool_schemas
 from legion.mcp._paging import DEFAULT_PAGE_TOKENS, Page, PageBudget
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext
@@ -120,6 +121,8 @@ def add_overseer_tool(server: FastMCP) -> None:
             answer = _overseer_answer(launch, base, max_tokens)
         reason = await open_chat_reminder(stores.home, launch)
         return f"{answer}\n{reason}" if reason else answer
+
+    close_tool_schemas(server, "overseer")
 
 
 async def open_chat_reminder(home: Path, launch: GuardianLaunch) -> str | None:

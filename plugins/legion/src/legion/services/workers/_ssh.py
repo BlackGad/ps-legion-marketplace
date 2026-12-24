@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal
 
-from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._run import TransferLimitError, hidden_creation_flags, receive_bytes
 from legion.core._settings_models import NAME_PATTERN, WorkerSystem
 

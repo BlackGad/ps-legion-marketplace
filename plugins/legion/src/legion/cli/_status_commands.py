@@ -1,0 +1,44 @@
+from pathlib import Path
+
+import click
+
+from legion.cli._command_context import command_stores, owner_hint, select_home
+from legion.cli._report_command import report_options, show_report
+
+
+@click.command("status", help="Show accounts, channels, Guardians and this repository")
+@report_options("Print the typed status report as JSON.")
+def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli.reports._status import StatusReport
+
+    select_home(context, as_json=as_json)
+    stores = command_stores(context)
+
+    if not as_json:
+        from legion.services.lifecycle._lifecycle import first_run
+
+        first_run(stores.home, report_settings_errors=False)
+    show_report(context, StatusReport(Path.cwd(), stores, owner_hint(context)), as_json, no_color, width)
+
+
+def _limit_check_progress(account: str) -> None:
+    click.echo(f"Checking limits for {account}...", err=True)
+
+
+@click.command(
+    "limits",
+    short_help="Check account quota",
+    help=(
+        "Read account quota live without a model turn, with one check per account. Each call shows that call's reading, or unknown with the reason, and live member counts. "
+        "A bare text call selects all accounts. JSON reads with configured accounts and all MCP calls require account IDs."
+    ),
+)
+@click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
+@click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text list.")
+@report_options("Print typed limits as JSON. Use --id to name accounts.")
+def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli.reports._limits import LimitsReport
+
+    select_home(context, as_json=as_json)
+    report = LimitsReport(context.meta["session_home"], accounts, all_accounts=not as_json, progress=_limit_check_progress, command=owner_hint(context), details=details)
+    show_report(context, report, as_json, no_color, width)
