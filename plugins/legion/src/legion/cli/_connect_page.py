@@ -1,0 +1,121 @@
+import re
+
+from legion.cli._channel_view import (
+    capability_group,
+    carried_purposes,
+    field,
+    purpose_actions,
+    toggled,
+)
+from legion.cli._key_page import KeyPage
+from legion.cli._page_helpers import PageStep, row_of
+from legion.cli._topic_page import TopicPage
+from legion.console import (
+    Action,
+    Cell,
+    Lines,
+    Section,
+    View,
+)
+from legion.console._action_group import ActionGroup
+from legion.console._page import Page
+from legion.host._channel_client import ChannelClient
+from legion.host._program_data import NewProgram
+from legion.services.post import Capabilities, PostError
+
+_ID = re.compile(r"[a-z0-9-]{1,128}")
+_TITLE = "Connect a channel / "
+
+
+class ConnectPage:
+    # Connect an own program: ID, capabilities, the key, the first call and the purpose.
+
+    def __init__(self, client: ChannelClient, key: KeyPage, topic: TopicPage, *, color: bool) -> None:
+        self.client = client
+        self.key = key
+        self.topic = topic
+        self.color = color
+
+    def show(self) -> str:
+        # Return what the list of channels should say.
+        self.channel_id = ""
+        self.name = ""
+        self.capabilities = Capabilities(incoming=frozenset({"text", "files"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
+        selected = "id"
+        message = ""
+        while True:
+            title = View([Section(f"{_TITLE}Own program")], note=Cell(message, role="danger") if message else "")
+            groups = self._groups()
+            action = Page(title, groups, color=self.color).choose(first=False, selected=selected)
+            if action is None:
+                return ""
+            step = action() or PageStep()
+            if step.left:
+                return step.message
+            selected, message = step.selected or row_of(groups, action), step.message
+
+    def _groups(self) -> list[ActionGroup[PageStep]]:
+        chosen = Cell(self.channel_id) if self.channel_id else Cell("choose one", role="muted")
+        fields = [
+            Action("id", field("ID"), self.ask_id, [chosen], enter="Change"),
+            Action("name", field("Name"), self.ask_name, [Cell(self.name or self.channel_id, role="channel")], enter="Change"),
+        ]
+        hint = Action("hint", Cell("The ID stays forever. Everything else can be changed at any time.", role="side"), None)
+        return [
+            ActionGroup(fields),
+            ActionGroup([hint]),
+            capability_group(self.capabilities, self.toggle),
+            ActionGroup([Action("make", Cell("Make the key", role="hint"), self.make_key, enter="Make")], "Actions"),
+        ]
+
+    def ask_id(self) -> PageStep:
+        def validate(value: str) -> None:
+            if not _ID.fullmatch(value):
+                raise ValueError("Use small letters, digits and -")
+
+        view = View([Section("ID"), Lines([Cell("  Small letters, digits and -, such as my-program. It stays forever.", role="muted")])])
+        entered = Page(view, color=self.color).read(self.channel_id, prefill=True, validate=validate)
+        if entered:
+            self.channel_id = entered
+        return PageStep(selected="name" if entered else "")
+
+    def ask_name(self) -> PageStep:
+        entered = Page(View([Section("Name")]), color=self.color).read(self.name or self.channel_id, prefill=True)
+        if entered is not None:
+            self.name = entered.strip()
+        return PageStep()
+
+    def toggle(self, group: str, value: str) -> PageStep:
+        self.capabilities = toggled(self.capabilities, group, value)
+        return PageStep()
+
+    def make_key(self) -> PageStep:
+        if not self.channel_id:
+            return PageStep("Enter the ID first.", selected="id")
+        name = self.name or self.channel_id
+        mode = "simple" if "simple" in self.capabilities.modes else "topics"
+        try:
+            access = self.client.add(NewProgram(id=self.channel_id, name=name, mode=mode, capabilities=self.capabilities))
+        except PostError as error:
+            return PageStep(str(error))
+        waited = self.key.show(Cell(f"{_TITLE}Own program"), name, access)
+        if not waited.connected:
+            return PageStep(waited.message, left=True)
+        return PageStep(self.ask_purpose(access.id, name), left=True)
+
+    def ask_purpose(self, channel_id: str, name: str) -> str:
+        try:
+            channel = self.client.find(channel_id)
+            if channel is None:
+                return "This channel was deleted."
+            title = Cell(parts=[Cell(_TITLE), Cell(name, role="channel")])
+            view = View([Section(title), Lines(["", Cell("  ✓ Connected", role="done")])])
+            actions = purpose_actions(carried_purposes(channel), str)
+            choice = Page(view, [ActionGroup(actions, "What is it for?")], color=self.color).choose(first=False, back="Decide later")
+            purpose = choice() if choice is not None else None
+            if purpose is None:
+                return f"Connected {name}"
+            step = self.topic.set_purpose(channel_id, None, purpose)
+        except PostError as error:
+            return str(error)
+        return step.message or f"Connected {name}"

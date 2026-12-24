@@ -18,6 +18,7 @@ from legion.cli._inbox_view import (
     safe_text,
     subject,
 )
+from legion.cli._page_helpers import choose_option
 from legion.cli._status_commands import service_register_question
 from legion.console import (
     Action,
@@ -143,7 +144,7 @@ class InboxPage:
         return Action(name, Cell(label), partial(self.choose_filter, query, name, current, options), [Cell(safe_text(options.get(current, current)), role="side")], enter="Change")
 
     def choose_filter(self, query: InboxRequest, name: str, current: str, choices: dict[str, str]) -> InboxResult:
-        value = self.choose(f"Show / {name.title()}", choices, selected=current)
+        value = choose_option(f"Show / {name.title()}", choices, color=self.color, selected=current)
         if value is not None:
             updated = query.model_dump()
             updated[name] = int(value) if name == "days" else value or None
@@ -188,7 +189,7 @@ class InboxPage:
         names = {key: name for key, name in self.names.items() if key != row.destination.guardian}
         if not names:
             return InboxResult(message="There is no other Guardian to choose.")
-        if guardian := self.choose("Give it to a Guardian", names):
+        if guardian := choose_option("Give it to a Guardian", names, color=self.color):
             return self.change(row, "give", guardian=guardian)
         return InboxResult()
 
@@ -237,14 +238,9 @@ class InboxPage:
             selected = ""
         return InboxResult(selected=selected, changed=change.changed, message=message)
 
-    def choose(self, title: str, options: dict[str, str], *, selected: str = "") -> str | None:
-        actions = [Action(f"option:{key}", Cell(safe_text(label), role="hint"), partial(str, key), enter="Choose") for key, label in options.items()]
-        choice = Page(View([Section(title)]), [ActionGroup(actions)], color=self.color).choose(first=False, selected=f"option:{selected}")
-        return choice() if choice is not None else None
-
     def file(self, letter_id: str, part: Part) -> InboxResult:
         selected = f"file:{part.part_id}"
-        choice = self.choose(safe_text(" ".join(part.display_name.split())), {"save": "Save file", "open": "Open file"})
+        choice = choose_option(safe_text(" ".join(part.display_name.split())), {"save": "Save file", "open": "Open file"}, color=self.color)
         try:
             if choice == "open":
                 message = self.files.open(letter_id, part)

@@ -16,36 +16,13 @@ def channel() -> None:
     pass
 
 
-@channel.command("list", help="List the channel bindings: ID, kind, Guardian and supported tools")
+@channel.command("list", help="List the channel bindings and the own program channels with their topics")
 @report_options("Print the channel rows as JSON.")
 def channel_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli._roster_view import channel_list_piece
-    from legion.cli.reports._report import Reading, report_errors
-    from legion.cli.reports._roster import RosterReport
-    from legion.core._validate import problem_line
-    from legion.services.channels._status import ChannelStatus, channel_status, channel_token_warnings
-    from legion.services.status._settings import settings_status
+    from legion.cli.reports._channels import ChannelsReport
 
     select_home(context, as_json=as_json)
-    stores = command_stores(context)
-
-    def read() -> Reading[list[ChannelStatus]]:
-        with report_errors(OSError, ValueError):
-            configuration = settings_status(stores.home)
-            listing = stores.guardians.list_guardians()
-            problems = [*configuration.problems, *listing.problems.values()]
-            rows = channel_status(
-                configuration.parsed_settings,
-                list(listing.guardians),
-                problems,
-                configuration.channels,
-                show_rows=configuration.settings is not None,
-                guardians=stores.guardians,
-            )
-            warnings = channel_token_warnings(stores.home, configuration.settings, configuration.tools, configuration.channels or [])
-        return Reading(rows, warnings=[*(problem_line(problem) for problem in problems), *warnings])
-
-    show_report(context, RosterReport("Channels", read, channel_list_piece), as_json, no_color, width)
+    show_report(context, ChannelsReport(command_stores(context)), as_json, no_color, width)
 
 
 @channel.command("listen", hidden=True)

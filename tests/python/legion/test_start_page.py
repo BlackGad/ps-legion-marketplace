@@ -290,7 +290,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(limits, "configured_accounts", accounts)
     try:
-        with terminal(monkeypatch, "\x1b[B\x1b[B\r\x1b\x1b[B\x1b[B\x1b[B\r") as screen:
+        with terminal(monkeypatch, "\x1b[B\x1b[B\x1b[B\r\x1b\x1b[B\x1b[B\x1b[B\r") as screen:
             assert run(["--home", str(tmp_path)]) == 0
         eventually(started.is_set, "limits read started")
         assert not finished.is_set()
@@ -424,7 +424,7 @@ def test_start_page_opens_the_status_report(monkeypatch: pytest.MonkeyPatch, tmp
         def visit() -> None:
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
-                pipe.send_text("\x1b[B" * 4 + "\r")
+                pipe.send_text("\x1b[B" * 5 + "\r")
                 eventually(lambda: "Next: add your first account" in screen.getvalue(), "finished report", timeout=5)
             finally:
                 pipe.send_text("\x1b\x1b\r")
@@ -481,7 +481,7 @@ def test_status_command_and_page_show_the_same_issue(
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
                 start = len(screen.getvalue())
-                pipe.send_text("\x1b[B" * 3 + "\r")
+                pipe.send_text("\x1b[B" * 4 + "\r")
                 eventually(lambda: warning in screen.getvalue() and "No accounts yet." in screen.getvalue(), "status page with its warning", timeout=5)
                 shown = screen.getvalue()[start:]
                 assert shown.index(warning) < shown.index("No accounts yet.")
