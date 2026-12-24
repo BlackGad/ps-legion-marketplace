@@ -136,7 +136,7 @@ class AccountProfilePlanner:
             return "already done"
         if not needs_plugin:
             raise LifecycleError(f"Legion in {folder} changed; preview the command again.")
-        return _plugins.install(entry, folder, source, False, say)[1]
+        return _plugins.install(entry, folder, source, say)[1]
 
     def _record_account(self, before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(self._home, self._agent, self._existing, before_record, after_record=after_record)

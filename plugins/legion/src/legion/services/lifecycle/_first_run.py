@@ -5,7 +5,6 @@ from pathlib import Path
 
 import click
 
-from legion.core import _settings_io
 from legion.core._apply import Plan, apply_steps, approve_plan
 from legion.core._home import run_folder, settings_path
 from legion.core._plugin import PLUGIN_ROOT
@@ -18,7 +17,7 @@ from legion.services.lifecycle._version_stamp import VersionStamp
 NEEDS_INSTALL = "Some steps need approval. Run legion install."
 
 
-def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
+def first_run(home: Path) -> None:
     stamp = VersionStamp(home)
     if not settings_path(home).is_file() or (not run_folder(home).is_dir() and not stamp.exists()):
         return
@@ -48,6 +47,4 @@ def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
                 click.echo(NEEDS_INSTALL, err=True)
             stamp.write(version)
     except INSTALL_ERRORS as error:
-        settings_error = isinstance(error, _settings_io.SettingsError) or isinstance(error.__cause__, _settings_io.SettingsError)
-        if report_settings_errors or not settings_error:
-            click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
+        click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)

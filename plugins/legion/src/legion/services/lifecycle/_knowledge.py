@@ -56,7 +56,7 @@ class KnowledgePlanner:
             if updating:
                 click.echo("Checking the knowledge hub...", err=True)
             if _knowledge_hub.needs_initialization(self._home):
-                action = partial(self._initialize_hub, updating)
+                action = partial(self._with_knowledge, partial(self._write_hub, updating))
                 self._changes.steps.append(
                     Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub...", loads_skills=False)
                 )
@@ -80,7 +80,7 @@ class KnowledgePlanner:
                 seen.add(key)
                 update_target = None
                 if updating:
-                    update_target = _plugins.UpdateTarget(tool_label(entry.id), f"{agent.id} knowledge in {folder}", partial(click.echo, err=True))
+                    update_target = _targets.UpdateTarget(tool_label(entry.id), f"{agent.id} knowledge in {folder}", partial(click.echo, err=True))
                 prepared = None
                 if update_target:
                     prepared = self._check_update(agent, entry, folder, pin, update_target)
@@ -88,7 +88,7 @@ class KnowledgePlanner:
                         continue
                 elif not self._needs_install(agent, entry, folder, pin):
                     continue
-                action = partial(self._install_wiki, agent, entry, folder, pin, target=update_target, prepared=prepared)
+                action = partial(self._with_knowledge, partial(self._ensure_wiki, agent, entry, folder, pin, update_target, prepared))
                 line = f"Ensure llm-wiki for {agent.id} in {folder}"
                 self._changes.steps.append(Step(line, f"{agent.id} knowledge", folder, action, progress=f"Installing llm-wiki for {agent.id} in {folder}..."))
 
@@ -135,7 +135,7 @@ class KnowledgePlanner:
             self._changes.notices.append(f"skip: {pin.plugin_id} in {folder} (already done)")
         return bool(prepared.commands)
 
-    def _check_update(self, agent: Agent, entry: CatalogTool, folder: Path, pin: PluginPin, target: _plugins.UpdateTarget) -> _plugins.Installation | None:
+    def _check_update(self, agent: Agent, entry: CatalogTool, folder: Path, pin: PluginPin, target: _targets.UpdateTarget) -> _plugins.Installation | None:
         try:
             command = _targets.account_command(self._home, entry, agent.command)
             if command is None:
@@ -158,21 +158,18 @@ class KnowledgePlanner:
             _settings_io.save_locked(self._home, settings)
         return "enabled" if choice else "off"
 
-    def _with_knowledge(self, run: Callable[[], str], say: Say) -> str:
+    def _with_knowledge(self, run: Callable[[Say], str], say: Say) -> str:
         with _settings_io.writer(self._home, require_existing=False):
             if not _settings_io.load_or_empty(self._home).knowledge_enabled:
                 say("skip: knowledge (off)")
                 return "off"
-            return run()
+            return run(say)
 
     def _remove_wiki(self, entry: CatalogTool, folder: Path, arguments: list[list[str]], say: Say) -> str:
         try:
-            return self._with_knowledge(partial(_plugins.remove, entry, folder, arguments, False, say), say)
+            return self._with_knowledge(partial(_plugins.remove, entry, folder, arguments, False), say)
         except ERRORS as error:
             raise _wiki_removal_error(error) from None
-
-    def _initialize_hub(self, updating: bool, say: Say) -> str:
-        return self._with_knowledge(partial(self._write_hub, updating, say), say)
 
     def _write_hub(self, updating: bool, say: Say) -> str:
         lines: list[str] = []
@@ -186,25 +183,12 @@ class KnowledgePlanner:
             for line in lines:
                 say(line)
 
-    def _install_wiki(
-        self,
-        agent: Agent,
-        entry: CatalogTool,
-        folder: Path,
-        pin: PluginPin,
-        say: Say,
-        *,
-        target: _plugins.UpdateTarget | None,
-        prepared: _plugins.Installation | None,
-    ) -> str:
-        return self._with_knowledge(partial(self._ensure_wiki, agent, entry, folder, pin, say, target, prepared), say)
-
-    def _ensure_wiki(self, agent: Agent, entry: CatalogTool, folder: Path, pin: PluginPin, say: Say, target: _plugins.UpdateTarget | None, prepared: _plugins.Installation | None) -> str:
+    def _ensure_wiki(self, agent: Agent, entry: CatalogTool, folder: Path, pin: PluginPin, target: _targets.UpdateTarget | None, prepared: _plugins.Installation | None, say: Say) -> str:
         command = _targets.account_command(self._home, entry, agent.command)
         if command is None:
             raise LifecycleError(f"{entry.id} command is missing")
         tool = entry.model_copy(update={"command": command})
-        return _plugins.install(tool, folder, _plugins.Source(pin.source, pin.tag), False, say, pin=pin, target=target, prepared=prepared)[1]
+        return _plugins.install(tool, folder, _plugins.Source(pin.source, pin.tag), say, pin=pin, target=target, prepared=prepared)[1]
 
 
 def _wiki_removal_error(error: Exception) -> LifecycleError:

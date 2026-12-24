@@ -1,6 +1,5 @@
 # Plan the Legion command, its service registration and the version record.
 
-from collections.abc import Callable
 from dataclasses import replace
 from functools import cmp_to_key, partial
 from pathlib import Path
@@ -29,16 +28,22 @@ COMMAND_TARGET = "legion command"
 
 
 class LegionCommandPlanner:
-    # found: the plugin copies on disk before the plan. installed: the copies that the plan's steps leave, filled while they run.
-    def __init__(self, changes: Plan, home: Path, source: _plugins.Source, found: list[_plugins.Copy], installed: list[_plugins.Copy], *, finishing: bool) -> None:
+    def __init__(self, changes: Plan, home: Path, source: _plugins.Source, *, finishing: bool) -> None:
         self._changes = changes
         self._home = home
         self._source = source
-        self._found = found
-        self._installed = installed
+        # The plugin copies on disk before the plan, and the copies that its steps leave.
+        self._found: list[_plugins.Copy] = []
+        self._installed: list[_plugins.Copy] = []
         self._finishing = finishing
         self._checkout_root = source.checkout / "plugins/legion" if source.checkout else None
         self._stamp = VersionStamp(home)
+
+    def record_found(self, copy: _plugins.Copy) -> None:
+        self._found.append(copy)
+
+    def record_installed(self, copy: _plugins.Copy) -> None:
+        self._installed.append(copy)
 
     def add_steps(self, *, fallback: bool, plugins_may_change: bool) -> None:
         changes, home, source = self._changes, self._home, self._source
@@ -74,14 +79,14 @@ class LegionCommandPlanner:
                 click.echo(warning, err=True)
         if notice := plan.notice:
             changes.notices.append(notice)
-        self._add_command_steps(plan, expected_root, partial(self._installed_root, fallback), conditional=conditional)
+        self._add_command_steps(plan, expected_root, fallback=fallback, conditional=conditional)
 
     def _installed_root(self, fallback: bool) -> Path | None:
         if self._installed or fallback:
             return self._checkout_root or (_newest(self._installed)[1] if self._installed else PLUGIN_ROOT)
         return None
 
-    def _add_command_steps(self, plan: CommandPlan, expected_root: Path, installed_root: Callable[[], Path | None], *, conditional: bool) -> None:
+    def _add_command_steps(self, plan: CommandPlan, expected_root: Path, *, fallback: bool, conditional: bool) -> None:
         changes = self._changes
         service = plan.service_to_start
         replaces_command = plan.replace or conditional
@@ -93,7 +98,7 @@ class LegionCommandPlanner:
             if changes.dry_run and not plan.updating:
                 lines.extend(_uv_tool.preview_command(expected_root, plan))
             command_plan = plan if replaces_command else replace(plan, service_check=None)
-            run = partial(self._run_command, installed_root, command_plan, conditional)
+            run = partial(self._run_command, fallback, command_plan, conditional)
             changes.steps.append(Step("\n  ".join(lines), COMMAND_TARGET, self._home, run, progress=None if command_plan.updating else lines[0]))
             if replaces_command:
                 return
@@ -107,9 +112,9 @@ class LegionCommandPlanner:
         if service is not None:
             changes.steps.append(Step(START_SERVICE, "Legion service", self._home, partial(_start_service, service), progress="Applying service registration...", loads_skills=False))
 
-    def _run_command(self, installed_root: Callable[[], Path | None], plan: CommandPlan, conditional: bool, say: Say) -> StepResult:
+    def _run_command(self, fallback: bool, plan: CommandPlan, conditional: bool, say: Say) -> StepResult:
         home = self._home
-        root = installed_root()
+        root = self._installed_root(fallback)
         if root is None:
             return StepResult("skipped (no successful plugin copy)", ready=False)
         applied = plan

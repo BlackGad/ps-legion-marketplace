@@ -143,7 +143,7 @@ def _add_account(home: Path, account: str, tool: str) -> int:
     configured = profile is not None and bool(profile.changes("apply")[0])
     entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
     with bound_commands(180):
-        _, result = _plugins.install(entry, folder, source, False, lambda _line: None)
+        _, result = _plugins.install(entry, folder, source, lambda _line: None)
     print(f"skip: account {account} (already done)" if state == "ok" and not configured and result == "already done" else "added")
     return 0
 

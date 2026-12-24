@@ -66,7 +66,8 @@ def plan(
     else:
         changes.source_label = label
         add_home_steps(changes, home)
-    InstallPlanner(changes, home, settings, catalog, origin, finishing=finishing).add_steps(knowledge)
+    command_planner = LegionCommandPlanner(changes, home, origin, finishing=finishing)
+    InstallPlanner(changes, home, settings, catalog, origin, command_planner, finishing=finishing).add_steps(knowledge)
     if updating:
         if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
@@ -93,16 +94,14 @@ def _source_label(source: _plugins.Source) -> str:
 
 
 class InstallPlanner:
-    def __init__(self, changes: Plan, home: Path, settings: PersonalisationSettings, catalog: ToolsCatalog, source: _plugins.Source, *, finishing: bool) -> None:
+    def __init__(self, changes: Plan, home: Path, settings: PersonalisationSettings, catalog: ToolsCatalog, source: _plugins.Source, command: LegionCommandPlanner, *, finishing: bool) -> None:
         self._changes = changes
         self._home = home
         self._settings = settings
         self._catalog = catalog
         self._source = source
+        self._command = command
         self._finishing = finishing
-        # The plugin copies on disk before the plan, and the copies that its steps leave.
-        self._found: list[_plugins.Copy] = []
-        self._installed: list[_plugins.Copy] = []
 
     def add_steps(self, knowledge: bool | None) -> None:
         changes, home, settings = self._changes, self._home, self._settings
@@ -140,7 +139,7 @@ class InstallPlanner:
             has_targets |= bool(folders)
             for folder, command in folders:
                 key = _targets.folder_key(folder)
-                target = _plugins.UpdateTarget.for_folder(home, entry, folder, settings) if updating else None
+                target = _targets.UpdateTarget.for_folder(home, entry, folder, settings) if updating else None
                 reason = problem if command == stock_command else None
                 if command is None and key not in offered_folders:
                     retry = ". Check this account's command and retry" if updating else ". Check the configured command"
@@ -163,8 +162,7 @@ class InstallPlanner:
         if not updating and knowledge is not None:
             knowledge_planner.add_choice(knowledge)
         knowledge_planner.add_steps(knowledge_agents, enabled)
-        command_planner = LegionCommandPlanner(changes, home, self._source, self._found, self._installed, finishing=self._finishing)
-        command_planner.add_steps(fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change)
+        self._command.add_steps(fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change)
         # Keep failed version checks visible even when the command is already current.
         changes.notices.extend(skipped)
 
@@ -181,9 +179,9 @@ class InstallPlanner:
 
         needs_plugin = prepared is None or bool(prepared.commands)
         if prepared and (before := prepared.existing_copy):
-            self._found.append(before)
+            self._command.record_found(before)
             if not needs_plugin:
-                self._installed.append(before)
+                self._command.record_installed(before)
                 changes.current_targets.add(tool.id)
                 changes.notices.append(f"skip: legion {before[0]} in {folder} (already done)")
         if not (needs_plugin or edits):
@@ -198,7 +196,7 @@ class InstallPlanner:
         changes.steps.append(Step(" and ".join(actions), tool.id, folder, action))
         return needs_plugin
 
-    def _add_update(self, tool: CatalogTool, folder: Path, target: _plugins.UpdateTarget) -> bool:
+    def _add_update(self, tool: CatalogTool, folder: Path, target: _targets.UpdateTarget) -> bool:
         try:
             prepared = _plugins.installation_steps(tool, folder, self._source, updating=True, target=target)
         except _run.CommandTimeoutError:
@@ -208,7 +206,7 @@ class InstallPlanner:
             return False
         before = prepared.existing_copy
         if before:
-            self._found.append(before)
+            self._command.record_found(before)
         needs_plugin = bool(prepared.commands)
         line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
         progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_plugin else None
@@ -236,11 +234,11 @@ class InstallPlanner:
         *,
         updating: bool = False,
         prepared: _plugins.Installation | None = None,
-        target: _plugins.UpdateTarget | None = None,
+        target: _targets.UpdateTarget | None = None,
     ) -> str:
-        copy, result = _plugins.install(entry, folder, self._source, False, say, updating=updating, prepared=prepared, target=target)
+        copy, result = _plugins.install(entry, folder, self._source, say, updating=updating, prepared=prepared, target=target)
         if copy:
-            self._installed.append(copy)
+            self._command.record_installed(copy)
         return result
 
 

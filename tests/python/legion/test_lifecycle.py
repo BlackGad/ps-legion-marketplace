@@ -453,13 +453,13 @@ def test_unverified_marketplace_repair(lifecycle: Lifecycle, monkeypatch: pytest
     source = _plugins.Source.resolve(locations.get(selection, "BlackGad/ps-legion-marketplace"), "main" if selection == "main" else "release", selection in locations)
     if selection.startswith("default"):
         with pytest.raises(_plugins.PluginError, match="origin could not be verified"):
-            _plugins.install(entry, folder, source, False, lambda _line: None)
+            _plugins.install(entry, folder, source, lambda _line: None)
     else:
         lines: list[str] = []
         monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
         if selection == "fork":
             monkeypatch.setenv("FAKE_CLI_MARKETPLACE_REPO", "sample/fork")
-        _plugins.install(entry, folder, source, False, lines.append)
+        _plugins.install(entry, folder, source, lines.append)
         ordered("\n".join(lines), f"claude plugin uninstall {PLUGIN}", "claude plugin marketplace remove", "claude plugin marketplace add")
         lifecycle.assert_plugin("claude", folder, lifecycle.version)
 

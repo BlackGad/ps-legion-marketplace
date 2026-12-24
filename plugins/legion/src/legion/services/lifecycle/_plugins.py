@@ -9,12 +9,9 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 
-import click
-
-from legion.core._apply import Failure, Plan, Say
+from legion.core._apply import Say
 from legion.core._home import (
     is_reparse,
     owner_path_safe,
@@ -33,10 +30,8 @@ from legion.core._settings_models import (
     Plugin,
     PluginManifest,
     PluginPin,
-    PersonalisationSettings,
-    placement,
 )
-from legion.core._skill_limits import load_skill, tool_label
+from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import command_prefix
 from legion.services.lifecycle import _targets
@@ -44,6 +39,7 @@ from legion.services.lifecycle._targets import (
     LEGION_MARKETPLACE,
     LEGION_PLUGIN,
     PluginError,
+    UpdateTarget,
 )
 
 Copy = tuple[str, Path]
@@ -62,31 +58,6 @@ class PluginState:
     enabled: bool
     version: str | None
     shared_marketplace: bool
-
-
-@dataclass(frozen=True)
-class UpdateTarget:
-    tool: str
-    name: str
-    say: Say
-
-    @property
-    def label(self) -> str:
-        return f"{self.tool} for {self.name}"
-
-    @classmethod
-    def for_folder(cls, home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> "UpdateTarget":
-        account = next(
-            (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
-            None,
-        )
-        name = f"{account} ({folder})" if account else str(folder)
-        return cls(tool_label(entry.id), name, partial(click.echo, err=True))
-
-    def record_failure(self, changes: Plan, error: Exception) -> None:
-        reason = " ".join(str(error).split())
-        self.say(f"{self.label} check failed. {reason.rstrip('.')}.")
-        changes.failures.append(Failure(self.label, reason))
 
 
 @dataclass(frozen=True)
@@ -313,7 +284,6 @@ def install(
     entry: CatalogTool,
     folder: Path,
     source: Source,
-    dry_run: bool,
     say: Callable[[str], None],
     *,
     pin: PluginPin | None = None,
@@ -329,14 +299,11 @@ def install(
         return before, "already done"
 
     before_digest = None
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
-        if updating and before:
-            before_digest = _targets.plugin_digest(before[1])
+    folder.mkdir(parents=True, exist_ok=True)
+    if updating and before:
+        before_digest = _targets.plugin_digest(before[1])
     for arguments in prepared.commands:
-        run_step(entry, arguments, folder, dry_run, say, quiet=target is not None)
-    if dry_run:
-        return before, "previewed"
+        run_step(entry, arguments, folder, False, say, quiet=target is not None)
     if pin:
         item = _marketplace_item(entry, folder, pin.marketplace, target)
         if _marketplace_origin(entry, folder, item, pin.marketplace) != (pin.source, pin.tag):

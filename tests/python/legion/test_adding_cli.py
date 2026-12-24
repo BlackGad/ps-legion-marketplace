@@ -999,10 +999,10 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
         return
 
     lines: list[str] = []
-    assert _plugins.install(entry, profile, source, False, lines.append) == (("1.2.3", installed), "installed legion 1.2.3")
+    assert _plugins.install(entry, profile, source, lines.append) == (("1.2.3", installed), "installed legion 1.2.3")
     before = tree(installed)
     lines.clear()
-    assert _plugins.install(entry, profile, source, False, lines.append) == (("1.2.3", installed), "already done")
+    assert _plugins.install(entry, profile, source, lines.append) == (("1.2.3", installed), "already done")
     (line,) = lines
     assert line.startswith("skip: legion 1.2.3")
     assert tree(installed) == before
@@ -1010,7 +1010,7 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
     for manifest in (shipped / "metadata/extension.json", shipped / "plugin.json"):
         manifest.write_text('{"name":"legion","version":"1.2.4"}', encoding="utf-8")
     updated = _plugins.Source.resolve(packaged_fixture, "release", True)
-    assert _plugins.install(entry, profile, updated, False, lines.append, updating=True) == (("1.2.4", installed), "1.2.3 -> 1.2.4")
+    assert _plugins.install(entry, profile, updated, lines.append, updating=True) == (("1.2.4", installed), "1.2.3 -> 1.2.4")
 
 
 def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1079,7 +1079,7 @@ def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(_plugins, "run_command", quill)
     source = _plugins.Source.resolve(checkout, "release", True)
-    return _plugins.install(entry, Path(agent.config_dir), source, False, lambda _line: None)
+    return _plugins.install(entry, Path(agent.config_dir), source, lambda _line: None)
 
 
 def check_page_quota(agent: Agent, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

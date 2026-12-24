@@ -5,9 +5,12 @@ import os
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from legion.core._apply import Say
+import click
+
+from legion.core._apply import Failure, Plan, Say
 from legion.core._home import (
     full_path,
     home_path,
@@ -27,7 +30,7 @@ from legion.core._settings_models import (
     ToolsCatalog,
     placement,
 )
-from legion.core._skill_limits import load_skill
+from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import local_bin_command, registered_command
 from legion.services.dispatch._security import SecurityError
@@ -111,6 +114,31 @@ class RemovalTarget:
     folder: Path
     command: str | None
     wiki_account: str | None
+
+
+@dataclass(frozen=True)
+class UpdateTarget:
+    tool: str
+    name: str
+    say: Say
+
+    @property
+    def label(self) -> str:
+        return f"{self.tool} for {self.name}"
+
+    @classmethod
+    def for_folder(cls, home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> "UpdateTarget":
+        account = next(
+            (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(account_folder(home, agent), folder)),
+            None,
+        )
+        name = f"{account} ({folder})" if account else str(folder)
+        return cls(tool_label(entry.id), name, partial(click.echo, err=True))
+
+    def record_failure(self, changes: Plan, error: Exception) -> None:
+        reason = " ".join(str(error).split())
+        self.say(f"{self.label} check failed. {reason.rstrip('.')}.")
+        changes.failures.append(Failure(self.label, reason))
 
 
 def removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[RemovalTarget]:

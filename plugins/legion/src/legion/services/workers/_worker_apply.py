@@ -89,7 +89,7 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
                 raise LifecycleError(f"{entry.id} command is missing")
             entry = entry.model_copy(update={"command": command})
             before = _targets.installed_version(folder, entry)
-            after, result = plugins.install(entry, folder, source, False, lambda _line: None, updating=updating)
+            after, result = plugins.install(entry, folder, source, lambda _line: None, updating=updating)
             if after is None:
                 raise LifecycleError("worker plugin is missing after apply")
             version, _ = after
