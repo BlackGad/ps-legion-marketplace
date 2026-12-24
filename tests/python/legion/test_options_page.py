@@ -141,7 +141,7 @@ def test_fewer_days_with_letters_that_go_ask_first(monkeypatch: pytest.MonkeyPat
 
     assert "Keep finished letters for 1 day?" in output
     assert "2 letters, 8 B" in output
-    assert "Letters finished before yesterday are deleted now." in output
+    assert "Letters finished more than 1 day ago are deleted now." in output
     assert (saved_days(owner.home) if settings_path(owner.home).exists() else None) == saved
     remaining = {row.letter_id for row in post.inbox_envelopes(finished=True)}
     assert remaining == ({recent} if saved else {recent, *old})

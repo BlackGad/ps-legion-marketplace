@@ -63,7 +63,7 @@ class FinishedLettersOption:
         expiring = self.client.inbox(InboxRequest(action="expiring", days=days), ExpiringLetters)
         if not expiring.count:
             return True
-        over = "before yesterday" if days == 1 else f"more than {days} days ago"
+        over = f"more than {days_count(days)} ago"
         box = DangerBox(
             f"Keep finished letters for {days_count(days)}?",
             {
