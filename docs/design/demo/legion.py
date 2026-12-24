@@ -11,7 +11,7 @@ import limits
 import look
 import post
 from guardians import ask_guardian, compact_notes, new_guardian, notes_page, remove_guardian, remove_duty, rename_guardian, write_duty
-from sessions import ACCOUNTS, FILE, Memory, Session, account
+from sessions import Conversation, ACCOUNTS, FILE, Memory, Session, account
 
 
 def stop(text: str) -> None:
@@ -39,10 +39,10 @@ def ask_account(text: str, without: str | None = None) -> str:
 
 
 def started(session: Session, how: str, knows: str) -> None:
-    where = account(session.account)
+    where = account(session.latest.account)
     duties = ", ".join(Memory.load().guardians[session.guardian].duties)
     look.box(
-        f"[bold sky_blue1]{escape(look.clean(session.guardian))}[/]  {escape(look.clean(duties))}\n[bright_black]Session[/]   {session.id}{f', continues {session.came_from}' if session.came_from else ''}\n[bright_black]Account[/]   [dark_sea_green2]{where.name}[/], {where.left}% left\n[bright_black]Folder[/]    {session.folder}\n[bright_black]Knows[/]     {knows}",
+        f"[bold sky_blue1]{escape(look.clean(session.guardian))}[/]  {escape(look.clean(duties))}\n[bright_black]Session[/]   {session.id}\n[bright_black]Account[/]   [dark_sea_green2]{where.name}[/], {where.left}% left\n[bright_black]Folder[/]    {session.latest.folder}\n[bright_black]Knows[/]     {knows}",
         f"{where.tool} starts here: {how}",
         "green",
     )
@@ -66,8 +66,8 @@ def start_new() -> None:
         return
     look.rewind(start)
     memory = Memory.load()
-    session = Session(memory.new_id(), picked["guardian"], picked["account"], "shop")
-    memory.go_on(session, session.account)
+    session = Session(memory.new_id(), picked["guardian"])
+    memory.go_on(session, picked["account"])
     started(session, "a new session", "its notes, its handoff and your notes")
     chat_screen(session)
 
@@ -75,16 +75,15 @@ def start_new() -> None:
 def carry_on(session: Session) -> None:
     """The usual case: same account, whole conversation."""
     start = len(look.page)
-    where = account(session.account)
-    if not session.history or not where or not where.left:
-        reason = "The conversation is gone." if not session.history else (
-            f"{where.name} is empty. It renews {where.renews}." if where else "This account is no longer available.")
+    where = account(session.latest.account)
+    if not where or not where.left:
+        reason = f"{where.name} is empty. It renews {where.renews}." if where else "Choose an account to continue here."
         look.bad(reason)
-        look.quiet("Another account can continue from the handoff, but it won't have the old conversation.")
+        look.quiet("Another account can read the session handoff.")
         look.choose("What do you want to do?", {"move": "Continue on another account"})
         look.rewind(start)
         return move(session)
-    session = use(session, session.account)
+    session = use(session, session.latest.account)
     started(session, "the same session", "the whole conversation and its handoff")
     chat_screen(session)
 
@@ -93,11 +92,11 @@ def move(session: Session, target: str | None = None) -> None:
     """The edge case: another account, from the handoff."""
     start = len(look.page)
     if not target:
-        look.quiet("It continues from the handoff. The old conversation doesn't come along.")
-        target = ask_account(f"Which account should continue “{session.work or 'no work yet'}”?", session.account)
+        look.quiet("This account reads the session handoff.")
+        target = ask_account(f"Which account should continue “{session.work or 'no work yet'}”?", session.latest.account)
         look.rewind(start)
     session = use(session, target)
-    started(session, "a new session, from the handoff", "a copy of the handoff and notes, not the old conversation")
+    started(session, "the same session", "the handoff and notes for this session")
     chat_screen(session)
 
 
@@ -106,14 +105,8 @@ def use(session: Session, name: str) -> Session:
     return memory.go_on(memory.session(session.id), name)
 
 
-def pick_and_move() -> None:
-    sessions = {item.id: item for item in Memory.load().recent()}
-    picked, start = {}, len(look.page)
-
-    def which() -> None:
-        picked["id"] = look.choose("Which session should continue on another account?", {item.id: f"{item.guardian}   {item.id}, {item.work or 'no work yet'}, on {item.account}" for item in sessions.values()}, picked.get("id"), names="class:guardian")
-
-    look.walk(which, lambda: (look.rewind(start), move(sessions[picked["id"]]))[1])
+def switch_account(session_id: str) -> None:
+    move(Memory.load().session(session_id))
 
 
 def rename(session_id: str) -> None:
@@ -133,12 +126,12 @@ def pin(session_id: str) -> None:
 def delete(session_id: str) -> None:
     memory = Memory.load()
     session = memory.session(session_id)
-    look.box(f"[bold sky_blue1]{escape(look.clean(session.guardian))}[/]  [bold]{escape(look.clean(session.work or 'no work yet'))}[/]  [dark_sea_green2]{session.account}[/]  [bright_black]{session.id}[/]\n\nIt leaves this list, and {escape(look.clean(session.guardian))} forgets where this work stopped.\nFiles and repositories are not touched.", "Delete this session?", "red")
+    look.box(f"[bold sky_blue1]{escape(look.clean(session.guardian))}[/]  [bold]{escape(look.clean(session.work or 'no work yet'))}[/]  [dark_sea_green2]{session.latest.account}[/]  [bright_black]{session.id}[/]\n\nIt leaves this list, and {escape(look.clean(session.guardian))} forgets where this work stopped.\nFiles and repositories are not touched.", "Delete this session?", "red")
     if look.yes("Delete it?", default=False):
         memory.remove(session_id)
 
 
-LETTERS = {"r": rename, "p": pin, "x": delete}  # keys that work on a selected session
+LETTERS = {"a": switch_account, "r": rename, "p": pin, "x": delete}  # keys that work on a selected session
 
 
 def guardians_screen() -> None:
@@ -297,9 +290,9 @@ def chat_screen(session: Session | None = None) -> None:
             session = memory.session(session.id)
             name = session.guardian
             look.show(Text(look.clean(f"{name} · session {session.id} · {session.work or 'no title yet'}")))
-            if not session.conversation:
+            if not session.latest.messages:
                 look.quiet("Try “read shop”, “fix login in shop”, “check mail in blog”, or “rename session checkout”.")
-            for line in session.conversation[-8:]:
+            for line in session.latest.messages[-8:]:
                 look.show(Text(look.clean(line)))
         else:
             look.quiet("An open chat. Say “start overseer” when you want a Guardian.")
@@ -317,16 +310,16 @@ def chat_screen(session: Session | None = None) -> None:
             except look.Back:
                 pass
             continue
-        session.conversation.append(f"owner: {words}")
+        session.latest.messages.append(f"owner: {words}")
         if words.startswith("start overseer"):
-            session.conversation.append(f"{name}: This chat is attached to {name}. Open another chat for another Guardian.")
+            session.latest.messages.append(f"{name}: This chat is attached to {name}. Open another chat for another Guardian.")
         elif words.startswith("rename session "):
             session.work = words.removeprefix("rename session ")
-            session.conversation.append(f"{name}: Renamed this session to {session.work}.")
+            session.latest.messages.append(f"{name}: Renamed this session to {session.work}.")
         elif words.startswith("remember "):
             memory.guardians[name].notes.append(" ".join(words.removeprefix("remember ").split()))
             memory.save()
-            session.conversation.append(f"{name}: Saved in my Guardian notes.")
+            session.latest.messages.append(f"{name}: Saved in my Guardian notes.")
             memory.save()
             try:
                 compact_notes(name)
@@ -338,12 +331,12 @@ def chat_screen(session: Session | None = None) -> None:
             try:
                 chat_work(memory, session, words)
             except look.Back:
-                session.conversation.append(f"{name}: Left the work as it was.")
+                session.latest.messages.append(f"{name}: Left the work as it was.")
         memory.save()
         if words.startswith(("rename session ", "remember ", "read ", "check mail", "start overseer")):
             continue
         state = post.State.load()
-        repo = demo_repo(words, session.folder)
+        repo = demo_repo(words, session.latest.folder)
         for topic in state.places:
             if topic.purpose == "talk" and topic.allows(name, fr"X:\demo\{repo}"):
                 topic.last_writer = session.id
@@ -364,19 +357,17 @@ def start_chat(named: str) -> Session:
     old = memory.session(named)
     if old:
         choice = look.choose("The conversation is in another chat", {
-            "there": f"Open {old.guardian} · {old.id} on {old.account}",
+            "there": f"Open {old.guardian} · {old.id} on {old.latest.account}",
             "here": "~ Continue here from the handoff",
         })
         if choice == "there":
-            return memory.go_on(old, old.account)
-        return memory.go_on(old, "claude-a", chat="open-chat", copy=True)
+            return memory.go_on(old, old.latest.account)
+        return memory.go_on(old, "", chat="open-chat", open_chat=True)
     if named not in memory.guardians:
         look.bad(f"There is no Guardian or session named {escape(named)}.")
         look.pause("Press any key to go back")
         raise look.Back
-    session = Session(memory.new_id(), named, "claude-a", "shop")
-    session.conversation.append(f"{named}: Ready. This app cannot wake me when mail arrives.")
-    return memory.go_on(session, session.account, chat="open-chat")
+    return memory.go_on(Session(memory.new_id(), named), "", chat="open-chat", open_chat=True)
 
 
 def demo_repo(words: str, default: str) -> str:
@@ -385,11 +376,11 @@ def demo_repo(words: str, default: str) -> str:
 
 def chat_work(memory: Memory, session: Session, words: str) -> None:
     name = session.guardian
-    repo = demo_repo(words, session.folder)
+    repo = demo_repo(words, session.latest.folder)
     state = post.State.load()
     if words.startswith("read "):
         count = sum(letter.repo == repo and not letter.guardian for letter in state.open_letters())
-        session.conversation.append(f"{name}: Read {repo}. {count} letters in its repository mailbox.")
+        session.latest.messages.append(f"{name}: Read {repo}. {count} letters in its repository mailbox.")
         return
     if words.startswith("check mail"):
         chat_mail(memory, session, state, repo, words.startswith("check mail in "))
@@ -399,10 +390,10 @@ def chat_work(memory: Memory, session: Session, words: str) -> None:
         memory.save()
         if look.yes(f"{repo} has no .legion yet. Should I create it first?", default=False):
             memory.sealed.append(repo)
-            session.conversation.append(f"{name}: Created .legion for {repo} in the demo. Read what {repo} adds to my context.")
+            session.latest.messages.append(f"{name}: Created .legion for {repo} in the demo. Read what {repo} adds to my context.")
         else:
             session.declined.append(repo)
-            session.conversation.append(f"{name}: I’ll work without {repo}’s project memory.")
+            session.latest.messages.append(f"{name}: I’ll work without {repo}’s project memory.")
     reviewers = [other for other, own in memory.guardians.items()
                  if other != name and "reviewer" in own.duties]
     if words.lower().startswith("review ") and "reviewer" not in memory.guardians[name].duties and reviewers:
@@ -412,7 +403,7 @@ def chat_work(memory: Memory, session: Session, words: str) -> None:
         if look.yes(f"{target} is a reviewer. Should I delegate “{words}” to {target}?", default=False):
             state.letters.append(post.Letter(state.new_id(), words, name, target, repo, reply_session=session.id))
             state.save()
-            session.conversation.append(f"{name}: Sent an information letter to {target}. It waits for that Guardian.")
+            session.latest.messages.append(f"{name}: Sent an information letter to {target}. It waits for that Guardian.")
             return
     if words.startswith("regular "):
         duty = words.removeprefix("regular ")
@@ -420,7 +411,7 @@ def chat_work(memory: Memory, session: Session, words: str) -> None:
             memory.guardians[name].duties.append(duty)
     session.work = session.work or words
     session.handoff = f"Finished: {words}"
-    session.conversation.append(f"{name}: Finished “{words}”. Saved my handoff.")
+    session.latest.messages.append(f"{name}: Finished “{words}”. Saved my handoff.")
 
 
 def chat_mail(memory, session, state, repo, repository_only=False) -> None:
@@ -431,13 +422,13 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
                  if ((not repository_only and letter.guardian == name) or (not letter.guardian and letter.repo == repo))
                  and letter.id not in waiting_for_result]
     if not available:
-        session.conversation.append(f"{name}: No waiting letters for me here.")
+        session.latest.messages.append(f"{name}: No waiting letters for me here.")
         return
     letter = available[0]
-    session.conversation.append(f"{name}: {letter.sender} wrote “{letter.text}”")
+    session.latest.messages.append(f"{name}: {letter.sender} wrote “{letter.text}”")
     fits = letter.guardian or letter.result or ("editor" in memory.guardians[name].duties and letter.text.startswith("Proofread"))
     if not fits and letter.asked:
-        session.conversation.append(f"{name}: The owner was already asked. The letter is still open.")
+        session.latest.messages.append(f"{name}: The owner was already asked. The letter is still open.")
         return
     if not fits:
         letter.asked = True
@@ -457,7 +448,7 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
                                                      reply_session=session.id))
                     letter.conversation.append(f"{name}: Sent the work to {target}.")
                     state.save()
-                    session.conversation.append(f"{name}: Waiting for {target}’s result.")
+                    session.latest.messages.append(f"{name}: Waiting for {target}’s result.")
                     return
                 action = "leave open"
             if action == "duty":
@@ -467,7 +458,7 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
         except look.Back:
             action = "leave open"
         if action == "leave open":
-            session.conversation.append(f"{name}: The letter is still open in {repo}’s mailbox.")
+            session.latest.messages.append(f"{name}: The letter is still open in {repo}’s mailbox.")
             return
     if letter.first and letter.result:
         first = next((item for item in pending if item.id == letter.first), None)
@@ -475,9 +466,9 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
             first.conversation.append(f"{name}: {letter.text}")
             topic = state.place(first.source)
             if topic and topic.purpose == "talk" and topic.revision == first.source_revision:
-                session.conversation.append(f"{name}: Settled the first letter with an answer through {topic.address}.")
+                session.latest.messages.append(f"{name}: Settled the first letter with an answer through {topic.address}.")
             else:
-                session.conversation.append(f"{name}: The first letter has no way back. Here is the result.")
+                session.latest.messages.append(f"{name}: The first letter has no way back. Here is the result.")
             first.handled = True
     elif letter.first:
         first = next((item for item in pending if item.id == letter.first), None)
@@ -491,7 +482,7 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
     letter.handled = True
     state.save()
     session.handoff = f"Settled letter {letter.id}"
-    session.conversation.append(f"{name}: Settled letter {letter.id}.")
+    session.latest.messages.append(f"{name}: Settled letter {letter.id}.")
 
 
 def limits_screen() -> None:
@@ -548,7 +539,7 @@ def menu() -> None:
         look.rewind(start)
         memory = Memory.load()
         try:
-            sessions = memory.recent(True) if everything else memory.recent()[:5]
+            sessions = memory.recent() if everything else memory.recent()[:5]
             answer = look.start_home({f"= {item.id}": row(item) for item in sessions}, places(), selected, len(memory.sessions) - len(sessions))
         except look.Back:  # people press Esc many times to leave the menus, so the last one asks
             if leave():
@@ -564,7 +555,7 @@ def menu() -> None:
                 LETTERS[letter](rest.removeprefix("= "))
                 continue
             if answer == "all":
-                selected, everything = next(f"= {item.id}" for item in memory.recent(True) if item not in sessions), True
+                selected, everything = next(f"= {item.id}" for item in memory.recent() if item not in sessions), True
                 continue
             if answer in SCREENS:
                 selected = answer
@@ -573,9 +564,6 @@ def menu() -> None:
             if answer == "new":
                 start_new()
                 continue
-            if answer == "move":
-                pick_and_move()
-                continue
             selected = answer
             carry_on(memory.session(answer.removeprefix("= ")))
         except look.Back:
@@ -583,11 +571,10 @@ def menu() -> None:
 
 
 def row(session: Session) -> list[list]:
-    empty = not account(session.account) or not account(session.account).left
-    where = [("class:warning", f"{session.account}, empty")] if empty else [("class:account", session.account)]
+    empty = not account(session.latest.account) or not account(session.latest.account).left
+    where = [("class:warning", f"{session.latest.account}, empty")] if empty else [("class:account", session.latest.account)]
     work = ("bold", session.work) if session.work else ("class:instruction", "no work yet")
-    newer = Memory.load().continued_as(session.id)
-    note = ("class:instruction", f"continued as {newer.id}") if newer else ("class:pointer", "★ pinned" if session.pinned else "")
+    note = ("class:pointer", "★ pinned" if session.pinned else "")
     return [[("class:instruction", session.id)], [("class:guardian", session.guardian)], [work], where, [("class:instruction", session.ago)], [note]]
 
 
@@ -609,12 +596,11 @@ def legion(context, new, guardian, on, session_id, no_color) -> None:
         stop(f"I don't know the account {on}. You have: {', '.join(item.name for item in ACCOUNTS)}")
     if session_id:
         session = memory.session(session_id) or stop(f"There is no session {session_id}. See: legion session list")
-        target = on or session.account
-        if not memory.accounts_ready or not account(target) or not account(target).left or (target == session.account and not session.history):
+        target = on or session.latest.account
+        if not memory.accounts_ready or not account(target) or not account(target).left:
             stop(f"{target} is unavailable. Add --account to continue from the handoff on another one.")
-        moved = target != session.account
         session = use(session, target)
-        return click.echo(f"{session.id}: {session.guardian} continues on {target}, " + ("from the handoff" if moved else "with the whole conversation"))
+        return click.echo(f"{session.id}: {session.guardian} continues on {target}, with the session handoff")
     if new:
         if not memory.accounts_ready:
             stop("No accounts yet. Run legion account add to see the tools.")
@@ -622,7 +608,7 @@ def legion(context, new, guardian, on, session_id, no_color) -> None:
             stop(f"Name both: --guardian ({', '.join(memory.guardians) or 'none yet, see: legion guardian'}) and --account")
         if not account(on).left:
             stop(f"{on} is empty. It renews {account(on).renews}.")
-        session = Session(memory.new_id(), guardian, on, "shop")
+        session = Session(memory.new_id(), guardian)
         memory.go_on(session, on)
         return click.echo(f"{session.id}: {guardian} starts on {on}")
     if not by_hand():
@@ -667,15 +653,15 @@ def overseer(guardian, session_id, on, chat, title, handoff) -> None:
         old = memory.session(session_id)
         if not old:
             return mcp_error("There is no session with that short ID.")
-        session = memory.go_on(old, on, chat, copy=not chat or chat != old.chat)
+        session = memory.go_on(old, "", chat, open_chat=True)
     elif guardian:
         if guardian not in memory.guardians:
             return mcp_error("There is no Guardian with that name.")
-        session = memory.go_on(Session(memory.new_id(), guardian, on, "shop"), on, chat)
+        session = memory.go_on(Session(memory.new_id(), guardian), "", chat, open_chat=True)
     else:
         return look.answer({"guardians": guardian_data(memory), "sessions": session_data(memory.recent())})
     look.answer({
-        "session": {**session_data([session])[0], "call_id": session.call_id},
+        "session": {**session_data([session])[0], "call_id": session_id if session_id and "-" in session_id else session.call_id},
         "context": {**asdict(memory.guardians[session.guardian]), "handoff": session.handoff,
                     "guardians": guardian_data(memory)},
         "limits": ["This app cannot wake a waiting chat."],
@@ -688,8 +674,8 @@ def mcp_error(message: str) -> None:
 
 
 def session_data(sessions) -> list[dict]:
-    return [{"id": item.id, "guardian": item.guardian, "title": item.work, "account": item.account,
-             "last_activity": item.used, "pinned": item.pinned, "came_from": item.came_from} for item in sessions]
+    return [{"id": item.id, "guardian": item.guardian, "title": item.work, "account": item.latest.account,
+             "last_activity": item.used, "pinned": item.pinned, "conversations": [{"account": chat.account, "last_activity": chat.used} for chat in item.conversations]} for item in sessions]
 
 
 def guardian_data(memory) -> list[dict]:
@@ -727,7 +713,7 @@ def session_commands() -> None:
 @session_commands.command("list")
 @look.view_options
 def session_list(as_json, no_color, width) -> None:
-    items = Memory.load().recent(True)
+    items = Memory.load().recent()
 
     def draw(columns):
         menu = look.TableMenu()
@@ -791,7 +777,7 @@ def sample(many, no_accounts) -> None:
     memory.accounts_ready = not no_accounts
     for number in range(17 if many else 4):
         old = memory.sessions[number % 3]
-        memory.sessions.append(Session(memory.new_id(), old.guardian, old.account, old.folder, f"{old.folder}: task {number + 1}", old.used - (number + 1) * 7200))
+        memory.sessions.append(Session(memory.new_id(), old.guardian, f"{old.latest.folder}: task {number + 1}", conversations=[Conversation(old.latest.account, old.latest.folder, old.used - (number + 1) * 7200)]))
     memory.save()
     post.State.sample().save()
     click.echo(f"The demo now has three Guardians and {len(memory.sessions)} sessions.")

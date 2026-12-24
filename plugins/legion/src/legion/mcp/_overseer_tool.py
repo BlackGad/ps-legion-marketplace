@@ -46,17 +46,15 @@ def _client_tool(ctx: Context) -> str:
     return "unknown"
 
 
-def _overseer_answer(launch: GuardianLaunch, short_id: str | None, base: str | Page, max_tokens: int | None) -> str:
+def _overseer_answer(launch: GuardianLaunch, base: str | Page, max_tokens: int | None) -> str:
     header = f"Session `{launch.call_id}`. You are Guardian {launch.guardian}. Pass this call ID as session with every Guardian call."
     if launch.open_chat:
         header += f"\n{_launch_record.OPEN_CHAT_LIMITS} {_launch_record.OPEN_CHAT_WAIT}"
-    if short_id and short_id != launch.session_id:
-        header += f"\nThis chat continues from a copy of session {short_id}'s handoff. Its conversation stays in the original chat."
     selector = '"session":"<call ID>",' if launch.open_chat else ""
     steps = (
         f'Before working in a folder, call `context({{{selector}"path":"<folder>"}})`. '
         'To rename, call `overseer({"session":"<call ID>","title":"<short title>"})`. '
-        f'Read your full handoff with `context({{{selector}"handoff_session":"<short ID>"}})` before replacing it. Call '
+        f'Read your full handoff with `context({{{selector}"handoff_session":"{launch.session_id}"}})` before starting work. Call '
         '`overseer({"session":"<call ID>","handoff":"<complete text, starting with ## Now>","tags":{"handoff.md":"<tag from the read>"}})` to save it.'
     )
     if isinstance(base, Page):
@@ -102,13 +100,7 @@ def add_overseer_tool(server: FastMCP) -> None:
         if start_requested and (title is not None or handoff is not None or (session and not short_id)):
             raise ValueError("Start a session, or use its call ID on its own to attach, rename or save a handoff.")
 
-        def find_launch() -> GuardianLaunch | None:
-            launch = GuardianCaller(stores.sessions, os.environ).find(None if short_id else session)
-            if launch is not None:
-                _overseer_requests.check_overseer_launch(launch, sessions=stores.sessions)
-            return launch
-
-        launch = await finish_in_thread(find_launch)
+        launch = await finish_in_thread(lambda: GuardianCaller(stores.sessions, os.environ).find(None if short_id else session))
         if launch and (short_id or start_requested):
             raise ValueError(_launch_record.REATTACH)
         if launch is None and (short_id or start_requested):
@@ -125,7 +117,7 @@ def add_overseer_tool(server: FastMCP) -> None:
             answer = await finish_in_thread(lambda: _save_session_handoff(launch, handoff, tags or {}, sessions=stores.sessions))
         else:
             base = await read_context(stores, launch, None, 1, None, max_tokens, attaching=True)
-            answer = _overseer_answer(launch, short_id, base, max_tokens)
+            answer = _overseer_answer(launch, base, max_tokens)
         reason = await open_chat_reminder(stores.home, launch)
         return f"{answer}\n{reason}" if reason else answer
 

@@ -453,11 +453,11 @@ def test_send_tries_the_next_window_and_session_after_failed_wakes(inbox_home: P
     newest = SessionStore(home).create_session(RECIPIENT, "codex", "codex-a", repo)
     damaged = SessionStore(home).create_session(RECIPIENT, "codex", "codex-a", repo)
     (SessionStore(home).sessions_folder() / damaged.id / "session.json").write_bytes(b"broken")
-    os.utime(SessionStore(home).sessions_folder() / older.id / "session.json", (100, 100))
-    SessionStore(home).save_thread(newest.id, "crashed")
+    os.utime(SessionStore(home).sessions_folder() / older.id / "conversations" / f"{older.conversations[0].id}.json", (100, 100))
+    SessionStore(home).save_conversation_thread(newest.id, newest.conversations[0].id, "crashed")
     for number, session, thread in [(1, newest, "crashed"), (2, newest, "other-window"), (3, older, "older")]:
         path = launch_path(home, f"{number:032x}")
-        publish_launch(path, "codex", "codex-a", guardian=RECIPIENT, repo=repo, channel="", session_id=session.id, thread=thread)
+        publish_launch(path, "codex", "codex-a", guardian=RECIPIENT, repo=repo, channel="", session_id=session.id, conversation_id=session.conversations[0].id, thread=thread)
 
     attempts = []
 

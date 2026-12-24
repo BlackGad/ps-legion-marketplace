@@ -197,10 +197,9 @@ def send(recipient: str, sender: str, text: str, sessions: SessionStore, *, warn
             continue
         launches = targets[session.id]
         if len(launches) > 1:
-            # Several windows can share this session. Prefer its recorded conversation.
-            with suppress(ValueError):
-                thread = sessions.read_thread(session.id)
-                launches.sort(key=lambda launch: launch.thread != thread)
+            order = {item.id: index for index, item in enumerate(session.conversations)}
+            threads = {item.id: item.thread for item in session.conversations}
+            launches.sort(key=lambda launch: (order.get(launch.conversation_id, len(order)), threads.get(launch.conversation_id) != launch.thread))
         if any(nudge(launch, pointer, home, failures.append) for launch in launches):
             return identifier
     if failures:

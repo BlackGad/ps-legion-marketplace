@@ -1,3 +1,4 @@
+import os
 import stat
 import sys
 from dataclasses import replace
@@ -10,7 +11,7 @@ import pytest
 from legion.core._atomic_write import FileChangedError
 from legion.services.sessions import _session_store
 from legion.services.sessions._session import Session
-from legion.services.sessions._session_row import recent_sessions, session_rows
+from legion.services.sessions._session_row import session_rows
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
@@ -54,40 +55,9 @@ def test_delete_retries_after_a_file_is_closed(monkeypatch: pytest.MonkeyPatch, 
     assert list(folder.iterdir()) == []
 
 
-def test_copy_keeps_damaged_handoff_text(tmp_path: Path) -> None:
-    source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    text = b"Edited by hand.\r\nReview the next change.\r\n"
-    folder = SessionStore(tmp_path).sessions_folder()
-    (folder / source.id / "handoff.md").write_bytes(text)
-    copy = SessionStore(tmp_path).copy_session(source.id, "claude", "claude-a")
-    assert (folder / copy.id / "handoff.md").read_bytes() == text
-    assert (folder / source.id / "handoff.md").read_bytes() == text
-
-
-def test_failed_copy_write_leaves_the_original_and_reserves_the_copy_id(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    handoff = "## Now\nSome work.\n"
-    SessionStore(tmp_path).save_handoff(source.id, handoff, tags=SessionStore(tmp_path).read_handoff(source.id).tags)
-    replace_file = Path.replace
-
-    def fail_record_write(path: Path, target: Path) -> Path:
-        if target.name == "session.json":
-            raise OSError("record write failed")
-        return replace_file(path, target)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "replace", fail_record_write)
-        with pytest.raises(OSError, match="record write failed"):
-            SessionStore(tmp_path).copy_session(source.id, "claude", "claude-a")
-    assert [row.id for row in session_rows(pytest.fail, stores=Stores(tmp_path))] == [source.id]
-    assert SessionStore(tmp_path).read_handoff(source.id).text == handoff
-    [reserved] = [path for path in SessionStore(tmp_path).sessions_folder().iterdir() if path.name != source.id]
-    assert list(reserved.iterdir()) == []
-
-
 def test_pin_and_unpin_keep_last_activity(tmp_path: Path) -> None:
     source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    path = SessionStore(tmp_path).sessions_folder() / source.id / "session.json"
+    path = SessionStore(tmp_path).sessions_folder() / source.id / "conversations" / f"{source.conversations[0].id}.json"
     utime(path, (1_700_000_000, 1_700_000_000))
     before = path.stat().st_mtime_ns
     for pinned in (True, False):
@@ -156,29 +126,17 @@ def test_handoff_store_requires_the_last_read_tag(tmp_path: Path) -> None:
     assert store.read_handoff(session.id).text == first
 
 
-def test_copies_keep_their_line_after_a_source_is_deleted(tmp_path: Path) -> None:
-    source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    SessionStore(tmp_path).rename_session(source.id, "Review changes")
-    SessionStore(tmp_path).pin_session(source.id, True)
-    handoff = "## Now\nReview the next change.\n"
-    SessionStore(tmp_path).save_handoff(source.id, handoff, tags=SessionStore(tmp_path).read_handoff(source.id).tags)
-    SessionStore(tmp_path).save_thread(source.id, "example-conversation")
-    before = SessionStore(tmp_path).read(source.id)
-    copy = SessionStore(tmp_path).copy_session(source.id, "claude", "claude-a")
-    latest = SessionStore(tmp_path).copy_session(copy.id, "codex", "codex-a")
-    assert SessionStore(tmp_path).read(source.id) == before
-    assert SessionStore(tmp_path).read_thread(source.id) == "example-conversation"
-    assert SessionStore(tmp_path).read_thread(copy.id) == ""
-    assert SessionStore(tmp_path).read_handoff(copy.id).text == SessionStore(tmp_path).read_handoff(latest.id).text == handoff
-    assert copy.copy_root == latest.copy_root == source.id
-    assert latest.title == before.title
-    assert latest.title_by_owner
-    assert not copy.pinned
-    utime(SessionStore(tmp_path).sessions_folder() / latest.id / "session.json", (1_700_000_000, 1_700_000_000))
-    SessionStore(tmp_path).touch_session(copy.id)
-    assert [row.id for row in recent_sessions(session_rows(pytest.fail, stores=Stores(tmp_path)))] == [source.id, copy.id]
-    SessionStore(tmp_path).delete(copy.id)
-    SessionStore(tmp_path).pin_session(source.id, False)
-    rows = session_rows(pytest.fail, stores=Stores(tmp_path))
-    assert len(rows) == 2
-    assert [row.id for row in recent_sessions(rows)] == [source.id]
+def test_session_keeps_activity_for_each_conversation(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create_session("river", "codex", "codex-a", tmp_path)
+    first = session.conversations[0]
+    second = store.create_conversation(session.id, "claude", "claude-a", tmp_path)
+    for path in (store.sessions_folder() / session.id / "conversations").iterdir():
+        os.utime(path, (1, 1))
+    store.save_conversation_thread(session.id, first.id, "first-chat")
+
+    updated = store.read(session.id)
+    assert [item.account for item in updated.conversations] == ["codex-a", "claude-a"]
+    assert updated.conversations[0].thread == "first-chat"
+    assert updated.conversations[1].id == second.id
+    assert updated.last_activity == updated.conversations[0].last_activity

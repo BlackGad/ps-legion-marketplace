@@ -6,21 +6,23 @@ from legion.core._launch_record import (
     GuardianLaunch,
     read_guardian_launch,
 )
+from legion.services.sessions._conversation import Conversation
 from legion.services.sessions._session import Session, activity_text
 from legion.services.sessions._session_removed import SessionRemovedError
 from legion.services.sessions._session_store import SessionStore
 
 
-def open_chat_launch(session: Session) -> GuardianLaunch:
+def open_chat_launch(session: Session, conversation: Conversation) -> GuardianLaunch:
     return GuardianLaunch(
-        tool=session.tool,
-        account=session.account,
-        launch_id=session.open_launch_id,
+        tool=conversation.tool,
+        account=conversation.account,
+        launch_id=conversation.open_launch_id,
         guardian=session.guardian,
-        repo=resolve_directory(session.folder),
+        repo=resolve_directory(conversation.folder),
         channel="",
         session_id=session.id,
         open_chat=True,
+        conversation_id=conversation.id,
     )
 
 
@@ -31,9 +33,10 @@ def current_guardian_launch(sessions: SessionStore, launch: GuardianLaunch) -> G
             raise SessionRemovedError(launch.session_id)
         try:
             record = sessions.read(launch.session_id)
-        except ValueError:
+        except (OSError, ValueError):
             return None
-        return open_chat_launch(record) if record.open_launch_id == launch.launch_id else None
+        conversation = next((item for item in record.conversations if item.id == launch.conversation_id and item.open_launch_id == launch.launch_id), None)
+        return open_chat_launch(record, conversation) if conversation is not None else None
     current = read_guardian_launch(sessions.home, launch.launch_id)
     if current and current.session_id and sessions.session_removed(current.session_id):
         raise SessionRemovedError(current.session_id)

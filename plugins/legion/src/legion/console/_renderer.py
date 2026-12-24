@@ -231,11 +231,15 @@ class Renderer:
             return [Text("  ").join(_cell_text(cell, console, tight=True) for cell in row) for row in [[Cell(label, role="column") for label in piece.headers], *piece.rows]]
         first, title, last = columns
         headers = [_text(label, _style.HEADER) for label in piece.headers]
-        rows = [headers, *[[_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)] for row in piece.rows]]
+        rows = [headers]
+        rows.extend([_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)] for row in piece.rows)
         widths = _widths(headers, [rows[1:]])
         middle = self.width - widths[first] - widths[last] - 4
         lines = []
         for row in rows:
+            if not row[first] and not row[title]:
+                lines.append(Text())
+                continue
             line = Text().append(row[first])
             if middle > 0:
                 row[title].truncate(middle, overflow="ellipsis", pad=True)

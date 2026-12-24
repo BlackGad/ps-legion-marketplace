@@ -6,7 +6,7 @@ A Guardian is an assistant with a name. The owner can start a Guardian in an ope
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
-The pages can be tried in a [playable demo](demo/README.md) with invented data. The demo still shows an earlier Inbox, copies of sessions and an earlier Status.
+The pages can be tried in a [playable demo](demo/README.md) with invented data. The demo still shows an earlier Inbox and Status.
 
 ## Who owns what
 
@@ -33,7 +33,7 @@ flowchart LR
 | Guardian | A name, a character, notes and one or more duties. Each session has its own handoff. The Guardian has a permanent ID, so a new name changes nothing else |
 | Duty | One line in the owner's words, such as "developer" or "developing random stuff". A Guardian can have several, and two Guardians can have the same one. A duty has no notes, folder or state of its own |
 | Session | One piece of work of a Guardian, with an ID, a title and a handoff. A Guardian can have several open at once |
-| Conversation | One chat in a tool. A session can have [several, on different accounts](#one-session-several-accounts). **Not built.** Today a session has one |
+| Conversation | One chat in a tool. A session can have [several, on different accounts](#one-session-several-accounts). |
 | Handoff | What the Guardian needs to continue after a session ends. One part per session |
 | Sealed repository | A repository with a `.legion` folder. It holds the rules, notes, goals and backlog of that project |
 
@@ -41,14 +41,14 @@ flowchart LR
 
 **A Guardian is never locked.**
 
-Sessions of one Guardian can work at the same time. When two windows open the same session, their messages can mix in the tool’s conversation and the Guardian combines both windows’ work in the shared handoff. If a window starts a new conversation with `/clear`, the last recorded conversation is the one Legion reopens. Open the other conversation through the tool itself.
+Sessions of one Guardian can work at the same time. Two windows can open separate conversations for one session. When two windows reopen the same conversation, their messages can mix in the tool. If a window starts a new conversation with `/clear`, Legion records the new chat ID for that conversation. Open the other conversation through the tool itself.
 
 ### Where it is kept
 
 | Thing | Home | Only writer |
 | --- | --- | --- |
 | Guardian: name, character, notes, duties | `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
-| Session: its record and handoff part | `sessions/<short id>/` in the Legion home holds `session.json` and, when an ID is known, `thread.json`. The session's handoff is `handoff.md`. Completed context reads belong to each live launch. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
+| Session: its record and handoff part | `sessions/<short id>/` in the Legion home holds `session.json` and one JSON file per conversation in `conversations/`. The session's handoff is `handoff.md`. Completed context reads belong to each live launch. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
 | Channel, topic, purpose, text, right, fingerprint of a key | Post's database | The service |
@@ -89,7 +89,7 @@ Only the owner's own words or the start hook start a Guardian. An ordinary chat 
 | --- | --- |
 | No call ID or an empty string | A chat opened by Legion attaches to its own session. An ordinary chat sees recent sessions with short IDs and last activity, Guardians with their duties, and any unreadable records. If there are no Guardians, the answer asks the owner for a name and one duty |
 | A Guardian | A new session of this Guardian in the chat's folder, with its base context |
-| A session by its short ID | In an open chat, a copy starts in the chat's folder with the same title and handoff. See [New, or continue](#new-or-continue) |
+| A session by its short ID | In an open chat, a conversation starts in the chat's folder under the same session. See [New, or continue](#new-or-continue) |
 | Name and duty | Create and start the first Guardian after the owner supplies both |
 | The call ID, as the start hook gives it | The chat attaches to its own launch note and gets its base context. Finish a paged answer through `context` using the tag in the answer |
 | The call ID and a new title | The Guardian can set its session's title when the owner has yet to title it |
@@ -105,7 +105,7 @@ A session has two IDs:
 
 | ID | Example | Use |
 | --- | --- | --- |
-| Short ID | `7c1e` | The persistent ID shown in lists and at launch. The owner uses it to pick a session to continue or copy. |
+| Short ID | `7c1e` | The persistent ID shown in lists and at launch. The owner uses it to pick a session to continue. |
 | Call ID | `7c1e-0123456789abcdef0123456789abcdef` | Identifies the calling Guardian to every tool. Pass it as `session` |
 
 Each console launch has its own call ID. Open chats on a shared MCP connection use their own call IDs. Keep the call ID and short ID in any conversation summary. Fetch further pages through `context` with the call ID and page tag. Calling `overseer` with the same call ID attaches again. Repeating a start with a Guardian ID starts another session.
@@ -117,8 +117,8 @@ Only the start hook and the answer of the `overseer` tool show the call ID. So a
 | The start hook | In a Legion launch at the start, after reopening and when the tool reports shortening or clearing its conversation |
 | The `overseer` answer | When a chat starts or attaches to a session |
 
-- A live launch from the environment takes precedence. The chat can start as an open chat if the inherited launch has closed. A call for another session is refused and the answer says to call `overseer({})` to attach to the current launch. If the owner clears the conversation there, Legion records the ID of the new chat for the same session.
-- In an open chat, if the call ID is lost, call `overseer` with the short ID to continue from a copy. Reread the base and current place after shortening the conversation.
+- A live launch from the environment takes precedence. The chat can start as an open chat if the inherited launch has closed. A call for another session is refused and the answer says to call `overseer({})` to attach to the current launch. If the owner clears the conversation there, Legion records the ID of the new chat in that conversation.
+- In an open chat, if the call ID is lost, call `overseer` with the short ID to continue the same session in a new conversation. Reread the base and current place after shortening the conversation.
 
 [Members](members.md) are refused before Legion reads anything else, in the MCP server and in the shell. This includes the list of sessions.
 
@@ -130,17 +130,13 @@ The chat follows any recovery call in the answer. If the tool is missing or stil
 | --- | --- |
 | A new session | The Guardian's context |
 | Continue in the same chat | The same session and context, with the whole conversation that the tool keeps. The console gives each launch its own call ID |
-| Continue on the same account when the conversation is unavailable | A fresh conversation in the same session, with its title and handoff |
-| Continue on another account | A new session with the same title, the Guardian's context and a copy of the selected session's handoff |
-| Continue in another chat or app | A new session with the selected session's title and a copy of its handoff |
-
-When the saved account is unknown or unavailable, the console offers to copy the session to a selected account. A copy keeps the conversation in the original chat and names its source session. It records the first session ID in its line and starts with its own copy of the handoff. The source keeps working. If the copy cannot start, Legion deletes it and selects the source again. Start and the `overseer` list show the last active session in each line of copies, plus pinned sessions. All sessions and `legion session list` show every session.
-
-New and continued sessions can start in any existing folder. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Open chats use the app's account and leave the saved account blank. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. Launch creates no project files. Run status to see project file problems.
+| Continue on the same account when the chat is unavailable | A fresh chat in the same conversation record, with the session's title and handoff |
+| Continue on another account | The same session with that account's earlier conversation, or a fresh conversation |
+| Continue in another chat or app | The same session with a new conversation in the open chat |
 
 ### One session, several accounts
 
-**Not built.** This takes the place of the copies described above.
+**Built.**
 
 The owner often cares about the work and not about the account. When an account has no quota left, the work goes on elsewhere and stays the same session.
 
@@ -155,12 +151,14 @@ flowchart LR
 | --- | --- |
 | Short ID, Guardian, title, pin, handoff, the [letters it took](post.md#finishing-it) | Account, tool, folder, the tool's own chat history, last activity |
 
-- **Continue** opens the conversation used last. **Continue on another account** adds a conversation to the session. If the session was on that account before, its old conversation goes on.
+- **Continue** opens the conversation used last. **Continue on another account** opens the conversation used last on that account. If there is no conversation to open in an available folder, Legion adds one. It uses the newest conversation's folder when available and the current folder otherwise.
 - A conversation that starts or goes on reads the handoff first, because it does not know what happened in the others.
-- Nothing is copied. There is one handoff, so two conversations cannot drift apart.
+- The title and handoff belong to the session and are shared by all its conversations.
 - Two conversations of one session can run at the same time. The tag of the handoff shows when the other one saved first, and the later one reads it again and adds its part. Nothing is locked.
 - An open chat that picks a session becomes one more conversation of it. Its account is blank.
 - If a new conversation cannot start, Legion removes it and the session stays as it was.
+- `session.json` holds what belongs to the session. Each conversation is one file in the session's `conversations` folder. The date of that file is its last activity, and the newest one counts for the session. The start hook records the tool's chat ID. Guardian calls and the turn-end hook update activity for the conversation making the call.
+- A session without a conversation keeps its title and handoff. The list shows its creation date until the first conversation starts. Continue asks for the account. Its first conversation opens in the current folder.
 - Each conversation keeps an ID of its own inside Legion. The lists show the ID of the session, and under it the [accounts it was on](visual-identity.md#sessions).
 - Deleting a session deletes its record with all its conversations in Legion. The chats stay in their tools.
 

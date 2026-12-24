@@ -186,7 +186,9 @@ def write_session(home: Path, identifier: str, folder: Path, last_used: datetime
         ),
         encoding="utf-8",
     )
-    os.utime(record, (last_used.timestamp(), last_used.timestamp()))
+    conversation = SessionStore(home).create_conversation(identifier, "example", "writer-a", folder)
+    conversation_record = record.parent / "conversations" / f"{conversation.id}.json"
+    os.utime(conversation_record, (last_used.timestamp(), last_used.timestamp()))
 
 
 def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -195,7 +197,11 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
     last_used = datetime.now(UTC).replace(microsecond=123456) - timedelta(minutes=20, seconds=30)
     write_session(home, "a101", folder, last_used - timedelta(days=1))
     write_session(home, "a100", folder, last_used)
-    SessionStore(home).save_thread("a100", "private-conversation")
+    store = SessionStore(home)
+    earlier = store.create_conversation("a100", "example", "writer-b", folder, thread="private-conversation")
+    record = store.sessions_folder() / "a100" / "conversations" / f"{earlier.id}.json"
+    older = (last_used - timedelta(hours=1)).timestamp()
+    os.utime(record, (older, older))
     words = ["--home", str(home), "session", "list"]
     assert run([*words, "--width", "40", "--no-color"]) == 0
     output = capsys.readouterr().out
@@ -209,6 +215,10 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
     assert "private-conversation" not in output
     assert run([*words, "--json"]) == 0
     answer = json.loads(capsys.readouterr().out)
+    assert "↳ writer-b" in output
+    assert "private-conversation" not in json.dumps(answer)
+    conversations = answer["data"][0].pop("conversations")
+    assert [item["account"] for item in conversations] == ["writer-a", "writer-b"]
     assert answer["data"][0] == {
         "id": "a100",
         "guardian": "river",
@@ -298,8 +308,10 @@ def test_guardian_list_shows_newest_activity_and_keeps_broken_guardians(tmp_path
 def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     now = datetime.now(UTC) - timedelta(minutes=3)
     write_session(tmp_path, "a100", tmp_path, now)
-    SessionStore(tmp_path).save_thread("a100", "private-conversation")
-    thread = SessionStore(tmp_path).sessions_folder() / "a100" / "thread.json"
+    store = SessionStore(tmp_path)
+    identifier = store.read("a100").conversations[0].id
+    store.save_conversation_thread("a100", identifier, "private-conversation")
+    thread = store.sessions_folder() / "a100" / "conversations" / f"{identifier}.json"
     before = thread.read_bytes()
     root = ["--home", str(tmp_path), "session"]
     title = "Shop: fix [payment] €"
@@ -308,7 +320,7 @@ def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_p
     session = SessionStore(tmp_path).read("a100")
     assert session.title == title
     assert session.title_by_owner is True
-    assert session.last_activity > now
+    assert session.last_activity == datetime.fromtimestamp(thread.stat().st_mtime, UTC)
     assert thread.read_bytes() == before
     assert run([*root, "list"]) == 0
     assert title in capsys.readouterr().out

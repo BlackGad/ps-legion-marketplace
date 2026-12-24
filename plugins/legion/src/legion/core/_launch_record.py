@@ -41,6 +41,7 @@ class GuardianLaunch:
     session_id: str = ""
     thread: str = ""
     open_chat: bool = False
+    conversation_id: str = ""
 
     @property
     def call_id(self) -> str:
@@ -70,7 +71,18 @@ def launch_path(home: Path, launch_id: str) -> Path:
 
 
 def publish_launch(
-    launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None, session_id: str = "", thread: str = ""
+    launch: Path,
+    tool: str,
+    account: str,
+    *,
+    guardian: str,
+    repo: Path | None,
+    channel: str,
+    channel_kind: str = "",
+    pairing: tuple[str, str] | None = None,
+    session_id: str = "",
+    thread: str = "",
+    conversation_id: str = "",
 ) -> None:
     receipt: dict[str, str | tuple[str, str]] = {"tool": tool, "account": account, "launchId": launch.stem}
     if guardian and repo is not None:
@@ -81,6 +93,8 @@ def publish_launch(
             receipt["pairing"] = pairing
         if session_id:
             receipt["sessionId"] = session_id
+        if conversation_id:
+            receipt["conversationId"] = conversation_id
         if thread:
             receipt["thread"] = thread
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
@@ -115,6 +129,9 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
         channel = data.get("channel", "")
         channel_kind = data.get("channelKind", "")
         session_id = data.get("sessionId", "")
+        conversation_id = data.get("conversationId", "")
+        if not isinstance(conversation_id, str) or (conversation_id and not LAUNCH_ID_PATTERN.fullmatch(conversation_id)):
+            return None
         thread = data.get("thread", "")
         if not (tool and account and isinstance(channel, str) and isinstance(channel_kind, str) and isinstance(thread, str)):
             return None
@@ -133,7 +150,9 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
                 check_guardian_id(value)
         repo = Path(repo)
         if repo.is_absolute():
-            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, session_id, thread)
+            return GuardianLaunch(
+                tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, session_id, thread, conversation_id=conversation_id
+            )
     except (OSError, ValueError, TypeError):
         pass
     return None

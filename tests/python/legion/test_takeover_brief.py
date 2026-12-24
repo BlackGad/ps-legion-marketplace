@@ -552,8 +552,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
 
     assert read_brief(capsys, "-p", "repo", str(repo), home=home) == brief
     after = snapshot(repo.parent)
-    session_record = handoff_path(home).with_name("session.json")
-    first, last = before.pop(session_record), after.pop(session_record)
+    [conversation] = handoff_path(home).parent.glob("conversations/*.json")
+    first, last = before.pop(conversation), after.pop(conversation)
     assert first is not None
     assert last is not None
     assert last[0] == first[0]

@@ -32,7 +32,6 @@ from legion.console._page import Page
 from legion.core._output import error_line
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
-from legion.services.sessions._session_row import recent_sessions
 from legion.services.stores import Stores
 
 RECENT = 5
@@ -75,7 +74,7 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
         existing.add_done_callback(lambda _done: invalidate())
 
 
-def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
+def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None, Agent | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
     previews: dict[str, Cell] = {}
@@ -85,10 +84,10 @@ def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, laun
     code = None
     session_actions = SessionActions(stores, color=color)
 
-    def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
+    def run_session(identity: str | None, selected_account: Agent | None = None) -> None:
         nonlocal code
         actions.selected = identity or "new"
-        code = session_actions.launch(identity, launch, copy_to=copy_to)
+        code = session_actions.launch(identity, launch, selected_account)
 
     def open_all() -> None:
         nonlocal show_all
@@ -131,16 +130,16 @@ def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, laun
     sessions = SessionsReport(stores, command)
     while code is None:
         reading = sessions.read()
-        available = reading.data if show_all else recent_sessions(reading.data)
-        shown = available if show_all else available[:RECENT]
+        shown = reading.data if show_all else reading.data[:RECENT]
         if actions.selected in {row.id for row in reading.data} - {row.id for row in shown}:
             show_all = True
             continue
         view = session_list_view(show_all=show_all, message=actions.message, warnings=reading.warnings, command=command)
-        groups = [session_actions.group(shown, lambda identity: actions.run(identity, partial(run_session, identity)), apply=actions.run, show_empty=not reading.warnings)]
+        groups = [session_actions.group(shown, lambda identity: actions.run(identity, partial(run_session, identity)), apply=actions.run, switch_account=run_session, show_empty=not reading.warnings)]
         if not show_all:
             groups.insert(0, ActionGroup([Action("new", Cell("New session", mark="add", role="add"), partial(actions.run, "new", partial(run_session, None)), enter="Open")]))
-        groups.extend(session_actions.navigation(available, show_all=open_all if len(reading.data) > len(shown) else None, launch=run_session, apply=actions.run))
+        if len(reading.data) > len(shown):
+            groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), open_all, enter="Open")]))
         if not show_all:
             groups.append(reports)
         action = Page(view, groups, color=color).choose(first=not show_all, selected=actions.selected, previews=None if show_all else previews, refresh=None if show_all else refresh_previews)
@@ -157,9 +156,10 @@ def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, laun
 
 def launch_selected(
     selected: str | None,
+    selected_account: Agent | None = None,
+    *,
     repo: Path,
     stores: Stores,
-    *,
     owner_command: str,
     no_color: bool,
     account: str | None,
@@ -188,7 +188,9 @@ def launch_selected(
     try:
         if selected is not None:
             _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-            return _overseer.continue_session(stores, selected, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments)
+            return _overseer.continue_session(
+                stores, selected, folder=repo, account=selected_account or account, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments
+            )
 
         return launch(
             repo,
@@ -212,5 +214,5 @@ def launch_selected(
             accounts = error.accounts if selected is not None and isinstance(error, _overseer.OverseerError) else None
             raise LaunchRefused(message, accounts=accounts) from None
         if selected is not None and isinstance(error, _overseer.OverseerError) and error.accounts is not None:
-            message += " Run `legion`, pick the session and choose an account. It continues from a copy of the handoff."
+            message += " Run `legion`, pick the session and choose an account."
         raise ClickException(message) from None
