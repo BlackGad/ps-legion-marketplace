@@ -3,15 +3,16 @@ from pathlib import Path
 import click
 
 from legion.core._settings_models import PersonalisationSettings
-from legion.services.channels import _overseer
+from legion.services.channels import _pairing
+from legion.services.guardians._overseer_error import OverseerError
 from legion.services.guardians._guardian_store import GuardianStore
 
 
 def check_pairing_request(settings: PersonalisationSettings, home: Path, pair: str, kind: str, *, account: str | None, tool: str | None, terminal: bool, owner_command: str) -> None:
-    _overseer.check_pairing(settings, pair, kind, home)
+    _pairing.check_pairing(settings, pair, kind, home)
     if not terminal:
-        raise _overseer.OverseerError(f"pairing requires an interactive terminal. To start without pairing, run {owner_command} --guardian <id> --account <id>")
-    _overseer.check_pairing_account(settings, kind, account, tool)
+        raise OverseerError(f"pairing requires an interactive terminal. To start without pairing, run {owner_command} --guardian <id> --account <id>")
+    _pairing.check_pairing_account(settings, kind, account, tool)
 
 
 def ask_pairing(settings: PersonalisationSettings, guardians: GuardianStore, guardian: str, kinds: dict[str, str]) -> tuple[str, str] | None:
@@ -23,7 +24,7 @@ def ask_pairing(settings: PersonalisationSettings, guardians: GuardianStore, gua
     if choice == 1:
         return None
     kind = list(kinds)[choice - 2]
-    channels = _overseer.pairing_channels(settings, kind, guardians)
+    channels = _pairing.pairing_channels(settings, kind, guardians)
     existing = sorted(channels)
     for number, channel in enumerate(existing, 1):
         owner = channels[channel]
@@ -40,16 +41,16 @@ def ask_pairing(settings: PersonalisationSettings, guardians: GuardianStore, gua
             click.echo(f"{pair} is occupied by {owner}.")
             continue
         try:
-            _overseer.check_pairing(settings, pair, kind, home, guardian)
-        except (ValueError, _overseer.OverseerError) as error:
+            _pairing.check_pairing(settings, pair, kind, home, guardian)
+        except (ValueError, OverseerError) as error:
             click.echo(str(error))
             continue
         return kind, pair
     while True:
         pair = click.prompt("Channel id", default=f"{guardian}-{kind}").strip()
         try:
-            _overseer.check_pairing(settings, pair, kind, home, guardian, new=True)
-        except (ValueError, _overseer.OverseerError) as error:
+            _pairing.check_pairing(settings, pair, kind, home, guardian, new=True)
+        except (ValueError, OverseerError) as error:
             click.echo(str(error))
             continue
         return kind, pair

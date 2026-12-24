@@ -175,7 +175,8 @@ def launch_selected(
     from legion.cli._new_session_page import launch
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels import _overseer
+    from legion.services.guardians._overseer_error import OverseerError
+    from legion.services.launch import _request, _start as _overseer
     from legion.services.channels._channel import ChannelError
     from legion.services.repository._repository import RepositoryError
 
@@ -187,7 +188,7 @@ def launch_selected(
 
     try:
         if selected is not None:
-            _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
+            _request.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
             return _overseer.continue_session(
                 stores, selected, folder=repo, account=selected_account or account, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments
             )
@@ -208,11 +209,11 @@ def launch_selected(
             first=not interactive_page,
             after_start=mark_started,
         )
-    except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
+    except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")
         if interactive_page and not started:
-            accounts = error.accounts if selected is not None and isinstance(error, _overseer.OverseerError) else None
+            accounts = error.accounts if selected is not None and isinstance(error, OverseerError) else None
             raise LaunchRefused(message, accounts=accounts) from None
-        if selected is not None and isinstance(error, _overseer.OverseerError) and error.accounts is not None:
+        if selected is not None and isinstance(error, OverseerError) and error.accounts is not None:
             message += " Run `legion`, pick the session and choose an account."
         raise ClickException(message) from None

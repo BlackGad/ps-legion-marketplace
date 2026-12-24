@@ -44,11 +44,12 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.hook._hook import mode_text
 from legion.services.accounts import _launch
 from legion.services import limits
+from legion.services.accounts import _overseer_eligibility
+from legion.services.launch import _start as _overseer
 from legion.services.channels import (
     _channel,
     _inbox,
     _listener,
-    _overseer,
     _receivers,
     _telegram,
 )
@@ -788,7 +789,8 @@ def live_codex(repo: Path, home: Path, recording_account: Path) -> Iterator[tupl
     launcher = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from legion.services.channels import _overseer, _receivers, _telegram\n"
+        "from legion.services.launch import _start as _overseer\n"
+        "from legion.services.channels import _receivers, _telegram\n"
         "from legion.services.stores import Stores\n"
         "_telegram.call_bot = lambda _token, method, *_args: [] if method == 'getMyCommands' else True\n"
         "_receivers.start_listener = lambda *_args: None\n"
@@ -1118,7 +1120,8 @@ import json
 import sys
 from pathlib import Path
 from legion.core._launch_record import LAUNCH_ID
-from legion.services.channels import _listener, _overseer, _receivers, _telegram
+from legion.services.launch import _start as _overseer
+from legion.services.channels import _listener, _receivers, _telegram
 from legion.services.stores import Stores
 
 repo = Path(sys.argv[1])
@@ -2650,7 +2653,7 @@ def test_listener_start_uses_direct_python_logs_and_repo(home: Path, repo: Path,
         return SimpleNamespace(pid=123)
 
     monkeypatch.setattr(subprocess, "Popen", start)
-    assert _receivers.start_listener(launch, repo, home, {"telegram": folder}, {}) is not None
+    assert _receivers.start_listener(launch.tool, launch.channels, launch.launch_id, repo, home, {"telegram": folder}, {}) is not None
     python = sys.executable
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
         python = getattr(sys, "_base_executable", sys.executable)
@@ -2691,8 +2694,8 @@ def test_python_module_listener_needs_no_uv(home: Path, repo: Path) -> None:
 
 
 def member_only(monkeypatch: pytest.MonkeyPatch, *tools: str) -> None:
-    real = _overseer.get_tool
-    monkeypatch.setattr(_overseer, "get_tool", lambda tool: real(tool).model_copy(update={"roles": ["member"]}) if tool in tools else real(tool))
+    real = _overseer_eligibility.get_tool
+    monkeypatch.setattr(_overseer_eligibility, "get_tool", lambda tool: real(tool).model_copy(update={"roles": ["member"]}) if tool in tools else real(tool))
 
 
 REFUSAL = "Tool codex cannot oversee this repository. Choose an overseer account."

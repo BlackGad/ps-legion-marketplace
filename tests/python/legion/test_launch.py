@@ -30,7 +30,8 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
-from legion.services.channels._overseer import Launch, start_launch
+from legion.services.launch._request import Launch
+from legion.services.launch._start import start_launch
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.stores import Stores

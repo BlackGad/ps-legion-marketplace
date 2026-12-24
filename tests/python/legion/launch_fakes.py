@@ -27,7 +27,7 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
 if TYPE_CHECKING:
-    from legion.services.channels._overseer import Launch
+    from legion.services.launch._request import Launch
 
 
 def seed_guardian(home: Path, identifier: str, profile: str) -> Path:
@@ -95,10 +95,11 @@ def start_prepared(repo: Path, home: Path, launch: Launch) -> subprocess.Popen[s
     launcher = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from legion.services.channels import _overseer\n"
+        "from legion.services.launch import _start as _overseer\n"
+        "from legion.services.guardians._guardian import Guardian\n"
         "from legion.services.stores import Stores\n"
         "values = json.loads(sys.argv[2])\n"
-        "if values['identity'] is not None: values['identity'] = _overseer.Guardian(**values['identity'])\n"
+        "if values['identity'] is not None: values['identity'] = Guardian(**values['identity'])\n"
         "home = Path(sys.argv[3])\n"
         "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values), stores=Stores(home))\n"
         "except (_overseer.OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"

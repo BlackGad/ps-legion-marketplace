@@ -22,7 +22,9 @@ from legion.console._page import Page, discard_terminal_input
 from legion.core import _settings_io, _stop_event, _validate
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._settings_models import Agent
-from legion.services.channels import _overseer
+from legion.services.guardians._overseer_error import OverseerError
+from legion.services.channels import _pairing
+from legion.services.launch import _request, _start as _overseer
 from legion.services.guardians._guardian import Guardian, validate_duty, validate_name
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
@@ -40,7 +42,7 @@ class NewSessionPage:
         self.guardians = guardians
         self.color = color
 
-    def guardian(self, explicit: GuardianChoice | None, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
+    def guardian(self, explicit: GuardianChoice | None, finish: Callable[[GuardianChoice, bool], _request.Launch | None], *, first: bool) -> _request.Launch | None:
         if explicit is not None:
             return self._existing(explicit, finish, first=first)
         listing = self.guardians.list_guardians()
@@ -50,12 +52,12 @@ class NewSessionPage:
         selected = ""
         new_action = "new guardian"
 
-        def open_guardian(key: str) -> _overseer.Launch | None:
+        def open_guardian(key: str) -> _request.Launch | None:
             nonlocal selected
             selected = key
             return self._existing(GuardianChoice(key, "first"), finish, first=False)
 
-        def new_guardian() -> _overseer.Launch | None:
+        def new_guardian() -> _request.Launch | None:
             nonlocal selected
             selected = new_action
             return self.ask_identity(None, finish, first=False)
@@ -94,7 +96,7 @@ class NewSessionPage:
     def no_accounts(self, message: str, *, first: bool) -> None:
         Page(_view(message), color=self.color).choose(first=first)
 
-    def _existing(self, choice: GuardianChoice, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
+    def _existing(self, choice: GuardianChoice, finish: Callable[[GuardianChoice, bool], _request.Launch | None], *, first: bool) -> _request.Launch | None:
         if GuardianLaunchChoice(self.guardians).read_identity(choice.id) is not None:
             return finish(choice, first)
         return self.ask_identity(choice, finish, first=first)
@@ -170,9 +172,9 @@ def launch(
     fully_specified = bool(guardian and account)
     pages = NewSessionPage(stores.guardians, color=color_enabled(sys.stdout, no_color=no_color))
     missing_options = f"Without a terminal, run {owner_command} --guardian <id> --account <id> or {owner_command} --session <short id>"
-    _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
+    _request.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
     if not terminal and pair is None and not fully_specified:
-        raise _overseer.OverseerError(missing_options)
+        raise OverseerError(missing_options)
     settings = _settings_io.load_or_empty(home)
     if not settings.agents and pair is None:
         message = NO_ACCOUNTS.replace("legion account add", f"{owner_command} account add")
@@ -181,22 +183,22 @@ def launch(
             if not first:
                 click.echo(message, err=True)
                 return None
-        raise _overseer.OverseerError(message)
-    repo = _overseer.launch_folder(repo)
+        raise OverseerError(message)
+    repo = _request.launch_folder(repo)
     pairing_kind = "telegram" if kind is None else kind
     if pair is not None:
         check_pairing_request(settings, home, pair, pairing_kind, account=account, tool=tool, terminal=interactive_input, owner_command=owner_command)
 
-    def prepare(choice: GuardianChoice, first: bool) -> _overseer.Launch | None:
+    def prepare(choice: GuardianChoice, first: bool) -> _request.Launch | None:
         pairing = (pairing_kind, pair) if pair is not None else None
         console_only = no_channel
         if choice.selection == "first" and pairing is None and not (channels or no_channel):
-            kinds = _overseer.pairing_options(settings, choice.id, account, tool)
+            kinds = _pairing.pairing_options(settings, choice.id, account, tool)
             if kinds:
                 pairing = ask_pairing(settings, stores.guardians, choice.id, kinds)
                 console_only = pairing is None and not any(row.guardian == choice.id for row in settings.channels)
 
-        def build(picked: str | None) -> _overseer.Launch:
+        def build(picked: str | None) -> _request.Launch:
             return _overseer.prepare_launch(
                 repo,
                 stores,
@@ -215,7 +217,7 @@ def launch(
 
     explicit = GuardianChoice(guardian, "explicit") if guardian is not None else None
     if explicit is None and not terminal:
-        raise _overseer.OverseerError(missing_options)
+        raise OverseerError(missing_options)
     ready = pages.guardian(explicit, prepare, first=first) if explicit is None or (terminal and not fully_specified) else prepare(explicit, first)
     if ready is None:
         return None
@@ -224,10 +226,10 @@ def launch(
     return _start(repo, stores, ready, pair=pair, after_start=after_start)
 
 
-def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool) -> _overseer.Launch | None:
+def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _request.Launch], *, terminal: bool, first: bool) -> _request.Launch | None:
     try:
         return build(None)
-    except _overseer.OverseerError as error:
+    except OverseerError as error:
         if not terminal or not error.accounts:
             raise
         name = choice.identity.name if choice.identity is not None else pages.guardians.guardian_name(choice.id)
@@ -235,7 +237,7 @@ def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable
     return build(selected) if selected is not None else None
 
 
-def _start(repo: Path, stores: Stores, ready: _overseer.Launch, *, pair: str | None, after_start: Callable[[], None] | None) -> int:
+def _start(repo: Path, stores: Stores, ready: _request.Launch, *, pair: str | None, after_start: Callable[[], None] | None) -> int:
     home = stores.home
     if pair is None:
         first_run(home)

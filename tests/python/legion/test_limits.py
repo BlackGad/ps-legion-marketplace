@@ -41,7 +41,7 @@ from legion.core._process import process_started_at
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
-from legion.services.channels import _overseer
+from legion.services.launch import _start as _overseer
 from legion.services import limits as limit_service
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.accounts._account_command import account_command

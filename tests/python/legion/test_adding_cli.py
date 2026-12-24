@@ -58,7 +58,7 @@ from legion.services.accounts import _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
-from legion.services.channels import _overseer
+from legion.services.launch import _start as _overseer
 from legion.services.context._context import context_call, read_prompt
 from legion.services.context._pack import build_base_pack, build_member_pack
 from legion.services.dispatch import (

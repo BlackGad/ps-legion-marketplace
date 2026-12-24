@@ -7,7 +7,6 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import click
 from filelock import FileLock
@@ -17,9 +16,6 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._settings_models import Channel, ChannelDescriptor, PersonalisationSettings
 from legion.services.channels import _channel, _telegram
-
-if TYPE_CHECKING:
-    from legion.services.channels._overseer import Launch
 
 STOPPED = 0
 CONFLICT = 3
@@ -131,19 +127,19 @@ def release_pid_file(path: Path, pid: int, home: Path) -> None:
             path.unlink()
 
 
-def start_listener(launch: "Launch", repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str]) -> subprocess.Popen[bytes] | None:
+def start_listener(tool: str, channels: dict[str, str], launch_id: str, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str]) -> subprocess.Popen[bytes] | None:
     folder = folders.get("telegram")
-    ref = _channel._descriptor("telegram").tools.get(launch.tool)
+    ref = _channel.channel_descriptor("telegram").tools.get(tool)
     if folder is None or not ref or not ref.listener:
         return None
-    channel = launch.channels["telegram"]
+    channel = channels["telegram"]
     python = sys.executable
-    child_env = environment | {LAUNCH_ID: launch.launch_id}
+    child_env = environment | {LAUNCH_ID: launch_id}
     if sys.platform == "win32" and sys.prefix != sys.base_prefix:
         # Use CPython's virtual-environment lookup without the Windows redirector process.
         python = getattr(sys, "_base_executable", sys.executable)
         child_env["__PYVENV_LAUNCHER__"] = sys.executable
-    command = [python, "-m", "legion.cli", "--home", str(home), "channel", "listen", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
+    command = [python, "-m", "legion.cli", "--home", str(home), "channel", "listen", "--channel", channel, "--repo", str(repo), "--launch", launch_id]
     output_path, error_path = folder / "listener.log", folder / "listener.err"
     for path in (output_path, error_path):
         if not _home.owner_path_safe(path, home):
@@ -186,7 +182,9 @@ def warn_stopped(binding: Channel, home: Path, reason: str) -> None:
 
 
 def _listener_worker(
-    launch: "Launch",
+    tool: str,
+    channels: dict[str, str],
+    launch_id: str,
     repo: Path,
     home: Path,
     folders: dict[str, Path],
@@ -197,12 +195,12 @@ def _listener_worker(
     stopping: Callable[[], bool],
     on_warning: Callable[[str], None],
 ) -> Callable[[], None] | None:
-    receipt = read_guardian_launch(home, launch.launch_id)
+    receipt = read_guardian_launch(home, launch_id)
     registration = _stop_event.registered_launcher(home, receipt) if receipt is not None else None
     if registration is None:
         return None
     # Start the first listener in the launch thread so startup errors reach the existing launcher error path.
-    pending = start_listener(launch, repo, home, folders, environment)
+    pending = start_listener(tool, channels, launch_id, repo, home, folders, environment)
     if pending is None:
         return None
     pid_file = folders["telegram"] / filename
@@ -216,7 +214,7 @@ def _listener_worker(
         process, pending = pending, None
         if process is None:
             try:
-                process = start_listener(launch, repo, home, folders, environment)
+                process = start_listener(tool, channels, launch_id, repo, home, folders, environment)
             except (OSError, _channel.ChannelError) as error:
                 click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
                 return REFUSED
@@ -241,12 +239,14 @@ def _listener_worker(
     return supervise
 
 
-def start_receivers(launch: "Launch", repo: Path, home: Path, settings: PersonalisationSettings, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
-    if not launch.channels:
+def start_receivers(
+    tool: str, channels: dict[str, str], launch_id: str, repo: Path, home: Path, settings: PersonalisationSettings, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack
+) -> None:
+    if not channels:
         return
-    kind, channel = next(iter(launch.channels.items()))
+    kind, channel = next(iter(channels.items()))
     folder = folders.get(kind)
-    ref = _channel._descriptor(kind).tools[launch.tool]
+    ref = _channel.channel_descriptor(kind).tools[tool]
     if folder is None or not ref.receiver_pid_file:
         return
     binding = next(row for row in settings.channels if row.id == channel)
@@ -266,7 +266,7 @@ def start_receivers(launch: "Launch", repo: Path, home: Path, settings: Personal
         if watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home) and not stopping():
             warn(f"receiver for channel {binding.id} stopped")
 
-    worker = _listener_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file, stopping, warn) if ref.listener else watch
+    worker = _listener_worker(tool, channels, launch_id, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file, stopping, warn) if ref.listener else watch
     if worker is not None:
         thread = threading.Thread(target=worker)
         thread.start()

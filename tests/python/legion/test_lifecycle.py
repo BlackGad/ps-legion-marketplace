@@ -63,7 +63,7 @@ from legion.core._service_contract import (
     COMMAND_FAILED,
 )
 from legion.core._settings_models import Agent, Worker
-from legion.services.channels import _overseer
+from legion.services.launch import _start as _overseer
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,

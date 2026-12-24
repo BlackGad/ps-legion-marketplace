@@ -76,7 +76,13 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
 
     stores.sessions.touch_conversation(launch.session_id, launch.conversation_id)
     pairing = environment.get(PAIRING, "")
-    if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
+    if (
+        pairing
+        and launch.pairing == ("telegram", pairing)
+        and environment.get(PAIRING_KIND) == "telegram"
+        and not launch.channel
+        and launch.tool == _channel.channel_descriptor("telegram").pairing_tool
+    ):
         cwd = event.get("cwd")
         repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
         if same_path(find_repo_root(launch.repo), repo):
