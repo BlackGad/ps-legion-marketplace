@@ -39,7 +39,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 ## How a view becomes output
 
 - A report in `cli/reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
-- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports on the start page. Those pages read in the background.
+- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Status and Limits load in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
@@ -156,9 +156,9 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | All sessions | **Built.** Every session, with the same columns and order as Start | The same session actions as Start. Back or Esc returns to Start |
 | Continue existing session on another account… | **Built.** First the source session, then the other accounts. If the saved account is unavailable, the console opens the account choice for that session | Enter on an account creates and starts the copy. Esc goes back one page. If the copy cannot start, the console returns to the source row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `R` renames it, and `X` deletes it after confirmation |
+| Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits and Status | **Built.** The quota table and status report, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character and notes. Then its duties, then its actions | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
+| One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty when another remains. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
 | One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
@@ -172,7 +172,20 @@ An interactive page needs terminal input and output. Without them, use `legion -
 flowchart LR
     Start --> All[All sessions]
     Start --> New[New session]
-    Start --> Reports[Guardians, Limits, Status]
+    Start --> Reports[Limits, Status]
+    Start --> Guardians
+    Guardians -->|Enter| Guardian[One Guardian]
+    Guardian -->|Back| Guardians
+    Guardians -->|Back| Start
+    Guardians -->|+ New Guardian| Identity[Name, duty and optional persona]
+    Identity --> Guardians
+    Guardians & Guardian --> RenameGuardian[Rename Guardian]
+    Guardians & Guardian --> DeleteGuardian[Confirm Guardian deletion]
+    DeleteGuardian -->|Confirmed| Guardians
+    Guardian --> Text[Edit character, notes or duty]
+    Text -->|Save or Discard| Guardian
+    Guardian --> DeleteDuty[Confirm duty deletion]
+    DeleteDuty --> Guardian
     Start & All --> Rename[Rename session]
     Start & All --> Delete[Delete confirmation]
     Start & All --> Source[Choose a session to copy]
@@ -186,7 +199,7 @@ Pages follow the same rules everywhere:
 - What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
 - An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for session deletion. The box names the session and asks for `yes`. The frame wraps to the terminal width. After deletion the pointer moves to the next session row, or the previous row if the deleted row was last.
+- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians and duties. The box names what will be deleted and asks for `yes`. Guardian deletion includes any channel links. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls, with a rule above when there is room. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are grey. Only the caption for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
@@ -198,7 +211,7 @@ Pages follow the same rules everywhere:
 
 ### The text page
 
-**Not built.** The field pages still need to open the editor. The caller gives the title, optionally as coloured cells, an explanation, the text and its limit, if it has one. A duty is still [one line](guardians.md#who-owns-what) when it is saved. New lines and tabs become spaces.
+**Built** for character, notes and duties. The page shows a title and explains the field. A duty is [one line](guardians.md#who-owns-what) of up to 120 characters. New lines and tabs become spaces on save.
 
 | Key | What it does |
 | --- | --- |
@@ -207,7 +220,7 @@ Pages follow the same rules everywhere:
 
 When there is a limit, the editor shows the character count. Save above the limit explains how much text fits and returns to the edit.
 
-If the text changed elsewhere, the caller can reopen the editor with the draft and the reason the save was refused.
+If the text changed elsewhere, the draft and all three choices stay on screen. The message explains what the next Save will replace. If the edited duty is gone, the message offers to save the draft as a duty.
 
 ## In a chat
 

@@ -140,6 +140,15 @@ def owner_path_safe(path: Path, stop_root: Path) -> bool:
     return True
 
 
+def unlink_file(path: Path, *, readonly_root: Path | None = None) -> None:
+    try:
+        path.unlink()
+    except PermissionError as error:
+        if readonly_root is None:
+            raise
+        unlink_readonly(readonly_root, os.unlink, str(path), error)
+
+
 # An rmtree error handler for Windows read-only directories and regular files.
 def unlink_readonly(root: Path, function: Callable[..., object], name: str, error: BaseException, *, allow_shared: bool = False) -> None:
     path = Path(name)

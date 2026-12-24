@@ -46,7 +46,7 @@ def answer(result: CallToolResult) -> str:
     return "\n".join(item.text for item in result.content if isinstance(item, TextContent))
 
 
-def test_open_chat_names_a_deleted_guardian_and_cannot_write_its_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     seed_guardian(home, "river", "Review the work.")
     session = create_session(home, "river", "codex", "account-a", tmp_path)
@@ -54,15 +54,23 @@ def test_open_chat_names_a_deleted_guardian_and_cannot_write_its_notes(tmp_path:
     publish_launch(launch_path(home, identifier), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
     monkeypatch.setenv(LAUNCH_ID, identifier)
     delete_guardian(home, "river")
+    removed = f"Session {session.id} was removed."
 
-    async def exercise() -> None:
+    async def exercise(expected: str) -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
-            assert "Guardian river was deleted." in answer(await client.call_tool("context"))
+            assert expected in answer(await client.call_tool("context"))
             result = await client.call_tool("overseer")
             assert result.isError
-            assert "Guardian river was deleted." in answer(result)
+            assert expected in answer(result)
 
-    anyio.run(exercise)
+    anyio.run(exercise, removed)
+    with pytest.raises(RepositoryError, match=removed):
+        remember(tmp_path, home, "Keep reviewing the work.", "guardian")
+
+    # A launch that adds its session after the deletion sweep still has no profile to write to.
+    late = create_session(home, "river", "codex", "account-a", tmp_path)
+    publish_launch(launch_path(home, identifier), late.tool, late.account, guardian=late.guardian, repo=tmp_path, channel="", session_id=late.id)
+    anyio.run(exercise, "Guardian river was deleted.")
     with pytest.raises(RepositoryError, match="Guardian river has no profile"):
         remember(tmp_path, home, "Keep reviewing the work.", "guardian")
     assert list(guardian_notes(home, "river").parent.iterdir()) == []

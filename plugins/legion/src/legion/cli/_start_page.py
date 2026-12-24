@@ -7,6 +7,7 @@ from threading import Thread
 
 from click import ClickException
 
+from legion.cli._guardians_page import GuardiansPage
 from legion.cli._launch_refused import LaunchRefused
 from legion.cli._output_options import color_enabled
 from legion.cli._report_output import ReportOutput
@@ -121,7 +122,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
 
     reports = ActionGroup(
         [
-            report_action("Guardians", guardians),
+            Action("Guardians", Cell("Guardians", role="hint"), partial(apply, "Guardians", GuardiansPage(home, guardians, color=color).show), enter="Open"),
             report_action("Limits", LimitsReport(home, command=command)),
             report_action("Status", status),
         ],

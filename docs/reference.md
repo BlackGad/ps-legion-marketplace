@@ -333,6 +333,8 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
+From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes` and shows any channel links it will delete.
+
 Choose **Continue existing session on another account…**, then pick the session and the account. Legion starts a new conversation with a copy of the title and handoff. The console also offers a copy if the saved account is unavailable. If the copy cannot start, Legion removes it and selects the source. Start shows the last active session in each line of copies and includes pinned sessions. Show all includes every session.
 
 #### Set up or dismiss a repository

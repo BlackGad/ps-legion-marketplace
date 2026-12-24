@@ -6,12 +6,18 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
-from os import fstat, utime
+from os import fstat, rmdir, utime
 from pathlib import Path
 from uuid import uuid4
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
-from legion.core._home import is_reparse_stat, owner_path_safe, resolve_directory
+from legion.core._home import (
+    is_reparse_stat,
+    owner_path_safe,
+    resolve_directory,
+    unlink_file,
+    unlink_readonly,
+)
 from legion.core._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
@@ -111,31 +117,37 @@ def session_removed(home: Path, session_id: str) -> bool:
     return False
 
 
-def _delete_entry(path: Path) -> None:
+def _delete_entry(path: Path, readonly_root: Path | None) -> None:
     def remove() -> None:
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
             if not is_reparse_stat(info):
                 for child in path.iterdir():
-                    _delete_entry(child)
-            path.rmdir()
+                    _delete_entry(child, readonly_root)
+            try:
+                path.rmdir()
+            except PermissionError as error:
+                if readonly_root is None:
+                    raise
+                unlink_readonly(readonly_root, rmdir, str(path), error)
         else:
-            path.unlink()
+            unlink_file(path, readonly_root=readonly_root)
 
     with suppress(FileNotFoundError):
         retry_busy(remove, lambda error: OSError(f"Close {path.name} and try deleting again.") if isinstance(error, PermissionError) else error)
 
 
-def delete_session(home: Path, session_id: str) -> None:
+def delete_session(home: Path, session_id: str, *, clear_readonly: bool = False) -> None:
     record = _record_path(home, session_id, "session.json")
     try:
         entries = list(record.parent.iterdir())
     except FileNotFoundError:
         return
+    readonly_root = record.parent if clear_readonly else None
     for entry in entries:
         if entry != record:
-            _delete_entry(entry)
-    _delete_entry(record)
+            _delete_entry(entry, readonly_root)
+    _delete_entry(record, readonly_root)
 
 
 def remove_unstarted_session(home: Path, session_id: str) -> None:

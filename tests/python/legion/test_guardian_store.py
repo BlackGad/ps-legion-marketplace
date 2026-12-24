@@ -1,3 +1,4 @@
+import stat
 import sys
 from pathlib import Path
 
@@ -77,6 +78,8 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="already exists"):
         create_guardian(tmp_path, guardian, "Replacement")
     settings.write_bytes(valid)
+    if sys.platform == "win32":
+        handoff.chmod(stat.S_IREAD)
     assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
     assert delete_guardian(tmp_path, "river") == "skip: Guardian river (already done)"
     assert list(profile.parent.iterdir()) == []
@@ -88,7 +91,7 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     assert read_session(tmp_path, peer.id).guardian == "stone"
     assert [link.id for link in _settings_io.load(tmp_path).channels] == ["stone-bot"]
     save_thread(tmp_path, own.id, "late-conversation")
-    with pytest.raises(ValueError, match="Could not save the handoff"):
+    with pytest.raises(FileChangedError):
         save_handoff(tmp_path, own.id, "## Now\nMore work.")
     assert list((sessions_folder(tmp_path) / own.id).iterdir()) == []
 

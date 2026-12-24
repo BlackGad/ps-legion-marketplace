@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from io import StringIO
+from math import ceil
 import re
 from typing import Literal, TextIO
 from unicodedata import category
@@ -194,6 +195,18 @@ class Renderer:
         lines = self._aligned_rows(piece, console)
         if lines is None:
             lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
+        if self.width is not None and self.width > 2 and not piece.headers:
+            for index, row in enumerate(piece.rows):
+                if len(row) == 1 and (indent := row[0].hanging_indent) is not None and indent < self.width:
+                    text = lines[index][0]
+                    wrapped = text.wrap(console, self.width, overflow="fold")
+                    if len(wrapped) > 1:
+                        target = ceil((cell_len(text.plain) - indent) / len(wrapped))
+                        width = max(1, min(self.width - indent, target + indent))
+                        balanced = text[indent:].wrap(console, width, overflow="fold")
+                        if len(balanced) > len(wrapped):
+                            balanced = text[indent:].wrap(console, self.width - indent, overflow="fold")
+                        lines[index] = [text[:indent].append(balanced[0]), *(Text(" " * indent).append(line) for line in balanced[1:])]
         result = []
         for row in lines:
             if self.width is not None:

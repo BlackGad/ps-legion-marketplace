@@ -73,6 +73,8 @@ Read `ok` first. On success, `data` holds the result and `error` is null. On fai
 
 Goal and backlog reads also return `tags`, a map from each state file read to its tag (`none` for a file that does not exist), and `interrupted`, the message while an interrupted write blocks tags (then `tags` is empty). Linked worktrees get empty `tags` and a null `interrupted`. The plain-text reads print `interrupted` after the listing.
 
+The owner's **Guardians** page in `legion` creates and edits Guardians and confirms deletion. A chat whose session was deleted receives `Session <short id> was removed.` on its next base context or overseer call.
+
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
 Use plain `legion goals list` for the human-readable roadmap, including milestones and tasks. Status, limits (including `--details`), the account, channel, Guardian and session lists, and goals and backlog list and show commands accept `--width <columns>` after the final verb. Use `--no-color` before the command or after that verb, or set `NO_COLOR`. These flags affect the displayed text and leave the JSON answer intact. Status uses `~` for paths within the selected home in text. Read JSON when you need the original path value. [Strategy commands and tools](docs/reference.md#strategy-commands-and-tools)

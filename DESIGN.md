@@ -189,6 +189,8 @@ Continuation uses the selected session's stored folder and local account. The to
 
 The modification time of `session.json` is the last activity. Guardian calls and main turn-end hooks touch that file if they can. Session lists and status show this age in text and the exact timestamp in JSON. Status previews the five most recent sessions across Guardians and counts the rest. The Guardian list shows the newest activity for each Guardian. The session row resolves the current Guardian name and falls back to the stored ID. Rename saves the title and its owner flag together. The same title rules apply when editing or reading a record.
 
+The Guardians page uses the Guardian report rows and the shared console renderer. The page of one Guardian uses the Guardian store and text editor. An edit checks the record or text tag it opened. On conflict the editor keeps the draft and asks again against the current value. Guardian deletion uses the session store to clear each readable session and keeps the Guardian's ID reserved.
+
 The launcher writes `thread.json` before the client starts if the tool accepts a chosen ID. During the launch the standard-library hook updates it atomically when a matching `hooks.threadEvidence` event reports a conversation change. The receipt remembers the conversation for each window, and a repeated event for that conversation leaves the shared continuation record alone. A Guardian letter saves first, then tries eligible launch notes from the most recently active session onward. A failed wake tries the next window or session. The sender sees one warning if every attempt fails. A channel message sends a pointer only to the launch that received it, when that launch can be woken.
 
 ### Launch receipts and handoff

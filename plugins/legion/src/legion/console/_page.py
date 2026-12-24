@@ -166,7 +166,7 @@ class Page[T]:
         surface = _style.selection_background(renderer.screen_colors) if renderer.color else ""
         pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
         for index, group in enumerate(groups):
-            if not group.actions and not group.heading:
+            if not group.actions and not group.heading and not group.empty:
                 continue
             if group.rule:
                 fragments.extend(ANSI(renderer.rule()).__pt_formatted_text__())
@@ -187,6 +187,8 @@ class Page[T]:
                 fragments.extend(ANSI(columns).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             for action, label in zip(group.actions, labels, strict=True):
+                if group.separate_rows and action is not group.actions[0]:
+                    fragments.append(("", "\n"))
                 current = action.id == at
                 if current:
                     fragments.append(("[SetCursorPosition]", ""))

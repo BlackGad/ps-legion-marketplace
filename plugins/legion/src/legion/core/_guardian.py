@@ -3,6 +3,8 @@ from unicodedata import category
 
 from legion.core._home import check_guardian_id
 
+DUTY_LIMIT = 120
+
 
 def validate_name(name: str) -> None:
     if not name.strip() or name.splitlines() != [name] or any(category(char) in {"Cc", "Cs"} for char in name):
@@ -10,8 +12,8 @@ def validate_name(name: str) -> None:
 
 
 def validate_duty(duty: str) -> None:
-    if not duty.strip() or duty.splitlines() != [duty] or any(category(char) in {"Cc", "Cs"} for char in duty) or len(duty) > 120:
-        raise ValueError("A duty must be one non-empty line of at most 120 characters without control characters.")
+    if not duty.strip() or duty.splitlines() != [duty] or any(category(char) in {"Cc", "Cs"} for char in duty) or len(duty) > DUTY_LIMIT:
+        raise ValueError(f"A duty must be one non-empty line of at most {DUTY_LIMIT} characters without control characters.")
 
 
 @dataclass(frozen=True)

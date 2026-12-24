@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.filters import Always, Condition
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
@@ -31,7 +33,7 @@ class TextPage:
         self.limit = limit
         self.color = color
 
-    def edit(self, draft: str | None = None, message: str = "") -> str | None:
+    def edit(self, draft: str | None = None, message: str = "", *, save: Callable[[str], str | None] | None = None) -> str | None:
         text = self.text if draft is None else draft
         area = TextArea(text=text)
         area.buffer.cursor_position = len(text)
@@ -39,10 +41,11 @@ class TextPage:
         choice_keys = PageKeys()
         selected = 0
         limit_message = ""
+        save_message = message
 
         def finish(event: KeyPressEvent) -> None:
             nonlocal selected
-            if area.text == self.text:
+            if area.text == self.text and (save is None or not save_message):
                 event.app.exit()
                 return
             selected = 0
@@ -57,7 +60,7 @@ class TextPage:
             event.app.layout.focus(area)
 
         def choose(event: KeyPressEvent) -> None:
-            nonlocal limit_message
+            nonlocal limit_message, save_message
             if selected == 1:
                 event.app.exit()
             elif selected == 2:
@@ -66,6 +69,13 @@ class TextPage:
                 limit_message = f"Shorten the text to {self.limit} characters before saving."
                 resume(event)
             else:
+                if save is not None:
+                    try:
+                        save_message = save(area.text) or ""
+                    except (ValueError, OSError) as error:
+                        save_message = str(error)
+                    if save_message:
+                        return
                 event.app.exit(result=area.text)
 
         editor_keys.hints.append(lambda: caption("enter", Cell("New line", role="hint")))
@@ -85,7 +95,7 @@ class TextPage:
             wrap_lines=False,
             always_hide_cursor=True,
         )
-        status = Window(FormattedTextControl(lambda: self._status(len(area.text), message, limit_message)))
+        status = Window(FormattedTextControl(lambda: self._status(len(area.text), save_message, limit_message)))
         layout = self._layout(area, choices, status, editor_keys, choice_keys)
         app: Application[str | None] = Application(
             layout=layout,
