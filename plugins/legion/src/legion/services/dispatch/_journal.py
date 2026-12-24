@@ -76,6 +76,7 @@ class Dispatch:
     report: str
     runner_pid: int | None
     runner_started: float | None
+    caller: str
     ended_at: float | None = None
 
     @property
@@ -168,6 +169,7 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
                     report=report,
                     runner_pid=row["runner_pid"],
                     runner_started=row["runner_started"],
+                    caller=row["caller"],
                 )
             )
             if len(dispatches) == limit:
