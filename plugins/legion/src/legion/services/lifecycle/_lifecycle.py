@@ -21,10 +21,11 @@ from legion.core._apply import (
     Say,
     Step,
     StepResult,
-    _approved,
     apply,
     apply_steps,
     approve_plan,
+    approved,
+    raise_error,
 )
 from legion.core import (
     _generated,
@@ -456,7 +457,7 @@ def _plan_knowledge_removals(changes: Plan, home: Path, catalog: ToolsCatalog, s
         try:
             arguments = _plugins.removal_steps(target, folder, pin)
         except ERRORS as error:
-            action = partial(_removal_error, _wiki_removal_error(error))
+            action = partial(raise_error, _wiki_removal_error(error))
         else:
             if not arguments:
                 changes.notices.append(f"skip: llm-wiki for {account} in {folder} (already done)")
@@ -481,7 +482,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
             changes.failures.append(Failure(COMMAND_TARGET, _uv_tool.UV_MISSING, home))
         elif plugins_may_change or fallback or copies:
             error = _uv_tool.UvToolError(_uv_tool.UV_MISSING)
-            changes.steps.append(Step(_uv_tool.UV_MISSING, COMMAND_TARGET, home, partial(_removal_error, error)))
+            changes.steps.append(Step(_uv_tool.UV_MISSING, COMMAND_TARGET, home, partial(raise_error, error)))
         return
     if not (fallback or (copies if updating else roots) or plugins_may_change):
         if not updating:
@@ -600,7 +601,7 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
             try:
                 arguments = _plugins.removal_steps(target, folder, recipe)
             except ERRORS as error:
-                action = partial(_removal_error, error)
+                action = partial(raise_error, error)
             else:
                 if not arguments:
                     changes.notices.append(f"skip: {plugin} for {entry.id} in {folder} (already done)")
@@ -637,10 +638,6 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
         preview.append(f"Asked separately: the knowledge hub in {hub_path}")
     line = "\n  ".join(preview) or "Finish uninstall"
     changes.steps.append(Step(line, COMMAND_TARGET, home, partial(_removal_handover, home, hub, stopped, stop_cleanup, purge=purge, dry_run=changes.dry_run)))
-
-
-def _removal_error(error: Exception, _say: Say) -> str:
-    raise error
 
 
 def _remove_from(entry: CatalogTool, folder: Path, arguments: list[list[str]], dry_run: bool, say: Say) -> str:
@@ -846,7 +843,7 @@ def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool)
         if changed:
             click.echo(f"Apply with: {command}")
             return 1
-        if not _approved():
+        if not approved():
             click.echo("Plan left unapplied. Nothing changed.")
             click.echo(f"Apply with: {command}")
             return 0
