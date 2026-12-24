@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
-from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
@@ -117,7 +116,7 @@ class PostDoor:
         if len(values) != 1:
             raise HTTPException(403, "Post needs a verified Guardian session")
         try:
-            launch = self.caller.service_call(values[0], request.headers.get("Legion-Launch-Id"))
+            launch = self.caller.service_call(values[0])
             if self.registered(launch):
                 return launch
         except SessionRemovedError as error:
@@ -165,27 +164,25 @@ class PostDoor:
             raise PostError("Post storage is unavailable", code="unavailable")
         return self.post
 
-    async def submit(self, request: Request) -> JSONResponse:
+    async def submit(self, request: Request) -> dict[str, str]:
         launch = await self.work(partial(self.verify, request))
         post = self.require_post()
         destination: Mailbox | None = None
-        reply_session: str | None = None
 
         def begin(submission: PostSubmission) -> AbstractContextManager[Upload]:
-            nonlocal destination, reply_session
+            nonlocal destination
             destination = submission.destination.known(self.stores.guardians)
             reader = self.reader(launch)
-            if submission.reply_to is not None:
-                with suppress(PostError):
-                    reply_session = post.head(reader, submission.reply_to).source_session
             return post.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
         form = PostForm(request, begin)
         letter_id = await form.parse(self.work, partial(self.recheck, launch))
         assert form.upload is not None
         assert destination is not None
-        notice = BackgroundTask(self.notices.tell, destination, reply_session) if form.upload.accepted else None
-        return JSONResponse({"letter_id": letter_id}, background=notice)
+        receipt = {"letter_id": letter_id}
+        if form.upload.accepted and not await self.work(partial(self.notices.start, destination, launch.session_id, form.upload.reply_session)) and destination.guardian:
+            receipt["notice"] = "Post found no other session to wake. The letter waits."
+        return receipt
 
     async def summary(self, request: Request) -> str:
         body = await read_metadata(request)
@@ -196,7 +193,7 @@ class PostDoor:
             raise PostError("Post needs a repository path") from None
 
         def read() -> str:
-            reader = self.reader(self.verify(request), include_repositories=repository is not None)
+            reader = self.reader(self.verify(request), include_repositories=False)
             return mail_summary(self.require_post(), self.stores.sessions, reader, repository)
 
         return await self.work(read)

@@ -10,7 +10,7 @@ from legion.services.post._reader import Reader
 from legion.services.post._upload import Upload
 
 
-type MailView = Literal["all", "waiting", "taken", "others", "own_mail"]
+type MailView = Literal["all", "waiting", "taken", "others"]
 
 
 class Post(Protocol):
@@ -20,8 +20,6 @@ class Post(Protocol):
     def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> AbstractContextManager[Upload]: ...
 
     def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]: ...
-
-    def head(self, reader: Reader, letter_id: str) -> Envelope: ...
 
     def fetch(self, reader: Reader, letter_id: str) -> Letter: ...
 

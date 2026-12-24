@@ -56,7 +56,6 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
 
 
 _CHAT_MAIL_TOOLS = {"channel", "channel_write"}
-_POST_TOOLS = {"inbox", "inbox_write"}
 
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
@@ -81,9 +80,9 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         if missing := sorted(key for key in required if arguments.get(key) is None):
             return f"Input validation error: {tool} {action} requires {', '.join(missing)}"
         if unexpected := sorted(arguments.keys() - required - optional - {"action", "session"}):
-            if tool in _POST_TOOLS:
-                return f"Input validation error: {tool} {action} has an unexpected argument."
-            return f"Input validation error: {tool} {action} does not accept {', '.join(unexpected)}"
+            fields = set().union(*(required | optional for required, optional in _ACTION_ARGUMENTS[tool].values()))
+            names = ", ".join(key for key in unexpected if key in fields)
+            return f"Input validation error: {tool} {action} does not accept {names or 'unknown arguments'}"
         if (tool, action) == ("channel_write", "send") and not (arguments.get("text") or arguments.get("files")):
             return "Input validation error: channel_write send needs text or files"
     return None
@@ -121,19 +120,9 @@ def check_tool_calls(server: FastMCP, home: Path | None) -> None:
             result = await forward(request, {"arguments": arguments}, ctx, validate=False)
         else:
             result = await forward(request, arguments, ctx, validate=True)
-        if tool in _POST_TOOLS:
-            hide_validation_values(result)
         return await _finish_call(result, owner_home, launch, ctx.warnings)
 
     replace_tool_calls(server, checked_call)
-
-
-def hide_validation_values(result: ServerResult) -> None:
-    if not isinstance(result.root, CallToolResult) or not result.root.isError:
-        return
-    for part in result.root.content:
-        if isinstance(part, TextContent) and part.text.startswith(("Input validation error:", "Output validation error:")):
-            part.text = "Input validation error: Check the letter tool arguments and try again."
 
 
 async def _finish_call(result: ServerResult, owner_home: Path | None, launch: GuardianLaunch | None, warnings: list[str]) -> ServerResult:

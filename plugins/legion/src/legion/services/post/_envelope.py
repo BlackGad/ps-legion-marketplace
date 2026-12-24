@@ -15,6 +15,8 @@ class Envelope(BaseModel):
     destination: Mailbox
     message_id: str
     reply_to: str | None
+    reply_session: str | None
+    first_line: str
     saved_at: float
     authority: Literal["information"] = "information"
     state: Literal["new", "taken", "done"]

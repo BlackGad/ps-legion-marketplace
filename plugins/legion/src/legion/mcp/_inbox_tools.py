@@ -5,7 +5,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from legion.host._post_client import PostClient, post_http
+from legion.host._post_client import PostClient, PostReceipt, post_http
 from legion.mcp._fastmcp import close_tool_schemas
 from legion.mcp._progress import progress_sender
 from legion.mcp._threading import finish_in_thread
@@ -22,10 +22,6 @@ from legion.services.repository._repository import require_launch
 class InboxPage(BaseModel):
     letters: list[Envelope]
     next: int | None
-
-
-class InboxReceipt(BaseModel):
-    letter_id: str
 
 
 class SavedAttachment(BaseModel):
@@ -73,10 +69,10 @@ async def inbox_write(
     message_id: str | None = None,
     note: str | None = None,
     taken_at: Annotated[float, Field(allow_inf_nan=False)] | None = None,
-) -> InboxReceipt | Letter | Envelope:
+) -> PostReceipt | Letter | Envelope:
     progress = progress_sender(ctx)
 
-    def write(post: PostClient) -> InboxReceipt | Letter | Envelope:
+    def write(post: PostClient) -> PostReceipt | Letter | Envelope:
         folder = chat_folder(ctx.launch)
         if action in ("send", "answer"):
             if not text.strip() and not files:
@@ -86,13 +82,12 @@ async def inbox_write(
                     raise PostError("Answer needs the letter ID")
                 destination = post.read(letter_id).envelope.source
             else:
-                if (guardian is None) == (repo is None):
+                if guardian is None and repo is None:
                     raise PostError("Choose a Guardian or repository for the letter")
                 destination = Mailbox(guardian=guardian, repository=folder / repo if repo is not None else None)
             if progress is not None and files:
                 progress("Sending letter files...")
-            identifier = post.send(destination, text, [folder / path for path in files or []], message_id, letter_id if action == "answer" else None)
-            return InboxReceipt(letter_id=identifier)
+            return post.send(destination, text, [folder / path for path in files or []], message_id, letter_id if action == "answer" else None)
         if not letter_id:
             raise PostError("Use the letter ID from inbox")
         if action == "take":
@@ -109,12 +104,12 @@ async def inbox_write(
 def add_inbox_tools(server: FastMCP) -> None:
     server.add_tool(
         inbox,
-        description="List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path.",
+        description="List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
     )
     server.add_tool(
         inbox_write,
-        description="Send or answer a letter with text or files. Take before working, mark done when finished, or put it back with its taken_at.",
+        description="Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     close_tool_schemas(server, "inbox", "inbox_write")

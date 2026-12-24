@@ -261,7 +261,7 @@ A channel from a skill gives the time when the provider says the message was wri
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
-If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. A notice only shows the letter. The session still [takes it](#who-takes-a-letter), so a lost notice loses nothing.
+If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session. The sender’s session is skipped. A failed wake goes in the service log and the next eligible conversation can be tried. The service can stop during a wake. The session still [takes the letter](#who-takes-a-letter), so a lost notice loses nothing.
 
 If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again and offers [one phrase for each action](#messages-from-outside).
 
@@ -387,7 +387,7 @@ The content type can use 256 characters and a multipart boundary can use 70 byte
 
 **Built.** Private packs, a SQLite index, repeat checks, retention and startup recovery.
 
-Post owns `<home>/.legion/service/post/`. Only the running service writes there. SQLite keeps the envelope, state, sender's message ID and manifest digest. Text, attachment metadata and file bytes live together on disk beside it. A generated ID locates the pack. Post checks storage paths for links and reparse points and uses owner-private storage.
+Post owns `<home>/.legion/service/post/`. Only the running service writes there. SQLite keeps the envelope, state, sender's message ID and manifest digest. At acceptance it saves the first line of text and, for an answer, the original sender's session. Lists and context previews use the index. Text, attachment metadata and file bytes live together on disk beside it. A generated ID locates the pack. Post checks storage paths for links and reparse points and uses owner-private storage.
 
 ```mermaid
 sequenceDiagram
@@ -409,7 +409,7 @@ A unique sender Guardian and message ID decide concurrent repeats. The same dest
 | Interruption | Recovery |
 | --- | --- |
 | The upload or publication stops before the acceptance commit | Remove unfinished stages and packs without an index row at startup. A sender can retry with the same message ID |
-| The commit succeeds but the connection breaks before the receipt | Return the saved ID when the sender repeats the same letter |
+| The commit succeeds but the connection breaks before the receipt | Return the saved ID when the sender repeats the same letter. If the client generated the message ID, its transport error gives the sender that ID |
 | A record lacks a complete pack | Keep the record and report damage when it is read |
 | There are no packs and the index is missing, damaged or incompatible | Start with a fresh index |
 | Packs exist and the index is missing, empty, unreadable or incompatible at startup | Preserve the files and refuse Post calls. Status reports that Post is unavailable. Host management stays available |
@@ -429,8 +429,9 @@ Every operation needs the host guard and one `Legion-Call-Id` header. A missing 
 
 | Operation | Request and result |
 | --- | --- |
-| `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` |
-| `GET /post/letters` | List new and taken envelopes. Use `after` and `limit` for paging |
+| `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` and can report that the letter waits for a Guardian session |
+| `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
+| `GET /post/letters` | List envelopes. Use `view` to choose `all`, `waiting` (new), `taken` (this session) or `others` (other sessions of this Guardian). Use `after` and `limit` for paging |
 | `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |
 | `GET /post/letters/{letter_id}/files/{part_id}` | Read the file bytes. A single HTTP byte range can return part of the file |
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |

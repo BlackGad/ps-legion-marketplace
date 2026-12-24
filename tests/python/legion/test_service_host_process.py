@@ -41,9 +41,9 @@ def command(env: dict[str, str], verb: str) -> subprocess.CompletedProcess[str]:
 
 
 @contextmanager
-def running_host(env: dict[str, str]) -> Iterator[subprocess.Popen[str]]:
+def running_host(env: dict[str, str], *entry: str) -> Iterator[subprocess.Popen[str]]:
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    with subprocess.Popen([python_executable(), "-m", "legion.host", "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=flags) as process:
+    with subprocess.Popen([python_executable(), *(entry or ("-m", "legion.host", "run"))], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=flags) as process:
         try:
 
             def ready() -> bool:
@@ -169,6 +169,8 @@ with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': 
             list(workers.map(send_without_receipt, ['sender', 'peer']))
         malformed = client.post(LETTERS, headers={**headers('sender'), 'Content-Type': 'multipart/form-data; boundary=b'}, content=b'wrong boundary')
         assert malformed.status_code == 400
+    elif phase == 'wake':
+        assert client.post(LETTERS, data=pack(home / 'target'), files=PARTS, headers=headers('sender')).status_code == 200
     elif phase == 'retry':
         response = client.post(LETTERS, data=pack(home / 'target'), files=PARTS, headers=headers('sender'))
         response.raise_for_status()
@@ -275,7 +277,7 @@ async def tool(name, **arguments):
 
 async def exercise():
     os.environ[LAUNCH_ID] = proof["source"]
-    sent = await tool("inbox_write", action="send", guardian="keeper", text="First line", files=[str(home / "outbound.bin")])
+    sent = await tool("inbox_write", action="send", guardian="keeper", repo=str(home / "recipient"), text="First line", files=[str(home / "outbound.bin")])
     letter_id = sent["letter_id"]
     del os.environ[LAUNCH_ID]
     recipient = {"session": proof["recipient"]}
@@ -295,6 +297,12 @@ async def exercise():
     [row] = reply["letters"]
     assert row["reply_to"] == letter_id
 
+    pending = await tool("inbox_write", action="send", repo=str(home / "recipient"), text="First place letter")
+    del os.environ[LAUNCH_ID]
+    place = await tool("context", path=str(home / "recipient"), **recipient)
+    assert pending["letter_id"] in place
+    assert "First place letter" in place
+
 asyncio.run(exercise())
 """
 
@@ -309,3 +317,52 @@ def test_mcp_sessions_exchange_letters_and_files(service_env: dict[str, str], tm
         result = subprocess.run([python_executable(), "-c", _MCP_POST_PROBE], env=service_env, input=proof, text=True, capture_output=True, timeout=30, check=False)
         assert result.returncode == 0, result.stderr.replace(recipient.call_id, "[call ID]")
     assert (tmp_path / "inbound.bin").read_bytes() == payload
+
+
+_HANGING_WAKE = """
+import os
+from functools import partial
+from pathlib import Path
+from threading import Event
+
+from legion.host._host import Host
+from legion.host._post_door import PostDoor
+from legion.host._server import ServerRunner
+from legion.host._service_folder import ServiceFolder
+from legion.services.post import MailStore
+from legion.services.stores import Stores
+
+
+def wake(_launch, _pointer, home, _warn):
+    (home / "wake-started").touch()
+    Event().wait()
+    return False
+
+
+home = Path(os.environ["LEGION_HOME"])
+stores = Stores(home)
+post = partial(MailStore, home, session_exists=stores.sessions.session_exists)
+runner = ServerRunner(partial(PostDoor.open, stores, post, wake=wake))
+result = Host(ServiceFolder(home), runner).run(pid=os.getpid(), version="1.2.3")
+raise SystemExit(result.code)
+"""
+
+
+def test_post_service_stops_with_a_hanging_wake(service_env: dict[str, str], tmp_path: Path) -> None:
+    source = caller(tmp_path, mailbox(tmp_path, "source", "sender"), guardian="sender")
+    caller(tmp_path, mailbox(tmp_path, "target"))
+    service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
+    with running_host(service_env, "-c", _HANGING_WAKE) as process:
+        sent = subprocess.run(
+            [python_executable(), "-c", _POST_PROBE, "wake"],
+            env=service_env,
+            input=json.dumps({"sender": source.call_id}),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        assert sent.returncode == 0, "fixture Post send failed"
+        eventually((tmp_path / "wake-started").is_file, "the hanging wake to start")
+        assert command(service_env, "stop").returncode == 0
+        assert process.wait(timeout=5) == 0  # wait-ok: explicit child exit after a successful stop

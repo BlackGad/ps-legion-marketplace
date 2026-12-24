@@ -1,15 +1,12 @@
 import json
 from pathlib import Path
 
-import anyio
-
 from legion.core._launch_record import SHORT_ID, GuardianLaunch
 from legion.core._place import find_place
-from legion.host._post_client import service_published
+from legion.mcp._context_mail import context_mail
 from legion.mcp._paging import Page, paged
 from legion.mcp._threading import finish_in_thread
 from legion.services.context._context import context_call, overseer_pack
-from legion.mcp._context_mail import context_mail
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -20,18 +17,13 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
     reads = Reads(stores.sessions, launch)
     place = await finish_in_thread(lambda: find_place(Path(path), home)) if path is not None else None
     key = place.key if place else ""
-    mail = "Post service is stopped."
-    have_mail: anyio.Event | None = None
 
-    async def packet() -> str | Page:
+    try:
         generation = await finish_in_thread(lambda: reads.generation)
         pack = await finish_in_thread(lambda: overseer_pack(stores, launch, place, show_extras=tag is None))
 
         async def produce() -> str:
-            if have_mail is not None:
-                # The summary has already had the time spent building this page.
-                with anyio.move_on_after(0.003):
-                    await have_mail.wait()
+            mail = await context_mail(home, launch, place.main if place else None)
             heading = "Repository mailbox" if place is not None else "Own mail"
             return f"{pack.text}\n## {heading}\n\n{mail}\n"
 
@@ -52,30 +44,6 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
             check_current_text=False,
         )
 
-    try:
-        if tag is not None or not service_published(home):
-            return await packet()
-
-        mail = "Post did not answer in time. Use inbox to check letters."
-        have_mail = anyio.Event()
-
-        async def read_mail(done: anyio.Event) -> None:
-            nonlocal mail
-            mail = await context_mail(home, launch, place.main if place else None)
-            done.set()
-
-        result: Page | str | ValueError | None = None
-        async with anyio.create_task_group() as requests:
-            requests.start_soon(read_mail, have_mail)
-            try:
-                result = await packet()
-            except ValueError as error:
-                result = error
-            requests.cancel_scope.cancel()
-        assert result is not None
-        if isinstance(result, ValueError):
-            raise result
-        return result
     except ValueError as error:
         if attaching:
             raise

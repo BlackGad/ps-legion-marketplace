@@ -51,8 +51,7 @@ the tool and the kind can both support.
 | [Pull](#pull) | Nothing can reach a running session | The `channel` tool | As for queue and wake | Built for the shipped kind. |
 
 What each way needs for owner messages on a channel, required and
-optional (a Guardian message needs only the wake row, and only to be
-announced at once):
+optional:
 
 | Item | Push | Queue and wake | Pull |
 | --- | --- | --- | --- |
@@ -591,4 +590,3 @@ The [Post design](post.md) describes the common mail service and its mailbox sto
   shape and tools by noun.
 - [The member boundary](members.md) for who may call Legion's tools.
 - [Post](post.md) for Guardian and repository letters.
-  between Guardians.

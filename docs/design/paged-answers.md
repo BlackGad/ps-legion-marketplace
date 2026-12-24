@@ -90,7 +90,7 @@ The [tools](commands.md#tools-by-noun) that page their answers are
 
 `channel` returns a batch with `more`. Call it again while `more` is true.
 Letter lists from `inbox` return a `next` sequence. Pass it as `after` with the same action.
-It uses the same character budget and includes the first message even if
+`channel` uses the same character budget and includes the first message even if
 it exceeds that budget.
 
 The takeover brief returns up to 50 items per list with `partial` and

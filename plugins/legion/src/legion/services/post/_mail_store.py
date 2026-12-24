@@ -34,7 +34,8 @@ def _conflict(row: sqlite3.Row) -> PostError:
     if row["state"] == "taken":
         holder = f"{row['taken_guardian']}, session {row['taken_session']}"
         return PostError(f"Letter is taken by {holder}", code="conflict")
-    return PostError(f"Letter is {row['state']}", code="conflict")
+    message = "Take this letter first." if row["state"] == "new" else "This letter is done. Send a new letter instead."
+    return PostError(message, code="conflict")
 
 
 class MailStore:
@@ -90,12 +91,19 @@ class MailStore:
             upload.letter_id = receipt
             return
 
+        reply_session = None
         if reply_to is not None:
             original = self._addressed(reader, reply_to, cutoff)
             if original["state"] != "taken" or original["taken_session"] != reader.session:
                 raise _conflict(original)
             if destination.guardian != original["source"]:
                 raise PostError("A reply goes to the original sender")
+            reply_session = original["source_session"]
+
+        first = manifest.text[:120].splitlines()
+        preview = "".join(char if char.isprintable() else " " for char in first[0]).strip() if first else ""
+        if not manifest.text.strip():
+            preview = "(files only)"
 
         letter_id = uuid4().hex
         try:
@@ -108,7 +116,7 @@ class MailStore:
                     upload.close()
                 self._files.publish(stage, letter_id)
             try:
-                upload.letter_id = self._index.accept(letter_id, reader, destination, message_id, reply_to, digest, self._clock(), cutoff)
+                upload.letter_id = self._index.accept(letter_id, reader, destination, message_id, reply_to, preview, digest, self._clock(), cutoff)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
@@ -116,6 +124,7 @@ class MailStore:
                         self._files.discard(letter_id)
                 raise
             upload.accepted = upload.letter_id == letter_id
+            upload.reply_session = reply_session
             if not upload.accepted:
                 with suppress(OSError):
                     self._files.discard(letter_id)
@@ -139,7 +148,7 @@ class MailStore:
                     continue
                 if view in ("taken", "others") and current["state"] != "taken":
                     continue
-                if not self._visible(reader, current, release=view in ("others", "own_mail")):
+                if not self._visible(reader, current, release=view in ("all", "others")):
                     continue
                 result.append(envelope(current))
                 if len(result) == limit:
@@ -166,15 +175,16 @@ class MailStore:
 
     def _addressed(self, reader: Reader, letter_id: str, cutoff: float, *, release: bool = False) -> sqlite3.Row:
         row = self._index.lookup(letter_id)
-        if row is None or (row["done_at"] is not None and row["done_at"] <= cutoff) or not self._visible(reader, row, release=release):
+        if row is None or (row["done_at"] is not None and row["done_at"] <= cutoff):
+            raise _missing()
+        if not self._visible(reader, row, release=release):
+            if row["taken_guardian"] == reader.guardian:
+                raise PostError("Read the place for this letter first.", code="missing")
             raise _missing()
         row = self._current(row)
         if row is None or not self._visible(reader, row, release=release):
             raise _missing()
         return row
-
-    def head(self, reader: Reader, letter_id: str) -> Envelope:
-        return envelope(self._addressed(reader, letter_id, self._cleanup()))
 
     def fetch(self, reader: Reader, letter_id: str) -> Letter:
         row = self._addressed(reader, letter_id, self._cleanup())

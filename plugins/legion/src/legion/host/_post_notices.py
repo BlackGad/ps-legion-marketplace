@@ -1,6 +1,8 @@
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from threading import Thread
 
 from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch, session_launches
@@ -18,10 +20,10 @@ class PostNotices:
         self.sessions = sessions
         self.wake = wake
 
-    def tell(self, destination: Mailbox, reply_session: str | None) -> None:
+    def start(self, destination: Mailbox, sender: str, reply_session: str | None) -> bool:
         targets: dict[str, list[GuardianLaunch]] = {}
         for launch in session_launches(self.sessions.home):
-            if launch.pairing is not None or not launch.conversation_id:
+            if launch.session_id == sender or launch.pairing is not None or not launch.conversation_id:
                 continue
             with suppress(OSError, ValueError):
                 if destination.guardian is not None:
@@ -33,24 +35,31 @@ class PostNotices:
                         continue
                 targets.setdefault(launch.session_id, []).append(launch)
 
+        eligible_sessions: dict[str, list[GuardianLaunch]] = {}
         for identifier, launches in targets.items():
             try:
                 session = self.sessions.read(identifier)
             except (OSError, ValueError):
-                targets[identifier] = []
                 continue
             conversations = {item.id: index for index, item in enumerate(session.conversations)}
             eligible = [launch for launch in launches if launch.guardian == session.guardian and launch.conversation_id in conversations]
-            targets[identifier] = sorted(eligible, key=lambda launch: conversations[launch.conversation_id])
+            if eligible:
+                eligible_sessions[identifier] = sorted(eligible, key=lambda launch: conversations[launch.conversation_id])
 
-        if reply_session and (preferred := targets.get(reply_session)):
-            self.notify(preferred)
-            return
-        for launches in targets.values():
-            self.notify(launches)
+        if not eligible_sessions:
+            return False
+        preferred = eligible_sessions.get(reply_session or "")
+        batches = [preferred] if preferred else list(eligible_sessions.values())
+        Thread(target=self.tell, args=(batches,), daemon=True).start()
+        return True
 
-    def notify(self, launches: list[GuardianLaunch]) -> None:
-        for launch in launches:
-            with suppress(OSError, ValueError):
-                if self.wake(launch, POINTER, self.sessions.home, lambda _: None):
-                    return
+    def tell(self, batches: list[list[GuardianLaunch]]) -> None:
+        logger = logging.getLogger("legion.host")
+        for launches in batches:
+            for launch in launches:
+                try:
+                    if self.wake(launch, POINTER, self.sessions.home, lambda _: None):
+                        break
+                except (OSError, ValueError):
+                    pass
+                logger.warning("Letter saved; wake failed.")

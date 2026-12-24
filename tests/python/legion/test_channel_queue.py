@@ -212,3 +212,54 @@ def test_members_cannot_reach_channel(tmp_path: Path, monkeypatch: pytest.Monkey
             assert "Legion members do not use MCP tools" in str(answer.content)
 
     anyio.run(check_mcp)
+
+
+@pytest.mark.parametrize("failure", ["damage", "move", "cleanup"])
+def test_read_messages_keeps_the_rest_of_the_queue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    folder = tmp_path
+    valid = b'{"from":"owner","at":"now","text":"fixture","files":[],"reply_to":null}'
+    warnings: list[str] = []
+    _queue_files.store(folder, "2.json", valid)
+    _queue_files.store(folder, "1.json", b"broken" if failure == "damage" else valid)
+    _queue_files.store(folder, ".half.json", b'{"text":')
+    item = folder / "new/1.json"
+
+    def block(operation: str, target: Path) -> None:
+        original = getattr(Path, operation)
+
+        def guarded(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if path == target:
+                raise OSError("fixture file busy")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, operation, guarded)
+
+    if failure == "move":
+        block("rename", item)
+    files = folder / "files"
+    old = files / "1-attachment"
+    if failure == "cleanup":
+        item.rename(folder / "done/1.json")
+        item = folder / "done/1.json"
+        os.utime(item, (0, 0))
+        files.mkdir()
+        old.touch()
+        block("unlink", old)
+        for path in (folder / "done/0.json", files / "0-attachment"):
+            path.touch()
+            os.utime(path, (0, 0))
+
+    assert [item.id for item in _queue_files.read_messages(folder, None, warn=warnings.append).messages] == ["2"]
+    assert (folder / "new/.half.json").is_file()
+    if failure == "damage":
+        assert warnings == ["skipped unreadable message file 1.json"]
+        assert (folder / "new/.invalid-1.json").is_file()
+    elif failure == "move":
+        assert warnings == ["could not move message file 1.json"]
+        assert item.is_file()
+    else:
+        assert warnings == []
+        assert item.is_file()
+        assert old.is_file()
+        assert not (folder / "done/0.json").exists()
+        assert not (files / "0-attachment").exists()

@@ -4,20 +4,18 @@ from hashlib import file_digest
 from pathlib import Path
 import re
 import stat
-from contextlib import suppress
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext
 from typing import IO
 from uuid import uuid4
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from legion.core._atomic_write import atomic_write
-from legion.core._home import owner_path_safe
 from legion.core._launch_record import GuardianLaunch
-from legion.core._service_contract import SERVICE_FOLDER, register_hint
+from legion.core._service_contract import register_hint
 from legion.host._post_submission import PostSubmission
-from legion.host._service_state import ServiceState
+from legion.host._service_folder import ServiceFolder
 from legion.services.sessions._session import CALL_ID_PATTERN
 from legion.services.post import (
     Envelope,
@@ -41,14 +39,9 @@ def post_http(timeout: float) -> httpx.Client:
     return httpx.Client(timeout=timeout, trust_env=False, verify=SSLContext(PROTOCOL_TLS_CLIENT))
 
 
-def service_state_path(home: Path) -> Path:
-    return home / SERVICE_FOLDER / "state.json"
-
-
-def service_published(home: Path) -> bool:
-    with suppress(OSError):
-        return service_state_path(home).is_file()
-    return False
+class PostReceipt(BaseModel):
+    letter_id: str
+    notice: str | None = None
 
 
 def post_start_hint(home: Path) -> str:
@@ -84,26 +77,28 @@ class PostClient:
         content: bytes | Iterator[bytes] | None = None,
         params: dict[str, str | int] | None = None,
         json: dict[str, str | float | None] | None = None,
+        retry: str = "",
     ) -> Iterator[httpx.Response]:
         if not self.launch.call_id or not self.launch.conversation_id:
             raise PostError("Post needs a verified Guardian session")
-        state_path = service_state_path(self.home)
+        service = ServiceFolder(self.home)
         try:
-            if not owner_path_safe(state_path, self.home):
-                raise PostError("Post service state is unavailable")
-            state = ServiceState.model_validate_json(state_path.read_bytes())
+            service.check()
+            if not service.held():
+                raise FileNotFoundError
+            state = service.read()
         except FileNotFoundError:
             raise PostError(post_start_hint(self.home)) from None
         except (OSError, ValueError):
             raise PostError("Post service state is unavailable") from None
-        headers = {"Authorization": state.authorization, "Legion-Call-Id": self.launch.call_id, "Legion-Launch-Id": self.launch.launch_id}
+        headers = {"Authorization": state.authorization, "Legion-Call-Id": self.launch.call_id}
         try:
             with self.http.stream(method, f"http://{state.address}{path}", headers=headers | (extra_headers or {}), content=content, params=params, json=json) as response:
                 yield self.checked_response(response)
         except httpx.ConnectError:
             raise PostError(post_start_hint(self.home)) from None
         except (OSError, httpx.HTTPError, ValidationError):
-            raise PostError("Post did not answer") from None
+            raise PostError(f"Post did not answer.{retry}") from None
 
     def summary(self, repository: Path | None) -> str:
         # Use an explicit JSON null for the base context.
@@ -133,7 +128,7 @@ class PostClient:
         with self.request("POST", self.letter_path(letter_id) + "/" + action, json=data) as response:
             return Envelope.model_validate_json(response.read())
 
-    def send(self, destination: Mailbox, text: str, files: list[Path], message_id: str | None, reply_to: str | None) -> str:
+    def send(self, destination: Mailbox, text: str, files: list[Path], message_id: str | None, reply_to: str | None) -> PostReceipt:
         parts = [attachment_part(path, str(index)) for index, path in enumerate(files)]
         submission = PostSubmission(
             destination=destination,
@@ -143,13 +138,16 @@ class PostClient:
         )
         boundary = uuid4().hex
         headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
-        with self.request("POST", LETTERS, extra_headers=headers, content=multipart_chunks(boundary, submission, files)) as response:
-            response.read()
-            return response.json()["letter_id"]
+        retry_id = f"message_id `{submission.message_id}`" if not message_id else "the same message_id"
+        retry = f" To retry, send the same letter with {retry_id}."
+        with self.request("POST", LETTERS, extra_headers=headers, content=multipart_chunks(boundary, submission, files), retry=retry) as response:
+            return PostReceipt.model_validate_json(response.read())
 
     def save(self, letter_id: str, part_id: str, path: Path) -> None:
         if not PART.fullmatch(part_id) or CALL_ID_PATTERN.fullmatch(part_id):
             raise PostError("Use a part ID from the letter")
+        if path.is_dir() and not path.is_symlink():
+            raise PostError("Post could not save the attachment: path is a folder")
         with self.request("GET", self.letter_path(letter_id) + f"/files/{part_id}") as response:
 
             def write(stream: IO[bytes]) -> None:
@@ -170,7 +168,7 @@ def attachment_part(path: Path, part_id: str) -> Part:
             digest = file_digest(stream, "sha256").hexdigest()
             return Part(part_id=part_id, display_name=path.name, size=stream.tell(), digest=digest)
     except OSError:
-        raise PostError("Post could not open or read an attachment") from None
+        raise PostError(f"Post could not open or read file {int(part_id) + 1}") from None
 
 
 def multipart_chunks(boundary: str, submission: PostSubmission, paths: list[Path]) -> Iterator[bytes]:
@@ -183,5 +181,5 @@ def multipart_chunks(boundary: str, submission: PostSubmission, paths: list[Path
                 while chunk := stream.read(BLOCK_BYTES):
                     yield chunk
         except OSError:
-            raise PostError("Post could not read an attachment") from None
+            raise PostError(f"Post could not read file {int(part.part_id) + 1}") from None
     yield f"\r\n--{boundary}--\r\n".encode("ascii")
