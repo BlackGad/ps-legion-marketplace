@@ -26,6 +26,7 @@ _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epo
 class Addresses:
     guardians: dict[str, bool | None]
     repositories: frozenset[Path]
+    revisions: frozenset[str]
 
 
 def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
@@ -102,19 +103,19 @@ class TopicCatalog:
                        WHERE channel = ? AND (settled IS NULL OR failure = ?) AND (command IS NULL OR ?)""",
                     [at, channel.id, REPLACED_COMMAND, previous.place != channel.place],
                 )
+            if previous.mode != channel.mode and channel.mode == "simple":
+                db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
+            if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
+                queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
+                queued = True
             if previous.place != channel.place:
                 db.execute("UPDATE topics SET provider_id = NULL, established = 0 WHERE channel = ?", [channel.id])
+                db.execute("DELETE FROM message_ids WHERE channel = ?", [channel.id])
                 if channel.mode == "topics":
                     for item in self.topics(db, channel=channel.id):
                         if item.topic.id is not None:
                             queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
                             queued = True
-            if previous.mode != channel.mode:
-                if channel.mode == "simple":
-                    db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
-                if len(caps.modes) == 2:
-                    queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
-                    queued = True
         if queued:
             self.signal(channel.id)
 
@@ -225,7 +226,7 @@ class TopicCatalog:
                 with suppress(OSError, RuntimeError, ValueError):
                     if path.is_dir():
                         repositories.add(path)
-        return Addresses(guardians, frozenset(repositories))
+        return Addresses(guardians, frozenset(repositories), frozenset(item.revision for item in topics))
 
     @staticmethod
     def usable(item: SavedTopic, addresses: Addresses, guardian: str | None = None, repository: Path | None = None) -> bool:
@@ -238,7 +239,7 @@ class TopicCatalog:
         topics = self.topics(db, channel=channel)
         for index, item in enumerate(topics):
             topic = item.topic
-            if topic.guardians is None:
+            if topic.guardians is None or item.revision not in addresses.revisions:
                 continue
             guardians = frozenset(name for name in topic.guardians if addresses.guardians.get(name) is not False)
             if guardians == topic.guardians:

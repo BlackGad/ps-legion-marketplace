@@ -715,6 +715,7 @@ A program gets the owner's changes as entries too:
 - A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
 - The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
 - Messages for a new topic wait until its `topic_add` is done.
+- A channel carries out one command for a topic, records the result and then asks for the next one.
 - The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic. Pairing a new place clears the old IDs and adds the topics there.
 - A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
 - The part of [a channel from a skill](#a-channel-from-a-skill) gets the same commands and turns them into calls of its provider.

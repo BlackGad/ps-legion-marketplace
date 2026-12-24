@@ -100,20 +100,20 @@ class TopicPost:
             current = self.current(db, reader, repository, reachable)
             counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                return SendReceipt(status="current", current=current, **counts)
+                return SendReceipt(message_id=message.id, status="current", current=current, **counts)
             route = None
             if message.reply_to is not None:
                 route = self.way_back(db, reader, message.reply_to, addresses)
                 if route is None:
-                    return SendReceipt(status="no_way_back", answer="This letter has no way back through a topic.", **counts)
+                    return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
                 if not carries(route.channel.capabilities.outgoing, manifest):
-                    return SendReceipt(status="no_way_back", answer="The reply topic cannot carry this message.", **counts)
+                    return SendReceipt(message_id=message.id, status="no_way_back", answer="The reply topic cannot carry this message.", **counts)
             targets = [item for item in reachable if (item.text_id is None and route is None) or item.text_id in message.text_ids]
             if route is not None and route not in targets:
                 targets.insert(0, route)
             skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
             targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
-            receipt = SendReceipt(status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)
+            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)
             if not targets and skipped:
                 return receipt
             at = self.clock()

@@ -80,6 +80,7 @@ class Message(PostData):
 
 
 class SendReceipt(PostData):
+    message_id: str
     status: Literal["accepted", "nobody", "current", "no_way_back"]
     topics: list[TopicRef] = Field(default_factory=list)
     current: Filters | None = None

@@ -105,7 +105,7 @@ class ChannelMailbox:
         written = message.written_at
         if written > at:
             written = at - 60 if item.channel.own_program else at
-        if message.answers is None and written < item.changed_at:
+        if answer is None and written < item.changed_at:
             return _CHANGED
         if not self.catalog.active(item) or not self.catalog.usable(item, addresses) or item.topic.purpose == "follow":
             return _UNREAD

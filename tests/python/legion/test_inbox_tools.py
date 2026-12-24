@@ -102,7 +102,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
         if request.url.path == "/post/filters":
             return httpx.Response(200, json={"version": "sample", "texts": []})
         assert b'"reply_to":"' + letter_id.encode() + b'"' in request.read()
-        return httpx.Response(200, json={"status": "accepted", "topics": [{"channel": "example", "id": "talk", "name": "Talk"}]})
+        return httpx.Response(200, json={"message_id": "sample", "status": "accepted", "topics": [{"channel": "example", "id": "talk", "name": "Talk"}]})
 
     monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
     with folder.acquire():

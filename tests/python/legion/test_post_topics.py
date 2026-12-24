@@ -488,11 +488,12 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         post.outgoing.record("example", old.id, Result(status="done", topic_id="remote-two"))
         post.catalog.save_channel(config.model_copy(update={"place": "new-place"}))
         submit(post, _RIVER, "waits-for-new-place")
-        new = post.outgoing.ready("example")[0]
+        mode, new = post.outgoing.ready("example")
+        assert mode.command == Command(kind="mode_update", mode="topics")
         assert new.command == Command(kind="topic_add", topic="two", name="Two")
         assert new.provider_topic is None
         post.outgoing.record("example", new.id, Result(status="done", topic_id="new-two"))
-        assert post.outgoing.ready("example")[0].provider_topic == "new-two"
+        assert [entry.provider_topic for entry in post.outgoing.ready("example")] == [None, "new-two"]
 
         post.catalog.save_topic("example", Topic(name="Outer", purpose="follow"))
         post.catalog.save_channel(config.model_copy(update={"place": "new-place", "mode": "simple"}))
@@ -502,6 +503,50 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         assert submit(post, _RIVER, "nobody").status == "nobody"
         with pytest.raises(PostError, match="has been removed"):
             post.catalog.save_channel(config)
+
+
+def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path) -> None:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        config = add_channel(post, "example")
+        talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
+        post.catalog.save_topic("example", talk)
+        channel = TestChannel(post.channel, "example")
+        channel.establish_topics()
+        assert submit(post, _RIVER, "question").message_id == "question"
+        post.outgoing.record("example", post.outgoing.ready("example")[0].id, Result(status="arrived", message_ids=["7"]))
+
+        late = OutsideMessage(id="late", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="unknown")
+        clock.now += 10
+        post.catalog.save_topic("example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
+        assert channel.bring(late).status == "changed"
+
+        post.catalog.save_channel(config.model_copy(update={"place": "new-place"}))
+        clock.now += 10
+        reply = channel.bring(late.model_copy(update={"id": "new", "place": "new-place", "written_at": clock.now, "answers": "7"}))
+        assert reply.letter_id is not None
+        assert post.fetch(_STONE, reply.letter_id).envelope.answer_missing
+
+
+def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None:
+    talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
+    known = True
+
+    def guardian_exists(_guardian: str) -> bool:
+        nonlocal known
+        if known:
+            return True
+        known = True
+        post.catalog.save_topic("example", talk.model_copy(update={"name": "Chosen again"}))
+        return False
+
+    with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post:
+        add_channel(post, "example")
+        post.catalog.save_topic("example", talk)
+        TestChannel(post.channel, "example").establish_topics()
+        known = False
+        post.maintain()
+        assert submit(post, _RIVER, "work").status == "accepted"
 
 
 def test_outside_repeat_precedes_capability_checks_and_forwarded_text_is_information(tmp_path: Path) -> None:
