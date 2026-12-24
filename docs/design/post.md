@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** The store for letters and private local HTTP operations for verified Guardian addresses. The other parts carry a **Not built** mark. The current sessions use [channels and the Guardian inbox](channels.md) until they are connected to Post.
+**Built.** Guardian and repository mailboxes and private HTTP operations for verified Guardian sessions. The other parts carry a **Not built** mark. The current sessions use [channels and the Guardian inbox](channels.md) until they are connected to Post.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -250,7 +250,9 @@ A channel from a skill gives the time when the provider says the message was wri
 
 **Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. For a Guardian letter, Legion tries the most recently active recipient session with a launch note, a supported tool and a known conversation ID. It tries the next window or session when a wake fails. The Post routing rules below are **not built**.
 
-A Guardian can have several sessions. Post records the sending session with each outgoing message, and a message in a topic shows the title of that session, or its short ID.
+**Built.** Post records the sending session with each Guardian letter.
+
+**Not built.** A message in a topic shows the sending session's title or short ID.
 
 | Letter | Session to notify |
 | --- | --- |
@@ -265,66 +267,50 @@ If Post no longer keeps the message being answered, first check whether it belon
 
 ## The life of a letter
 
-**Not built.**
-
-Letters are for Guardians. The owner rarely needs to look at them.
+**Built.** Guardian and repository mailboxes, taking, putting back, finishing and keeping finished letters for three days. Session tools, notices, context lines and owner administration are **not built**.
 
 ```mermaid
 stateDiagram-v2
     [*] --> New
     New --> Taken: a session takes it
-    Taken --> New: put back, given away, or its session is deleted
-    Taken --> Done: the work is finished
-    New --> Done: the owner deletes it
-    Taken --> Done: the owner deletes it
+    Taken --> New: put back or its session is deleted
+    Taken --> Done: the session finishes it
     Done --> [*]: after three days
+    New --> [*]: owner deletes (not built)
+    Taken --> [*]: owner deletes (not built)
+    Taken --> New: owner gives it to another Guardian (not built)
 ```
 
 | State | Meaning |
 | --- | --- |
-| New | It waits for a Guardian. Nobody has to be running, and it does not expire |
-| Taken | One session works on it. Post keeps the session, its conversation and the time. The mark has no time limit and needs no renewal |
-| Done | The work is finished, or the owner deleted the letter. A short note can say how, such as "nothing to do". Post keeps the whole letter with its files for [three days](#looking-back) |
+| New | It waits without expiring. Nobody has to be running |
+| Taken | One session has it. Post records its Guardian, session, conversation and time. There is no time limit or renewal |
+| Done | The session finished it and may leave a note. The letter and its files stay for [three days](#looking-back) |
 
 ### Who takes a letter
 
-```mermaid
-sequenceDiagram
-    participant P as Post
-    participant A as river, session 7c1e
-    participant B as fern, session e94a
-    P-->>A: new letter for shop: "issues in code", first line
-    P-->>B: new letter for shop: "issues in code", first line
-    Note over A: fits my duty "developer"
-    A->>P: take 101a
-    P-->>A: the whole letter with its files
-    B->>P: take 101a
-    P-->>B: already taken by river
-    A->>A: does the work
-    opt the sender needs to know
-        A->>P: reply to 101a
-    end
-    A->>P: done with 101a, "search fixed"
-```
+A Guardian sees letters sent to it wherever its sessions work. A repository letter is visible after the calling conversation has completed its context read for that repository or one of its worktrees. Post uses the repository root saved when the context read finished. Looking at a letter leaves it as it was.
 
-- **Post decides who sees a letter.** A letter for river is seen by the sessions of river. If it names a repository too, that only says what it is about. A letter left for `shop` is seen by every session that works there. A session works in a repository once it has read its [context](guardians.md#what-is-in-it).
-- **The Guardian decides whether it fits.** Looking at a letter changes nothing. For a letter to a repository the Guardian compares the text, and What comes in if there is any, with its duties. A letter to the Guardian itself needs no such check.
-- **Taking is one write.** The first session gets the letter. The next one is told who has it. If the same session takes it again, it gets the letter again.
-- **A letter that fits no duty stays new.** If a Guardian thinks that it should act anyway, it takes the letter and [asks the owner](guardians.md#finding-the-right-guardian).
-- A Guardian that leaves a letter for a repository can add one line that says what it is, in the way of What comes in.
+A session takes a letter with one conditional write. The first session gets it. Another is told who has it. The same session gets it again with the original conversation and time, even if it has reopened in a different conversation. The session can list, read, download and reply to its taken letters after its context resets. A session can take several letters.
+
+**Not built.** The Guardian compares repository letters with **What comes in** and its duties and takes the ones it can handle. A Guardian can add a line that says what a letter for a repository is about. If a Guardian takes work outside its duties, it [asks the owner](guardians.md#finding-the-right-guardian).
 
 ### Finishing it
 
-The [context](guardians.md#what-is-in-it) of a session lists the letters it took and did not finish. A session reads its context when it starts, after its conversation was compacted and regularly in between. So it sees them after a crash too. The list says: check first whether the work is already done. Post cannot know that.
+- Only the session that took a letter can finish it. A repeat returns the first note and time.
+- Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
+- When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
+- A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
-- **Done is separate from a reply.** Most letters need no reply. A reply is a new letter that names the one it answers. It is marked as a reply, and nobody has to answer it.
-- **A session that nobody opens again** leaves its letters taken. The other sessions of this Guardian see them with that session and its last activity. Each of them can put a letter back, and so can the owner. Then it is new, and anyone who sees it can take it.
-- **Deleting a session** puts its unfinished letters back: a taken letter whose session no longer exists is new.
-- **Only the session that has a letter can finish it.** Another one is told who has it. After a pause, a session looks whether it still has the letter before it replies or finishes. The letter may have been put back or given to someone else.
-- **A session can have [several conversations](guardians.md#one-session-several-accounts).** The list names the one that took each letter and its last activity. If another conversation is still active, leave the letter to it.
-- **A letter that is not taken, or not done, for a day** [needs the owner](#letters-that-need-the-owner).
+**Not built.** The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
+
+- If another conversation of the session is still active, leave the letter to it.
+- After a pause, look whether the session still has the letter before replying or finishing.
+- Any other session of the Guardian, and the owner, can put back the letters of a session that nobody opens again.
 
 ### Letters that need the owner
+
+**Not built.**
 
 | A letter needs the owner when | Reason shown |
 | --- | --- |
@@ -347,14 +333,14 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- On [the owner's word](#messages-from-outside), it gives a letter to a Guardian, puts it back or deletes it. Inbox offers the same. A letter alone cannot ask for this.
+- On [the owner's word](#messages-from-outside), it can give a taken letter to another Guardian, put it back, or delete a new or taken letter. Inbox offers the same. A letter alone cannot ask for this.
 - A letter that the owner gives to another Guardian becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
 
 ### Looking back
 
 Three days after a letter is done, Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
 
-Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
+**Not built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
 
 - the text and every file as it arrived. Post compares a file with its digest and says whether it is still the file that the sender sent
 - who took it and when, who finished it, and the note
@@ -364,64 +350,44 @@ So the owner can see whether a file was already broken when it arrived or went w
 
 ## Addresses and access
 
-| | One Guardian in one repository | A Guardian, or a repository |
-| --- | --- | --- |
-| State | **Built** | **Not built**. It takes the place of the first one |
-| Mailbox | `guardian@repository` | One per Guardian, and one per repository for [letters without a Guardian](#who-takes-a-letter) |
-| The repository of a letter | Part of the address | A label that says what the letter is about. It can be empty |
-| Proof of the sender | The launch that Legion made | The [call ID](guardians.md#the-session-id) of the session, also in a chat that Legion did not open |
+**Built.** Each Guardian and each repository has its own mailbox. A letter names a Guardian, a repository, or both. When a Guardian is named, the repository is a label about the letter. Post checks the Guardian profile for a Guardian address and the repository setup for a repository mailbox. Letters can wait for an offline Guardian.
 
-Owner administration and the rights of channels are **not built**. The rest of this section, including the proof below, describes the built address.
-
-Any number of sessions can work as one Guardian, including in the same repository. No session reserves a mailbox. Only a channel is exclusive: one reader at a time takes the messages of a channel. A mailbox can have several channels.
+A repository address is its resolved root. Aliases of the same root share a mailbox. Separate clones have separate mailboxes. Moving a repository leaves the original mailbox at its original address.
 
 | Caller | Allowed work |
 | --- | --- |
-| Owner on the computer | Inspect all mail, pair channels and control their rights |
-| Local Guardian session | List and fetch letters of its own mailbox, confirm their delivery and handling, send information to a named mailbox and reply through permitted channels. **Not built.** List the [letters that need the owner](#letters-that-need-the-owner) and [finished letters](#looking-back), and change the first on the owner's word |
-| Channel | Bring mail from its paired source or carry mail to its paired destination, within its rights |
-| Member, unverified session, container or SSH worker | No Post access |
-
-An internal send names the destination Guardian and local repository explicitly. Post checks the Guardian profile and repository setup. Accept a letter for an offline recipient. Refuse an incomplete or unknown address. Never guess from the current folder, repository name, a running session or a default Guardian.
-
-Use the resolved repository root and Guardian ID as the address. Post stores one key per end of the letter, `guardian@repository`, with the full repository path normalized for the platform. The launch check uses the repository key to find the record. The full resolved identity must match. Two aliases for one root reach the same mailbox. Two clones with the same name stay separate. A changed assignment cannot redirect stored letters. Moving a repository gives it a different address. Post leaves the original mailbox intact for owner inspection.
+| Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
+| Member, container, SSH worker or unverified chat | No access |
+| Owner on the computer | **Not built.** Inspect all mail, give and delete letters, pair channels and control their rights |
+| Channel | **Not built.** Bring or carry mail within its rights |
 
 ### How a session proves its address
 
-The [local door](service.md#the-local-door) checks the host key. That check alone grants no mailbox access. On each internal request the Legion client supplies its launch ID separately from the letter. Post reads the Guardian launch note in the host's home. The note supplies the resolved repository and sender. A caller cannot set its own sender, authority or reading address.
+The [local door](service.md#the-local-door) checks the host key. Post also requires the [call ID](guardians.md#the-session-id) that the Guardian uses for its tools. `GuardianCaller` resolves it against the local launch or the saved conversation of an open chat. Post checks the Guardian, session and conversation against their records and rechecks the caller before accepting an upload. Call IDs travel in the `Legion-Call-Id` header. Post keeps them out of letters, URLs, errors and logs.
 
-Use `GuardianCaller.find` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The ID identifies the caller. The lookup also applies the member refusal to the service's own environment. Require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
-
-Apply the address check to every operation, including lookups by letter ID, replies and acknowledgements. A guess about another mailbox reveals nothing. **Not built.** The [letters that need the owner](#letters-that-need-the-owner) and [finished letters](#looking-back) are the exceptions. Owner administration has a separate local entry and cannot be requested by setting a field in a letter.
+Every operation checks the caller. Looking up another mailbox's letter ID gives the same result as looking up an unknown letter. The taking Guardian can put back its letters by ID, even from another conversation that has yet to read that repository's context.
 
 ## What travels
 
-**Built.** Multipart transport and validation for internal information letters. The host derives the sender and authority.
+**Built.** Post accepts information letters between Guardians and to repositories. A letter carries text, a stable message ID, an optional ID of the letter it answers, and all its files. Post supplies the letter ID, source Guardian and session, time and state. Quotes and forwarded text carry information.
 
-One letter has one destination. It carries the sender's stable message ID, an optional ID of the letter it answers, text and every attachment together. Post supplies its own letter ID, verified source, destination, time, authority and delivery record. A reply is a new letter. Quoting or forwarding an owner command between Guardians produces information only.
-
-- Send a single multipart pack with a manifest and all file bytes, also between Guardians. The manifest gives each file a unique part ID, display name, byte count and digest. Text can refer to a part with `cid:` and its ID. Web links and repository plus commit names can provide context. Nothing outside the pack supplies a required file.
-- Refuse missing, extra, duplicate, truncated or mismatched parts, `cid:` targets without a matching part, and `file:` addresses that start with a slash or backslash immediately after the colon. The door gives a general error for invalid metadata or part IDs. Pack validation can name the affected part. Senders include every required file in the pack. Renderers apply their own link rules. Post never follows text, fetches links or opens a sender's path.
-- Count bytes and parts as they arrive. Enforce limits even without a declared length. Stream into private storage under generated names. Display names are inert text. Refuse path components, links and unsafe storage locations. Never execute or unpack a file.
-- A receiver checks the whole pack before presenting it or acknowledging delivery. If a part is unreadable or damaged, give a clear failure naming the part and leave the letter unsettled. Deleting or changing an original after acceptance has no effect.
+- Send one multipart form. The first field is `metadata`. Its JSON manifest gives every file's part ID, display name, byte count and SHA-256 digest. Each attachment field uses its part ID.
+- Post rejects missing, extra, duplicate, truncated or mismatched parts. It stores the text as sent. It replaces path separators, colons and control characters in display names and opens only its own pack files.
+- A reader gets the envelope and manifest as JSON. It downloads each file by part ID. Post checks the size before sending and checks the digest while sending a full file. A mismatch breaks the download. A reader can use the manifest digest to check a file assembled from ranges.
 
 ### Size and number of files
 
-**Not built.** The limits [described below](#saving-a-letter) are built today.
+**Built.** Legion sets no file, pack or mailbox quota. Attachments stream in pieces to Post's private store and back. A transfer can continue as long as data moves. If an upload breaks, Post removes its stage. On a full disk it refuses the letter and removes the stage. Post does not delete waiting mail to make room.
 
-Legion sets no limit for the size of a file, their number or the size of a letter with its files.
+The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-- A video of several gigabytes is an ordinary case. Files go directly to disk and from there to the reader, piece by piece. Legion does not hold a whole file in memory.
-- A transfer has no time limit as long as data still moves.
-- An upload that breaks starts again, and Post keeps nothing of it.
-- If the disk is full, Post refuses the letter, says so and removes what already arrived. It does not delete waiting mail to make room.
-- A channel can have a limit of its own, and nobody has to enter it in Legion. For a file that is too large the channel answers `failed` with the reason, and the Guardian sees it. For a file that comes in, the channel tells the writer itself.
+**Not built.** A channel can have its own limit. If a file is too large, the channel answers `failed` with the reason, and the Guardian sees it.
 
 ## Saving a letter
 
-**Built.** Private pack storage, SQLite visibility, internal repeat checks, quotas, retention and startup recovery. The host holds the lock and reports whether Post is available.
+**Built.** Private packs, a SQLite index, repeat checks, retention and startup recovery.
 
-Post owns `<home>/.legion/service/post/`. Only the running service writes there. A single SQLite database keeps addresses, envelope and delivery facts, sender IDs and a digest for detecting changed repeats. The text, file manifest and attachment bytes live together on disk beside it. **Attachments never enter SQL.** A generated letter ID locates the pack. No sender path enters storage as a file location. Check storage paths for links and reparse points before resolving them, including database side files. Restrict access to the owner.
+Post owns `<home>/.legion/service/post/`. Only the running service writes there. SQLite keeps the envelope, state, sender's message ID and manifest digest. Text, attachment metadata and file bytes live together on disk beside it. A generated ID locates the pack. Post checks storage paths for links and reparse points and uses owner-private storage.
 
 ```mermaid
 sequenceDiagram
@@ -429,75 +395,47 @@ sequenceDiagram
     participant P as Post
     participant F as Private pack folder
     participant D as SQLite
-    S->>P: Submit one pack with a stable message ID
-    P->>D: Register the incoming letter and its pack ID
-    P->>F: Stage, validate and finish writing every part
+    S->>P: Send metadata with a stable message ID
+    P->>F: Create a private stage
+    S->>P: Stream each attachment
+    P->>F: Write, flush and check each file
     P->>F: Rename the complete folder into place
-    P->>D: Commit the letter as pending
+    P->>D: Commit the new letter and its mailbox cursor
     P-->>S: Accepted with letter ID
 ```
 
-After the door reads the whole upload, it gives the letter to the store. The store registers a new letter on arrival there, before writing its pack. A connection that breaks during upload leaves no incoming row. The incoming row records the address, IDs and expected layout of its private stage. Stage on the same filesystem, flush and close the files, then publish under the registered ID. The index commits the complete letter as pending and assigns its mailbox cursor, making it visible. A failed write returns a refusal and Post tries to remove the unfinished pack and its incoming row. If a filesystem error blocks cleanup, Post stays available and keeps the row for the next start to retry. No database transaction waits on a sender or receiver. A source may advance its position only after acceptance.
-
-A unique stored entry for the sending mailbox and its message ID decides concurrent retries, so a replacement session can retry. A changed destination, reply or manifest under that ID is a conflict. A repeat recognized at admission returns the original receipt without reading the part streams or staging a second copy. Compare the logical manifest independently of multipart boundaries.
+A unique sender Guardian and message ID decide concurrent repeats. The same destination, reply and logical manifest return the first receipt after Post checks the attachments. A change gives a conflict. Database writes finish independently of the connection.
 
 | Interruption | Recovery |
 | --- | --- |
-| Upload or publication stops before the pending commit | Use the incoming row to clear its stage or renamed pack before deleting the row. The sender can retry with the same ID |
-| Commit succeeds but the reply is lost | Retry returns the saved ID, with one mailbox entry |
-| Restart finds files without a row | Leave them in place |
-| A stored row lacks a complete pack | Keep the record and surface the damage. Do not report delivery |
-| The index file has no tables | Initialize the letter schema as on first start |
-| The index is missing beside existing packs, unreadable, or incompatible, with or without letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
+| The upload or publication stops before the acceptance commit | Remove unfinished stages and packs without an index row at startup. A sender can retry with the same message ID |
+| The commit succeeds but the connection breaks before the receipt | Return the saved ID when the sender repeats the same letter |
+| A record lacks a complete pack | Keep the record and report damage when it is read |
+| There are no packs and the index is missing, damaged or incompatible | Start with a fresh index |
+| Packs exist and the index is missing, empty, unreadable or incompatible at startup | Preserve the files and refuse Post calls. Status reports that Post is unavailable. Host management stays available |
+| The index cannot be opened during a call because of a passing storage error | Report the error for the call and try the index again on the next call |
 
-**Not built.** An update does not convert stored mail. If the new version stores mail in another way and letters that are not done or outgoing entries wait, the update stops before it changes anything and names them. The owner runs it again when none is left. The update deletes letters that are done, finished entries and the receipts that recognise a repeat. So a message written before such an update is not an order.
+Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove a finished pack because a file is open, it keeps the row for a later attempt.
 
-**Not built.** Letters that are done stay for [three days](#looking-back). The store uses seven today.
-
-**Built.** Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
-
-The store assumes a local filesystem and one writer process under the host lock. Within that process, uploads reserve their declared pack bytes and one letter slot until publication or cleanup. Fetch verifies and returns the complete pack in memory, within the pack limit. A page holds at most 100 envelopes.
-
-Recovery holds the host lock and runs SQLite's full integrity check before using incoming rows to find unfinished files. An incoming row defines both possible folder names and the expected part files, so cleanup can remove partial uploads even if the manifest is missing or incomplete. Expiry checks the stored manifest before deleting a pack. Both paths preserve folders with links or unexpected entries. The Windows publication path uses a same-volume rename and file flushes. Recovery surfaces a missing pack if a power loss loses the directory update after the index commits.
+**Not built.** An update stops before replacing an incompatible store with waiting mail or outgoing entries. An update that stops names the waiting letters. A message written before such an update is not an order. After the owner finishes that work, an update can delete the finished packs and receipts.
 
 ## Reading and handling
 
-**Built.** Pending pages, verified fetch and repeatable delivery and handling confirmations over local HTTP. Session and client integration are future work.
-
-| State | Evidence | Appears as pending |
-| --- | --- | --- |
-| Incoming | Post registered the letter and is receiving its pack | No |
-| Pending | Post committed the complete letter | Yes |
-| Delivered | A recipient explicitly confirmed receipt of the complete pack | Yes |
-| Handled | A recipient explicitly confirmed the work is settled | No |
-
-Open means pending or delivered.
-
-List pending envelopes in acceptance order, in bounded pages. Continue after the last sequence seen so settling a letter cannot skip its neighbour. Fetch the pack by ID. Neither operation changes state. Only the addressed mailbox can confirm delivery or handling. An empty list means the mailbox has no pending mail. Unavailable storage gives an error.
-
-Two sessions can fetch the same letter. The first delivery confirmation verifies the pack and records the receiving session and time. The first valid handling confirmation after delivery records who settled it and when, even if the pack was damaged after delivery. Each change is one conditional database write. A repeat returns the recorded outcome. No confirmation can move a letter backwards or replace the recorded actor. Use a non-secret session reference for attribution.
-
-If a session exits after delivery, another session at that address sees the letter as delivered and open. It can inspect the work and finish it without waiting for a timeout. Post can record settlement once. It cannot guarantee that two readers never act on the same text. Check the result of a real-world action before repeating it.
-
-**Not built.** [New, taken and done](#the-life-of-a-letter) take the place of pending, delivered and handled. The first session that takes a letter is the only one that works on it, and a letter can be put back. [Notices](#which-session-gets-the-notice) point sessions to mail.
-
-Test two sessions taking the same letter at once: one gets it and the other is told who has it. Test a session that ends with an unfinished letter and finds it in its context, a letter that is put back and taken by another session, and a deleted session whose letters become new.
-
-**Built.** On a connection break the local client rereads the service address and authorization from fresh host state, retries briefly with the same message ID and lists unsettled mail again. If the service stays down the client reports that mail is unavailable. Other session work continues.
+**Built.** List new and taken letters in acceptance order. Continue after the last sequence seen to get the next page of up to 100 envelopes. Fetch reads a letter without taking it. Three days after a letter is done it is no longer readable and its message ID can be used again. Post prunes one expired pack at a time on startup and during use. New and taken letters stay.
 
 ### Internal HTTP operations
 
-Every operation needs the host guard and a single `Legion-Launch-Id` header. The service rechecks the launch before saving an upload. Acknowledgements derive their session reference from that same proof and return the recorded envelope.
+Every operation needs the host guard and one `Legion-Call-Id` header. A missing or foreign letter gives HTTP 404. A state conflict gives HTTP 409. An unavailable store gives HTTP 503 and a full store gives HTTP 507.
 
 | Operation | Request and result |
 | --- | --- |
-| `POST /post/letters` | Send a `multipart/form-data` pack. The `metadata` field is JSON with `destination` (`repository` and `guardian`), `message_id`, `manifest` and optional `reply_to`. Name each file field by its part ID. The JSON receipt contains `letter_id`. |
-| `GET /post/letters` | List pending envelopes. Optional `after` and `limit` select a page. |
-| `GET /post/letters/{letter_id}` | Fetch a verified multipart pack with JSON `envelope` and `manifest` fields and file fields named by part ID. |
-| `POST /post/letters/{letter_id}/delivered` | Confirm delivery by ID with an empty body. |
-| `POST /post/letters/{letter_id}/handled` | Confirm handling by ID with an empty body. |
-
-The door admits two uploads at a time. It checks the declared length and counts bytes before handing chunks to the parser, with a wire limit of 64 MiB plus 64 KiB for framing. The form stays in memory up to that limit while Post stages the validated pack in private storage. Post applies the 64 MiB logical pack limit, part checks and storage quotas. A missing or foreign letter gives HTTP 404. An unavailable store gives HTTP 503. The host keeps parser diagnostics, letter data and credentials out of its logs.
+| `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` |
+| `GET /post/letters` | List new and taken envelopes. Use `after` and `limit` for paging |
+| `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |
+| `GET /post/letters/{letter_id}/files/{part_id}` | Read the file bytes. A single HTTP byte range can return part of the file |
+| `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |
+| `POST /post/letters/{letter_id}/put-back` | Send JSON with the `taken_at` you saw. Returns the current envelope |
+| `POST /post/letters/{letter_id}/done` | Finish it. Accepts an empty body or JSON with a `note`. Returns the finished envelope |
 
 ## Connecting a channel
 
@@ -876,7 +814,7 @@ sequenceDiagram
 
 ## Protecting the door
 
-**Built.** The checks for the host key and the Guardian's launch. The rest is **not built**.
+**Built.** The checks for the host key and the Guardian's call ID. The rest is **not built**.
 
 - Every path keeps the checks for the address and the origin from [the local door](service.md#the-local-door). Which key opens it depends on the path:
 

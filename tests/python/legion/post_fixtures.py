@@ -3,13 +3,13 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._launch_record import (
-    GuardianLaunch,
-    Pairing,
-)
+from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import PROJECT_FILE
+from legion.services.sessions._launch_session import open_chat_launch
+from legion.services.sessions._session import Session
+from legion.services.sessions._session_store import SessionStore
 
 
 def mailbox(home: Path, name: str, guardian: str = "keeper") -> Path:
@@ -23,20 +23,22 @@ def mailbox(home: Path, name: str, guardian: str = "keeper") -> Path:
     return repo
 
 
-def launch(home: Path, repo: Path, *, mode: str = "guardian") -> str:
-    identifier = uuid4().hex if mode != "member" else "member"
-    if mode != "member":
-        pairing = Pairing("telegram", "bot") if mode == "pairing" else None
-        guardian = "" if mode == "generic" else "keeper"
-        publish_launch(home, GuardianLaunch("codex", "fixture-account", identifier, guardian=guardian, repo=repo, channel="", pairing=pairing))
-    return identifier
+def caller(home: Path, repo: Path, *, guardian: str = "keeper", session: Session | None = None, open_chat: bool = False) -> GuardianLaunch:
+    session = session or SessionStore(home).create_session(guardian, "codex", "fixture-account", repo, open_chat=open_chat)
+    conversation = session.conversations[0]
+    if open_chat:
+        return open_chat_launch(session, conversation)
+    identifier = uuid4().hex
+    launch = GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, "", session_id=session.id, conversation_id=conversation.id)
+    publish_launch(home, launch)
+    return launch
 
 
-def pack(destination: Path, *, message_id: str = "send-1", **extra: str) -> dict[str, str]:
+def pack(destination: Path, *, guardian: str | None = "keeper", message_id: str = "send-1", **extra: str) -> dict[str, str]:
     return {
         "metadata": json.dumps(
             {
-                "destination": {"repository": str(destination), "guardian": "keeper"},
+                "destination": {"repository": str(destination), "guardian": guardian},
                 "message_id": message_id,
                 "manifest": {
                     "text": "fixture private letter cid:note",
@@ -52,4 +54,4 @@ def pack(destination: Path, *, message_id: str = "send-1", **extra: str) -> dict
 
 PARTS = {"note": b"\x00\xff\n"}
 LETTERS = "/post/letters"
-LAUNCH_HEADER = "Legion-Launch-Id"
+CALL_HEADER = "Legion-Call-Id"

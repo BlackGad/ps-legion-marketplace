@@ -9,4 +9,3 @@ class Letter(BaseModel):
 
     envelope: Envelope
     manifest: Manifest
-    parts: dict[str, bytes]

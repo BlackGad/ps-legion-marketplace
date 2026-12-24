@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from collections.abc import Iterator
 from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
@@ -79,16 +80,20 @@ class Reads:
             raise ValueError(f"Repair the session reads file at {path}.") from None
         return {}
 
-    def places(self) -> list[Path]:
+    def _paths(self, field: str) -> Iterator[Path]:
         folder = self.path / self.generation
         self._check_path(folder)
-        places = []
         with suppress(FileNotFoundError):
             for path in folder.glob("*.json"):
-                key = self._read(path).get("key")
+                key = self._read(path).get(field)
                 if isinstance(key, str) and key:
-                    places.append(Path(key))
-        return places
+                    yield Path(key)
+
+    def places(self) -> list[Path]:
+        return list(self._paths("key"))
+
+    def repositories(self) -> frozenset[Path]:
+        return frozenset(path for path in self._paths("repository") if path.is_absolute())
 
     def current(self, key: str, tag: str, hours: int = 0) -> bool:
         return not self.missing({key: tag}, hours)
@@ -104,14 +109,14 @@ class Reads:
                 missing.add(key)
         return missing
 
-    def record(self, key: str, tag: str, generation: str, *, previous_tag: str | None = None) -> None:
+    def record(self, key: str, tag: str, generation: str, *, repository: Path | None = None, previous_tag: str | None = None) -> None:
         path = self._entry(generation, key)
         self._check_path(path)
         previous = self._read(path) if previous_tag is not None else None
         if previous is not None and (previous.get("key") != key or previous.get("tag") != previous_tag):
             return
         timestamp = previous.get("at") if previous is not None else time.time()
-        data = (json.dumps({"key": key, "tag": tag, "at": timestamp}) + "\n").encode()
+        data = (json.dumps({"key": key, "tag": tag, "at": timestamp, "repository": str(repository) if repository is not None else None}) + "\n").encode()
 
         def save() -> None:
             atomic_write_bytes(path, data, keep_mode=False, verify=None if previous is None else lambda: self._read(path) == previous)

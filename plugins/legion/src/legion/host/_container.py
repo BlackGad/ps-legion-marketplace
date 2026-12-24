@@ -30,7 +30,7 @@ def build_container(home: Path) -> DI:
     @contextmanager
     def open_post() -> Iterator[Post]:
         with DI() as resources:
-            register_post(resources, home)
+            register_post(resources, home, container.require(Stores).sessions.session_exists)
             yield resources.require(Post)
 
     def runner() -> ServerRunner:

@@ -143,6 +143,12 @@ class SessionStore:
             return record.parent.is_dir() and not record.exists()
         return False
 
+    def session_exists(self, session_id: str) -> bool:
+        try:
+            return stat.S_ISREG(self._record_path(session_id, "session.json").stat().st_mode)
+        except FileNotFoundError:
+            return False
+
     def delete(self, session_id: str) -> None:
         record = self._record_path(session_id, "session.json")
         clear_folder(record.parent, last=record.name)
