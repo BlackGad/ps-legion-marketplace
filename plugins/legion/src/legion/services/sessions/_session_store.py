@@ -6,20 +6,20 @@ import stat
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from os import fstat, utime
 from os.path import lexists
 from pathlib import Path
-from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
+from legion.core._clear_folder import clear_folder
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._launch_record import SHORT_ID
-
-if TYPE_CHECKING:
-    from legion.services.sessions._session import Session
-    from legion.services.sessions._session_handoff import SessionHandoff
+from legion.core._text import markdown_headings, outside_fences, text_tag
+from legion.services.sessions._session import CALL_ID_PATTERN, Session, validate_title
+from legion.services.sessions._session_handoff import HANDOFF_FILE, SessionHandoff
 
 _HANDOFF_MAX_BYTES = 1024 * 1024
 
@@ -36,8 +36,6 @@ def _check_size(data: bytes) -> None:
 
 
 def _handoff_now(text: str) -> str:
-    from legion.core._text import markdown_headings, outside_fences
-
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "## Now":
         raise ValueError("Begin the handoff with `## Now` on the first line.")
@@ -76,10 +74,6 @@ class SessionStore:
         return path
 
     def create_session(self, guardian: str, tool: str, account: str, folder: Path, *, source: Session | None = None, handoff: bytes | None = None, open_chat: bool = False) -> Session:
-        from datetime import UTC, datetime
-
-        from legion.services.sessions._session import Session
-
         root = self.sessions_folder()
         if not owner_path_safe(root, self.home):
             raise ValueError("sessions folder is linked or unreadable")
@@ -97,8 +91,6 @@ class SessionStore:
                 session = replace(session, title=source.title, title_by_owner=source.title_by_owner, copy_root=source.copy_root or source.id)
             try:
                 if handoff is not None:
-                    from legion.services.sessions._session_handoff import HANDOFF_FILE
-
                     atomic_write_bytes(self._record_path(session_id, HANDOFF_FILE), handoff, keep_mode=False)
                 self._write_session(session, verify=None)
                 return self.read(session_id)
@@ -153,8 +145,6 @@ class SessionStore:
         return False
 
     def delete(self, session_id: str) -> None:
-        from legion.core._clear_folder import clear_folder
-
         record = self._record_path(session_id, "session.json")
         clear_folder(record.parent, last=record.name)
 
@@ -176,10 +166,6 @@ class SessionStore:
         return self._read_session_snapshot(session_id).session
 
     def _read_session_snapshot(self, session_id: str) -> SessionSnapshot:
-        from datetime import UTC, datetime
-
-        from legion.services.sessions._session import Session, validate_title
-
         try:
             path = self._record_path(session_id, "session.json")
             with retry_busy(lambda: path.open("rb")) as record:
@@ -260,8 +246,6 @@ class SessionStore:
                 retry_busy(lambda: atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False, verify=record.is_file))
 
     def copy_session(self, session_id: str, tool: str, account: str, *, folder: Path | None = None, open_chat: bool = False) -> Session:
-        from legion.services.sessions._session_handoff import HANDOFF_FILE
-
         try:
             handoff = self._read_handoff_bytes(session_id)
         except FileNotFoundError:
@@ -272,8 +256,6 @@ class SessionStore:
         return self.create_session(source.guardian, tool, account, folder or source.folder, source=source, handoff=handoff, open_chat=open_chat)
 
     def rename_session(self, prefix: str, title: str, *, list_command: str = "legion session list", by_owner: bool = True) -> Session | None:
-        from legion.services.sessions._session import validate_title
-
         validate_title(title)
         prefix = prefix.lower()
         hint = f"Run {list_command} to see the short IDs."
@@ -298,8 +280,6 @@ class SessionStore:
         return self.edit_session(session_id, rename)
 
     def _handoff_path(self, session_id: str) -> Path:
-        from legion.services.sessions._session_handoff import HANDOFF_FILE
-
         if not SHORT_ID.fullmatch(session_id):
             raise ValueError("Use the four-character short session ID.")
         return self.sessions_folder() / session_id / HANDOFF_FILE
@@ -309,8 +289,6 @@ class SessionStore:
             raise ValueError("Use a regular handoff file and remove any link in its path.")
 
     def read_handoff(self, session_id: str) -> SessionHandoff:
-        from legion.services.sessions._session_handoff import SessionHandoff
-
         path = self._handoff_path(session_id)
 
         text = None
@@ -331,10 +309,6 @@ class SessionStore:
             return SessionHandoff(path, "damaged", text, repair=f"The session that owns it can fix the file. {error}")
 
     def save_handoff(self, session_id: str, text: str, *, tags: dict[str, str]) -> dict[str, str]:
-        from legion.core._text import text_tag
-        from legion.services.sessions._session import CALL_ID_PATTERN
-        from legion.services.sessions._session_handoff import HANDOFF_FILE
-
         seen = tags.get(HANDOFF_FILE)
         if seen is None:
             raise HandoffTagRequiredError

@@ -2,7 +2,6 @@ import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -14,10 +13,10 @@ from legion.cli._new_session_page import NewSessionPage
 from legion.cli.reports._guardians import GuardiansReport
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
-from legion.services.channels._channel import remove as remove_channel
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_row import guardian_rows
-from legion.services.guardians._guardian_store import GuardianStore, delete_guardian
+from legion.services.guardians._guardian_delete import delete_guardian
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
@@ -240,13 +239,13 @@ def test_guardian_stays_listed_when_a_session_handoff_is_open(tmp_path: Path) ->
     with handoff.open(encoding="utf-8") as stream:
         stores = Stores(tmp_path)
         with pytest.raises(OSError, match=r"^Close handoff\.md and try deleting again\.$"):
-            delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
+            delete_guardian(stores, "river")
         assert [row.id for row in guardian_rows(Stores(tmp_path))] == ["river"]
         assert not SessionStore(tmp_path).session_removed(session.id)
         assert stream.read() == text
 
     stores = Stores(tmp_path)
-    assert delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river")) == "deleted: Guardian river"
+    assert delete_guardian(stores, "river") == "deleted: Guardian river"
     assert guardian_rows(Stores(tmp_path)) == []
     assert SessionStore(tmp_path).session_removed(session.id)
 
@@ -359,7 +358,7 @@ def test_deleted_guardian_keeps_the_text_draft(monkeypatch: pytest.MonkeyPatch, 
         pipe.send_text(DOWN + "\r")
         eventually(lambda: "River · Character" in screen(), "character editor opened", timeout=5)
         stores = Stores(tmp_path)
-        delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
+        delete_guardian(stores, "river")
         pipe.send_text(" draft")
         finish(pipe, screen)
         eventually(lambda: "river/profile.md is missing." in screen(), "save error appeared", timeout=5)

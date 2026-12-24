@@ -21,9 +21,7 @@ class DutyEditor:
         self.color = color
 
     def edit(self, displayed: list[str], index: int | None = None) -> str | None:
-        guardian = self.guardians.read_guardian(self.guardian)
-        if guardian is None:
-            raise ValueError(f"{self.guardian}/guardian.json is missing.")
+        guardian = self.guardians.require_guardian(self.guardian)
         opened = guardian.duties
         original = ""
         if index is not None:

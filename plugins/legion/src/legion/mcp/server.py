@@ -171,7 +171,7 @@ def _close_tool_schemas(server: FastMCP, *names: str) -> None:
         registered.parameters["additionalProperties"] = False
 
 
-def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
+def _add_dispatch_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
             "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
@@ -184,13 +184,12 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     async def dispatch(
         ctx: ToolContext, action: Literal["start", "progress", "collect", "close"], request: Request | None = None, id: DispatchId | None = None, abandon: bool = False
     ) -> Receipt | CollectResult | str:
-        dispatch_home = legion_home(_resolve_home(home))
+        stores = ctx.stores
         if action == "progress":
             assert id is not None  # Required by action validation.
-            return await finish_in_thread(lambda: dispatch_progress(dispatch_home, id))
+            return await finish_in_thread(lambda: dispatch_progress(stores.home, id))
 
         progress = _progress_sender(ctx, limit_check=action == "close")
-        stores = ctx.stores
         if action == "start":
             assert request is not None
             return await finish_in_thread(lambda: start(stores, request, ctx.caller, copy_progress=progress))
@@ -314,7 +313,7 @@ async def _read_strategy(
     return await paged(group, produce, home=legion_home(selected_home), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
 
 
-def _add_status_tool(server: FastMCP, home: Path | None) -> None:
+def _add_status_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
             "Read Legion status for a repository. The overview includes configuration problems with fixes, local versions and process checks. "
@@ -333,24 +332,21 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         max_tokens: PageBudget = None,
     ) -> StatusReport | TakeoverBrief | Page:
         folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
-        selected_home = await finish_in_thread(lambda: _resolve_home(home))
-        owner_home = legion_home(selected_home)
+        stores = ctx.stores
         launch_id = _page_launch(ctx.launch)
         if view == "takeover":
-            place = await finish_in_thread(lambda: find_place(folder, owner_home))
+            place = await finish_in_thread(lambda: find_place(folder, stores.home))
             launch_id = require_launch(ctx.caller, place.main).launch_id
         folder_key = await _folder_key(folder)
 
         progress = _progress_sender(ctx, limit_check=True)
-
-        stores = ctx.stores
 
         async def produce() -> StatusReport | TakeoverBrief:
             if view == "overview":
                 return await finish_in_thread(lambda: read_status(existing_folder(folder), stores, caller=ctx.launch))
             return await finish_in_thread(lambda: read_takeover_brief(folder, stores.sessions, ctx.caller, progress=progress))
 
-        return await paged("status", produce, home=owner_home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
+        return await paged("status", produce, home=stores.home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
 
 
 _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Required and optional keys by tool and action.
@@ -482,7 +478,7 @@ async def _finish_call(result: ServerResult, owner_home: Path | None, launch: Gu
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
 
-    _add_status_tool(server, home)
+    _add_status_tool(server)
     add_overseer_tool(server)
     _close_tool_schemas(server, "overseer")
     _add_context_tools(server)
@@ -496,7 +492,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             raise ValueError("name at least one account")
         return (await finish_in_thread(lambda: LimitsReport(_resolve_home(home), accounts, all_accounts=False).read())).data
 
-    _add_dispatch_tool(server, home)
+    _add_dispatch_tool(server)
     _add_channel_tools(server, home)
     _add_inbox_tools(server, home)
 

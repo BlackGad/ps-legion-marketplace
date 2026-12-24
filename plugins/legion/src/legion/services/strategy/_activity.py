@@ -7,7 +7,6 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -358,7 +357,8 @@ def _open(
     repo: Path,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
-    author: Callable[[], str] | None = None,
+    stores: Stores | None = None,
+    launch: GuardianLaunch | None = None,
 ) -> StrategySession:
     legion = repo / ".legion"
     state, temp = legion / "state", legion / "temp"
@@ -366,7 +366,7 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error(_repository.MISSING_REPOSITORY_SETUP)
-    name = author() if author else ""
+    name = _repository.require_guardian(repo, stores, launch).guardian if stores is not None else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
     current.author = name
     if operation != "repair" and not current.interrupted:
@@ -376,7 +376,7 @@ def _open(
     return current
 
 
-def note(repo: Path, _home: Path, guard: Path, what: str, by: str) -> str | None:
+def note(repo: Path, guard: Path, what: str, by: str) -> str | None:
     # The caller already holds the repository guard.
     try:
         if _guard.linked_worktree(repo):
@@ -423,22 +423,14 @@ def session(
         if repository_mode(repo) == "none":
             raise refuse(_repository.MISSING_REPOSITORY_SETUP)
         launch = caller() if callable(caller) else caller
-        author = None
-        if operation in ("write", "repair"):
-            assert stores is not None
-            author = partial(_guardian_author, stores, launch, repo)
         with _guard.guard(repo) as guard:
-            yield _open(repo, guard, operation, author)
+            yield _open(repo, guard, operation, stores, launch)
     except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
         raise
     except (OSError, RepositoryError) as error:
         raise StrategyError(str(error)) from None
-
-
-def _guardian_author(stores: Stores, launch: GuardianLaunch | None, repo: Path) -> str:
-    return _repository.require_guardian(repo, stores, launch).guardian
 
 
 def repair(repo: Path, stores: Stores, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:

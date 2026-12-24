@@ -9,7 +9,6 @@ from pydantic import BaseModel
 
 from legion.core._home import (
     owner_path_safe,
-    resolve_directory,
     same_path,
 )
 from legion.core._launch_record import GuardianLaunch, is_member
@@ -132,7 +131,7 @@ def _strategy(repo: Path) -> BriefStrategy:
 
 
 def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
-    home = resolve_directory(sessions.home)
+    home = sessions.home
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot read a takeover brief.")
     place = find_place(folder, home)

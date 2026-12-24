@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1351,12 +1351,16 @@ def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBe
     source = tmp_path / "input.txt"
     source.write_bytes(b"attachment")
     try:
-        start(Stores(alias), Request(**dispatch.arguments("aliased", attachments=[source])), fixture_caller(alias))
-        assert dispatch.wait("aliased").returncode == 0
-        (snapshot,) = dispatch.snapshots()
-        assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
-        assert close_run(Stores(alias), "aliased", fixture_caller(alias)).splitlines()[0] == "closed: dispatch aliased"
-        assert not snapshot.exists()
+        linked_dispatch = replace(dispatch, home=alias)
+        with linked_dispatch.connect() as connection:
+            linked_dispatch.start("aliased", connection=connection, attachments=[str(source)])
+            assert dispatch.wait("aliased").returncode == 0
+            (snapshot,) = dispatch.snapshots()
+            assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
+            closed = close_dispatch(connection, "aliased", 4)
+            assert not closed["isError"], closed["content"]
+            assert closed["content"][0]["text"].splitlines()[0] == "closed: dispatch aliased"
+            assert not snapshot.exists()
     finally:
         if sys.platform == "win32":
             alias.rmdir()

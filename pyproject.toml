@@ -179,7 +179,6 @@ suppress-none-returning = true
 "plugins/legion/src/legion/cli/reports/*.py" = ["PLC0415"] # Defer service and view imports until the report is read or drawn.
 "plugins/legion/src/legion/hook/_hook.py" = ["PLC0415"] # Load session storage only for a Guardian event.
 "plugins/legion/src/legion/hook/_turn_end.py" = ["PLC0415"] # Defer services until the hook recognizes a live launch.
-"plugins/legion/src/legion/services/sessions/_session_store.py" = ["PLC0415"] # Keep handoff and deletion imports off the start hook path.
 "plugins/legion/src/legion/services/installation/_update.py" = ["PLC0415"]
 "plugins/legion/src/**" = ["S603"]
 "tests/python/**" = ["S603"]

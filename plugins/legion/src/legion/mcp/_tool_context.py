@@ -5,6 +5,7 @@ from pathlib import Path
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field, PrivateAttr
 
+from legion.core._home import resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.services.stores import Stores
 
@@ -21,7 +22,7 @@ class ToolContext(Context):
 
     @cached_property
     def stores(self) -> Stores:
-        return Stores(self._selected_home())
+        return Stores(resolve_directory(self._selected_home()))
 
     @property
     def caller(self) -> GuardianLaunch | None:

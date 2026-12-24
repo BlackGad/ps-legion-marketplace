@@ -54,7 +54,7 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 ### Python app and CLI
 
-The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. The CLI, MCP and service host register the session and Guardian stores with `ps.di` and pass them to callers. The start hook uses the standard library and passes a session store directly to the launch receipt writer. The [service host](docs/design/service.md) keeps its process lock while the HTTP door owns the live [Post](docs/design/post.md) store and workers.
+The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP door owns the live [Post](docs/design/post.md) store and workers.
 
 The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI include `--home` for an alternate home and preserve an explicit `--home`.
 
@@ -193,7 +193,7 @@ The modification time of `session.json` is the last activity. Guardian calls and
 
 The Guardians page uses the Guardian report rows and the shared console renderer. The page of one Guardian uses the Guardian store and text editor. An edit checks the record or text tag it opened. On conflict the editor keeps the draft and asks again against the current value. Guardian deletion uses the session store to clear each readable session and keeps the Guardian's ID reserved.
 
-Each store holds its Legion home. Code that needs both stores takes one `Stores` object, which resolves the selected home for both stores. The CLI and each MCP request build it directly. The service host builds it through its service container. The start hook needs only the session store, and turn-end builds both stores when a launch is present.
+Each store holds its Legion home. Code that needs both stores takes one `Stores` object, which gives both stores the same home. The CLI launcher keeps the selected home path. MCP requests and strategy repair resolve the path before building the stores. The service host builds it through its service container. The start hook needs only the session store, and turn-end builds both stores when a launch is present.
 
 The launcher writes `thread.json` before the client starts if the tool accepts a chosen ID. During the launch the standard-library hook updates it atomically when a matching `hooks.threadEvidence` event reports a conversation change. The receipt remembers the conversation for each window, and a repeated event for that conversation leaves the shared continuation record alone. A Guardian letter saves first, then tries eligible launch notes from the most recently active session onward. A failed wake tries the next window or session. The sender sees one warning if every attempt fails. A channel message sends a pointer only to the launch that received it, when that launch can be woken.
 

@@ -2,7 +2,6 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from threading import Barrier
 from typing import IO, Any
@@ -23,10 +22,10 @@ from legion.core._place import find_place
 from legion.core._text import text_tag
 from legion.hook._hook import mode_text
 from legion.mcp.server import build
-from legion.services.channels._channel import remove as remove_channel
 from legion.services.context._context import overseer_pack, required_reads
 from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.guardians._guardian_store import GuardianStore, delete_guardian
+from legion.services.guardians._guardian_delete import delete_guardian
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions import _session_store
 from legion.services.sessions._reads import Reads
@@ -52,7 +51,7 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     publish_launch(launch_path(home, identifier), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
     monkeypatch.setenv(LAUNCH_ID, identifier)
     stores = Stores(home)
-    delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
+    delete_guardian(stores, "river")
     removed = f"Session {session.id} was removed."
 
     async def exercise(expected: str) -> None:

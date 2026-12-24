@@ -90,7 +90,7 @@ def launch_payload(launch: Launch) -> str:
     return json.dumps(asdict(launch))
 
 
-def start_prepared(repo: Path, launch: Launch) -> subprocess.Popen[str]:
+def start_prepared(repo: Path, home: Path, launch: Launch) -> subprocess.Popen[str]:
     launcher = (
         "import json, sys\n"
         "from pathlib import Path\n"
@@ -98,13 +98,13 @@ def start_prepared(repo: Path, launch: Launch) -> subprocess.Popen[str]:
         "from legion.services.stores import Stores\n"
         "values = json.loads(sys.argv[2])\n"
         "if values['identity'] is not None: values['identity'] = _overseer.Guardian(**values['identity'])\n"
-        "home = Path(values['home'])\n"
+        "home = Path(sys.argv[3])\n"
         "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values), stores=Stores(home))\n"
         "except (_overseer.OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"
         "sys.exit(code)\n"
     )
     return subprocess.Popen(
-        [sys.executable, "-c", launcher, str(repo), launch_payload(launch)],
+        [sys.executable, "-c", launcher, str(repo), launch_payload(launch), str(home)],
         cwd=repo,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

@@ -9,25 +9,17 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from legion.core import _settings_io
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
-from legion.core._clear_folder import FolderEntryBusyError, clear_folder
 from legion.core._home import (
     check_guardian_id,
     is_reparse,
     owner_path_safe,
 )
 from legion.core._text import TextFormat, encode_text, text_tag
-from legion.core._validate import Problem, finding, problem_line
+from legion.core._validate import Problem, finding
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_text import GuardianText, GuardianTextField
-from legion.services.guardians._overseer_error import OverseerError
-
-if TYPE_CHECKING:
-    from legion.services.stores import Stores
 
 GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
 GUARDIAN_FOLDER_FIX = "Use a readable .legion/guardians folder without links"
@@ -57,8 +49,12 @@ class GuardianFiles:
     record: Path
 
 
+def _missing_record_message(guardian: str) -> str:
+    return f"{guardian}/guardian.json is missing"
+
+
 def _missing_record(guardian: str) -> Problem:
-    return finding(f"{guardian}/guardian.json is missing", f"Run legion --guardian {guardian} in a terminal to set its name and duty")
+    return finding(_missing_record_message(guardian), f"Run legion --guardian {guardian} in a terminal to set its name and duty")
 
 
 def _record_bytes(guardian: Guardian) -> bytes:
@@ -66,7 +62,7 @@ def _record_bytes(guardian: Guardian) -> bytes:
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def guardian_folder_empty(folder: Path) -> bool:
+def _guardian_folder_empty(folder: Path) -> bool:
     try:
         return next(folder.iterdir(), None) is None
     except OSError:
@@ -91,7 +87,7 @@ class GuardianStore:
     def files(self, guardian: str, *, check_folder: bool = False) -> GuardianFiles:
         # Keep the lexical paths for context diagnostics on missing or linked files.
         check_guardian_id(guardian)
-        root = self.guardians_folder() if check_folder else self._root
+        root = self._guardians_folder() if check_folder else self._root
         folder = root / guardian
         return GuardianFiles(folder, folder / "profile.md", folder / "notes.md", folder / "guardian.json")
 
@@ -123,10 +119,16 @@ class GuardianStore:
         except ValueError as error:
             raise ValueError(f"{guardian}/guardian.json is invalid. {error}") from None
 
+    def require_guardian(self, guardian: str) -> Guardian:
+        record = self.read_guardian(guardian)
+        if record is None:
+            raise ValueError(_missing_record_message(guardian) + ".")
+        return record
+
     def list_guardians(self) -> GuardianListing:
         listing = GuardianListing({}, {})
         try:
-            entries = sorted(self.guardians_folder().iterdir())
+            entries = sorted(self._guardians_folder().iterdir())
         except FileNotFoundError:
             return listing
         for entry in entries:
@@ -136,7 +138,7 @@ class GuardianStore:
                     continue
                 profile = self.guardian_profile(identifier)
                 if not profile.is_file():
-                    if guardian_folder_empty(entry):
+                    if _guardian_folder_empty(entry):
                         continue
                     problem = "is a directory" if profile.is_dir() else "is missing"
                     raise ValueError(f"{identifier}/profile.md {problem}")
@@ -201,9 +203,7 @@ class GuardianStore:
 
     def edit_guardian(self, guardian: str, edit: Callable[[Guardian], Guardian]) -> Guardian:
         while True:
-            previous = self.read_guardian(guardian)
-            if previous is None:
-                raise ValueError(f"{guardian}/guardian.json is missing.")
+            previous = self.require_guardian(guardian)
             updated = edit(previous)
             if updated.id != guardian:
                 raise ValueError("The Guardian ID cannot be changed.")
@@ -262,16 +262,11 @@ class GuardianStore:
         format = TextFormat("utf-8", BOM_UTF8 if original.startswith("\ufeff") else b"", "\r\n" if "\r\n" in original else "\n")
         _save_edit(path, encode_text(text, format, normalize_newlines=True), lambda: self._read_text(guardian, field) == raw, changed)
 
-    def guardian_channel_links(self, guardian: str) -> list[str]:
-        check_guardian_id(guardian)
-        settings = _settings_io.load_or_empty(self.home, references=False)
-        return [channel.id for channel in settings.channels if channel.guardian == guardian]
-
     @property
     def _root(self) -> Path:
         return self.home / ".legion" / "guardians"
 
-    def guardians_folder(self) -> Path:
+    def _guardians_folder(self) -> Path:
         folder = self._root
         if not owner_path_safe(folder, self.home):
             raise ValueError("guardians is a link; use a real folder")
@@ -288,38 +283,11 @@ class GuardianStore:
         base = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words))) or "guardian"
         guardian = base
         suffix = 2
-        folder = self.guardians_folder()
+        folder = self._guardians_folder()
         while os.path.lexists(folder / guardian):
             guardian = f"{base}-{suffix}"
             suffix += 1
         return guardian
-
-    def choose(self, choice: GuardianChoice) -> None:
-        self.check_choice(choice.id, choice.profile)
-        if choice.identity is None:
-            self.require_identity(choice.id)
-
-    def check_choice(self, guardian: str, profile: str | None) -> None:
-        path = self.guardian_profile(guardian)
-        if profile is not None and os.path.lexists(path.parent):
-            raise OverseerError(f"{guardian} already exists; run legion again")
-        if profile is None and not path.is_file():
-            raise OverseerError(f"Guardian {guardian} does not exist")
-
-    def read_identity(self, guardian: str, *, profile: str | None = None) -> Guardian | None:
-        self.check_choice(guardian, profile)
-        try:
-            return self.read_guardian(guardian)
-        except ValueError as error:
-            raise OverseerError(problem_line(finding(str(error), GUARDIAN_RECORD_FIX))) from None
-
-    def require_identity(self, guardian: str) -> None:
-        if self.read_identity(guardian) is None:
-            raise self.missing_identity(guardian)
-
-    @staticmethod
-    def missing_identity(guardian: str) -> OverseerError:
-        return OverseerError(f"Guardian {guardian} needs a name and duty. Run legion --guardian {guardian} in a terminal.")
 
     def guardian_name(self, guardian: str) -> str:
         try:
@@ -333,30 +301,3 @@ class GuardianStore:
         except (OSError, ValueError):
             pass
         return guardian
-
-
-def delete_guardian(stores: Stores, guardian: str, *, remove_channel: Callable[[str], str]) -> str:
-    check_guardian_id(guardian)
-    folder = stores.guardians.guardians_folder() / guardian
-    if not owner_path_safe(folder, stores.home) or (folder.exists() and not folder.is_dir()):
-        raise ValueError(f"Guardian {guardian} needs a regular folder without links.")
-    if not folder.is_dir():
-        return f"skip: Guardian {guardian} (already done)"
-    links = stores.guardians.guardian_channel_links(guardian)
-    for link in links:
-        remove_channel(link)
-
-    owned = [session for session in stores.sessions.list_sessions(lambda _: None) if session.guardian == guardian]
-    for session in owned:
-        stores.sessions.delete(session.id)
-
-    if not owner_path_safe(folder, stores.home):
-        raise ValueError(f"{guardian} needs a regular folder without links.")
-    try:
-        # Keep the profile until the rest is gone so a repeat can find the Guardian.
-        removed = clear_folder(folder, last="profile.md")
-    except FolderEntryBusyError as error:
-        raise ValueError(str(error)) from None
-    if not links and not owned and not removed:
-        return f"skip: Guardian {guardian} (already done)"
-    return f"deleted: Guardian {guardian}"

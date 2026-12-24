@@ -25,6 +25,7 @@ from legion.core._settings_models import Agent
 from legion.services.channels import _overseer
 from legion.services.guardians._guardian import Guardian, validate_duty, validate_name
 from legion.services.guardians._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.lifecycle._lifecycle import first_run
 from legion.services.stores import Stores
@@ -94,7 +95,7 @@ class NewSessionPage:
         Page(_view(message), color=self.color).choose(first=first)
 
     def _existing(self, choice: GuardianChoice, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
-        if self.guardians.read_identity(choice.id) is not None:
+        if GuardianLaunchChoice(self.guardians).read_identity(choice.id) is not None:
             return finish(choice, first)
         return self.ask_identity(choice, finish, first=first)
 
@@ -210,7 +211,7 @@ def launch(
                 pairing=pairing,
             )
 
-        return _with_account(pages, choice, build, terminal=terminal, first=first, guardians=stores.guardians)
+        return _with_account(pages, choice, build, terminal=terminal, first=first)
 
     explicit = GuardianChoice(guardian, "explicit") if guardian is not None else None
     if explicit is None and not terminal:
@@ -223,13 +224,13 @@ def launch(
     return _start(repo, stores, ready, pair=pair, after_start=after_start)
 
 
-def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool, guardians: GuardianStore) -> _overseer.Launch | None:
+def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool) -> _overseer.Launch | None:
     try:
         return build(None)
     except _overseer.OverseerError as error:
         if not terminal or not error.accounts:
             raise
-        name = choice.identity.name if choice.identity is not None else guardians.guardian_name(choice.id)
+        name = choice.identity.name if choice.identity is not None else pages.guardians.guardian_name(choice.id)
         selected = pages.account(name, error.accounts, error.last, first=first)
     return build(selected) if selected is not None else None
 

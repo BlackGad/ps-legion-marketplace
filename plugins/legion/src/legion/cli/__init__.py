@@ -565,11 +565,10 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
     _select_home(context, as_json=as_json)
     stores = _stores(context)
 
-    home = context.meta["session_home"]
     if not as_json:
         from legion.services.lifecycle._lifecycle import first_run
 
-        first_run(_home.legion_home(home), report_settings_errors=False)
+        first_run(stores.home, report_settings_errors=False)
     _show_report(context, StatusReport(Path.cwd(), stores, _owner_command(context)), as_json, no_color, width)
 
 
@@ -719,12 +718,13 @@ def dismiss(context: click.Context, yes: bool) -> None:
 @_repo_option
 @click.pass_context
 def repair(context: click.Context, repo: Path | None) -> None:
-    stores = _stores(context)
     from legion.services.guardians._guardian_caller import GuardianCaller
+    from legion.services.stores import Stores
     from legion.services.strategy._activity import repair as repair_activity
     from legion.services.strategy._read import StrategyError
 
     try:
+        stores = Stores(_home.resolve_directory(context.meta["session_home"]))
         click.echo(repair_activity(repo or Path.cwd(), stores, GuardianCaller(stores.sessions, os.environ).find))
     except (StrategyError, ValueError) as error:
         click.echo(str(error), err=True)

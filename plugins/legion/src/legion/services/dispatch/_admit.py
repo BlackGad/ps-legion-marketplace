@@ -722,7 +722,7 @@ def close_dispatch(
                 warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
                 if warning:
                     result += f"\n{warning}"
-            warning = _activity.note(repo, home, guard, f"dispatch: closed {id}", guardian.guardian)
+            warning = _activity.note(repo, guard, f"dispatch: closed {id}", guardian.guardian)
             if warning and warn is not None:
                 warn(warning)
 
@@ -924,7 +924,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         git_dir,
                     )
                     suffix = f" for {request.task_key}" if request.task_key is not None else ""
-                    _activity.note(request.repo, home, guard, f"dispatch: started {request.id}{suffix}", guardian.guardian)
+                    _activity.note(request.repo, guard, f"dispatch: started {request.id}{suffix}", guardian.guardian)
                     return request, receipt
     except (
         _RefusalError,

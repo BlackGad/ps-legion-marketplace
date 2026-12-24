@@ -5,6 +5,7 @@ from legion.core._launch_record import REFUSAL, GuardianLaunch
 from legion.core._plugin import packaged_skills
 from legion.core._validate import problem_line
 from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
 from legion.services.guardians._guardian_row import guardian_rows
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import CALL_ID_PATTERN, activity_text
@@ -54,11 +55,12 @@ def start_open_chat(
         guardian = stores.guardians.new_guardian_id(name)
         stores.guardians.create_guardian(Guardian(guardian, name, [duty]), f"# {name}\n")
 
+    selection = GuardianLaunchChoice(stores.guardians)
     if session is not None:
         if stores.sessions.session_removed(session):
             raise SessionRemovedError(session)
         source = stores.sessions.read(session)
-        stores.guardians.require_identity(source.guardian)
+        selection.require_identity(source.guardian)
         record = stores.sessions.copy_session(session, tool, "", folder=folder, open_chat=True)
     else:
         assert guardian is not None
@@ -69,7 +71,7 @@ def start_open_chat(
             check_guardian_id(guardian)
         except ValueError as error:
             raise ValueError(f"{error}. {advice}") from None
-        stores.guardians.require_identity(guardian)
+        selection.require_identity(guardian)
         record = stores.sessions.create_session(guardian, tool, "", folder, open_chat=True)
     return open_chat_launch(record)
 

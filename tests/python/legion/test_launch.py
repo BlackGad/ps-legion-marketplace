@@ -54,7 +54,7 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     seed_guardian(repo, "fixture-guardian", "# Fixture\n")
-    return Launch(account=account, home=str(repo), arguments=arguments, guardian="fixture-guardian")
+    return Launch(account=account, arguments=arguments, guardian="fixture-guardian")
 
 
 def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

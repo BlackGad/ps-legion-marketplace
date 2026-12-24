@@ -377,7 +377,7 @@ def _collection_guard(sessions: SessionStore, repo: Path, *, caller: GuardianLau
         author = caller.guardian if caller else ""
 
         def note(what: str) -> None:
-            warning = _activity.note(repo, sessions.home, guard, what, author)
+            warning = _activity.note(repo, guard, what, author)
             if warning and warn is not None:
                 warn(warning)
 

@@ -114,7 +114,7 @@ def pend(repo: Path, *, tag: str = LATER, what: str = "goals: update") -> None:
 
 def add_note(repo: Path) -> str | None:
     with _guard.guard(repo) as guard:
-        return activity.note(repo, repo.parent / "home", guard, "dispatch: started run-1", "codex-a")
+        return activity.note(repo, guard, "dispatch: started run-1", "codex-a")
 
 
 def test_note_appends_entry_with_empty_files(local: Path) -> None:

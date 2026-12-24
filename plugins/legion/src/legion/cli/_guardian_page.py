@@ -17,9 +17,9 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.core._atomic_write import FileChangedError
-from legion.services.channels import _channel
 from legion.services.guardians._guardian import validate_name
-from legion.services.guardians._guardian_store import GuardianDetails, delete_guardian
+from legion.services.guardians._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_store import GuardianDetails
 from legion.services.guardians._guardian_text import GuardianTextField
 from legion.services.stores import Stores
 
@@ -117,16 +117,14 @@ class GuardianPage:
         )
 
     def rename(self, guardian: str) -> None:
-        current = self.stores.guardians.read_guardian(guardian)
-        if current is None:
-            raise ValueError(f"{guardian}/guardian.json is missing.")
+        current = self.stores.guardians.require_guardian(guardian)
         view = View([Section("Rename Guardian")])
         name = Page(view, color=self.color).read(current.name, prefill=True, validate=validate_name)
         if name is not None:
             self.stores.guardians.edit_guardian(guardian, lambda record: replace(record, name=name))
 
     def delete(self, identifier: str, name: str) -> bool:
-        links = self.stores.guardians.guardian_channel_links(identifier)
+        links = guardian_channel_links(self.stores.home, identifier)
         box = DangerBox(
             "Delete this Guardian?",
             {"Guardian": Cell(name, role="guardian")},
@@ -137,8 +135,7 @@ class GuardianPage:
         )
         if not confirm_danger(box, color=self.color):
             return False
-        remove_channel = partial(_channel.remove, self.stores.sessions, guardian=identifier)
-        delete_guardian(self.stores, identifier, remove_channel=remove_channel)
+        delete_guardian(self.stores, identifier)
         return True
 
     def _edit_text(self, guardian: str, name: str, field: GuardianTextField) -> None:

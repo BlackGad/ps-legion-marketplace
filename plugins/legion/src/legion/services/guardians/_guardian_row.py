@@ -2,7 +2,6 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from legion.core._home import owner_path_safe
 from legion.core._validate import Problem
 from legion.services.guardians._guardian_store import GUARDIAN_FOLDER_FIX
 from legion.services.stores import Stores
@@ -18,8 +17,6 @@ class GuardianRow(BaseModel):
 
 def guardian_rows(stores: Stores) -> list[GuardianRow]:
     try:
-        if not owner_path_safe(stores.guardians.guardians_folder(), stores.home):
-            raise OSError
         listing = stores.guardians.list_guardians()
     except OSError:
         raise ValueError(f"Guardians folder is unreadable. {GUARDIAN_FOLDER_FIX}.") from None

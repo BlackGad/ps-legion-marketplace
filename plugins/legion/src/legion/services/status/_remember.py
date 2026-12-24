@@ -240,7 +240,7 @@ def remember(
                 raise RepositoryError("The Guardian launch receipt changed while saving shared memory.")
             _keep_read_current(stores, receipt, note_place, reads, generation, previous, path, last_source, last_updated)
             if guard is not None:
-                warning = _activity.note(repo, home, guard, f"notes: saved to {scope}", receipt.guardian)
+                warning = _activity.note(repo, guard, f"notes: saved to {scope}", receipt.guardian)
                 if warning and warn is not None:
                     warn(warning)
     except _guard.GuardBusyError:
