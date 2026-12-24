@@ -16,11 +16,12 @@ from legion.core._settings_models import (
     PersonalisationSettings,
 )
 from legion.core._skill_limits import tool_label
+from legion.services.accounts._accounts import require_agent
+from legion.services.accounts._overseer_eligibility import can_lead, require_overseer
 from legion.services.channels import _channel, _receivers
+from legion.services.channels._launch_channels import token_path
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._overseer_error import OverseerError
-from legion.services.accounts._overseer_eligibility import can_lead, require_overseer
-from legion.services.channels._launch_channels import token_path
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,7 @@ def check_pairing_account(settings: PersonalisationSettings, kind: str, account:
         raise OverseerError(f"pairing requires a {tool_label(required)} account")
     require_overseer(required)
     if account is not None:
-        _check_pairing_agent(_channel.require_agent(settings, account), required)
+        _check_pairing_agent(require_agent(settings, account, required), required)
     elif not pairing_agents(settings, required):
         raise OverseerError(f"pairing requires a {tool_label(required)} subscription account")
 

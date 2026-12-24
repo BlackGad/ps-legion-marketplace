@@ -28,7 +28,6 @@ from launch_fakes import (
     start_prepared,
 )
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
-
 from legion.cli._limits_view import limits_details_view, limits_view
 from legion.console import Renderer
 from legion.core._generated import owner_shell_literal
@@ -37,33 +36,33 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
-from legion.core._process import process_started_at
 from legion.core._launch_record import LAUNCH_ID
+from legion.core._process import process_started_at
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
-from legion.services.launch._plan import LaunchPlan
 from legion.services import limits as limit_service
-from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.accounts._account_command import account_command
-from legion.services.limits.limit_probes import (
-    LimitsError,
-    LimitRow,
-    Measurement,
-    ProbeError,
-    ThrottledError,
-    probe,
-)
+from legion.services.dispatch._remote_run import probe_worker_account
+from legion.services.launch._plan import LaunchPlan
 from legion.services.limits import (
     AccountLimits,
     LoginStatus,
     check_account,
     check_login,
-    login_refusal,
     limits,
+    login_refusal,
 )
-from legion.services.limits._pool import enroll_identity
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
+from legion.services.limits._pool import enroll_identity
+from legion.services.limits.limit_probes import (
+    LimitRow,
+    LimitsError,
+    Measurement,
+    ProbeError,
+    ThrottledError,
+    probe,
+)
 from waiting import eventually
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
@@ -1320,7 +1319,7 @@ def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"
                 member_command = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "copilot-a", "-c", member]
                 tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
-                launch = LaunchPlan(repo, account="copilot-a", arguments=["-c", tool], guardian=guardian)
+                launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=["-c", tool], guardian=guardian)
                 wrapper = children.enter_context(start_prepared(repo, home, launch))
                 wrappers.append(wrapper)
 

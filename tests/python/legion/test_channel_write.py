@@ -37,7 +37,7 @@ def write_settings(home: Path, channels: list[dict[str, str]]) -> None:
 
 
 def own_launch(home: Path, *, guardian: str = "fixture", channel: str = "main", kind: str = "telegram", repo: Path | None = None) -> None:
-    publish_launch(launch_path(home, LAUNCH_ID), GuardianLaunch("claude", "account-a", LAUNCH_ID, guardian=guardian, repo=repo or home, channel=channel, channel_kind=kind if channel else ""))
+    publish_launch(home, GuardianLaunch("claude", "account-a", LAUNCH_ID, guardian=guardian, repo=repo or home, channel=channel, channel_kind=kind if channel else ""))
 
 
 @pytest.fixture

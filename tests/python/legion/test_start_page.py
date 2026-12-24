@@ -23,9 +23,8 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._home import settings_path
 from legion.core._launch_record import (
-    GuardianLaunch,
     LAUNCH_ID,
-    launch_path,
+    GuardianLaunch,
     read_guardian_launch,
 )
 from legion.core._launch_writer import publish_launch
@@ -132,7 +131,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
         return 0
 
     publish_launch(
-        launch_path(tmp_path, launch_id),
+        tmp_path,
         GuardianLaunch(
             session.conversations[0].tool,
             session.conversations[0].account,
@@ -250,7 +249,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     SessionStore(tmp_path).save_conversation_thread(entry.id, entry.conversations[0].id, "example-conversation")
     launch_id = "1" * 32
     publish_launch(
-        launch_path(tmp_path, launch_id),
+        tmp_path,
         GuardianLaunch(
             entry.conversations[0].tool, entry.conversations[0].account, launch_id, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id, conversation_id=entry.conversations[0].id
         ),

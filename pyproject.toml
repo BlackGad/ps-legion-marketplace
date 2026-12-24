@@ -175,6 +175,7 @@ suppress-none-returning = true
 "plugins/legion/src/legion/cli/__init__.py" = ["PLC0415"]
 "plugins/legion/src/legion/cli/_command_context.py" = ["PLC0415"]
 "plugins/legion/src/legion/cli/_*_command*.py" = ["PLC0415"] # Keep each command's services off the start of every other command.
+"plugins/legion/src/legion/cli/_new_session.py" = ["PLC0415"] # Load lifecycle setup only when a session needs it.
 "plugins/legion/src/legion/cli/_start_page.py" = ["PLC0415"] # Keep launch and report imports off the initial page path.
 "plugins/legion/src/legion/cli/reports/*.py" = ["PLC0415"] # Defer service and view imports until the report is read or drawn.
 "plugins/legion/src/legion/hook/_hook.py" = ["PLC0415"] # Load session storage only for a Guardian event.

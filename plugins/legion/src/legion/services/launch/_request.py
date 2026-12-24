@@ -3,7 +3,6 @@ from pathlib import Path
 
 from legion.core import _home
 from legion.core._launch_record import Pairing
-from legion.core._settings_models import Agent
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._overseer_error import OverseerError
 
@@ -12,7 +11,7 @@ from legion.services.guardians._overseer_error import OverseerError
 class LaunchRequest:
     folder: Path
     guardian: GuardianChoice | None = None
-    account: Agent | str | None = None
+    account: str | None = None
     tool: str | None = None
     session_id: str | None = None
     channels: tuple[str, ...] = ()

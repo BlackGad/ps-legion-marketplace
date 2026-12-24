@@ -20,9 +20,9 @@ from legion.core._home import (
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
-    Pairing,
     PAIRING_KIND,
     GuardianLaunch,
+    Pairing,
     hook_rule,
     is_member,
     read_guardian_launch,
@@ -45,10 +45,6 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         # A missing or non-boolean guard allows, so only an explicit first stop can block.
         if event.get("stop_hook_active") is not False or event.get("agent_id"):
             return "{}"
-        import psutil
-
-        # The budget starts when the process started, so startup and reading the input spend it too.
-        deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
         launch_id = environment.get(LAUNCH_ID, "")
         launch = read_guardian_launch(home, launch_id) if launch_id else None
         if launch is None:
@@ -61,8 +57,12 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         if not rule or event.get(rule[0]) != rule[1]:
             return "{}"
 
+        import psutil
+
         from legion.services.stores import Stores
 
+        # The budget starts when the process started, so startup and reading the input spend it too.
+        deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
         answer = _decide(event, Stores(home), environment, deadline, launch)
     except Exception:
         answer = {}
@@ -115,7 +115,6 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
 
 def _session_places(sessions: SessionStore, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:
     from legion.core._place import find_place
-
     from legion.services.sessions._reads import Reads
 
     places = {launch_place.key: launch_place} if launch_place else {}

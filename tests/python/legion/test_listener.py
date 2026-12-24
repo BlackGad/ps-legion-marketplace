@@ -9,7 +9,7 @@ import pytest
 from cli_runner import run as cli
 from launch_fakes import write_guardian_registration
 from legion.core._home import settings_path
-from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.channels import _channel, _listener, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
@@ -31,7 +31,7 @@ def own_launch(home: Path, repo: Path, *, pid: int | None = None, tool: str = "c
         encoding="utf-8",
     )
     registration = write_registration(home, repo, os.getpid() if pid is None else pid, tool, guardian)
-    publish_launch(launch_path(home, LAUNCH_ID), GuardianLaunch(tool, "account-a", LAUNCH_ID, guardian=guardian, repo=repo, channel=channel, channel_kind="telegram" if channel else ""))
+    publish_launch(home, GuardianLaunch(tool, "account-a", LAUNCH_ID, guardian=guardian, repo=repo, channel=channel, channel_kind="telegram" if channel else ""))
     return registration
 
 

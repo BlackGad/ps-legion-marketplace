@@ -1,22 +1,19 @@
 from legion.core import _home
 from legion.core._output import NO_ACCOUNTS
 from legion.core._settings_models import Agent, PersonalisationSettings
-from legion.services.channels import _channel
-from legion.services.guardians._overseer_error import OverseerError
+from legion.services.accounts._accounts import require_agent
 from legion.services.accounts._overseer_eligibility import can_lead, require_overseer
+from legion.services.channels import _channel
 from legion.services.channels._launch_channels import owned_channel
 from legion.services.channels._pairing import check_pairing_rows, pairing_agents
+from legion.services.guardians._overseer_error import OverseerError
 from legion.services.launch._request import LaunchRequest
 from legion.services.stores import Stores
 
 
-def continuation_accounts(settings: PersonalisationSettings, account: str, tool: str) -> list[Agent]:
-    return [agent for agent in settings.agents if (agent.id != account or agent.tool != tool) and can_lead(settings, agent)]
-
-
 def _select(settings: PersonalisationSettings, account: str | None, tool: str | None, channels: tuple[str, ...], guardian: str) -> Agent:
     if account:
-        selected = _channel.require_agent(settings, account)
+        selected = require_agent(settings, account, tool)
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
         require_overseer(selected.tool)
@@ -40,14 +37,13 @@ def _select(settings: PersonalisationSettings, account: str | None, tool: str | 
 
 
 def select_account(request: LaunchRequest, settings: PersonalisationSettings, stores: Stores, guardian: str) -> Agent:
-    account = request.account.id if isinstance(request.account, Agent) else request.account
     if pairing := request.pairing:
         check_pairing_rows(settings, pairing, guardian)
         required = _channel.channel_descriptor(pairing.kind).pairing_tool
         eligible = settings.model_copy(update={"agents": pairing_agents(settings, required)})
-        return _select(eligible, account, required, (), guardian)
+        return _select(eligible, request.account, required, (), guardian)
     try:
-        return _select(settings, account, request.tool, request.channels, guardian)
+        return _select(settings, request.account, request.tool, request.channels, guardian)
     except OverseerError as error:
         if error.accounts:
             eligible = {(agent.id, agent.tool) for agent in error.accounts}

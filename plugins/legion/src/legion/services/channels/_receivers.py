@@ -235,9 +235,16 @@ def _listener_worker(
     return supervise
 
 
-def start_receivers(launch: GuardianLaunch, home: Path, settings: PersonalisationSettings, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
+def start_receivers(launch: GuardianLaunch, home: Path, settings: PersonalisationSettings, channels: dict[str, str], folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
     if not launch.channel:
         return
+    if launch.pairing is None and (telegram := channels.get("telegram")) is not None:
+        click.echo("checking: telegram menu", err=True)
+        try:
+            click.echo(_telegram.menu(telegram, home))
+        except (_telegram.TelegramError, _channel.ChannelError, OSError, RuntimeError) as error:
+            reason = " ".join(str(error).split())
+            click.echo(f"warning: Telegram menu for channel {telegram}: {reason}", err=True)
     kind, channel = launch.channel_kind, launch.channel
     folder = folders.get(kind)
     ref = _channel.channel_descriptor(kind).tools[launch.tool]

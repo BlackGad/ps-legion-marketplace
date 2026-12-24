@@ -17,7 +17,6 @@ from legion.core._launch_record import (
     GuardianLaunch,
     hook_rule,
     is_member,
-    launch_path,
     read_guardian_launch,
 )
 
@@ -100,7 +99,7 @@ def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping
         sessions.save_conversation_thread(launch.session_id, launch.conversation_id, thread)
         from legion.core._launch_writer import publish_launch
 
-        publish_launch(launch_path(sessions.home, launch.launch_id), replace(launch, thread=thread))
+        publish_launch(sessions.home, replace(launch, thread=thread))
     return True
 
 

@@ -397,7 +397,7 @@ each point it needs:
 | React, passing back the kind's own rejection | `channel_write` in `mcp/_channel_tools.py` | `react` fails. |
 | Listener: fetch, filter, save files then records, confirm after saving | `run` in `_listener.py`, started by `start_listener` in `_receivers.py`; `read_channel` in `core/_validate.py` refuses `listener: true` for other kinds | Push only. Stop here for queue and wake or pull until this code exists. |
 | Warning to the bound chat when a receiver stops | `warn_stopped` in `_receivers.py` | The warning goes to the console only. |
-| Command menu from Legion's list of owner commands | The menu refresh in `services/channels/_launch_channels.py` | No menu in the outside app. |
+| Command menu from Legion's list of owner commands | The menu refresh in `services/channels/_receivers.py` | No menu in the outside app. |
 | Pairing finish at turn end | `hook/_turn_end.py` | No pairing; bind by hand in step 3. |
 
 **3. The binding and its credential.** Without pairing, the owner binds

@@ -12,8 +12,8 @@ from app_fakes import make_link
 from launch_fakes import seed_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import (
-    GuardianLaunch,
     LAUNCH_ID,
+    GuardianLaunch,
     launch_path,
     read_guardian_launch,
 )
@@ -49,7 +49,7 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     session = SessionStore(home).create_session("river", "codex", "account-a", tmp_path)
     identifier = "a" * 32
     publish_launch(
-        launch_path(home, identifier),
+        home,
         GuardianLaunch(
             session.conversations[0].tool,
             session.conversations[0].account,
@@ -86,7 +86,7 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     # A launch that adds its session after the deletion sweep still has no profile to write to.
     late = SessionStore(home).create_session("river", "codex", "account-a", tmp_path)
     publish_launch(
-        launch_path(home, identifier),
+        home,
         GuardianLaunch(
             late.conversations[0].tool, late.conversations[0].account, identifier, guardian=late.guardian, repo=tmp_path, channel="", session_id=late.id, conversation_id=late.conversations[0].id
         ),
@@ -120,7 +120,7 @@ def test_call_succeeds_when_the_session_date_cannot_be_updated(tmp_path: Path, m
     session = SessionStore(tmp_path).create_session("river", "codex", "account-a", tmp_path)
     identifier = "a" * 32
     publish_launch(
-        launch_path(tmp_path, identifier),
+        tmp_path,
         GuardianLaunch(
             session.conversations[0].tool,
             session.conversations[0].account,
@@ -149,7 +149,7 @@ def test_overseer_attaches_when_the_conversation_file_is_missing(tmp_path: Path,
     session = store.create_session("river", "codex", "account-a", tmp_path)
     [conversation] = session.conversations
     identifier = "a" * 32
-    publish_launch(launch_path(home, identifier), GuardianLaunch("codex", "account-a", identifier, guardian="river", repo=tmp_path, channel="", session_id=session.id, conversation_id=conversation.id))
+    publish_launch(home, GuardianLaunch("codex", "account-a", identifier, guardian="river", repo=tmp_path, channel="", session_id=session.id, conversation_id=conversation.id))
     path = store.sessions_folder() / session.id / "conversations" / f"{conversation.id}.json"
     path.unlink()
     monkeypatch.setenv(LAUNCH_ID, identifier)
@@ -203,7 +203,7 @@ def test_two_conversations_can_call_and_refresh_activity_together(tmp_path: Path
     for index, conversation in enumerate((session.conversations[0], second)):
         identifier = f"{index:032x}"
         publish_launch(
-            launch_path(tmp_path, identifier),
+            tmp_path,
             GuardianLaunch(conversation.tool, conversation.account, identifier, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id, conversation_id=conversation.id),
         )
         launch = read_guardian_launch(tmp_path, identifier)
@@ -242,7 +242,7 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
     current, old, peer = ("a" * 32, "b" * 32, "c" * 32)
     for identifier, session in ((current, own), (old, own), (peer, other)):
         publish_launch(
-            launch_path(home, identifier),
+            home,
             GuardianLaunch(
                 session.conversations[0].tool,
                 session.conversations[0].account,
@@ -353,13 +353,13 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
     elsewhere = SessionStore(home).create_session("stone", "codex", "account-c", tmp_path)
     identifier, peer_launch = "d" * 32, "e" * 32
     publish_launch(
-        launch_path(home, identifier),
+        home,
         GuardianLaunch(
             own.conversations[0].tool, own.conversations[0].account, identifier, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id, conversation_id=own.conversations[0].id
         ),
     )
     publish_launch(
-        launch_path(home, peer_launch),
+        home,
         GuardianLaunch(
             peer.conversations[0].tool, peer.conversations[0].account, peer_launch, guardian=peer.guardian, repo=tmp_path, channel="", session_id=peer.id, conversation_id=peer.conversations[0].id
         ),
@@ -471,7 +471,7 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
     identifier, peer_launch = "d" * 32, "e" * 32
     for launch_id, session in ((identifier, own), (peer_launch, peers[-1])):
         publish_launch(
-            launch_path(home, launch_id),
+            home,
             GuardianLaunch(
                 session.conversations[0].tool,
                 session.conversations[0].account,
@@ -604,7 +604,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
     own = SessionStore(home).create_session("river", "claude", "account-a", tmp_path)
     identifier = "d" * 32
     publish_launch(
-        launch_path(home, identifier),
+        home,
         GuardianLaunch(
             own.conversations[0].tool,
             own.conversations[0].account,
@@ -664,7 +664,7 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
     SessionStore(home).save_handoff(peer.id, "## Now\nEarlier peer work.", tags=SessionStore(home).read_handoff(peer.id).tags)
     identifier = "d" * 32
     publish_launch(
-        launch_path(home, identifier),
+        home,
         GuardianLaunch(
             own.conversations[0].tool, own.conversations[0].account, identifier, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id, conversation_id=own.conversations[0].id
         ),

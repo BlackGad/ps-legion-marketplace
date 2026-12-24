@@ -7,7 +7,6 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from threading import Thread
-from typing import TYPE_CHECKING
 
 import click
 
@@ -32,17 +31,13 @@ from legion.console import (
     View,
 )
 from legion.console._action_group import ActionGroup
-from legion.console._page import Page, discard_terminal_input
-from legion.core import _settings_io, _stop_event
-from legion.core._output import NO_ACCOUNTS, error_line
+from legion.console._page import Page
+from legion.core import _settings_io
+from legion.core._output import error_line
 from legion.core._settings_models import Agent
-from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._overseer_error import OverseerError
-from legion.services.launch._request import LaunchRequest, launch_folder
+from legion.services.launch._request import LaunchRequest
 from legion.services.stores import Stores
-
-if TYPE_CHECKING:
-    from legion.services.launch._plan import LaunchPlan
 
 RECENT = 5
 
@@ -180,7 +175,12 @@ def launch_selected(
     from legion.services.repository._repository import RepositoryError
 
     if selected is not None:
-        request = replace(request, session_id=selected, account=selected_account or request.account)
+        request = replace(
+            request,
+            session_id=selected,
+            account=selected_account.id if selected_account is not None else request.account,
+            tool=selected_account.tool if selected_account is not None else request.tool,
+        )
 
     started = False
 
@@ -189,14 +189,16 @@ def launch_selected(
         started = True
 
     try:
-        if request.session_id is not None:
+        if (session_id := request.session_id) is not None:
             from legion.services.launch import _start
             from legion.services.launch._session import prepare_continuation
 
             request.check_channels()
-            plan = prepare_continuation(request, stores)
+            plan = prepare_continuation(request, session_id, stores)
             return _start.start_launch(plan, after_start=mark_started, stores=stores)
-        return _new_session(request, stores, owner_command=owner_command, no_color=no_color, first=not interactive_page, after_start=mark_started)
+        from legion.cli._new_session import new_session
+
+        return new_session(request, stores, owner_command=owner_command, no_color=no_color, first=not interactive_page, after_start=mark_started)
     except (AccountError, ChannelError, LauncherError, RepositoryError, _settings_io.SettingsError, OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")
         if interactive_page and not started:
@@ -205,88 +207,3 @@ def launch_selected(
         if request.session_id is not None and isinstance(error, OverseerError) and error.accounts is not None:
             message += " Run `legion`, pick the session and choose an account."
         raise click.ClickException(message) from None
-
-
-def _new_session(
-    request: LaunchRequest,
-    stores: Stores,
-    *,
-    owner_command: str,
-    no_color: bool,
-    first: bool = True,
-    after_start: Callable[[], None] | None = None,
-) -> int | None:
-    home = stores.home
-    interactive_input = sys.stdin.isatty()
-    terminal = interactive_input and sys.stdout.isatty()
-    explicit = request.guardian
-    account = request.account.id if isinstance(request.account, Agent) else request.account
-    fully_specified = bool(explicit and explicit.id and account)
-    pages = NewSessionPage(stores.guardians, color=color_enabled(sys.stdout, no_color=no_color))
-    missing_options = f"Without a terminal, run {owner_command} --guardian <id> --account <id> or {owner_command} --session <short id>"
-    request.check_channels()
-    explicit_pair = request.pairing
-    if not terminal and explicit_pair is None and not fully_specified:
-        raise OverseerError(missing_options)
-    settings = _settings_io.load_or_empty(home)
-    if not settings.agents and explicit_pair is None:
-        message = NO_ACCOUNTS.replace("legion account add", f"{owner_command} account add")
-        if not fully_specified:
-            pages.no_accounts(message, first=first)
-            if not first:
-                click.echo(message, err=True)
-                return None
-        raise OverseerError(message)
-    request = replace(request, folder=launch_folder(request.folder))
-    if explicit_pair is not None:
-        from legion.cli._launch_prompt import check_pairing_request
-
-        check_pairing_request(settings, home, explicit_pair, account=account, tool=request.tool, terminal=interactive_input, owner_command=owner_command)
-
-    from legion.services.launch._plan import prepare_launch
-
-    def prepare(choice: GuardianChoice, first: bool) -> LaunchPlan | None:
-        pairing = explicit_pair
-        console_only = request.no_channel
-        if choice.selection == "first" and pairing is None and not (request.channels or console_only):
-            from legion.cli._launch_prompt import ask_pairing
-            from legion.services.channels import _pairing
-
-            kinds = _pairing.pairing_options(settings, choice.id, account, request.tool)
-            if kinds:
-                pairing = ask_pairing(settings, stores.guardians, choice.id, kinds)
-                console_only = pairing is None and not any(row.guardian == choice.id for row in settings.channels)
-        chosen = replace(request, guardian=choice, no_channel=console_only, pairing=pairing)
-        try:
-            return prepare_launch(chosen, stores, settings)
-        except OverseerError as error:
-            if not terminal or not error.accounts:
-                raise
-            name = choice.identity.name if choice.identity is not None else stores.guardians.guardian_name(choice.id)
-            selected = pages.account(name, error.accounts, error.last, first=first)
-        return prepare_launch(replace(chosen, account=account or selected), stores, settings) if selected is not None else None
-
-    if explicit is None and not terminal:
-        raise OverseerError(missing_options)
-    ready = pages.guardian(explicit, prepare, first=first) if explicit is None or (terminal and not fully_specified) else prepare(explicit, first)
-    if ready is None:
-        return None
-    if terminal and not fully_specified:
-        discard_terminal_input()
-    return _start_prepared(ready, stores, explicit_pair=explicit_pair is not None, after_start=after_start)
-
-
-def _start_prepared(ready: LaunchPlan, stores: Stores, *, explicit_pair: bool, after_start: Callable[[], None] | None) -> int:
-    from legion.services.launch import _start
-
-    if not explicit_pair:
-        from legion.services.lifecycle._lifecycle import first_run
-
-        first_run(stores.home)
-    pairing_command = "this again"
-    if ready.pairing is not None and not explicit_pair:
-        pairing_command = f"legion --pair {ready.pairing.channel} --kind {ready.pairing.kind}"
-    code = _start.start_launch(ready, pairing_command=pairing_command, after_start=after_start, stores=stores)
-    if ready.pairing is not None and code and not _stop_event.stop_raised(stores.home):
-        click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
-    return code
