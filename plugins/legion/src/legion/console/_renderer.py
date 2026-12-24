@@ -64,7 +64,7 @@ def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool 
     style = "" if cell.role == "title" else cell.role or ""
     text = _text(value, tool_color or style)
     if bullet:
-        text = _text(bullet, _style.NOTE).append(text)
+        text = Text().append(_text(bullet, _style.NOTE)).append(text)
     for part in cell.parts:
         text.append(_cell_text(part, console, tight=tight, bars=bars))
     return text
