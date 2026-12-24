@@ -9,15 +9,18 @@ from legion.core._apply import Plan
 from legion.core._generated import owner_shell_literal
 from legion.core._home import resolve_directory, same_path, settings_path
 from legion.core._settings_io import EMPTY
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.installation._update import Update
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 
 @pytest.mark.parametrize(
     ("command", "boundary", "home_argument", "reply"),
     [
-        ("", "cli._start_page.launch_selected", "home", 0),
-        ("--guardian sample --account codex-a", "cli._start_page.launch_selected", "home", 0),
-        ("--session abcd", "cli._start_page.launch_selected", "home", 0),
+        ("", "cli._start_page.launch_selected", "stores", 0),
+        ("--guardian sample --account codex-a", "cli._start_page.launch_selected", "stores", 0),
+        ("--session abcd", "cli._start_page.launch_selected", "stores", 0),
         ("install --dry-run", "services.lifecycle._lifecycle.plan", 0, Plan("install")),
         ("update --dry-run", "services.lifecycle._lifecycle.plan", 0, Plan("update")),
         ("update --check --json", "services.installation._update.get_update", 1, Update("1", "2", True)),
@@ -79,6 +82,8 @@ def test_cli_uses_selected_home(
     fake.assert_called_once()
     call = fake.call_args
     actual = call.args[home_argument] if isinstance(home_argument, int) else call.kwargs[home_argument]
+    if isinstance(actual, Stores | GuardianStore | SessionStore):
+        actual = actual.home
     assert isinstance(actual, Path)
     assert same_path(resolve_directory(actual), resolve_directory(home))
     for key in call.kwargs.keys() & {"owner_command", "legion"}:

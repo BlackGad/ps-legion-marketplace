@@ -577,11 +577,11 @@ def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Pat
 @pytest.mark.integration
 def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    received: list[Path | None] = []
+    received: list[Path] = []
     report = status(tmp_path, Stores(tmp_path / "owner"))
 
-    def status_report(_repo: Path, home: Path | None, **_options: object) -> StatusReport:
-        received.append(home)
+    def status_report(_repo: Path, stores: Stores, **_options: object) -> StatusReport:
+        received.append(stores.home)
         return report
 
     monkeypatch.setattr(status_service, "status", status_report)
