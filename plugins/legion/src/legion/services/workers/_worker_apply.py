@@ -14,8 +14,10 @@ from legion.core._settings_models import placement
 from legion.services.dispatch import DispatchError
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
-from legion.services.lifecycle import _lifecycle, _plugins as plugins, _targets
+from legion.services.lifecycle import _plugins as plugins, _targets
 from legion.services.lifecycle._catalog import catalog_tool, load_catalog
+from legion.services.lifecycle._errors import ERRORS, LifecycleError
+from legion.services.lifecycle._saved_path import saved_path
 
 _VERSION = re.compile(r"(?<!\S)v?(\d+\.\d+\.\d+(?:[.+-][\w.+-]+)?)(?=\.?(?:\s|$))", re.ASCII)
 
@@ -57,7 +59,7 @@ def _vendor(installer: _tool_install.ToolInstaller, name: str, before: str | Non
         raise _tool_install.ToolInstallError(f"{name} installer exited {code}", worker_reason=f"exit {code}")
     # Check and warm the exact portable binary before handing it to the first SSH run.
     program = _tool_install.portable_command(recipe, installer.root(name)) if method == "zip" else None
-    with _lifecycle.saved_path(worker_home=installer.home):
+    with saved_path(worker_home=installer.home):
         after = _tool_install.installed_version(recipe, program=program)
     if not after or after == "persisted PATH":
         raise _tool_install.ToolInstallError(f"{name} version unavailable after installation", worker_reason="no version")
@@ -74,7 +76,7 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
     source = plugins.Source(DEFAULT_SOURCE, ref, True)
     changed = []
     updated = False
-    with _lifecycle.saved_path(worker_home=home), bound_commands(_lifecycle.COMMAND_SECONDS):
+    with saved_path(worker_home=home), bound_commands(plugins.COMMAND_SECONDS):
         for agent in settings.agents:
             if placement(agent) != "local":
                 continue
@@ -84,12 +86,12 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
             entry = catalog_tool(catalog, agent.tool)
             command = _targets.account_command(home, entry, agent.command)
             if command is None:
-                raise _lifecycle.LifecycleError(f"{entry.id} command is missing")
+                raise LifecycleError(f"{entry.id} command is missing")
             entry = entry.model_copy(update={"command": command})
             before = _targets.installed_version(folder, entry)
-            after, result = plugins.install(entry, folder, source, False, lambda _line: None, updating=updating)
+            after, result = plugins.install(entry, folder, source, lambda _line: None, updating=updating)
             if after is None:
-                raise _lifecycle.LifecycleError("worker plugin is missing after apply")
+                raise LifecycleError("worker plugin is missing after apply")
             version, _ = after
             if result != "already done":
                 changed.append(version)
@@ -122,7 +124,7 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
         platform = _tool_install.current_platform()
         installer = _tool_install.ToolInstaller(home, platform, True, lambda _line: None, unattended=True)
         bin_folder = home / ".local" / "bin"
-        with _lifecycle.saved_path(bin_folder, worker_home=home):
+        with saved_path(bin_folder, worker_home=home):
             step = "git"
             git = _tool_install.installed_version(_tool_install.find_recipe("git"))
             if not git and platform != "windows":
@@ -165,14 +167,14 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
                 _plugins(home, ref, before is not None)
             for name in pending:
                 step = name
-                with _lifecycle.saved_path(worker_home=home):
+                with saved_path(worker_home=home):
                     version = _tool_install.installed_version(_tool_install.find_recipe(name))
                     _vendor(installer, name, version)
     except _tool_install.ToolInstallError as error:
         suffix = f" {error.worker_reason}" if error.worker_reason else ""
         click.echo(f"legion-step {step} failed{suffix}")
         return 1
-    except (*_lifecycle.ERRORS, DispatchError, ValueError):
+    except (*ERRORS, DispatchError, ValueError):
         _step(step, "failed")
         return 1
     return 0

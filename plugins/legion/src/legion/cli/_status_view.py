@@ -12,7 +12,7 @@ from legion.console import (
 )
 from legion.core._home import resolve_directory, same_path
 from legion.services.installation._tool_install import load_tools
-from legion.services.lifecycle._lifecycle import account_setup_guidance
+from legion.services.lifecycle._account_guidance import account_setup_guidance
 from legion.services.sessions._session import activity_text
 from legion.services.status._models import Issue, IssueCode, StatusReport
 

@@ -11,7 +11,7 @@ def test_runtime_modules_live_in_packages() -> None:
     assert sorted(path.name for path in PACKAGE.glob("_*.py")) == ["__init__.py"]
     assert (PACKAGE / "cli/__init__.py").is_file()
     assert (PACKAGE / "hook/__init__.py").is_file()
-    assert (PACKAGE / "services/lifecycle/_lifecycle.py").is_file()
+    assert (PACKAGE / "services/lifecycle/_install_plan.py").is_file()
     assert not (PACKAGE / "services/installation/installer/__init__.py").exists()
     assert (PACKAGE / "services/installation/_uv_tool.py").is_file()
     assert (PACKAGE / "core/_stop_event.py").is_file()

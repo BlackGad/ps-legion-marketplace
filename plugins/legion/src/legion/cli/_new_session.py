@@ -83,7 +83,7 @@ def new_session(
 def _start_prepared(ready: LaunchPlan, stores: Stores, *, explicit_pair: bool, after_start: Callable[[], None] | None) -> int:
     pairing_command = "this again"
     if not explicit_pair:
-        from legion.services.lifecycle._lifecycle import first_run
+        from legion.services.lifecycle._first_run import first_run
 
         first_run(stores.home)
         if ready.pairing is not None:

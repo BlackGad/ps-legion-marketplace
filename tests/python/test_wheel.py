@@ -66,7 +66,7 @@ from importlib.metadata import version
 from pathlib import Path
 import sys
 import legion
-from legion.services.lifecycle._lifecycle import NOTES_TEMPLATE
+from legion.services.lifecycle._home_files import NOTES_TEMPLATE
 from legion.services.installation._tool_install import find_recipe, load_tools
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.services.lifecycle._catalog import load_catalog
