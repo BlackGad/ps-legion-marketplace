@@ -127,8 +127,6 @@ Sessions ───────────────────────�
 
   Show all
 
-  Continue existing session on another account…
-
 Legion views ──────────────────────────────────────────────────────────
   Guardians   River, Stone
   Channels    3 connected · 1 message failed
@@ -138,7 +136,7 @@ Legion views ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
+↑/↓ Move · [Enter] Open · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
 ```
 
 | Part | How it looks |
@@ -286,12 +284,37 @@ All sessions ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Continue · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
+↑/↓ Move · [Enter] Continue · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
 ```
 
 - One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits.
 - The session with all its accounts is one choice.
 - Without pinned sessions the group is left out.
+
+`A` on a session opens this page. It is **not built**.
+
+```text
+7c1e / Continue on another account ────────────────────────────────────
+
+Session ───────────────────────────────────────────────────────────────
+  Title       Fix the login page
+  Guardian    River
+  Now on      ● claude-b
+
+Continue on ───────────────────────────────────────────────────────────
+❯ ● codex-a       was here 2 hours ago                         88% left
+  ● claude-a      was here yesterday                            0% left
+  ● codex-b                                                    32% left
+  ● copilot-a                                                 not known
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Continue · [Esc] Back
+```
+
+- The accounts where the session was before stand first, with the time.
+- The number is the smaller of the 5-hour and the week value, in the colours of the [limits](#limits). An account with a month shows that one. The page opens at once, and the numbers appear when they are read.
+- The owner can choose any account, also one with 0%.
 
 ### New session
 
