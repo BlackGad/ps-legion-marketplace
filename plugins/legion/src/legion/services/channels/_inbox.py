@@ -26,6 +26,7 @@ from legion.core._home import (
     check_guardian_id,
     guardian_profile,
     inbox_root,
+    owner_path_safe,
     resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch, session_launches
@@ -36,7 +37,7 @@ from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.repository._repository import RepositoryError, calling_guardian, read_guardian
+from legion.services.repository._repository import RepositoryError, calling_guardian
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -177,8 +178,15 @@ def send_to_guardian(
         folder = resolve_directory(Path(repo))
         if not folder.is_dir():
             raise RepositoryError(f"{repo} is not an existing folder")
-        guardian = read_guardian(folder, home)
-        if guardian is None:
+        address = folder / ".legion/guardian"
+        if owner_path_safe(address, folder) and address.is_file():
+            try:
+                guardian = address.read_text(encoding="utf-8").removesuffix("\n")
+                if guardian and not guardian_profile(home, guardian).is_file():
+                    guardian = None
+            except ValueError as error:
+                raise RepositoryError(f".legion/guardian: {error}") from None
+        if not guardian:
             raise RepositoryError(f"{repo} has no assigned Guardian")
         repo = str(folder)
     else:

@@ -696,7 +696,7 @@ def _require_repository(repo: Path) -> None:
 
 def _require_orchestrated(repo: Path, *, check_tracked: bool = True) -> None:
     # Check for dismissal before asking for current reads. Verify the tracked scaffold under the guard.
-    missing = _repository.repository_mode(repo) == "none" if check_tracked else not os.path.lexists(repo / ".legion") and (repo / ".git").exists()
+    missing = _repository.repository_mode(repo) == "none" if check_tracked else repo.is_dir() and not os.path.lexists(repo / ".legion")
     if missing:
         raise _RefusalError(_repository.MISSING_REPOSITORY_SETUP)
 

@@ -412,8 +412,8 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
     assert any(line.split() == ["copilot-box", "copilot", "container", "login", "checked", "at", "run"] for line in output.splitlines())
     assert "main     telegram  keeper    claude, codex" in output
     assert any(line.split() == ["keeper", "none"] for line in output.splitlines())
-    facts = {line.split()[0]: line.split()[-1] for line in output.splitlines() if line.startswith(("Repository ", "Newest tag ", "Handoff ", "Assigned Guardian ", "Backlog "))}
-    assert facts == {"Repository": "Shared", "Newest": "none", "Assigned": "none", "Backlog": "0"}
+    facts = {line.split()[0]: line.split()[-1] for line in output.splitlines() if line.startswith(("Repository ", "Newest tag ", "Handoff ", "Backlog "))}
+    assert facts == {"Repository": "Shared", "Newest": "none", "Backlog": "0"}
     assert report.repository.mode == "Shared"
     assert report.repository.newest_tag is None
     assert report.problems == []
@@ -421,31 +421,30 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
 
 @pytest.mark.integration
 @pytest.mark.parametrize("case", ["none", "no-session", "here", "elsewhere", "missing"])
-def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
+def test_status_lists_valid_guardians_without_a_repository_assignment(parity_home: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     repo, home = parity_home
     guardians = home / ".legion/guardians"
     write(guardians / "Bad-ID/profile.md", "# Invalid\n")
     (guardians / "incomplete").mkdir()
     if case != "none":
         seed_guardian(home, "keeper", "# Keeper\n")
-        _repository.write_guardian(repo, "vanished" if case == "missing" else "keeper")
+        write(repo / ".legion/guardian", "vanished" if case == "missing" else "keeper")
     location = repo if case == "here" else tmp_path / "other repo"
     session = create_session(home, "keeper", "codex", "codex-a", location) if case in ("here", "elsewhere") else None
     registration = registered(home, account=("codex", "codex-a", "member"))
     version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
     write(home / ".legion/version", f"{version}\n")
-    assigned = "keeper" if case in ("no-session", "here", "elsewhere") else None
     with registration:
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)["data"]
         sessions = [{"id": session.id, "repository": str(session.folder), "last_activity": session.last_activity.isoformat().replace("+00:00", "Z")}] if session else []
         assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "sessions": sessions}])
-        assert report["repository"]["guardian"] == assigned
+        assert "guardian" not in report["repository"]
         assert (snapshot(home), snapshot(repo)) == before
         assert run(["--home", str(home), "status"]) == 0
         lines = capsys.readouterr().out.splitlines()
-        assert any(line.split() == ["Assigned", "Guardian", assigned or "none"] for line in lines)
+        assert all("Assigned Guardian" not in line for line in lines)
         if case == "none":
             assert "None available. See Problems." in lines
         else:
@@ -461,7 +460,6 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
     monkeypatch.setenv("LEGION_HOME", str(home))
     for guardian in ("keeper", "river"):
         seed_guardian(home, guardian, f"# {guardian}\n")
-    _repository.write_guardian(repo, "keeper")
     newest = []
     for index in range(7):
         session = create_session(home, "keeper" if index % 2 else "river", "codex", "codex-a", repo)
@@ -487,17 +485,16 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
 
 
 @pytest.mark.integration
-def test_status_handoff_prefers_calling_session(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_handoff_uses_calling_session(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     repo, home = parity_home
     assert status(repo, home).repository.handoff is None
     seed_guardian(home, "keeper", "# Keeper\n")
-    _repository.write_guardian(repo, "keeper")
     caller_id = register_launch(home, repo=repo, guardian="keeper", session=True)
     caller = read_guardian_launch(home, caller_id)
     assert caller is not None
     latest = create_session(home, "keeper", "codex", "codex-a", repo)
     save_handoff(home, latest.id, "## Now\nRecent work.")
-    assert status(repo, home).repository.handoff == "ok"
+    assert status(repo, home).repository.handoff is None
     monkeypatch.setenv("LEGION_LAUNCH_ID", caller_id)
     assert status(repo, home).repository.handoff == "missing"
     path = sessions_folder(home) / caller.session_id / "handoff.md"
@@ -1120,16 +1117,13 @@ def test_repository_requires_complete_tracked_scaffold_and_inner_private_history
     settings(home)
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     write(legion / "configuration/project.json", '{"schemaVersion":1}')
-    _repository.write_guardian(tmp_path, "keeper")
-    session = create_session(home, "keeper", "codex", "codex-a", tmp_path)
-    save_handoff(home, session.id, "## Now\nPick up the guide.\n")
     write(head_file(tmp_path), '{"last":"0abcdefghi","pending":null}')
     monkeypatch.chdir(tmp_path)
     assert run(["--home", str(home), "status", "--no-color"]) == 0
     lines = [line.split() for line in capsys.readouterr().out.splitlines()]
     assert ["Repository", "Private"] in lines
     assert ["Newest", "tag", "0abcdefghi"] in lines
-    assert ["Handoff", "saved"] in lines
+    assert all("Handoff" not in line for line in lines)
 
 
 def head_file(repo: Path) -> Path:

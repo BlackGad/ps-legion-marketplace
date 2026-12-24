@@ -361,7 +361,6 @@ guardian-a  a1b2     ~/my-project  active 2 min ago
 Knowledge          on
 Repository         Private
 Newest tag         none
-Assigned Guardian  guardian-a
 Handoff            saved
 Strategy           no current work
 Backlog            0

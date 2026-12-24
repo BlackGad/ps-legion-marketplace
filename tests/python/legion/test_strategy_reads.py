@@ -42,6 +42,15 @@ def tree(root: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
+@pytest.mark.parametrize("tool", ["goals", "backlog"])
+def test_strategy_commands_give_one_setup_line_for_a_plain_folder(repo: Path, capsys: pytest.CaptureFixture[str], tool: str) -> None:
+    code, out, err = command(capsys, tool, "list")
+    assert code == 1
+    assert out == ""
+    assert not (repo / ".legion").exists()
+    assert err.splitlines() == ["Error: This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository."]
+
+
 def test_strategy_json_answers_preserve_each_payload(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     seed(repo)
     cases = [

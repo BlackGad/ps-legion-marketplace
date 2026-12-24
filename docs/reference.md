@@ -252,11 +252,11 @@ During first setup, text status ends with the next step for adding an account, s
 - "Add an Azure Foundry agent."
 - "What was learned elsewhere?"
 
-Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and saves choices that apply to this Guardian across repositories in its `notes.md`. A session not started by `legion` in the repository has no Guardian and follows the notes.
+Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and saves choices that apply to this Guardian across repositories in its `notes.md`. A session opened outside Legion has no Guardian and follows the notes.
 
 A Guardian has a permanent folder ID, a display name and one or more duties. A duty is one line of free text, up to 120 characters. Guardians can share a duty. The terminal asks for a name and duty when they are missing. Press Enter to accept the suggested name or duty. A start without a terminal reports the Guardian ID and the command to finish setup. If a Guardian's record is unreadable, selecting that Guardian names the file and gives the fix. Status names the same file and keeps the Guardian's channel binding visible when its profile is usable.
 
-Open the repository with `legion`. The Guardian reads the base through `overseer` and what the repository adds through `context` with the folder path. Saved repository notes, roadmap writes and dispatch need current reads of both. The takeover brief uses the launch repository. Several Guardians can work in one repository. Each session has its own handoff.
+Start a Guardian session with `legion` from any folder. The Guardian reads the base through `overseer` and what the repository adds through `context` with the folder path. Saved repository notes, roadmap writes and dispatch need current reads of both. The takeover brief uses the launch repository. Several Guardians can work in one repository. Each session has its own handoff.
 
 ### Legion commands
 
@@ -288,7 +288,7 @@ Run `legion --help` for the owner commands. Use `legion <command> --help` for op
 `legion run --account <id> -- <tool arguments>` runs the account's own CLI with that account's folder, so what you do there (a sign-in, a plugin install, a setting) changes that account only. Put `--` before the tool's arguments.
 
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
-- Legion records interactive account runs using the selected tool's mode list. Use the repository launcher when you need a Guardian session for repository commands.
+- Legion records interactive account runs using the selected tool's mode list. Use the Legion launcher when you need a Guardian session.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
 - A missing stock CLI stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does; the printed command keeps an explicit `--home`. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
 - Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
@@ -346,17 +346,16 @@ Choose **Continue existing session on another account…**, then pick the sessio
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
 
-Choosing **New session** in a repository that needs setup offers to set up Private orchestration. Ask the tool for [Private or Shared](../plugins/legion/skills/legion-overseer/references/setup.md#choose-where-notes-live) storage and a repository check command when needed.
+Before its first change in a repository without `.legion`, the Guardian offers repository setup once per session for that repository. If you decline, it continues without the project's memory. See [Private or Shared storage](../plugins/legion/skills/legion-overseer/references/setup.md#choose-where-notes-live).
 
-1. Run `dismiss` from the owner's shell or a Guardian session for this repository. The preview names other sessions from the repository's launch notes, with their last activity, and lists unfinished dispatches. Collect the dispatches, then copy any reports you want to keep out of `.legion/`. A Private repository warns that deletion includes its Legion history. Review the whole plan before answering `Apply? [y/N]`. Closed input declines. Use `--yes` to approve directly. Dismiss refreshes its file steps after approval. If a new dispatch appeared during the preview, run dismiss again to review it.
+1. Run `dismiss` from your shell or a Guardian session with current context for the repository. The preview names sessions that read this place and shows their last activity, and lists unfinished dispatches. Collect the dispatches, then copy any reports you want to keep out of `.legion/`. A Private repository warns that deletion includes its Legion history. Review the whole plan before answering `Apply? [y/N]`. Closed input declines. Use `--yes` to approve directly. Dismiss refreshes its file steps after approval. If a new dispatch appeared during the preview, run dismiss again to review it.
 2. Dismiss removes lane worktrees, runs `git worktree prune`, then removes `.legion/temp/`. It reverses recorded edits to the rules and ignore files and deletes `.legion/` last. It removes the packaged orchestration section from the rules files, including the file named in `.legion/configuration/workflow.md`. It reports rules files it puts back as `restored` and lists unrecorded ignore lines it leaves in place. Shared changes stay uncommitted for review. If an open file blocks dismissal, close it and repeat. If a running member blocks lane removal, its lane may already be partly removed.
-3. Open sessions keep their conversations, channels and handoffs. They can reread this place and work in other repositories. Saving a repository note and other calls that require the removed setup report `This repository has no Legion setup.` Repeating a completed dismiss prints `skip: legion in this repository (already dismissed)`.
+3. Open sessions keep their conversations, channels and handoffs. They can reread this place and work in other repositories. Saving a repository note and other calls that require the removed setup report `This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository.` Repeating a completed dismiss prints `skip: legion in this repository (already dismissed)`.
 
-#### Assign and reopen a Guardian
+#### Start or reopen a Guardian session
 
-1. Set the first assignment by choosing **New session** in `legion`, then choosing a Guardian, or pass `--guardian <id>`. Use Up and Down to move the pointer and Enter to choose. Esc goes back and asks whether to leave on the first page. Ctrl+C cancels the launch. To create a Guardian, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
-2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. Without the start page, continue with `legion --session <short id>` or start a new session in a prepared repository with `legion --guardian <id> --account <id>`.
-3. Choose **New session** for the assigned Guardian. In a second terminal in the same repository, run `legion --guardian peer-guardian` to open an existing peer and keep the current default. Choose **New session** again to open another session for the assigned Guardian, or start the same Guardian in another repository. To choose a new default, remove `.legion/guardian` and run `legion` again.
+1. Run `legion` from any folder and choose **New session**, then pick or create a Guardian. Use Up and Down to move the pointer and Enter to choose. Esc goes back and asks whether to leave on the first page. Ctrl+C cancels the launch. To create a Guardian, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
+2. Without the start page, continue with `legion --session <short id>` or start in the current folder with `legion --guardian <id> --account <id>`. Pass `--repo <path>` to start in another existing folder.
 
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. A launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
@@ -512,7 +511,7 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 
 On first assignment, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion shows the display name. Until a Guardian has one, it uses the profile heading or the ID. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
 
-To pair explicitly, close the Guardian's session and run `legion --guardian <g> --pair <id>` from the repository terminal. You can omit `--guardian` for the assigned Guardian. When the credential file is missing, Legion prepares the folder and prints the channel kind's setup steps and the path where you save the credential privately. In the pairing session, message the bot privately and approve access with `/telegram:access`. At turn end, Legion saves the binding when exactly one chat is approved and that approval is still current. If several chats are approved, use `/telegram:access` to leave only the intended chat approved. This revokes access for the other chats. If Legion reports a retry, another turn will check access again. Once Legion confirms pairing, close the session and relaunch with `--channel <id>`. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
+To pair explicitly, close the Guardian's session and run `legion --guardian <g> --pair <id>` from a terminal. When the credential file is missing, Legion prepares the folder and prints the channel kind's setup steps and the path where you save the credential privately. In the pairing session, message the bot privately and approve access with `/telegram:access`. At turn end, Legion saves the binding when exactly one chat is approved and that approval is still current. If several chats are approved, use `/telegram:access` to leave only the intended chat approved. This revokes access for the other chats. If Legion reports a retry, another turn will check access again. Once Legion confirms pairing, close the session and relaunch with `--channel <id>`. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
 
 ### Telegram command menu
 
@@ -555,7 +554,7 @@ A session you start yourself is never a legion member.
 
 ### Take over a repository
 
-1. Open the repository with `legion`. The model calls `overseer` for the base and `context` for what this place adds. If the call ID is for a different launch, the model calls `overseer({})` to attach. If the tool is missing or still fails, the model reports it and stops Guardian work. Put `--home <home>` before `mcp` for an alternate launch home. Read the takeover brief once and repeat the reads after compaction.
+1. Start a Guardian session with `legion` from any folder. The model calls `overseer` for the base and `context` for what this place adds. If the call ID is for a different launch, the model calls `overseer({})` to attach. If the tool is missing or still fails, the model reports it and stops Guardian work. Put `--home <home>` before `mcp` for an alternate launch home. Read the takeover brief once and repeat the reads after compaction.
 2. The takeover brief checks the launch repository. Context and writes verify the calling Guardian session. If the base names an unreadable file, repair it as directed and read the base again before writes or dispatch. If a write names required context reads, make those calls, finish their pages and retry once.
 3. Nothing takes over automatically. You can reopen the current conversation from the start page or by short session ID. [Takeover checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#takeover-checks)
 
@@ -597,7 +596,7 @@ sequenceDiagram
     participant O as Overseer
     participant H as Legion host
     participant M as Member environment
-    O->>H: Dispatch from the repository's Guardian session
+    O->>H: Dispatch from a Guardian session with the repository context
     H->>H: Reserve target and start runner
     H->>M: Check account capacity
     H->>M: Stage inputs and start member
@@ -857,14 +856,13 @@ These paths belong to the selected home and sit outside the code repository's hi
 | --- | --- |
 | Running sessions and stop file | `~/.legion/run/` |
 | Windows command replacement or removal log | `~/.legion/temp/uv-tool.log` |
-| Repository Guardian ID | `<repo>/.legion/guardian` |
 | Product specs | The repository's design home, named by the Design choice in `workflow.md` |
 | Local plans | `<repo>/.legion/docs/plans/` |
 | Scratch files | `<repo>/.legion/temp/` |
 
 ### Locate tracked repository state
 
-Private keeps these files in the inner `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repository's history, `.gitignore` and rules file. Dismiss takes the Guardian registration lock in the Legion home, then the repository guard in the code repository's Git directory, before removing files. [Repository layout](../plugins/legion/skills/legion-overseer/references/layout.md)
+Private keeps these files in the inner `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repository's history, `.gitignore` and rules file. Dismiss takes the repository guard in the code repository's Git directory, before removing files. [Repository layout](../plugins/legion/skills/legion-overseer/references/layout.md)
 
 | Purpose | Location |
 | --- | --- |
@@ -873,7 +871,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | Session handoff | `<home>/.legion/sessions/<short id>/handoff.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-A session saves its complete handoff through `overseer` with the `tags` from its handoff read. If the file changed, Legion gives the call to read it again so the Guardian can combine both sets of changes and save with the new tag. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion saves up to 1 MiB of UTF-8. To repair a damaged handoff, the Guardian reads the available text and uses its tag to save a replacement. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders. In an owner shell it uses the assigned Guardian's most recent session in the repository.
+A session saves its complete handoff through `overseer` with the `tags` from its handoff read. If the file changed, Legion gives the call to read it again so the Guardian can combine both sets of changes and save with the new tag. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion saves up to 1 MiB of UTF-8. To repair a damaged handoff, the Guardian reads the available text and uses its tag to save a replacement. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 

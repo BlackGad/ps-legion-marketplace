@@ -89,7 +89,6 @@ from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import (
     TakeoverBrief,
-    overseer_repository,
     takeover_brief as read_takeover_brief,
     takeover_launch,
 )
@@ -510,7 +509,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         if view == "takeover":
             launch_id = "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
         if view == "takeover" and tag is not None:
-            receipt = await anyio.to_thread.run_sync(lambda: takeover_launch(overseer_repository(folder, "read a takeover brief"), paging_home))
+            receipt = await anyio.to_thread.run_sync(lambda: takeover_launch(folder, paging_home))
             launch_id = receipt.launch_id
         folder_key = _folder_key(folder)
 

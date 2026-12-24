@@ -10,9 +10,6 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import read_prompt, required_reads
 from legion.core._home import (
     REQUIRED_FILES,
-    check_guardian_id,
-    guardian_profile,
-    owner_path_safe,
     resolve_directory,
 )
 from legion.core._launch_record import (
@@ -35,7 +32,7 @@ from legion.core._text import (
 )
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
-MISSING_REPOSITORY_SETUP = "This repository has no Legion setup."
+MISSING_REPOSITORY_SETUP = "This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository."
 GENERATED_FILES = (
     *REQUIRED_FILES,
     "scripts/check-task.ps1",
@@ -45,7 +42,6 @@ SCAFFOLD_FOLDERS = ("docs/plans", "temp")
 RULES_HEADING = "## legion orchestration"
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
-GUARDIAN_FILE = ".legion/guardian"
 EDITS_FILE = ".legion/configuration/repository-edits.json"
 RepositoryMode = Literal["none", "Private", "Shared"]
 
@@ -186,33 +182,6 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     return _append(path, read_optional(path), "\n".join(missing) + "\n")
 
 
-def _guardian_path(repo: Path) -> Path:
-    path = repo / GUARDIAN_FILE
-    if not owner_path_safe(path, repo):
-        raise RepositoryError(f"{GUARDIAN_FILE} is linked; use a real file and folder")
-    if path.exists() and not path.is_file():
-        raise RepositoryError(f"{GUARDIAN_FILE} must be a file")
-    return path
-
-
-def check_guardian_untracked(repo: Path) -> None:
-    legion = (repo / GUARDIAN_FILE).parent
-    failure = f"Cannot check if Git tracks {GUARDIAN_FILE}"
-    if git(repo, "ls-files", "--", GUARDIAN_FILE, failure=failure) or ((legion / ".git").exists() and git(legion, "ls-files", "--", "guardian", failure=failure)):
-        raise RepositoryError(f"{GUARDIAN_FILE} is tracked; remove it from Git first")
-
-
-def read_guardian(repo: Path, home: Path) -> str | None:
-    path = _guardian_path(repo)
-    if not path.is_file():
-        return None
-    try:
-        guardian = path.read_text(encoding="utf-8").removesuffix("\n")
-        return guardian if guardian and guardian_profile(home, guardian).is_file() else None
-    except ValueError as error:
-        raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
-
-
 def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | None = None) -> GuardianLaunch:
     identifier = os.environ.get(LAUNCH_ID, "") if launch_id is None else launch_id
     launch = None if is_member(os.environ) else read_guardian_launch(home, identifier)
@@ -236,24 +205,6 @@ def require_guardian(repo: Path | None, home: Path) -> GuardianLaunch:
     if calls:
         raise RepositoryError(read_prompt(calls))
     return launch
-
-
-def write_guardian(repo: Path, guardian: str) -> list[str]:
-    check_guardian_id(guardian)
-    path = _guardian_path(repo)
-    check_guardian_untracked(repo)
-    if not (repo / PROJECT_FILE).is_file():
-        raise RepositoryError("Set up this repository before assigning a Guardian")
-    private = (path.parent / ".git").exists()
-    owner = path.parent if private else repo
-    pattern = f"/{path.name}" if private else GUARDIAN_FILE
-    lines: list[str] = []
-    if _add_ignore(exclude_path(owner), (pattern,)) is None:
-        lines.append("skip: guardian ignore (already done)")
-    data = f"{guardian}\n".encode()
-    if not path.is_file() or path.read_bytes() != data:
-        atomic_write_bytes(path, data)
-    return lines
 
 
 def _has_rules(path: Path) -> bool:

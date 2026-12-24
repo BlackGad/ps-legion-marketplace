@@ -87,14 +87,14 @@ def test_guardian_without_duties_requires_a_terminal(repo: Path, home: Path, mon
     assert not (folder / "guardian.json").exists()
 
 
-def test_launcher_lists_and_refuses_a_guardian_with_a_broken_record(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_launcher_lists_and_refuses_a_guardian_with_a_broken_record(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     record = _home.guardian_profile(home, "fixture").with_name("guardian.json")
     record.write_text('{"name":"Fixture","duties":["developer"],}', encoding="utf-8")
     with terminal_keys(monkeypatch, "\r") as screen:
-        assert run(["--home", str(home), "--repo", str(unassigned_repo), "--account", "copilot-a", "--no-channel"]) == 1
+        assert run(["--home", str(home), "--repo", str(repo), "--account", "copilot-a", "--no-channel"]) == 1
     assert "fixture" in screen.getvalue()
     assert "fixture/guardian.json is unreadable. Fix: Restore a regular guardian.json" in capsys.readouterr().err
-    assert not (unassigned_repo / ".legion/guardian").exists()
+    assert not (repo / ".legion/guardian").exists()
 
 
 @pytest.mark.integration
@@ -104,7 +104,7 @@ def test_existing_guardian_gets_details_once_without_changing_its_id(repo: Path,
     metadata.unlink()
     profile.with_name("notes.md").unlink()
     settings = _home.settings_path(home).read_bytes()
-    with terminal_keys(monkeypatch, f"\r{'x' * 121}\r\x15{'é' * 120}\r") as screen:
+    with terminal_keys(monkeypatch, f"\r\r{'x' * 121}\r\x15{'é' * 120}\r") as screen:
         assert run(["--home", str(home), "--repo", str(repo), "--account", "copilot-a", "--no-channel"]) == 0
     assert "Guardian name" in screen.getvalue()
     assert "Press Enter to use Fixture." in screen.getvalue()
@@ -112,7 +112,7 @@ def test_existing_guardian_gets_details_once_without_changing_its_id(repo: Path,
     assert profile.read_text(encoding="utf-8") == "# Fixture\n"
     assert profile.with_name("notes.md").read_text(encoding="utf-8") == ""
     assert _home.settings_path(home).read_bytes() == settings
-    assert (repo / ".legion/guardian").read_text(encoding="utf-8") == "fixture\n"
+    assert not (repo / ".legion/guardian").exists()
     assert json.loads(recording_account.read_bytes())["receipt"]["guardian"] == "fixture"
     scripted_input(monkeypatch, "", terminal=False)
     assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 0
@@ -153,24 +153,13 @@ def repo(tmp_path: Path, home: Path, initialized_repo: Path) -> Path:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     seed_guardian(home, "fixture", "# Fixture\n")
-    _repository.write_guardian(repo, "fixture")
     return repo
 
 
 @pytest.fixture
-def unassigned_repo(repo: Path) -> Path:
-    (repo / ".legion/guardian").unlink()
+def unconfigured_repo(repo: Path) -> Path:
+    (repo / ".legion/configuration/project.json").unlink()
     return repo
-
-
-@pytest.fixture
-def unconfigured_repo(unassigned_repo: Path) -> Path:
-    (unassigned_repo / ".legion/configuration/project.json").unlink()
-    git = shutil.which("git")
-    assert git
-    subprocess.run([git, "-C", str(unassigned_repo), "config", "user.name", "Fixture"], check=True)
-    subprocess.run([git, "-C", str(unassigned_repo), "config", "user.email", "fixture@example.invalid"], check=True)
-    return unassigned_repo
 
 
 @pytest.fixture
@@ -275,8 +264,7 @@ def test_channel_and_no_channel_together_refuse(repo: Path, home: Path, recordin
 
 @pytest.mark.integration
 @pytest.mark.parametrize("change", ["owner", "kind"])
-def test_prepared_admission_refuses_when_the_row_changed_after_build(unassigned_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str) -> None:
-    repo = unassigned_repo
+def test_prepared_admission_refuses_when_the_row_changed_after_build(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str) -> None:
     shutil.rmtree(_home.guardian_profile(home, "fixture").parent)
     token = home / ".legion/channels/telegram/main/.env"
     token.parent.mkdir(parents=True)
@@ -345,7 +333,7 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
             reason = f"{path} names live process {os.getpid()}. Close that receiver, or delete the file if none runs."
             assert f"channel main is busy; starting without it. {reason}" in error.splitlines()
             assert json.loads(recording_account.read_bytes())["receipt"]["channel"] == ""
-            with terminal_keys(monkeypatch):
+            with terminal_keys(monkeypatch, "\r"):
                 assert run(["--home", str(home), "--repo", str(repo), "--tool", "claude", "--channel", "main"]) == 1
             assert capsys.readouterr().err.splitlines()[-1] == f"Error: {reason}"
 
@@ -354,7 +342,7 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 @pytest.mark.parametrize("kind", ["telegram", "fixture-renamed"])
 def test_missing_token_skips_a_default_channel_and_refuses_a_required_one(
-    unassigned_repo: Path, home: Path, recording_account: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, kind: str
+    repo: Path, home: Path, recording_account: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, kind: str
 ) -> None:
     if kind != "telegram":
         renamed_channel(home, tmp_path, monkeypatch)
@@ -366,12 +354,12 @@ def test_missing_token_skips_a_default_channel_and_refuses_a_required_one(
         return real_popen(words, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", child)
-    command = ["--home", str(home), "--repo", str(unassigned_repo), "--guardian", "fixture", "--account", f"{tool}-a"]
+    command = ["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", f"{tool}-a"]
     assert run([*command, "--channel", "main"]) == 1
     setup = TELEGRAM_SETUP if kind == "telegram" else "configure the fixture"
     assert capsys.readouterr().err.splitlines()[-1] == f"Error: {token} is missing; {setup}"
     assert not token.parent.exists()
-    assert not (unassigned_repo / ".legion/guardian").exists()
+    assert not (repo / ".legion/guardian").exists()
     assert not sessions_folder(home).exists()
     assert not recording_account.exists()
     assert run(command) == 0
@@ -499,55 +487,48 @@ def test_receipt_names_the_admitted_channel_before_the_listener_starts(repo: Pat
 
 @pytest.mark.integration
 @pytest.mark.parametrize("create", [False, True])
-def test_fast_start_assigns_or_creates_then_launches_without_questions(
-    unassigned_repo: Path,
+def test_fast_start_selects_or_creates_a_guardian_without_repository_setup(
+    repo: Path,
     home: Path,
     recording_account: Path,
     monkeypatch: pytest.MonkeyPatch,
     create: bool,
 ) -> None:
-    repo = unassigned_repo
     monkeypatch.chdir(repo)
     words = ["--home", str(home), "--no-channel", "--tool", "copilot"]
     if create:
         shutil.rmtree(repo / ".legion")
-        git = shutil.which("git")
-        assert git
-        subprocess.run([git, "config", "user.name", "Fixture"], check=True)
-        subprocess.run([git, "config", "user.email", "fixture@example.invalid"], check=True)
     keys = "\x1b[B\rSentinel\rdeveloping tools\rKeep it short.\r" if create else "\r"
-    with terminal_keys(monkeypatch, keys, "y\n") as screen:
+    with terminal_keys(monkeypatch, keys) as screen:
         assert run(words) == 0
     first = screen.getvalue()
     assert "Which Guardian?" in first
     assert first.index("fixture · developer") < first.index("+ New Guardian")
     assert recording_account.is_file()
-    guardian = "sentinel" if create else "fixture"
-    assert (repo / ".legion/guardian").read_bytes() == f"{guardian}\n".encode()
+    assert not (repo / ".legion/guardian").exists()
     if create:
         assert "Guardian id: sentinel" in first
         assert "Guardian id [" not in first
-        assert (repo / ".legion/configuration/project.json").is_file()
+        assert not (repo / ".legion").exists()
         profile = home / ".legion/guardians/sentinel/profile.md"
         assert profile.read_text(encoding="utf-8") == "# Sentinel\n\n## Persona and tone\nKeep it short.\n"
 
     recording_account.unlink()
     with terminal_keys(monkeypatch) as screen:
-        assert run(words) == 0
+        assert run([*words, "--guardian", "sentinel" if create else "fixture", "--account", "copilot-a"]) == 0
     assert recording_account.is_file()
     assert screen.getvalue() == ""
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("keys", "answers", "question", "code"),
+    ("keys", "answers", "question"),
     [
-        ("Sentinel\rdeveloper\r", "", "Persona and tone", 1),
-        ("Sentinel\rdeveloping tools\rKeep it short.\r", "1\n", "Which account should Sentinel use?", 1),
-        ("Sentinel\rdeveloping tools\rKeep it short.\r\r", "1\nn\n", "Set it up (private)?", 0),
+        ("Sentinel\rdeveloper\r", "", "Persona and tone"),
+        ("Sentinel\rdeveloping tools\rKeep it short.\r", "1\n", "Which account should Sentinel use?"),
     ],
 )
-def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
+def test_cancelling_fast_start_leaves_an_unprepared_repo_untouched(
     repo: Path,
     home: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -555,16 +536,15 @@ def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
     keys: str,
     answers: str,
     question: str,
-    code: int,
 ) -> None:
     shutil.rmtree(repo / ".legion")
     shutil.rmtree(home / ".legion/guardians")
     exclude = repo / ".git/info/exclude"
     before = exclude.read_bytes()
     monkeypatch.chdir(repo)
-    keys = "\r" + keys + ("\x1b\r" if code == 0 else "")
+    keys = "\r" + keys
     with terminal_keys(monkeypatch, keys, answers) as screen:
-        assert run(["--home", str(home)]) == code
+        assert run(["--home", str(home)]) == 1
     assert "Guardian name" in screen.getvalue()
     assert "+ New Guardian" not in screen.getvalue()
     assert question in screen.getvalue() + capsys.readouterr().out
@@ -587,7 +567,7 @@ def test_declining_fast_start_leaves_an_unprepared_repo_untouched(
     ],
 )
 def test_fast_start_derives_an_available_guardian_id(
-    unassigned_repo: Path,
+    repo: Path,
     home: Path,
     recording_account: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -597,7 +577,7 @@ def test_fast_start_derives_an_available_guardian_id(
     guardian: str,
     taken: tuple[str, ...],
 ) -> None:
-    monkeypatch.chdir(unassigned_repo)
+    monkeypatch.chdir(repo)
     for identifier in taken:
         (home / ".legion/guardians" / identifier).mkdir()
     with terminal_keys(monkeypatch, f"\x1b[B\r{name_input}\r\r\r\r") as screen:
@@ -606,17 +586,18 @@ def test_fast_start_derives_an_available_guardian_id(
     assert output.err.splitlines() == ["starting overseer: claude-a, console only", f"session {list_sessions(home, pytest.fail)[0].id}"]
     assert f"Guardian id: {guardian}" in screen.getvalue()
     assert "Persona and tone (optional, you can change it later in conversation)" in screen.getvalue()
-    assert (unassigned_repo / ".legion/guardian").read_text(encoding="utf-8") == f"{guardian}\n"
+    assert not (repo / ".legion/guardian").exists()
     assert (home / ".legion/guardians" / guardian / "profile.md").read_text(encoding="utf-8") == f"# {name}\n"
     assert recording_account.is_file()
 
 
 @pytest.mark.integration
-def test_unattended_launcher_refuses_an_unprepared_repo(
+def test_unattended_launcher_leaves_an_unprepared_repo_untouched(
     repo: Path,
     home: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    recording_account: Path,
 ) -> None:
     shutil.rmtree(repo / ".legion")
     exclude = repo / ".git/info/exclude"
@@ -624,23 +605,23 @@ def test_unattended_launcher_refuses_an_unprepared_repo(
     monkeypatch.chdir(repo)
     scripted_input(monkeypatch, "", terminal=False)
 
-    assert run(["--home", str(home), "--guardian", "fixture", "--account", "copilot-a"]) == 1
-    assert capsys.readouterr().err.splitlines() == ["Error: This repository is not set up. Set it up (private)? [Y/n]"]
+    assert run(["--home", str(home), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 0
+    assert "starting overseer: copilot-a, console only" in capsys.readouterr().err
+    assert recording_account.is_file()
     assert not (repo / ".legion").exists()
-    assert not sessions_folder(home).exists()
+    assert saved_launch(repo, home).folder == repo
     assert exclude.read_bytes() == before
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("terminal", [False, True])
-def test_cancelled_launch_does_not_change_the_home_stamp_or_assignment(
-    unassigned_repo: Path,
+def test_cancelled_launch_leaves_home_and_folder_unchanged(
+    repo: Path,
     home: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     terminal: bool,
 ) -> None:
-    repo = unassigned_repo
     stamp = home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
     monkeypatch.chdir(repo)
@@ -659,43 +640,23 @@ def test_cancelled_launch_does_not_change_the_home_stamp_or_assignment(
 
 
 @pytest.mark.integration
-def test_explicit_peer_keeps_the_bare_launch_default(unassigned_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = unassigned_repo
-    for guardian in ("first", "second"):
-        seed_guardian(home, guardian, f"# {guardian}\n")
-    words = ["--home", str(home), "--repo", str(repo), "--no-channel"]
-    for choice, expected in ((["--tool", "copilot", "--guardian", "first"], "first"), (["--guardian", "second", "--tool", "copilot"], "second"), ([], "first")):
-        with terminal_keys(monkeypatch, "\r"):
-            assert run([*words, *choice]) == 0
-        assert json.loads(recording_account.read_bytes())["receipt"]["guardian"] == expected
-    assert (repo / ".legion/guardian").read_bytes() == b"first\n"
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("present", [False, True])
-def test_launch_refuses_a_tracked_assignment(repo: Path, home: Path, present: bool) -> None:
+def test_launch_ignores_a_tracked_assignment(repo: Path, home: Path, present: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     path = repo / ".legion/guardian"
+    path.write_text("unknown\n", encoding="utf-8")
     git = shutil.which("git")
     assert git
     subprocess.run([git, "-C", str(repo), "add", "-f", ".legion/guardian"], check=True)
     if not present:
         path.unlink()
-    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
-
-    with pytest.raises(_repository.RepositoryError, match=r"^\.legion/guardian is tracked; remove it from Git first$"):
-        _overseer.start_launch(repo, launch)
-
+    calls = fake_account(monkeypatch, 0)
+    with terminal_keys(monkeypatch, "\r"):
+        assert run(["--home", str(home), "--repo", str(repo), "--account", "copilot-a", "--no-channel"]) == 0
+    assert calls
+    assert saved_launch(repo, home).guardian == "fixture"
     assert path.exists() is present
-    assert not sessions_folder(home).exists()
-
-
-@pytest.mark.integration
-def test_assignment_cannot_create_a_legion_directory(repo: Path) -> None:
-    shutil.rmtree(repo / ".legion")
-    with pytest.raises(_repository.RepositoryError, match="Set up") as error:
-        _repository.write_guardian(repo, "first")
-    assert len(str(error.value).splitlines()) == 1
-    assert not (repo / ".legion").exists()
+    if present:
+        assert path.read_text(encoding="utf-8") == "unknown\n"
 
 
 def await_guardian_launch(home: Path, launch: _overseer.Launch, process: subprocess.Popen[str]) -> None:
@@ -745,7 +706,7 @@ def test_two_live_guardians_share_repository_operations(
     _repository.git(repo, "commit", "-qm", "Fixture", failure="Cannot commit fixture scaffold")
     monkeypatch.setenv("LEGION_HOME", str(home))
     first = _overseer.Launch(account="codex-a", home=str(home), guardian="fixture", arguments=[])
-    peer = _overseer.Launch(account="codex-a", home=str(home), guardian="second", arguments=[], selection="explicit")
+    peer = _overseer.Launch(account="codex-a", home=str(home), guardian="second", arguments=[])
     threads = (THREAD, "22222222-2222-2222-2222-222222222222")
     root = str(_home.resolve_directory(repo))
     with running_guardian(repo, home, peer, waiting_account):
@@ -1026,7 +987,7 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", connected)
-    next_launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="another", selection="explicit", channels={"telegram": "main"}, required_channels=["main"])
+    next_launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="another", channels={"telegram": "main"}, required_channels=["main"])
     assert _overseer.start_launch(repo, next_launch) == 0
 
 
@@ -1060,7 +1021,7 @@ def test_guardian_letter_skips_a_newer_session_without_wake_support(repo: Path, 
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", console_only)
-    with terminal_keys(monkeypatch):
+    with terminal_keys(monkeypatch, "\r"):
         assert run(["--home", str(home), "--repo", str(repo), "--tool", "claude", "--no-channel"]) == 0
     owner, letter = map(json.loads, queued.read_text(encoding="utf-8").splitlines())
     assert owner == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
@@ -1108,68 +1069,19 @@ def test_one_guardian_runs_in_two_repositories_and_closes_independently(repo: Pa
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("selection", ["explicit", "first"])
-def test_concurrent_first_assignments_keep_the_first_default(unassigned_repo: Path, home: Path, waiting_account: Path, launched: list, selection: str) -> None:
-    repo = unassigned_repo
-    seed_guardian(home, "first", "# First\n")
-    assert run(["--home", str(home), "--repo", str(repo), "--account", "copilot-a", "--guardian", "first"]) == 0
-    [(_, first_launch)] = launched
-    if selection == "explicit":
-        seed_guardian(home, "second", "# Second\n")
-        assert run(["--home", str(home), "--repo", str(repo), "--account", "copilot-a", "--guardian", "second"]) == 0
-        _, second_launch = launched[1]
-    else:
-        second_launch = _overseer.Launch(
-            account="copilot-a", home=str(home), arguments=[], guardian="second", selection="first", profile="# Second\n", identity=Guardian("second", "Second", ["developer"])
-        )
-    assert _repository.read_guardian(repo, home) is None
-    with running_guardian(repo, home, first_launch, waiting_account):
-        assert _repository.read_guardian(repo, home) == "first"
-        if selection == "explicit":
-            with running_guardian(repo, home, second_launch, waiting_account):
-                assert _repository.read_guardian(repo, home) == "first"
-        else:
-            # Let a wrongly admitted fake exit so this check can report its unexpected success.
-            (waiting_account / second_launch.launch_id).touch()
-            with start_prepared(repo, second_launch) as delayed:
-                output, errors = delayed.communicate(timeout=20)
-            assert (delayed.returncode, output, errors.splitlines()) == (1, "", ["the assigned Guardian changed during launch; run legion again"])
-            assert _repository.read_guardian(repo, home) == "first"
-            assert not _home.guardian_profile(home, "second").parent.exists()
-
-
-@pytest.mark.integration
-def test_prepared_bare_launch_refuses_a_changed_default(repo: Path, home: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
-    use_python_account(home)
-    seed_guardian(home, "second", "# Second\n")
-    with terminal_keys(monkeypatch):
-        assert run(["--home", str(home), "--repo", str(repo), "--argument=-c", "--argument=raise SystemExit('stale tool started')"]) == 0
-    _repository.write_guardian(repo, "second")
-    [(_, launch)] = launched
-    with start_prepared(repo, launch) as delayed:
-        output, errors = delayed.communicate(timeout=20)
-    assert (delayed.returncode, output, errors.splitlines()) == (1, "", ["the assigned Guardian changed during launch; run legion again"])
-
-
-@pytest.mark.integration
-def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo: Path, tmp_path: Path) -> None:
+def test_simultaneous_creations_of_one_guardian_leave_one_folder(repo: Path, tmp_path: Path) -> None:
     other_repo = tmp_path / "other"
-    shutil.copytree(unassigned_repo, other_repo)
+    shutil.copytree(repo, other_repo)
     home = tmp_path / "launch-home"
     use_python_account(home)
     release = tmp_path / "release"
     arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
-    first_launch = _overseer.Launch(
-        account="copilot-a", home=str(home), arguments=arguments, guardian="shared", selection="first", profile="# First\n", identity=Guardian("shared", "First", ["developer"])
-    )
-    second_launch = _overseer.Launch(
-        account="copilot-a", home=str(home), arguments=arguments, guardian="shared", selection="first", profile="# Second\n", identity=Guardian("shared", "Second", ["developer"])
-    )
-    with start_prepared(unassigned_repo, first_launch) as first, start_prepared(other_repo, second_launch) as second:
+    first_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", profile="# First\n", identity=Guardian("shared", "First", ["developer"]))
+    second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", profile="# Second\n", identity=Guardian("shared", "Second", ["developer"]))
+    with start_prepared(repo, first_launch) as first, start_prepared(other_repo, second_launch) as second:
         try:
             eventually(lambda: first.poll() is not None or second.poll() is not None, "losing tool to exit")
             loser, winner = (first, second) if first.poll() is not None else (second, first)
-            winning_repo, losing_repo = (unassigned_repo, other_repo) if winner is first else (other_repo, unassigned_repo)
             output, errors = loser.communicate(timeout=1)
             assert (loser.returncode, output) == (1, "")
             assert errors.splitlines() == ["shared already exists; run legion again"]
@@ -1178,8 +1090,8 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
             first.communicate(timeout=20)
             second.communicate(timeout=20)
     assert winner.returncode == 0
-    assert _repository.read_guardian(winning_repo, home) == "shared"
-    assert not (losing_repo / ".legion/guardian").exists()
+    assert not (repo / ".legion/guardian").exists()
+    assert not (other_repo / ".legion/guardian").exists()
     guardians = _home.guardians_folder(home)
     folder = guardians / "shared"
     profile = folder / "profile.md"
@@ -1188,19 +1100,8 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
     assert profile.read_text(encoding="utf-8") == ("# First\n" if winner is first else "# Second\n")
 
 
-def test_prepared_launch_refuses_a_dismissed_repository(tmp_path: Path, initialized_repo: Path) -> None:
-    repo = tmp_path / "repo"
-    shutil.copytree(initialized_repo, repo)
-    home = tmp_path / "home"
-    launch = _overseer.Launch(account="codex-a", home=str(home), arguments=[], guardian="fixture", setup_project=True, had_scaffold=True)
-    with pytest.raises(_overseer.OverseerError, match="dismissed during launch"):
-        _overseer.start_launch(repo, launch)
-    assert not (repo / ".legion").exists()
-
-
 @pytest.mark.integration
-def test_start_discards_a_crashed_launch_note(unassigned_repo: Path, home: Path) -> None:
-    repo = unassigned_repo
+def test_start_discards_a_crashed_launch_note(repo: Path, home: Path) -> None:
     use_python_account(home)
     with subprocess.Popen([sys.executable, "-c", "pass"]) as ended:
         assert ended.wait(timeout=20) == 0
@@ -1208,9 +1109,9 @@ def test_start_discards_a_crashed_launch_note(unassigned_repo: Path, home: Path)
     write_guardian_registration(home, repo, pid=ended.pid, tool="copilot", account="copilot-a", launch_id=identifier, guardian="fixture")
     note = _launch_record.launch_path(home, identifier)
     _launch_record.publish_launch(note, "copilot", "copilot-a", guardian="fixture", repo=repo, channel="")
-    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", selection="explicit")
+    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture")
     assert _overseer.start_launch(repo, launch) == 0
-    assert _repository.read_guardian(repo, home) == "fixture"
+    assert not (repo / ".legion/guardian").exists()
     assert not note.exists()
 
 
@@ -1218,7 +1119,7 @@ def test_start_discards_a_crashed_launch_note(unassigned_repo: Path, home: Path)
 @pytest.mark.parametrize("words", [[], ["--no-channel"]])
 def test_public_routes_use_python(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, words: list[str]) -> None:
     monkeypatch.chdir(repo)
-    keys = "\x1b[B\r" if words else "\r\x1b[B\r"
+    keys = "\r\x1b[B\r" if words else "\r\r\x1b[B\r"
     with terminal_keys(monkeypatch, keys) as screen:
         assert run(["--home", str(home), *words]) == 0
     assert "Which account should fixture use?" in screen.getvalue()
@@ -1241,44 +1142,49 @@ def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, l
     assert launched[0][1].arguments[1:] == ["--name=fixture · my project", *literals]
 
 
-@pytest.mark.integration
-def test_not_git_writes_nothing(home: Path, tmp_path: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("start_at_home", [False, True])
+def test_launch_and_continue_without_a_repository(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], start_at_home: bool) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    with terminal_keys(monkeypatch):
-        assert run(["--home", str(home), "--repo", str(tmp_path)]) == 1
-    assert "not a git repository" in capsys.readouterr().err
-    assert not sessions_folder(home).exists()
-    assert not launched
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("answer", ["", "y", " YES ", "Yes", "n", "no", "yep", "maybe", "ok"])
-def test_repository_setup_consent(home: Path, unconfigured_repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str) -> None:
-    scripted_input(monkeypatch, f"{answer}\n")
-
-    assert run(["--home", str(home), "--repo", str(unconfigured_repo), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 0
-    output = capsys.readouterr().out
-    accepted = answer.strip().lower() in ("", "y", "yes")
-    assert (unconfigured_repo / ".legion/configuration/project.json").exists() == accepted
-    assert (unconfigured_repo / ".legion/guardian").exists() == accepted
-    assert recording_account.exists() == accepted
-    assert ("prepared:" if accepted else "Nothing changed.") in output
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("answer", ["yes", "no", None])
-def test_continuation_offers_repository_setup(home: Path, unconfigured_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str | None) -> None:
-    session = seed_session(home, unconfigured_repo, "codex-a", THREAD)
-    codex_transcript(home, THREAD)
+    folder = home if start_at_home else tmp_path / "empty"
+    folder.mkdir(exist_ok=True)
+    seed_guardian(home, "fixture", "# Fixture\n")
     calls = fake_account(monkeypatch, 0)
-    scripted_input(monkeypatch, f"{answer}\n" if answer else "", terminal=answer is not None)
+    options = ["--home", str(home), "--no-channel"]
+    before = sorted(folder.iterdir())
 
-    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == (1 if answer is None else 0)
+    assert run([*options, "--repo", str(folder), "--guardian", "fixture", "--account", "codex-a"]) == 0
+    session = saved_launch(folder, home)
+    assert run([*options, "--session", session.id]) == 0
+
+    assert [call[3] for call in calls] == [folder, folder]
+    assert sorted(folder.iterdir()) == before
     output = capsys.readouterr()
-    assert _overseer.SETUP_QUESTION in output.out + output.err
-    assert (unconfigured_repo / _repository.PROJECT_FILE).is_file() == (answer == "yes")
-    assert bool(calls) == (answer == "yes")
-    assert not (unconfigured_repo / ".legion/guardian").exists()
+    assert "starting overseer: codex-a, console only" in output.err
+    assert "Set it up" not in output.out + output.err
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("linked", [False, True])
+def test_launch_and_continue_from_a_repository_subfolder(home: Path, tmp_path: Path, initialized_repo: Path, monkeypatch: pytest.MonkeyPatch, linked: bool) -> None:
+    seed_guardian(home, "fixture", "# Fixture\n")
+    checkout = initialized_repo
+    git = shutil.which("git")
+    assert git is not None
+    if linked:
+        checkout = tmp_path / "linked"
+        subprocess.run([git, "-C", str(initialized_repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "Base"], check=True)
+        subprocess.run([git, "-C", str(initialized_repo), "worktree", "add", "--quiet", "--detach", str(checkout)], check=True)
+    folder = checkout / "subfolder"
+    folder.mkdir()
+    calls = fake_account(monkeypatch, 0)
+
+    assert run(["--home", str(home), "--no-channel", "--repo", str(folder), "--guardian", "fixture", "--account", "codex-a"]) == 0
+    session = saved_launch(folder, home)
+    assert run(["--home", str(home), "--no-channel", "--session", session.id]) == 0
+
+    assert [call[3] for call in calls] == [folder, folder]
+    assert list(folder.iterdir()) == []
+    assert not (checkout / ".legion").exists()
 
 
 @pytest.mark.integration
@@ -1299,7 +1205,7 @@ def test_continuation_ignores_unused_repository_assignment(home: Path, repo: Pat
 
 @pytest.mark.integration
 def test_channel_refusal_leaves_repository_unconfigured(unconfigured_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    scripted_input(monkeypatch, "yes\n")
+    scripted_input(monkeypatch, "", terminal=False)
 
     code = run(["--home", str(home), "--repo", str(unconfigured_repo), "--guardian", "fixture", "--account", "claude-a", "--channel", "main"])
     error = capsys.readouterr().err
@@ -1307,20 +1213,6 @@ def test_channel_refusal_leaves_repository_unconfigured(unconfigured_repo: Path,
     assert ".env is missing" in error
     assert not (unconfigured_repo / ".legion/configuration/project.json").exists()
     assert not (unconfigured_repo / ".legion/state").exists()
-    assert not (unconfigured_repo / ".legion/guardian").exists()
-    assert not recording_account.exists()
-
-
-@pytest.mark.integration
-def test_setup_failure_propagates(home: Path, unconfigured_repo: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    (unconfigured_repo / ".legion/tracked.txt").touch()
-    git = shutil.which("git")
-    assert git
-    subprocess.run([git, "-C", str(unconfigured_repo), "add", ".legion/tracked.txt"], check=True)
-    scripted_input(monkeypatch, "yes\n")
-
-    assert run(["--home", str(home), "--repo", str(unconfigured_repo), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 1
-    assert "The code repo already shares .legion (Shared)" in capsys.readouterr().err
     assert not (unconfigured_repo / ".legion/guardian").exists()
     assert not recording_account.exists()
 
@@ -1343,7 +1235,7 @@ def test_account_eligibility(home: Path, repo: Path, tool: str, channels: tuple[
         repo,
         home,
         _settings_io.load(home),
-        GuardianChoice("fixture", "assigned"),
+        GuardianChoice("fixture", "explicit"),
         account=None,
         tool=tool,
         channels=channels,
@@ -1356,7 +1248,7 @@ def test_account_eligibility(home: Path, repo: Path, tool: str, channels: tuple[
 @pytest.mark.integration
 def test_new_session_marks_the_most_recent_account(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
     seed_session(home, repo, "codex-a")
-    with terminal_keys(monkeypatch, "\r") as screen:
+    with terminal_keys(monkeypatch, "\r\r") as screen:
         assert run(["--home", str(home), "--repo", str(repo)]) == 0
     assert "claude-a (claude)" in screen.getvalue()
     assert "❯ codex-a (codex) (last)" in screen.getvalue()
@@ -1371,7 +1263,7 @@ def test_remote_accounts_never_lead(home: Path, repo: Path, launched: list, monk
     assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "claude-remote"]) == 1
     assert capsys.readouterr().err.strip() == "Error: account claude-remote runs on worker build-box; only accounts on this machine lead or run directly."
     assert not launched
-    with terminal_keys(monkeypatch):
+    with terminal_keys(monkeypatch, "\r"):
         assert run(["--home", str(home), "--repo", str(repo), "--tool", "claude"]) == 0
     assert launched[0][1].account == "claude-a"
 
@@ -1476,7 +1368,7 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
     if scenario == "pairing":
         write_saved_launch(repo, home, account="codex-a")
         previous = saved_launch(repo, home)
-        with terminal_keys(monkeypatch):
+        with terminal_keys(monkeypatch, "\r"):
             assert run(["--home", str(home), "--repo", str(repo), "--pair", "main"]) == 0
         assert saved_launch(repo, home) == previous
     else:
@@ -1806,13 +1698,13 @@ def test_continue_selects_the_named_session_and_channels(home: Path, repo: Path,
 
 
 @pytest.mark.integration
-def test_explicit_filters_start_fresh_and_subfolder_uses_root(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_explicit_filters_start_fresh_and_keeps_the_subfolder(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
     seed_session(home, repo, "codex-a", THREAD)
     sub = repo / "src"
     sub.mkdir()
-    with terminal_keys(monkeypatch):
+    with terminal_keys(monkeypatch, "\r"):
         assert run(["--home", str(home), "--repo", str(sub), "--tool", "claude", "--no-channel"]) == 0
-    assert launched[0][0] == repo.resolve()
+    assert launched[0][0] == sub.resolve()
     assert not launched[0][1].session_id
     assert launched[0][1].account == "claude-a"
 
@@ -1912,7 +1804,7 @@ def test_codex_recovers_conversation_in_the_same_session(home: Path, repo: Path,
 def test_no_channel_starts_a_new_session(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
     seed_session(home, repo, "codex-a", THREAD)
     codex_transcript(home, THREAD)
-    with terminal_keys(monkeypatch, "\r"):
+    with terminal_keys(monkeypatch, "\r\r"):
         assert run(["--home", str(home), "--repo", str(repo), "--no-channel"]) == 0
     assert not launched[0][1].session_id
     assert not launched[0][1].channels
@@ -2016,8 +1908,8 @@ def test_restart_reuses_the_latest_observed_conversation(home: Path, repo: Path,
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", account)
-    with terminal_keys(monkeypatch):
-        assert run(["--home", str(home), "--repo", str(repo)]) == 0
+    with terminal_keys(monkeypatch, "\r\r"):
+        assert run(["--home", str(home), "--repo", str(repo), "--no-channel"]) == 0
     first = saved_launch(repo, home)
     if tool == "codex":
         codex_transcript(home, different)
@@ -2072,7 +1964,7 @@ def test_failed_launch_starts_fresh_next_time(home: Path, repo: Path, monkeypatc
     monkeypatch.setattr(_overseer, "run_account", account)
     assert run(["--home", str(home), "--guardian", "fixture", "--account", "codex-a", "--no-channel"]) == 5
     assert read_thread(home, saved_launch(repo, home).id) == ""
-    with terminal_keys(monkeypatch, "\r\r"):
+    with terminal_keys(monkeypatch, "\r\r\r", "1\n"):
         assert run(["--home", str(home)]) == 0
     assert arguments == [["start overseer"], ["start overseer"]]
 
@@ -2619,7 +2511,7 @@ REFUSAL = "Tool codex cannot oversee this repository. Choose an overseer account
 @pytest.mark.integration
 def test_choices_offer_only_overseer_accounts(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
     member_only(monkeypatch, "codex")
-    with terminal_keys(monkeypatch, "\x1b[B\r") as screen:
+    with terminal_keys(monkeypatch, "\r\x1b[B\r") as screen:
         assert run(["--home", str(home), "--repo", str(repo)]) == 0
     assert "codex" not in screen.getvalue()
     assert launched[0][1].account == "copilot-a"
@@ -2631,7 +2523,7 @@ def test_channel_without_an_eligible_account_reports_error(home: Path, repo: Pat
     save_settings(home, settings)
     with terminal_keys(monkeypatch, "\r") as screen:
         assert run(["--home", str(home), "--repo", str(repo), "--channel", "main"]) == 1
-    assert screen.getvalue() == ""
+    assert "Which Guardian?" in screen.getvalue()
     assert "Error: no account fits." in capsys.readouterr().err
     assert not launched
 
@@ -2648,7 +2540,7 @@ def test_automatic_selection_skips_an_ineligible_saved_account(home: Path, repo:
         member_only(monkeypatch, "codex")
     member_only(monkeypatch, "copilot")
     seed_session(home, repo, "codex-a", "thread")
-    with terminal_keys(monkeypatch):
+    with terminal_keys(monkeypatch, "\r"):
         assert run(["--home", str(home), "--repo", str(repo)]) == 0
     assert launched[0][1].account == "claude-a"
 
@@ -2669,12 +2561,12 @@ def test_explicit_ineligible_tool_or_account_is_refused(
 @pytest.mark.integration
 @pytest.mark.usefixtures("launched")
 @pytest.mark.parametrize("oversees", [True, False])
-def test_fast_start_offers_pairing_only_when_its_tool_can_oversee(home: Path, unassigned_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], oversees: bool) -> None:
+def test_fast_start_offers_pairing_only_when_its_tool_can_oversee(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], oversees: bool) -> None:
     save_settings(home, _settings_io.load(home).model_copy(update={"channels": []}))
     if not oversees:
         member_only(monkeypatch, "claude")
     with terminal_keys(monkeypatch, "\r\r", "1\n"):
-        assert run(["--home", str(home), "--repo", str(unassigned_repo)]) == 0
+        assert run(["--home", str(home), "--repo", str(repo)]) == 0
     assert ("Console only" in capsys.readouterr().out) is oversees
 
 

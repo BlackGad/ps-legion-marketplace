@@ -8,13 +8,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from legion.core._home import (
-    find_repo_root,
     legion_home,
     owner_path_safe,
     resolve_directory,
     same_path,
 )
 from legion.core._launch_record import GuardianLaunch, is_member
+from legion.core._place import find_place
 from legion.core._session_handoff import HandoffState, read_handoff
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels import _channel, _queue
@@ -25,7 +25,6 @@ from legion.services.repository._repository import (
     RepositoryError,
     RepositoryMode,
     calling_guardian,
-    code_root,
     repository_mode,
 )
 from legion.services.status import (
@@ -132,26 +131,20 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def overseer_repository(folder: Path, action: str) -> Path:
+def takeover_launch(folder: Path, home: Path) -> GuardianLaunch:
     if is_member(os.environ):
-        raise RepositoryError(f"Legion members cannot {action}.")
-    try:
-        return resolve_directory(code_root(folder))
-    except (OSError, RepositoryError):
-        return find_repo_root(resolve_directory(folder))
-
-
-def takeover_launch(repo: Path, home: Path) -> GuardianLaunch:
-    launch = calling_guardian(home, repo)
-    if not same_path(launch.repo, repo):
-        raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
-    return launch
+        raise RepositoryError("Legion members cannot read a takeover brief.")
+    place = find_place(folder, home)
+    receipt = calling_guardian(home, place.main)
+    if not same_path(find_place(receipt.repo, home).main, place.main):
+        raise RepositoryError(f"open this repository through Legion: no Guardian launch for {place.main}")
+    return receipt
 
 
 def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
-    repo = overseer_repository(folder, "read a takeover brief")
     home = resolve_directory(legion_home(home))
-    receipt = takeover_launch(repo, home)
+    receipt = takeover_launch(folder, home)
+    repo = find_place(folder, home).main
     settings_state, settings, _ = read_settings_state(home)
     channel = receipt.channel if _channel.launch_binding(settings, receipt) is not None else ""
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=channel, session=receipt.session_id or None)

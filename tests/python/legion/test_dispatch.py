@@ -1558,7 +1558,10 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
         log.write_bytes(b"untouched")
         dispatch.refuse("existing", "output exists", connection=connection)
     authorize(invalid_repo, monkeypatch, "b", home=dispatch.home)
-    dispatch.refuse("non-git", f"Context path must be an existing folder: {invalid_repo}", repo=str(invalid_repo))
+    dispatch.refuse("missing-folder", f"Context path must be an existing folder: {invalid_repo}", repo=str(invalid_repo))
+    invalid_repo.mkdir()
+    dispatch.refuse("plain-folder", "This folder has no usable .legion setup.", repo=str(invalid_repo))
+    assert not (invalid_repo / ".legion").exists()
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
@@ -1905,7 +1908,7 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
     shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
-    with pytest.raises(DispatchError, match=r"^This repository has no Legion setup\.$"):
+    with pytest.raises(DispatchError, match=r"^This folder has no usable \.legion setup\. Ask the owner to run legion repository setup in the repository\.$"):
         start(dispatch.home, request)
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert _journal.get(dispatch.home, "automatic") is None

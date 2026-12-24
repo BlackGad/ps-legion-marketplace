@@ -203,7 +203,7 @@ def test_context_write_refuses_override_for_nonpersonal_scopes(launched: tuple[P
     [
         ("team", "Private", "Shared mode"),
         ("team", "none", "Shared mode"),
-        ("repo", "none", "This repository has no Legion setup."),
+        ("repo", "none", "This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository."),
     ],
 )
 def test_context_write_refuses_scope_for_repository_mode(launched: tuple[Path, Path], scope: str, mode: str, refusal: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:

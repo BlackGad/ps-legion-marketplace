@@ -126,7 +126,7 @@ def test_missing_folder_keeps_selection_and_explains_retry(monkeypatch: pytest.M
         assert run(["--home", str(tmp_path)]) == 0
     output = screen.getvalue()
     assert output.count(f"❯ {session.id}") >= 2
-    assert f"The repository for session {session.id} is unavailable" in output
+    assert f"The folder for session {session.id} is unavailable" in output
     assert "restore its original folder." in output
 
 

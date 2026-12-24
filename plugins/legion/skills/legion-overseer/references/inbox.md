@@ -4,7 +4,7 @@ Read at takeover when the brief reports pending messages. Also read after each f
 
 Call `inbox` to read this Guardian's messages from any folder. Call again while `more` is true. The shell form returns every unread message by default.
 
-Use `inbox_write` with `action: send`, `text` and exactly one address. Use `guardian` for a specific Guardian or `repo` for a repository's assigned Guardian. Legion sets the sender to `Guardian <id>` from the calling launch note. To reply, pass that ID as `guardian`.
+Use `inbox_write` with `action: send`, `text` and exactly one address. Use `guardian` for a specific Guardian or `repo` to route through an existing `.legion/guardian` file. Legion sets the sender to `Guardian <id>` from the calling launch note. To reply, pass that ID as `guardian`.
 
 From the Guardian's shell, follow the [shell answer contract](read-tools.md#shell-answers).
 

@@ -15,7 +15,6 @@ from legion.services.repository._repository import (
     RepositoryError,
     RepositoryMode,
     code_root,
-    read_guardian,
     repository_mode,
     calling_guardian,
 )
@@ -35,11 +34,8 @@ from legion.core._home import (
     guardian_profile,
     legion_home,
     owner_path_safe,
-    resolve_directory,
-    same_path,
     settings_path,
 )
-from legion.core._session import Session
 from legion.core._session_handoff import HandoffState, read_handoff
 from legion.core._session_store import list_sessions
 from legion.services.status._status_session import StatusSession
@@ -112,7 +108,6 @@ class RepositoryStatus(BaseModel):
     mode: RepositoryMode = "none"
     newest_tag: Optional[str] = None
     handoff: HandoffState | None = None
-    guardian: Optional[str] = None
 
 
 class GuardianStatus(BaseModel):
@@ -335,9 +330,7 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     return accounts, missing_wiki
 
 
-def _repository_handoff(home: Path, folder: Path, guardian: str | None, session_id: str, sessions: list[Session], warnings: list[str]) -> HandoffState | None:
-    if not session_id and guardian:
-        session_id = next((row.id for row in sessions if row.guardian == guardian and same_path(resolve_directory(row.folder), folder)), "")
+def _repository_handoff(home: Path, session_id: str, warnings: list[str]) -> HandoffState | None:
     if not session_id:
         return None
     part = read_handoff(home, session_id)
@@ -386,12 +379,7 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
     guardians = _guardian_profiles(home, problems)
     channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)
     if repository.mode != "none":
-        guardian = None
-        try:
-            guardian = read_guardian(repo, home) if guardians else None
-        except (OSError, RepositoryError) as error:
-            warnings.append(str(error))
-        repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings), "guardian": guardian})
+        repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings)})
     dispatch_repo = repo
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
@@ -400,7 +388,7 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
     with suppress(RepositoryError):
         caller = calling_guardian(home).session_id
     sessions = list_sessions(home, warnings.append) if guardians else []
-    repository = repository.model_copy(update={"handoff": _repository_handoff(home, resolve_directory(dispatch_repo), repository.guardian, caller, sessions, warnings)})
+    repository = repository.model_copy(update={"handoff": _repository_handoff(home, caller, warnings)})
     activity: dict[str, list[StatusSession]] = {guardian: [] for guardian in guardians}
     visible = [session for session in sessions if session.guardian in activity]
     preview = visible[:5]

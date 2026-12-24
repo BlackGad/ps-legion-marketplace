@@ -38,6 +38,7 @@ from legion.core._launch_record import (
     publish_launch,
 )
 from legion.core._output import NO_ACCOUNTS, error_line
+from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._session_store import (
     SHORT_ID,
@@ -67,10 +68,9 @@ from legion.services.channels import (
     _receivers,
     _telegram,
 )
-from legion.services.channels._guardian_choice import GuardianChoice, GuardianSelection
+from legion.services.channels._guardian_choice import GuardianChoice
 from legion.services.repository import _repository
 
-SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
 LAUNCH_OPTIONS = "legion --guardian <id> --account <id>"
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
 # An agent's tool shell reports TERM=dumb; a real terminal keeps its own TERM so the session gets its colours.
@@ -92,9 +92,6 @@ class Launch:
     arguments: list[str]
     guardian: str
     tool: str = ""
-    selection: GuardianSelection = "assigned"
-    setup_project: bool = False
-    had_scaffold: bool = False
     profile: str | None = None
     identity: Guardian | None = None
     session_id: str = ""
@@ -305,13 +302,6 @@ def read_identity(home: Path, guardian: str) -> Guardian | None:
     return _read_identity(home, guardian)
 
 
-def assigned_guardian(repo: Path, home: Path, explicit: str | None) -> GuardianChoice | None:
-    if explicit is not None:
-        return GuardianChoice(explicit, "explicit")
-    guardian = _repository.read_guardian(repo, home)
-    return GuardianChoice(guardian, "assigned") if guardian is not None else None
-
-
 def require_identity(home: Path, guardian: str) -> None:
     if read_identity(home, guardian) is None:
         raise _needs_identity(guardian)
@@ -319,36 +309,6 @@ def require_identity(home: Path, guardian: str) -> None:
 
 def _needs_identity(guardian: str) -> OverseerError:
     return OverseerError(f"Guardian {guardian} needs a name and duty. Run legion --guardian {guardian} in a terminal.")
-
-
-@contextmanager
-def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
-    if launch.had_scaffold and not (repo / ".legion").exists():
-        raise OverseerError("this repository was dismissed during launch; run legion again")
-    guardian = launch.guardian
-    assigned = None
-    if not launch.session_id:
-        _repository.check_guardian_untracked(repo)
-        assigned = _repository.read_guardian(repo, home)
-        if assigned is None and launch.selection == "assigned":
-            raise OverseerError(f"the assigned Guardian changed during launch; run {LAUNCH_OPTIONS}")
-        if assigned is not None and assigned != guardian and launch.selection != "explicit":
-            raise OverseerError("the assigned Guardian changed during launch; run legion again")
-    _check_guardian(home, guardian, launch.profile)
-    identity = launch.identity
-    existing = _read_identity(home, guardian)
-    if existing is None and identity is None:
-        raise _needs_identity(guardian)
-    # The caller checks the channel and prepares the project when needed before committing the claim.
-    yield guardian
-    if identity is not None and existing is None:
-        if launch.profile is None:
-            save_guardian(home, identity)
-        else:
-            create_guardian(home, identity, launch.profile)
-    if not launch.session_id and assigned is None:
-        for line in _repository.write_guardian(repo, guardian):
-            click.echo(line)
 
 
 def _pairing_descriptor(kind: str) -> tuple[ChannelDescriptor, ChannelState]:
@@ -483,8 +443,24 @@ def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None
         click.echo(f"{message} {hint}" if hint else message, err=True)
 
 
+@contextmanager
+def _launch_identity(home: Path, launch: Launch) -> Iterator[None]:
+    guardian = launch.guardian
+    _check_guardian(home, guardian, launch.profile)
+    existing = _read_identity(home, guardian)
+    identity = launch.identity
+    if existing is None and identity is None:
+        raise _needs_identity(guardian)
+    yield
+    if existing is None and identity is not None:
+        if launch.profile is None:
+            save_guardian(home, identity)
+        else:
+            create_guardian(home, identity, launch.profile)
+
+
 def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None) -> int:
-    launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
+    guardian = launch.guardian
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     resumed = bool(launch.session_id)
@@ -492,7 +468,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
     with ExitStack() as registration, ExitStack() as unstarted:
         with FileLock(lock):
             needs_token = None
-            with _claim_repository(repo, home, launch) as guardian:
+            with _launch_identity(home, launch):
                 settings = _settings_io.load(home)
                 try:
                     agent = _channel.require_agent(settings, launch.account)
@@ -509,8 +485,6 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                         folders[kind] = token.parent
                     else:
                         needs_token = kind, token
-                if launch.setup_project:
-                    _prepare_repository(repo)
             if needs_token is not None:
                 kind, token = needs_token
                 _create_pairing_folder(kind, token, pairing_command)
@@ -581,13 +555,6 @@ def _validate_project(project: Path) -> None:
     issues = _validate.project_issues(project)
     if issues:
         raise OverseerError("; ".join(issues))
-
-
-def _prepare_repository(repo: Path) -> None:
-    if repository_needs_setup(repo):
-        for line in _repository.setup(repo, "private", None, None):
-            click.echo(line)
-    _validate_project(repo / _repository.PROJECT_FILE)
 
 
 def check_pairing(settings: PersonalisationSettings, pair: str, kind: str, home: Path, guardian: str | None = None, *, new: bool = False) -> None:
@@ -671,19 +638,16 @@ def check_launch_options(*, channels: tuple[str, ...], no_channel: bool, pair: s
         raise OverseerError("choose --channel or --no-channel, not both")
 
 
-def launch_repository(repo: Path) -> Path:
-    try:
-        repo = _repository.code_root(repo)
-    except _repository.RepositoryError:
-        raise OverseerError("not a git repository; run legion inside one") from None
-    project = repo / _repository.PROJECT_FILE
-    if project.exists():
-        _validate_project(project)
-    return repo
-
-
-def repository_needs_setup(repo: Path) -> bool:
-    return any(not (repo / ".legion" / name).is_file() for name in _home.REQUIRED_FILES)
+def launch_folder(path: Path, home: Path) -> Path:
+    folder = _home.resolve_directory(path)
+    if not folder.is_dir():
+        raise OverseerError(f"Choose an existing folder: {path}")
+    place = find_place(folder, home)
+    if place.sealed:
+        project = (place.main if place.private else place.worktree) / _repository.PROJECT_FILE
+        if project.exists():
+            _validate_project(project)
+    return folder
 
 
 def prepare_launch(
@@ -723,7 +687,7 @@ def prepare_launch(
                         break
             raise
         launch = _launch_with_channels(repo, home, settings, selected, guardian, channels, arguments, no_channel=no_channel)
-    launch.selection, launch.profile, launch.identity = choice.selection, choice.profile, choice.identity
+    launch.profile, launch.identity = choice.profile, choice.identity
     return launch
 
 
@@ -732,11 +696,10 @@ def continue_session(
     session_id: str,
     *,
     after_start: Callable[[], None] | None = None,
-    confirm_setup: Callable[[], bool] | None = None,
     channels: tuple[str, ...] = (),
     no_channel: bool = False,
     arguments: tuple[str, ...] = (),
-) -> int | None:
+) -> int:
     session_id = session_id.lower()
     if not SHORT_ID.fullmatch(session_id):
         raise OverseerError("Use the four-character short ID shown in the session list.")
@@ -748,14 +711,9 @@ def continue_session(
         folder = _home.resolve_directory(session.folder)
         if not folder.is_dir() or not _home.same_path(folder, session.folder):
             raise OSError
-        repo = _repository.code_root(folder)
     except (OSError, RuntimeError):
-        raise OverseerError(f"The repository for session {session_id} is unavailable, so restore its original folder.") from None
-    if not _home.same_path(repo, folder):
-        raise OverseerError(f"The repository for session {session_id} is unavailable, so restore its original folder.")
-    project = repo / _repository.PROJECT_FILE
-    if project.exists():
-        _validate_project(project)
+        raise OverseerError(f"The folder for session {session_id} is unavailable, so restore its original folder.") from None
+    repo = launch_folder(folder, home)
     settings = _settings_io.load_or_empty(home)
     agent = next((item for item in settings.agents if item.id == session.account and item.tool == session.tool), None)
     if agent is None or not _leads(settings, agent):
@@ -774,13 +732,6 @@ def continue_session(
     launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
     launch.thread = planned
     launch.new_conversation = not resume
-    launch.had_scaffold = (repo / ".legion").exists()
-    launch.setup_project = repository_needs_setup(repo)
-    if launch.setup_project:
-        if confirm_setup is None:
-            raise OverseerError(SETUP_QUESTION)
-        if not confirm_setup():
-            return None
     return start_launch(repo, launch, after_start=after_start)
 
 

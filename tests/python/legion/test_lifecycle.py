@@ -78,7 +78,6 @@ from legion.services.lifecycle import (
     _plugins,
     _targets,
 )
-from legion.services.repository._repository import write_guardian
 from legion.services.workers import _container
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
@@ -2686,6 +2685,7 @@ def test_first_launch_on_old_rows_prints_only_the_line_and_writes_no_stamp(lifec
     stored = create_session(lifecycle.home, "fixture", "claude", "claude1", launch_repo)
     session = sessions_folder(lifecycle.home) / stored.id / "session.json"
     assignment = launch_repo / ".legion/guardian"
+    assignment.write_text("other\n", encoding="utf-8")
     profile = lifecycle.home / ".legion/guardians/fixture/profile.md"
     files = {path: path.read_bytes() for path in (lifecycle.settings, stamp, session, assignment, profile)}
     monkeypatch.chdir(launch_repo)
@@ -3777,7 +3777,6 @@ def launch_repo(lifecycle: Lifecycle, configured_repo: Path) -> Path:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text("fixture", encoding="utf-8")
     seed_guardian(lifecycle.home, "fixture", "# Fixture\n")
-    write_guardian(repo, "fixture")
     return repo
 
 

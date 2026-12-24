@@ -68,7 +68,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     touch_session(home, launch.session_id)
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
-    same_repository = same_path(launch.repo, resolve_directory(repo))
+    same_repository = same_path(find_repo_root(launch.repo), repo)
     pairing = environment.get(PAIRING, "")
     if (
         same_repository

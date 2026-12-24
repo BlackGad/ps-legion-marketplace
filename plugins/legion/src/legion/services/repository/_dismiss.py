@@ -4,12 +4,12 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 
 import click
-from filelock import FileLock
 
 from legion.core._apply import (
     Plan,
@@ -19,14 +19,17 @@ from legion.core._apply import (
     approve_plan,
 )
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import guardians_lock, same_path
+from legion.core._home import same_path
 from legion.core._launch_record import (
     LAUNCH_ID,
+    GuardianLaunch,
     is_member,
     session_activity_labels,
     session_launches,
 )
 from legion.core._output import error_line
+from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._run import run_command
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 from legion.services.dispatch import DispatchError, read_dispatches
@@ -204,6 +207,14 @@ def _unfinished_dispatches(home: Path, repo: Path) -> dict[str, str]:
         raise RepositoryError(str(error)) from None
 
 
+def _readers(repo: Path, home: Path) -> Iterator[GuardianLaunch]:
+    for launch in session_launches(home):
+        with suppress(OSError, RuntimeError, ValueError):
+            reads = Reads(home, launch)
+            if any(same_path(find_place(path, home).main, repo) for path in reads.places() if path.is_dir()):
+                yield launch
+
+
 def dismiss(repo: Path, home: Path, yes: bool) -> int:
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
@@ -211,10 +222,11 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
-    own = require_guardian(repo, home).session_id if LAUNCH_ID in os.environ else ""
-    peers = session_activity_labels(home, (row for row in session_launches(home) if same_path(row.repo, repo) and row.session_id != own))
-    if peers:
-        click.echo(f"Sessions affected: {', '.join(peers)}.")
+    if LAUNCH_ID in os.environ:
+        require_guardian(repo, home)
+    readers = session_activity_labels(home, _readers(find_place(repo, home).main, home))
+    if readers:
+        click.echo(f"Sessions that read this place: {', '.join(readers)}.")
     unfinished = _unfinished_dispatches(home, repo)
     if unfinished:
         click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them, then copy any reports you want out of .legion/; dismiss deletes it.")
@@ -226,7 +238,7 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     if not approve_plan(changes, yes=yes):
         return 0
 
-    with FileLock(guardians_lock(home)), guard(repo) as guard_path:
+    with guard(repo) as guard_path:
         if not _still_orchestrated(legion):
             return 0
         current = _unfinished_dispatches(home, repo)

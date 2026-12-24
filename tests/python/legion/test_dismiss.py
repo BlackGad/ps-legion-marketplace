@@ -253,11 +253,21 @@ def test_dismiss_lists_peer_activity_and_asks_once(repo: Path, caller: str, answ
         launch = register_launch(home, repo=repo, guardian=guardian, session=True)
         read_contexts(home, launch)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    peer = read_guardian_launch(home, register_launch(home, "codex", "codex-a", repo=repo, guardian="peer", session=True))
+    elsewhere = home / "elsewhere"
+    elsewhere.mkdir()
+    reader = register_launch(home, "codex", "codex-a", repo=elsewhere, guardian="peer", session=True)
+    nonreader = read_guardian_launch(home, register_launch(home, repo=repo, session=True))
+    peer = read_guardian_launch(home, reader)
     assert peer is not None
+    assert nonreader is not None
+    with monkeypatch.context() as peer_env:
+        peer_env.setenv("LEGION_LAUNCH_ID", reader)
+        assert legion("mcp", "context", "-p", "path", str(repo)).exit_code == 0
     result = legion("dismiss", "--yes") if caller == "same-guardian" else legion("dismiss", text=answer)
     assert result.exit_code == 0, result.output
-    assert f"Sessions affected: session {peer.session_id} (active just now)." in result.output
+    line = next(line for line in result.output.splitlines() if line.startswith("Sessions that read this place:"))
+    assert f"session {peer.session_id} (active just now)" in line
+    assert nonreader.session_id not in line
     assert result.output.count("Apply? [y/N]") == (0 if caller == "same-guardian" else 1)
     assert (repo / ".legion").exists() is not approved
     if approved:
@@ -272,7 +282,7 @@ def test_dismiss_lists_peer_activity_and_asks_once(repo: Path, caller: str, answ
         assert "There is no .legion here." in place.output
         note = legion("mcp", "context_write", "-p", "action", "add", "-p", "scope", "repo", "-p", "text", "Keep working.")
         assert note.exit_code == 1, note.output
-        assert "This repository has no Legion setup." in note.output
+        assert "This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository." in note.output
         assert json.loads(turn_end(stop, home, environment)) == {}
         status_json = legion("status", "--json")
         assert status_json.exit_code == 0, status_json.output

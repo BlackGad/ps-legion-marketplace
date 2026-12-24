@@ -13,17 +13,6 @@ def check_pairing_request(settings: PersonalisationSettings, home: Path, pair: s
     _overseer.check_pairing_account(settings, kind, account, tool)
 
 
-def confirm_setup(*, retry: bool) -> bool:
-    while True:
-        answer = click.prompt(_overseer.SETUP_QUESTION, default="", show_default=False).strip().lower()
-        if answer in ("", "y", "yes"):
-            return True
-        if answer in ("n", "no") or not retry:
-            click.echo("Nothing changed.")
-            return False
-        click.echo("Answer yes or no.")
-
-
 def ask_pairing(settings: PersonalisationSettings, home: Path, guardian: str, kinds: dict[str, str]) -> tuple[str, str] | None:
     click.echo("1) Console only")
     for number, label in enumerate(kinds.values(), 2):

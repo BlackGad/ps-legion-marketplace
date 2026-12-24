@@ -34,7 +34,7 @@ Read only the follow-ups the takeover needs:
 
 Commit history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/history/<file>`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
 
-If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch needs a prepared repository and both options in `legion --guardian <id> --account <id>`.
+To start a Guardian session, ask the owner to run `legion` from any folder and choose a Guardian or create one. An unattended launch uses `legion --guardian <id> --account <id>`.
 
 ## Takeover checks
 

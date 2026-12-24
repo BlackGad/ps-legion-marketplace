@@ -165,7 +165,6 @@ def launch_selected(
     kind: str | None,
     interactive_page: bool,
 ) -> int | None:
-    from legion.cli._launch_prompt import confirm_setup
     from legion.cli._new_session_page import launch
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
@@ -186,7 +185,6 @@ def launch_selected(
                 home,
                 selected,
                 after_start=mark_started,
-                confirm_setup=partial(confirm_setup, retry=False) if sys.stdin.isatty() else None,
                 channels=channels,
                 no_channel=no_channel,
                 arguments=arguments,
