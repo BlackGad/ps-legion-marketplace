@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 
 from legion.core._generated import owner_shell_literal
-from legion.core._home import legion_home, resolve_directory, same_path
+from legion.core._home import hint_needs_home
 
 SERVICE_COMMANDS = ("status", "register", "stop", "unregister")
 SERVICE_FOLDER = Path(".legion/service")
@@ -20,6 +20,5 @@ def login_fenced() -> bool:
 
 
 def register_hint(home: Path) -> str:
-    default = same_path(resolve_directory(home), resolve_directory(legion_home(None)))
-    option = "" if default else f" --home {owner_shell_literal(str(home))}"
+    option = f" --home {owner_shell_literal(str(home))}" if hint_needs_home(home) else ""
     return f"legion{option} service register"

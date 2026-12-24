@@ -8,7 +8,7 @@ from typing import Optional
 
 from legion.core import _settings_io
 from legion.core._generated import owner_shell_literal
-from legion.core._home import full_path, home_path, same_path
+from legion.core._home import full_path, hint_needs_home, home_path
 from legion.core._settings_models import (
     Agent,
     ResolvedWorker,
@@ -35,7 +35,7 @@ class StockProgramMissingError(LauncherError):
 
 
 def _owner_command(home: Path) -> str:
-    return "legion" if same_path(home, Path.home()) else f"legion --home {owner_shell_literal(str(home))}"
+    return f"legion --home {owner_shell_literal(str(home))}" if hint_needs_home(home) else "legion"
 
 
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the folder entry has the file's own spelling.

@@ -86,7 +86,7 @@ def plugin_version(plugin_root: Path) -> str:
 
 # The version of the installed legion tool, or None when uv lists none.
 def installed_version(uv: str, *, updating: bool = False) -> Optional[str]:
-    result = run_command(uv, ["tool", "list"])
+    result = run_command(uv, ["tool", "list"], timeout=30)
     if result.exit_code != 0:
         if updating:
             raise UvToolError(f"Could not list installed uv tools (exit {result.exit_code}). Check uv and retry.")

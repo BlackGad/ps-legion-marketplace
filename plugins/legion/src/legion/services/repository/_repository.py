@@ -28,6 +28,7 @@ from legion.core._text import (
 )
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
+REV_PARSE_SECONDS = 5
 MISSING_REPOSITORY_SETUP = "This folder has no usable .legion setup. In a Git repository, legion repository setup creates it."
 GENERATED_FILES = (
     *REQUIRED_FILES,
@@ -66,7 +67,7 @@ def repository_edits(repo: Path) -> RepositoryEdits:
 
 
 def exclude_path(repo: Path) -> Path:
-    name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
+    name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file", timeout=REV_PARSE_SECONDS).strip()
     path = Path(os.path.normpath(repo / name))
     _no_links(path.parent.parent, path)
     return path
@@ -79,8 +80,8 @@ def contained_file(repo: Path, name: str) -> Path:
     return path
 
 
-def git(repo: Path, *arguments: str, failure: str) -> str:
-    result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *arguments])
+def git(repo: Path, *arguments: str, failure: str, timeout: float | None = None) -> str:
+    result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *arguments], timeout=timeout)
     if result.exit_code:
         raise RepositoryError(failure)
     return result.output
@@ -356,10 +357,10 @@ def _check_shared_ignore(repo: Path, paths: list[Path]) -> None:
 
 
 def code_root(repo: Path) -> Path:
-    root = git(repo, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
+    root = git(repo, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree", timeout=REV_PARSE_SECONDS).removesuffix("\n").removesuffix("\r")
     repo = Path(root).resolve()
     if os.path.normcase(repo.name) == os.path.normcase(".legion"):
-        root = git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
+        root = git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree", timeout=REV_PARSE_SECONDS).removesuffix("\n").removesuffix("\r")
         repo = Path(root).resolve()
     return repo
 

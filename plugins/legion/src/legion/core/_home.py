@@ -109,6 +109,19 @@ def same_path(left: Path, right: Path) -> bool:
     return os.path.normcase(str(left)) == os.path.normcase(str(right))
 
 
+def hint_needs_home(home: Path, *, explicit: bool = False) -> bool:
+    if explicit:
+        return True
+    try:
+        login = resolve_directory(Path.home())
+        if not same_path(resolve_directory(home), login):
+            return True
+        launched = selected_home(None)
+        return launched is not None and not same_path(resolve_directory(launched), login)
+    except (OSError, RuntimeError):
+        return True
+
+
 def path_contains(value: str, folder: Path, *, separator: str = os.pathsep) -> bool:
     target = resolve_directory(folder)
     for entry in value.split(separator):

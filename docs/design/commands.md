@@ -100,9 +100,9 @@ flowchart LR
 ```
 
 The bridge runs the same MCP server in memory and learns the tool names
-and input schemas from it, so each call gets the usual validation,
-request context and time limits. Dispatch and takeover limit-check
-progress go to standard error.
+and input schemas from it, so each call gets the usual validation and
+request context. Dispatch and takeover limit-check progress go to
+standard error.
 
 ```text
 legion mcp
@@ -294,6 +294,8 @@ way, so learning one teaches the rest.
 
 `--help`, `--version` and `--home` work before any command. `legion
 <command> --help` explains one command, hidden or not.
+Commands use the explicit `--home` when given, then `LEGION_HOME`, then
+the login home.
 
 `account list` and `channel list` show what `status` already knows: the
 registered accounts with tool, placement and plugin version, and the
@@ -437,7 +439,7 @@ is found or its install recipe can start. Before a Guardian exists,
 status shows how to add an eligible local account or open a project
 with one. It includes a conditional sign-in command if none of the
 eligible local accounts is known to be signed in. Printed first-account
-commands keep an explicit `--home`.
+commands include `--home` for an alternate home and preserve an explicit `--home`.
 
 ### Push and author check in skills
 

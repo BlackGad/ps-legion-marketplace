@@ -34,6 +34,7 @@ from legion.core import (
 )
 from legion.core._home import (
     full_path,
+    home_path,
     is_reparse,
     owner_path_safe,
     path_contains,
@@ -574,7 +575,7 @@ def _removal_targets(home: Path, catalog: ToolsCatalog, settings: Personalisatio
 
 def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
     _uv_tool.require_no_active_dispatches(home)
-    changes = Plan("purge" if purge else "uninstall", dry_run=dry_run)
+    changes = Plan("purge" if purge else "uninstall", notices=[f"Legion home: {home}"], dry_run=dry_run)
     catalog = load_catalog(DEFAULT_SOURCE, "release")
     settings = _load_settings(home, changes.notices)
     with ExitStack() as stop_cleanup:
@@ -608,7 +609,8 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
             changes.steps.append(Step(line, label, folder, action))
 
     legion = home / ".legion"
-    hub = purge and os.path.lexists(legion / "knowledge")
+    hub_path = home_path(_knowledge_hub.HUB_PATH, home)
+    hub = purge and os.path.lexists(hub_path)
     folders = _purge_folders(home, keep_hub=hub) if purge else []
     path_lines = _user_path.remove(home, purge, dry_run=True)
     uv_preview = _uv_tool.uninstall(home, dry_run=True)
@@ -632,7 +634,7 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
     if folders or hub:
         preview.append(f"Remove folder: {legion}")
     if hub:
-        preview.append("Asked separately: the knowledge hub in ~/.legion/knowledge")
+        preview.append(f"Asked separately: the knowledge hub in {hub_path}")
     line = "\n  ".join(preview) or "Finish uninstall"
     changes.steps.append(Step(line, COMMAND_TARGET, home, partial(_removal_handover, home, hub, stopped, stop_cleanup, purge=purge, dry_run=changes.dry_run)))
 
@@ -654,8 +656,9 @@ def _removal_handover(home: Path, hub: bool, stopped: bool, stop_cleanup: ExitSt
         say(line)
     with_knowledge = False
     if hub:
+        hub_path = home_path(_knowledge_hub.HUB_PATH, home)
         with suppress(click.Abort):
-            with_knowledge = click.confirm("Also delete the knowledge hub in ~/.legion/knowledge? [y/N]", default=False, prompt_suffix=" ", show_default=False)
+            with_knowledge = click.confirm(f"Also delete the knowledge hub in {hub_path}? [y/N]", default=False, prompt_suffix=" ", show_default=False)
     if with_knowledge:
         lines: list[str] = []
         _knowledge_hub.purge(home, lines)

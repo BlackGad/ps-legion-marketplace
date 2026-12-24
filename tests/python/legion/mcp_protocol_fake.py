@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import (
     Any,
@@ -20,13 +21,17 @@ class Connection:
         self.error = (home / "mcp-stderr.log").open("wb")
         self.process = subprocess.Popen(command or [sys.executable, "-m", "legion.cli", "--home", str(home), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.error)
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        # Every line the server wrote, so a test can see text that is not a protocol message.
+        self.output: list[bytes] = []
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     def _read(self) -> None:
         assert self.process.stdout is not None
         for line in self.process.stdout:
-            self.messages.put(json.loads(line))
+            self.output.append(line)
+            with suppress(ValueError):
+                self.messages.put(json.loads(line))
 
     def send(self, method: str, params: Optional[dict[str, Any]] = None, request: Optional[int] = None) -> None:
         message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}

@@ -206,7 +206,7 @@ def remove(home: Path, worker: str) -> list[str]:
 
 def signin_command(home: Path, account: str) -> str:
     command = "legion"
-    if not _home.same_path(_home.full_path(home), Path.home()):
+    if _home.hint_needs_home(home):
         command += f" --home {owner_shell_literal(str(home))}"
     return command + " " + display_command(["account", "signin", account])
 

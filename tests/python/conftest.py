@@ -17,7 +17,7 @@ if sys.platform == "win32":
     import winreg
 
 REPO = Path(__file__).resolve().parents[2]
-CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_LAUNCH_ID", "PYTHONSTARTUP", "PYTHONUSERBASE", "CODEX_THREAD_ID", "LEGION_TEST_SERVICE_LOOPBACK")
+CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_HOME", "LEGION_LAUNCH_ID", "PYTHONSTARTUP", "PYTHONUSERBASE", "CODEX_THREAD_ID", "LEGION_TEST_SERVICE_LOOPBACK")
 
 
 # The real user PATH is read only here: value and value type, or None when missing.
