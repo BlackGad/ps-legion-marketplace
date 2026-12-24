@@ -64,7 +64,7 @@ def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
 def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
     profile = tmp_path / ".legion/guardians/my-guardian/profile.md"
     seed_guardian(tmp_path, "my-guardian", "# My Guardian\n")
-    with pytest.raises(ValueError, match=r"^my-guardian already exists$"):
+    with pytest.raises(ValueError, match=r"^my-guardian already exists; run legion again$"):
         seed_guardian(tmp_path, "my-guardian", "# Replacement\n")
     assert profile.read_bytes() == b"# My Guardian\n"
     assert not (tmp_path / ".legion/configuration").exists()
@@ -467,9 +467,9 @@ def test_cli_default_cwd_and_case_insensitive_mode(repo: Path, monkeypatch: pyte
 def test_git_calls_use_literal_status(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
-    def record(command: str, arguments: list[str]) -> RunResult:
+    def record(command: str, arguments: list[str], timeout: float | None = None) -> RunResult:
         calls.append(arguments)
-        return run_command(command, arguments)
+        return run_command(command, arguments, timeout)
 
     monkeypatch.setattr(_repository, "run_command", record)
     setup(repo)

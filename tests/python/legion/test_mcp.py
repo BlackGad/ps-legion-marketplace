@@ -4,8 +4,10 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import anyio
@@ -21,7 +23,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
-from legion.services.repository import _guard
+from legion.services.repository import _guard, _repository
 from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
@@ -43,10 +45,15 @@ from test_activity import pend
 from test_strategy_writes import call, make_repo
 
 from legion.core._process import process_started_at
-from legion.core._run import run_command
+from legion.core._launch_record import GuardianLaunch
+from legion.core._run import RunResult, run_command
+from legion.core._session_store import create_session
 from legion.core._strategy_models import TITLE_LIMIT
+from legion.mcp import _paging, server
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
+from legion.services.installation import _uv_tool
+from legion.services.status import status
 from legion.services.strategy import backlog_list, goals_list
 from waiting import eventually
 
@@ -408,16 +415,25 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     # A damaged record makes the status answers carry a warning.
     (shared_repo / ".git/legion").mkdir(parents=True, exist_ok=True)
     (shared_repo / ".git/legion/head.json").write_text("{broken", encoding="utf-8")
+    (tmp_path / "other").mkdir()
+    other_repo = make_repo(tmp_path / "other", "shared", monkeypatch)
+    # Two open chats, each with its own repository and handoff, call one server.
+    monkeypatch.delenv("LEGION_LAUNCH_ID")
+    calls_as = []
+    for guardian, folder, handoff in (("river", shared_repo, b"## Now\nPublish.\n"), ("stone", other_repo, None)):
+        seed_guardian(home, guardian, "Review the work.")
+        chat = create_session(home, guardian, "codex", "", folder, open_chat=True, handoff=handoff)
+        calls_as.append(GuardianLaunch.from_open_chat(chat).call_id)
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=shared_repo, session=True))
     # Unbuffered, so a stray print reaches the pipe at once and cannot hide in a buffer.
     monkeypatch.setenv("PYTHONUNBUFFERED", "1")
     repo = str(shared_repo)
     calls: dict[int, tuple[str, dict[str, Any]]] = {
-        3: ("status", {"repo": repo}),
-        4: ("status", {"repo": repo, "view": "takeover"}),
+        3: ("status", {"repo": repo, "session": calls_as[0]}),
+        4: ("status", {"repo": repo, "view": "takeover", "session": calls_as[0]}),
+        9: ("status", {"repo": str(other_repo), "session": calls_as[1]}),
         5: ("goals", {"action": "list", "repo": repo}),
         6: ("backlog", {"action": "list", "repo": repo}),
         7: ("limits", {"accounts": ["claude-a"]}),
@@ -439,10 +455,56 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     assert all(message["jsonrpc"] == "2.0" for message in messages)
     assert any(message.get("method") == "notifications/progress" and message["params"]["progressToken"] == "4" for message in messages)
     assert [request for request, answer in sorted(answers.items()) if answer.get("isError")] == [8]
-    assert answers[3]["structuredContent"]["result"]["warnings"]
+    first, second = (answers[request]["structuredContent"]["result"] for request in (3, 9))
+    assert first["warnings"]
+    assert first["repository"]["handoff"] == "ok"
+    assert not second["warnings"]
+    assert second["repository"]["handoff"] == "missing"
     assert answers[5]["structuredContent"]["result"]["goals"]
     assert answers[6]["structuredContent"]["result"]["items"]
     assert answers[7]["structuredContent"]["result"][0]["account"] == "claude-a"
+
+
+@pytest.mark.parametrize(("module", "step"), [(server, "existing_folder"), (server, "resolve_directory"), (_paging, "atomic_write_bytes")])
+def test_a_slow_disk_step_of_a_read_leaves_other_tools_answering(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, step: str) -> None:
+    reading, other_answered = threading.Event(), threading.Event()
+    waited: list[bool] = []
+    real = getattr(module, step)
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        reading.set()
+        waited.append(other_answered.wait(10))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, step, slow)
+    # Enough accounts for a status answer of more than one page.
+    write_settings(shared_repo.parent, [{"id": f"claude-{number}", "tool": "claude", "configDir": "~/.claude"} for number in range(30)])
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(shared_repo.parent)) as session, anyio.create_task_group() as tasks:
+            tasks.start_soon(session.call_tool, "status", {"repo": str(shared_repo), "max_tokens": 1})
+            assert await anyio.to_thread.run_sync(reading.wait, 30)
+            assert (await session.call_tool("limits", {"accounts": []})).isError
+            other_answered.set()
+
+    anyio.run(check)
+    assert waited
+    assert all(waited)
+
+
+@pytest.mark.parametrize("module", [_repository, _uv_tool])
+def test_status_bounds_its_child_commands(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType) -> None:
+    limits: list[float | None] = []
+
+    def run(command: str, arguments: list[str], **options: Any) -> RunResult:
+        limits.append(options.get("timeout"))
+        return run_command(command, arguments, **options)
+
+    monkeypatch.setattr(module, "run_command", run)
+    monkeypatch.setattr(_uv_tool, "find_uv", lambda: sys.executable)
+    status(shared_repo, shared_repo.parent)
+    assert limits
+    assert all(limits)
 
 
 def repo_with_slow_git(bench: Bench, tmp_path: Path) -> Path:
