@@ -37,12 +37,6 @@ class GuardianCaller:
             touch_session(self.home, launch.session_id)
         return launch
 
-    def require(self, session: str | None = None, place: Path | None = None, *, launch_id: str | None = None) -> GuardianLaunch:
-        launch = self.find(session, launch_id=launch_id)
-        if launch is None:
-            raise ValueError(missing_guardian(place))
-        return launch
-
     def _open_chat(self, session: str) -> GuardianLaunch:
         if not CALL_ID_PATTERN.fullmatch(session):
             raise ValueError(REFUSAL)
@@ -59,8 +53,3 @@ class GuardianCaller:
         if not compare_digest(session, launch.call_id):
             raise ValueError(REFUSAL)
         return launch
-
-
-def missing_guardian(place: Path | None = None) -> str:
-    message = f"no Guardian launch for {place}" if place is not None else "no Guardian launch"
-    return f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff."

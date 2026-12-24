@@ -905,7 +905,6 @@ def _admit(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_
                 _require_repository(request.repo)
                 with _guard.guard(request.repo) as guard, ExitStack() as preparing:
                     _require_orchestrated(request.repo)
-                    _repository.recheck_launch(home, guardian, request.repo)
                     _repository.require_guardian(request.repo, home, guardian)
                     _require_no_update(home)
                     if worker.kind == "local":
