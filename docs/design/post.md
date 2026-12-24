@@ -276,14 +276,14 @@ stateDiagram-v2
     Taken --> Done: the work is finished
     New --> Done: the owner deletes it
     Taken --> Done: the owner deletes it
-    Done --> [*]: after seven days
+    Done --> [*]: after three days
 ```
 
 | State | Meaning |
 | --- | --- |
 | New | It waits for a Guardian. Nobody has to be running, and it does not expire |
 | Taken | One session works on it. Post keeps the session and the time. The mark has no time limit and needs no renewal |
-| Done | The work is finished. A short note can say how, such as "nothing to do". Post keeps the letter for seven days |
+| Done | The work is finished, or the owner deleted the letter. A short note can say how, such as "nothing to do". Post keeps the whole letter with its files for [three days](#looking-back) |
 
 ### Who takes a letter
 
@@ -343,8 +343,21 @@ You:    Give the first one to Stone and delete the other
 ```
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
+- It finds [finished letters](#looking-back) in the same way.
 - On [the owner's word](#messages-from-outside), it gives a letter to a Guardian, puts it back or deletes it. Inbox offers the same. A letter alone cannot ask for this.
 - A letter that the owner gives to another Guardian becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
+
+### Looking back
+
+Three days after a letter is done, Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
+
+Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
+
+- the text and every file as it arrived. Post compares a file with its digest and says whether it is still the file that the sender sent
+- who took it and when, who finished it, and the note
+- the reply, if there was one
+
+So the owner can see whether a file was already broken when it arrived or went wrong later. Looking back changes nothing. To have the work done again, the owner asks a Guardian to send it as a new letter.
 
 ## Addresses and access
 
@@ -436,6 +449,8 @@ A unique stored entry for the sending mailbox and its message ID decides concurr
 | The index is missing beside existing packs, unreadable, or incompatible while it still holds letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
 
 **Not built.** An update does not convert stored mail. If the new version stores mail in another way and letters that are not done or outgoing entries wait, the update stops before it changes anything and names them. The owner runs it again when none is left. The update deletes letters that are done, finished entries and the receipts that recognise a repeat. So a message written before such an update is not an order.
+
+**Not built.** Letters that are done stay for [three days](#looking-back). The store uses seven today.
 
 Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
 
@@ -661,7 +676,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 
 Each right has its own ID, and Post records it with each order that arrives. When a right ends, its open orders become information. A new right does not revive them.
 
-A message is not an order if it was [written](#when-a-topic-changes) before the right was given or more than seven days before it arrives.
+A message is not an order if it was [written](#when-a-topic-changes) before the right was given or more than three days before it arrives. After that time Post no longer recognises a repeat.
 
 **Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
 
@@ -684,11 +699,11 @@ Post saves a message once and keeps one outgoing entry per topic. Each entry has
 The answer to the Guardian lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. If a check fails, the entry fails.
-- A temporary failure stays in the queue. An entry that is not delivered within seven days fails.
+- A temporary failure stays in the queue. An entry that is not delivered within three days fails.
 - When a channel reports that a message may have arrived, its entry is unconfirmed. Post does not send it again. The page of the channel and the sender see it apart from failed entries, as "may have arrived". The Guardian asks the owner before it sends the message again.
 - The page of the channel shows failed entries. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
 - An entry without a result is offered again, so a crash between sending and recording can send a message twice. Post passes the entry ID along, so that a program can recognise the repeat.
-- An entry that was delivered, failed or is unconfirmed is kept for seven days. The pack stays as long as one entry needs it.
+- An entry that was delivered, failed or is unconfirmed is kept for three days. The pack stays as long as one entry needs it.
 
 ### Calls for an own program
 
@@ -753,7 +768,7 @@ A program gets the owner's changes as entries too:
 
 - A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` with `menu`.
 - A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
-- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for seven days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
+- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
 - Messages for a new topic wait until its `topic_add` is done.
 - The answer to `topic_add` can carry the channel's own ID of the topic. Post keeps it and adds it to each message and command for this topic.
 - A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
@@ -794,7 +809,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | --- | --- | --- |
 | `done` | The command or reaction is carried out. Not for a message | Ends the entry |
 | `arrived` | The message is there. Only for a message. The result lists the IDs of all messages that the letter became | Ends the entry |
-| `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of seven days stays |
+| `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of three days stays |
 | `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
 | `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
 
