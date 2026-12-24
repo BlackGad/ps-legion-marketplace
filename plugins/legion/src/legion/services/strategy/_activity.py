@@ -40,7 +40,7 @@ from legion.services.strategy import _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
 if TYPE_CHECKING:
-    from legion.services.strategy._write import Change, Snapshot
+    from legion.services.strategy._write_models import Change, Snapshot
 
 LOG_SIZE = 1000
 LOST = "Legion's tag record is missing or unreadable; run legion repair"

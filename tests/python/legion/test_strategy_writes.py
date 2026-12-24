@@ -21,7 +21,9 @@ from legion.services.repository import _repository
 from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
-    _write,
+    _planned_change,
+    _publishing,
+    _safe_files,
     backlog_list,
     backlog_show,
     goals_list,
@@ -31,15 +33,10 @@ from legion.services.strategy import (
     activity as read_activity,
 )
 from legion.services.strategy._activity import repair, session
-from legion.services.strategy._write import (
-    Files,
-    Outcome,
-    apply_change,
-    check_saved,
-    plan_change,
-    take_snapshot,
-)
+from legion.services.strategy._planned_change import plan_change
+from legion.services.strategy._safe_files import apply_change, check_saved, take_snapshot
 from legion.services.strategy._write_inputs import Target, validate_write
+from legion.services.strategy._write_models import Change, Files, Outcome
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -1720,7 +1717,7 @@ def test_close_refuses_a_staged_edit_that_the_working_copy_no_longer_shows(share
 
 
 def test_a_name_with_a_line_break_is_refused(tmp_path: Path) -> None:
-    change = _write.Change(removes=[tmp_path / "folder"])
+    change = Change(removes=[tmp_path / "folder"])
     files = Files(created=set(), rewritten=set(), removed={Path("folder/odd\nname.md")})
 
     with pytest.raises(StrategyError, match="contains a line break; rename it first"):
@@ -1756,7 +1753,9 @@ def tagged_repo(plain: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return RunResult(exit_code=0, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", git_boundary)
-    monkeypatch.setattr(_write, "run_command", git_boundary)
+    monkeypatch.setattr(_planned_change, "run_command", git_boundary)
+    monkeypatch.setattr(_publishing, "run_command", git_boundary)
+    monkeypatch.setattr(_safe_files, "run_command", git_boundary)
     return plain
 
 

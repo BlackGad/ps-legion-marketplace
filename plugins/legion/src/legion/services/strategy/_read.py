@@ -54,7 +54,7 @@ def current[Item: BaseModel](items: list[Item]) -> Optional[Item]:
     return next((item for item in items if getattr(item, "status", "") in ("active", "waiting")), None)
 
 
-def _task_key(number: str) -> tuple[int, ...]:
+def task_key(number: str) -> tuple[int, ...]:
     return tuple(int(part) for part in number.split("."))
 
 
@@ -218,7 +218,7 @@ class _Reader:
                 self._problem(path, "the number does not match the file name")
             elif self._owned(task.goal_id == milestone.goal_id and task.milestone_id == milestone.id, path, "goalId and milestoneId"):
                 found[task.id] = task
-        tasks, _ = self._arrange(found, tasks_folder / "order.json", _task_key, complete=True)
+        tasks, _ = self._arrange(found, tasks_folder / "order.json", task_key, complete=True)
         return milestone.model_copy(update={"tasks": tasks, "task_order": [task.id for task in tasks]})
 
     def backlog(self) -> tuple[list[BacklogItem], list[str]]:
