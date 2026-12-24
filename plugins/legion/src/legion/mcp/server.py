@@ -14,7 +14,6 @@ from typing import (
 )
 
 import anyio
-from click import ClickException
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import (
@@ -31,13 +30,12 @@ from pydantic import (
     JsonValue,
 )
 
-from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.cli.reports._backlog import BacklogReport
 from legion.cli.reports._goals import GoalsReport
 from legion.cli.reports._limits import LimitsReport
 from legion.core import _stop_event
-from legion.core._home import legion_home, resolve_directory
+from legion.core._home import checked_home, legion_home, resolve_directory
 from legion.core._launch_record import (
     LAUNCH_ID,
     MEMBER,
@@ -216,7 +214,7 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=True),
     )
     async def channel(ctx: ToolContext, max_tokens: PageBudget = None) -> _queue.ChannelBatch:
-        channel_home = legion_home(_resolve_home(home))
+        channel_home = legion_home(checked_home(home))
         return await finish_in_thread(lambda: _queue.read_batch(channel_home, max_tokens, ctx.warnings.append, ctx.caller))
 
     @server.tool(
@@ -239,7 +237,7 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
         message: str | None = None,
         emoji: str | None = None,
     ) -> Sent:
-        channel_home = legion_home(_resolve_home(home))
+        channel_home = legion_home(checked_home(home))
         deadline = time.monotonic() + CALL_BUDGET
 
         def write() -> Sent:
@@ -262,7 +260,7 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=True),
     )
     async def inbox(ctx: ToolContext, max_tokens: PageBudget = None) -> _inbox.InboxBatch:
-        selected_home = legion_home(_resolve_home(home))
+        selected_home = legion_home(checked_home(home))
         return await finish_in_thread(lambda: _inbox.read_batch(selected_home, max_tokens, ctx.warnings.append, ctx.caller))
 
     @server.tool(
@@ -303,7 +301,7 @@ async def _read_strategy(
     if (action == "show") != (identifier is not None):
         raise ValueError("id is required for show and not allowed for list")
     folder = Path(repo) if repo is not None else _chat_folder(launch)
-    selected_home = await finish_in_thread(lambda: _resolve_home(home))
+    selected_home = await finish_in_thread(lambda: checked_home(home))
 
     async def produce() -> dict[str, object]:
         reading = await finish_in_thread(lambda: report(folder, all_items, identifier, home=selected_home).read())
@@ -432,14 +430,14 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
         arguments = dict(request.params.arguments or {})
         session = arguments.pop("session", None) if tool != "overseer" else None
 
-        ctx = ToolContext(server, lambda: legion_home(_resolve_home(home)))
+        ctx = ToolContext(server, lambda: legion_home(checked_home(home)))
         owner_home = None
         if tool != "overseer":
             try:
                 stores = await finish_in_thread(lambda: ctx.stores)
                 ctx.launch = await finish_in_thread(lambda: GuardianCaller(stores.sessions, os.environ).find(session))
                 owner_home = stores.home
-            except (ClickException, ValueError) as error:
+            except ValueError as error:
                 if session:
                     return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))]))
                 ctx.lookup_error = str(error)
@@ -490,7 +488,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     async def limits(accounts: list[str]) -> list[AccountLimits]:
         if not accounts:
             raise ValueError("name at least one account")
-        return (await finish_in_thread(lambda: LimitsReport(_resolve_home(home), accounts, all_accounts=False).read())).data
+        return (await finish_in_thread(lambda: LimitsReport(checked_home(home), accounts, all_accounts=False).read())).data
 
     _add_dispatch_tool(server)
     _add_channel_tools(server, home)
@@ -541,7 +539,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         max_tokens: PageBudget = None,
     ) -> ActivityLog | Page:
         folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
-        owner_home = await finish_in_thread(lambda: legion_home(_resolve_home(home)))
+        owner_home = await finish_in_thread(lambda: legion_home(checked_home(home)))
 
         async def produce() -> ActivityLog:
             return await finish_in_thread(lambda: read_activity(folder, since))
@@ -635,6 +633,6 @@ def main(home: Optional[Path] = None) -> int:
     if is_member(os.environ):
         print(MEMBER, file=sys.stderr)
         return 1
-    with _stop_event.registered(legion_home(_resolve_home(home)), _stop_serving), contextlib.suppress(KeyboardInterrupt):
+    with _stop_event.registered(legion_home(checked_home(home)), _stop_serving), contextlib.suppress(KeyboardInterrupt):
         build(home).run(transport="stdio")
     return 0

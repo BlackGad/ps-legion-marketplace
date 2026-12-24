@@ -53,6 +53,12 @@ def test_core_services_and_console_import_only_lower_layers() -> None:
             assert not any(name == prefix or name.startswith(prefix + ".") for name in imported for prefix in forbidden), source
 
 
+def test_mcp_takes_nothing_from_the_command_line_entry_point() -> None:
+    for source in (PACKAGE / "mcp").rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        assert not any(isinstance(node, ast.ImportFrom) and node.module == "legion.cli" for node in ast.walk(tree)), source
+
+
 def test_console_target_uses_cli_package() -> None:
     project = (ROOT / "plugins/legion/pyproject.toml").read_text(encoding="utf-8")
     assert 'legion = "legion.cli:main"' in project
