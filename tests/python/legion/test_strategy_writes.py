@@ -21,7 +21,9 @@ from legion.services.repository import _repository
 from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
-    _write,
+    _planned_change,
+    _publishing,
+    _safe_files,
     backlog_list,
     backlog_show,
     goals_list,
@@ -31,15 +33,15 @@ from legion.services.strategy import (
     activity as read_activity,
 )
 from legion.services.strategy._activity import repair, session
-from legion.services.strategy._write import (
+from legion.services.strategy._places import Places
+from legion.services.strategy._planned_change import ChangePlanner
+from legion.services.strategy._safe_files import SafeFiles
+from legion.services.strategy._write_inputs import Target, validate_write
+from legion.services.strategy._write_models import (
+    Change,
     Files,
     Outcome,
-    apply_change,
-    check_saved,
-    plan_change,
-    take_snapshot,
 )
-from legion.services.strategy._write_inputs import Target, validate_write
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -63,7 +65,7 @@ from waiting import eventually
 
 Mode = Literal["private", "shared"]
 
-# Decision tests plan each change with `plan_change` on a plain folder and apply it with `apply_change`: no Git.
+# Decision tests plan each change with `ChangePlanner` on a plain folder and apply it with `SafeFiles`: no Git.
 # Tests marked `integration` go through the MCP server and real Git: ownership, publishing, rollback and writers.
 
 
@@ -176,7 +178,8 @@ def plan(repo: Path, tool: str, **arguments: Any) -> Outcome:
     group: Literal["goals", "backlog"] = "goals" if tool == "goals_write" else "backlog"
     sent = {"tags": {}, **{name: value for name, value in arguments.items() if value is not None}}
     kind, raw, target = validate_write(group, sent)
-    return plan_change(repo / ".legion/state", group, sent["action"], kind, raw, target, sent.get("why"), sent.get("intent"))
+    planner = ChangePlanner(Places(repo / ".legion/state"))
+    return planner.plan(group, sent["action"], kind, raw, target, sent.get("why"), sent.get("intent"))
 
 
 def data(outcome: Outcome) -> dict[str, Any]:
@@ -185,7 +188,8 @@ def data(outcome: Outcome) -> dict[str, Any]:
 
 def act(repo: Path, tool: str, **arguments: Any) -> Outcome:
     outcome = plan(repo, tool, **arguments)
-    apply_change(outcome.change, take_snapshot(repo / ".legion/state", outcome.change))
+    files = SafeFiles(repo / ".legion/state", outcome.change)
+    files.apply(files.take_snapshot())
     return outcome
 
 
@@ -1455,7 +1459,7 @@ def test_created_path_that_appeared_is_refused(plain: Path) -> None:
     companion.write_text("owner text\n", encoding="utf-8")
 
     with pytest.raises(StrategyError, match=re.escape(f"backlog/{companion.name} already exists; read it first")):
-        take_snapshot(plain / ".legion/state", outcome.change)
+        SafeFiles(plain / ".legion/state", outcome.change).take_snapshot()
     assert companion.read_text(encoding="utf-8") == "owner text\n"
 
 
@@ -1466,19 +1470,20 @@ def test_new_task_file_that_appeared_is_refused(plain: Path) -> None:
     task.write_text("owner text\n", encoding="utf-8")
 
     with pytest.raises(StrategyError, match=r"tasks/2\.json already exists; read it first"):
-        take_snapshot(state, outcome.change)
+        SafeFiles(state, outcome.change).take_snapshot()
     assert task.read_text(encoding="utf-8") == "owner text\n"
 
 
 def test_new_task_file_that_appears_after_the_snapshot_is_kept(plain: Path) -> None:
     state = plain / ".legion/state"
     outcome = plan(plain, "goals_write", **NEW_TASK)
-    snapshot = take_snapshot(state, outcome.change)
+    files = SafeFiles(state, outcome.change)
+    snapshot = files.take_snapshot()
     task = state / "goals" / GOAL / "milestones" / REVIEW / "tasks/2.json"
     task.write_text("owner text\n", encoding="utf-8")
 
     with pytest.raises(StrategyError, match=r"changed while Legion was writing: goals/.*tasks/2\.json; nothing was committed"):
-        apply_change(outcome.change, snapshot)
+        files.apply(snapshot)
     assert task.read_text(encoding="utf-8") == "owner text\n"
 
 
@@ -1719,12 +1724,14 @@ def test_close_refuses_a_staged_edit_that_the_working_copy_no_longer_shows(share
     assert "staged edit" in git(shared_repo, "diff", "--cached")
 
 
-def test_a_name_with_a_line_break_is_refused(tmp_path: Path) -> None:
-    change = _write.Change(removes=[tmp_path / "folder"])
+def test_a_name_with_a_line_break_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = RunResult(exit_code=0, output="", error="", timed_out=False)
+    monkeypatch.setattr(_safe_files, "run_command", lambda *_args, **_kwargs: listing)
+    change = Change(removes=[tmp_path / "folder"])
     files = Files(created=set(), rewritten=set(), removed={Path("folder/odd\nname.md")})
 
     with pytest.raises(StrategyError, match="contains a line break; rename it first"):
-        check_saved(tmp_path, change, files)
+        SafeFiles(tmp_path, change).check_saved(files)
 
 
 # Exercise tag checks through the guarded public write, including the first creation of an order file.
@@ -1756,7 +1763,9 @@ def tagged_repo(plain: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return RunResult(exit_code=0, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", git_boundary)
-    monkeypatch.setattr(_write, "run_command", git_boundary)
+    monkeypatch.setattr(_planned_change, "run_command", git_boundary)
+    monkeypatch.setattr(_publishing, "run_command", git_boundary)
+    monkeypatch.setattr(_safe_files, "run_command", git_boundary)
     return plain
 
 

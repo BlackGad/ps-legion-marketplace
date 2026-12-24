@@ -10,7 +10,7 @@ from legion.core._exchange_tools import EXCHANGE_TOOLS
 @click.argument("words", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
 def remote_command(context: click.Context, words: tuple[str, ...]) -> None:
-    from legion.services.lifecycle._lifecycle import saved_path
+    from legion.services.lifecycle._saved_path import saved_path
     from legion.services.workers._remote import main as worker_main
 
     home = context.meta["session_home"]

@@ -21,7 +21,9 @@ from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
     _read,
-    _write,
+    _planned_change,
+    _publishing,
+    _safe_files,
     backlog_list,
     backlog_show,
     goals_list,
@@ -82,7 +84,9 @@ def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return RunResult(exit_code=0, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", git_boundary)
-    monkeypatch.setattr(_write, "run_command", git_boundary)
+    monkeypatch.setattr(_planned_change, "run_command", git_boundary)
+    monkeypatch.setattr(_publishing, "run_command", git_boundary)
+    monkeypatch.setattr(_safe_files, "run_command", git_boundary)
     return repo
 
 
