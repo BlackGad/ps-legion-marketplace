@@ -427,7 +427,7 @@ def test_status_lists_valid_guardians_without_a_repository_assignment(parity_hom
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)["data"]
-        sessions = [{"id": session.id, "repository": str(session.folder), "last_activity": session.last_activity.isoformat().replace("+00:00", "Z")}] if session else []
+        sessions = [{"id": session.id, "repository": str(session.conversations[0].folder), "last_activity": session.last_activity.isoformat().replace("+00:00", "Z")}] if session else []
         assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "sessions": sessions}])
         assert "guardian" not in report["repository"]
         assert (snapshot(home), snapshot(repo)) == before
@@ -453,7 +453,7 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
     for index in range(7):
         session = SessionStore(home).create_session("keeper" if index % 2 else "river", "codex", "codex-a", repo)
         stamp = time.time() - 86400 + 60 * index
-        os.utime(SessionStore(home).sessions_folder() / session.id / "session.json", (stamp, stamp))
+        os.utime(SessionStore(home).sessions_folder() / session.id / "conversations" / f"{session.conversations[0].id}.json", (stamp, stamp))
         newest.insert(0, session.id)
     damaged = SessionStore(home).create_session("keeper", "codex", "codex-a", repo)
     (SessionStore(home).sessions_folder() / damaged.id / "session.json").write_bytes(b"broken")

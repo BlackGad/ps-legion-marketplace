@@ -10,7 +10,7 @@ from legion.services.guardians._guardian_row import guardian_rows
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import CALL_ID_PATTERN, activity_text
 from legion.services.sessions._session_removed import SessionRemovedError
-from legion.services.sessions._session_row import recent_sessions, session_rows
+from legion.services.sessions._session_row import session_rows
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
@@ -22,9 +22,10 @@ def check_overseer_launch(launch: GuardianLaunch, *, sessions: SessionStore) -> 
     if not launch.open_chat and launch.call_id:
         try:
             record = sessions.read(launch.session_id)
-        except ValueError:
+        except (OSError, ValueError):
             raise ValueError(REFUSAL) from None
-        if record.guardian != launch.guardian or record.tool != launch.tool or record.account != launch.account or not same_path(record.folder, launch.repo):
+        conversation = next((item for item in record.conversations if item.id == launch.conversation_id), None)
+        if conversation is None or record.guardian != launch.guardian or conversation.tool != launch.tool or conversation.account != launch.account or not same_path(conversation.folder, launch.repo):
             raise ValueError(REFUSAL)
 
 
@@ -61,24 +62,23 @@ def start_open_chat(
             raise SessionRemovedError(session)
         source = stores.sessions.read(session)
         selection.require_identity(source.guardian)
-        record = stores.sessions.copy_session(session, tool, "", folder=folder, open_chat=True)
-    else:
-        assert guardian is not None
-        advice = "Use the ID in brackets from `overseer({})`."
-        if CALL_ID_PATTERN.search(guardian):
-            raise ValueError(advice)
-        try:
-            check_guardian_id(guardian)
-        except ValueError as error:
-            raise ValueError(f"{error}. {advice}") from None
-        selection.require_identity(guardian)
-        record = stores.sessions.create_session(guardian, tool, "", folder, open_chat=True)
-    return open_chat_launch(record)
+        return open_chat_launch(source, stores.sessions.create_conversation(session, tool, "", folder, open_chat=True))
+    assert guardian is not None
+    advice = "Use the ID in brackets from `overseer({})`."
+    if CALL_ID_PATTERN.search(guardian):
+        raise ValueError(advice)
+    try:
+        check_guardian_id(guardian)
+    except ValueError as error:
+        raise ValueError(f"{error}. {advice}") from None
+    selection.require_identity(guardian)
+    record = stores.sessions.create_session(guardian, tool, "", folder, open_chat=True)
+    return open_chat_launch(record, record.conversations[0])
 
 
 def overseer_list(stores: Stores) -> str:
     problems: list[str] = []
-    rows = recent_sessions(session_rows(problems.append, stores=stores))
+    rows = session_rows(problems.append, stores=stores)
     sessions = [f"- {row.id} · {row.guardian_name} · {row.title or 'no work yet'} · {activity_text(row.last_activity)}" for row in rows[:5]]
     try:
         guardians = [f"- {problem_line(row.problem)}" if row.problem else f"- {row.name} ({row.id}) · {', '.join(row.duties)}" for row in guardian_rows(stores)]

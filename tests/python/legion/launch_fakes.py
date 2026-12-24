@@ -50,7 +50,8 @@ def register_launch(home: Path, tool: str = "claude", account: str = "owner", *,
     if guardian:
         receipt.update(guardian=guardian, repo=str((repo or home).resolve()))
         if session:
-            receipt["sessionId"] = SessionStore(home).create_session(guardian, tool, account, repo or home).id
+            record = SessionStore(home).create_session(guardian, tool, account, repo or home)
+            receipt.update(sessionId=record.id, conversationId=record.conversations[0].id)
     (folder / f"{launch_id}.launch").write_text(json.dumps(receipt), encoding="utf-8")
     return launch_id
 
@@ -60,7 +61,7 @@ def authorize(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str = "a", *,
     launch_id = letter * 32
     guardian, account = f"guardian-{letter}", f"codex-{letter}"
     session = SessionStore(home).create_session(guardian, "codex", account, repo)
-    publish_launch(launch_path(home, launch_id), "codex", account, guardian=guardian, repo=repo, channel="", session_id=session.id)
+    publish_launch(launch_path(home, launch_id), "codex", account, guardian=guardian, repo=repo, channel="", session_id=session.id, conversation_id=session.conversations[0].id)
     if repo.is_dir():
         read_contexts(home, launch_id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)

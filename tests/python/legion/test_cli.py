@@ -180,7 +180,7 @@ def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pyte
         "warnings": [],
         "error": {
             "code": "failed",
-            "message": f"no Guardian launch for {local}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.",
+            "message": f"no Guardian launch for {local}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue the same session and read its handoff.",
         },
     }
 

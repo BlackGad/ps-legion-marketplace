@@ -861,7 +861,7 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
     stored = SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
-    SessionStore(home).save_thread(stored.id, session)
+    SessionStore(home).save_conversation_thread(stored.id, stored.conversations[0].id, session)
     SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
 
     def start(folder: Path, launch: _overseer.Launch, **_options: object) -> int:

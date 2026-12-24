@@ -8,8 +8,6 @@ from typing import cast
 
 import pytest
 from cli_runner import run, terminal
-from click import Abort
-from legion.cli._launch_refused import LaunchRefused
 from legion.cli._start_page import start_page
 from legion.console import (
     Action,
@@ -56,11 +54,11 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     assert not home.exists()
 
 
-def test_selecting_a_session_with_no_account_explains_how_to_copy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_selecting_a_session_with_no_account_explains_how_to_choose_an_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Review the work."]), "# River")
     session = SessionStore(tmp_path).create_session("river", "codex", "", tmp_path, open_chat=True)
     assert run(["--home", str(tmp_path), "--session", session.id]) == 1
-    assert "Run `legion`, pick the session and choose an account. It continues from a copy of the handoff." in capsys.readouterr().err
+    assert "Run `legion`, pick the session and choose an account." in capsys.readouterr().err
 
 
 def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -75,7 +73,7 @@ def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: 
     assert len(warnings) == 12
 
     with terminal(monkeypatch, "\x1b[A\r", columns=100, rows=24) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: 0) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
     output = screen.getvalue()
     for label in ("Sessions", session.id, "Legion views", "Exit"):
         assert label in output
@@ -135,65 +133,46 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
     launch_id = "1" * 32
     selected = []
 
-    def launch(session_id: str | None) -> int:
+    def launch(session_id: str | None, _account: Agent | None) -> int:
         selected.append(session_id)
         return 0
 
-    publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
+    publish_launch(
+        launch_path(tmp_path, launch_id),
+        session.conversations[0].tool,
+        session.conversations[0].account,
+        guardian=session.guardian,
+        repo=tmp_path,
+        channel="",
+        session_id=session.id,
+        conversation_id=session.conversations[0].id,
+    )
     with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
         assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
 
-@pytest.mark.parametrize("refused", [False, True])
-@pytest.mark.parametrize("missing_account", [False, True])
-def test_failed_copy_returns_to_the_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, refused: bool, missing_account: bool) -> None:
-    source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    saved = SessionStore(tmp_path).read(source.id)
+def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create_session("river", "codex", "codex-a", tmp_path)
+    store.create_conversation(session.id, "codex", "codex-b", tmp_path)
     account = {"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")}
     settings = settings_path(tmp_path)
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
-    launches = []
+    monkeypatch.setattr(limits, "limits", lambda *_args, **_kwargs: [])
 
-    def launch(session_id: str | None) -> int | None:
-        launches.append(session_id)
-        if missing_account and len(launches) == 1:
-            assert session_id == source.id
-            raise LaunchRefused("Account is gone.", accounts=[Agent.model_validate(account)])
-        if len(launches) == (2 if missing_account else 1):
-            assert session_id is not None
-            assert session_id != source.id
-            if refused:
-                raise LaunchRefused("Could not start Claude.")
-            return None
+    def launch(session_id: str | None, selected: Agent | None) -> int:
+        assert session_id == session.id
+        assert selected is not None
+        assert selected.id == "claude-a"
         return 0
 
-    keys = "\x1b[B\r\r\r" if missing_account else "\x1b[B\x1b[B\r\r\x1b\r\r\r"
-    with terminal(monkeypatch, keys, rows=30) as screen:
+    with terminal(monkeypatch, "\x1b[Ba\r", columns=100, rows=30) as screen:
         assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
-    assert len(launches) == (3 if missing_account else 2)
-    assert launches[-1] == source.id
-    assert SessionStore(tmp_path).read(source.id) == saved
-    assert launches[-2] is not None
-    assert list((SessionStore(tmp_path).sessions_folder() / launches[-2]).iterdir()) == []
-    if refused:
-        assert "Could not start Claude." in screen.getvalue()
-
-
-def test_interrupted_copy_leaves_only_the_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    account = Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")})
-
-    def launch(session_id: str | None) -> int | None:
-        if session_id == source.id:
-            raise LaunchRefused("Account is gone.", accounts=[account])
-        raise Abort
-
-    with terminal(monkeypatch, "\x1b[B\r\r", rows=30), pytest.raises(Abort):
-        start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch)
-    assert [session.id for session in SessionStore(tmp_path).list_sessions(pytest.fail)] == [source.id]
+    assert "↳ codex-a" in screen.getvalue()
+    assert "Continue on another account" in screen.getvalue()
 
 
 @pytest.mark.parametrize("width", [24, 80])
@@ -213,7 +192,7 @@ def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_pa
     deleted = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
     SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
 
-    def launch(session_id: str | None) -> int:
+    def launch(session_id: str | None, _account: Agent | None) -> int:
         assert session_id == next_row.id
         return 0
 
@@ -229,7 +208,7 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
     SessionStore(tmp_path).edit_session(other.id, lambda session: replace(session, pinned=True))
     selected = []
 
-    def launch(session_id: str | None) -> int:
+    def launch(session_id: str | None, _account: Agent | None) -> int:
         selected.append(session_id)
         return 0
 
@@ -245,7 +224,7 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="Old title"))
     with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
     assert "Rename session" in screen.getvalue()
     assert "Old title" in screen.getvalue()
     assert SessionStore(tmp_path).read(entry.id).title == expected
@@ -256,15 +235,24 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="A long session title with several words to wrap"))
     SessionStore(tmp_path).save_handoff(entry.id, "## Now\nSome work.\n", tags=SessionStore(tmp_path).read_handoff(entry.id).tags)
-    SessionStore(tmp_path).save_thread(entry.id, "example-conversation")
+    SessionStore(tmp_path).save_conversation_thread(entry.id, entry.conversations[0].id, "example-conversation")
     launch_id = "1" * 32
-    publish_launch(launch_path(tmp_path, launch_id), entry.tool, entry.account, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id)
+    publish_launch(
+        launch_path(tmp_path, launch_id),
+        entry.conversations[0].tool,
+        entry.conversations[0].account,
+        guardian=entry.guardian,
+        repo=tmp_path,
+        channel="",
+        session_id=entry.id,
+        conversation_id=entry.conversations[0].id,
+    )
     environment = {LAUNCH_ID: launch_id}
     assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None
 
     exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
     with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
     assert read_guardian_launch(tmp_path, launch_id) is not None
@@ -273,7 +261,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
         assert list(folder.iterdir()) == []
         with pytest.raises(ValueError, match=f"Session {entry.id} was removed"):
             GuardianCaller(SessionStore(tmp_path), environment).find()
-        SessionStore(tmp_path).save_thread(entry.id, "another-conversation")
+        SessionStore(tmp_path).save_conversation_thread(entry.id, entry.conversations[0].id, "another-conversation")
         assert list(folder.iterdir()) == []
     else:
         assert SessionStore(tmp_path).read(entry.id).id == entry.id
@@ -344,7 +332,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
                 pipe.send_text("\x1b[A\x1b[A\r\x03")
 
         checking = driver.submit(check)
-        assert start_page(tmp_path, Stores(home), "legion", no_color=True, launch=lambda _: 0) == 0
+        assert start_page(tmp_path, Stores(home), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
         checking.result()
 
 
@@ -363,7 +351,7 @@ def test_unreadable_status_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, 
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_count)
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: 0) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
         checking.result()
 
 
@@ -385,7 +373,7 @@ def test_failed_preview_keeps_the_start_page_usable(monkeypatch: pytest.MonkeyPa
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_failure)
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: 0) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
         checking.result()
 
     assert "Legion views" in screen.getvalue()
@@ -431,7 +419,7 @@ def test_start_page_opens_the_status_report(monkeypatch: pytest.MonkeyPatch, tmp
         def visit() -> None:
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
-                pipe.send_text("\x1b[B" * 5 + "\r")
+                pipe.send_text("\x1b[B" * 4 + "\r")
                 eventually(lambda: "Next: add your first account" in screen.getvalue(), "finished report", timeout=5)
             finally:
                 pipe.send_text("\r\x1b\r\x03")

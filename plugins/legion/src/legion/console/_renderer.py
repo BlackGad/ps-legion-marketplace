@@ -231,7 +231,12 @@ class Renderer:
             return [Text("  ").join(_cell_text(cell, console, tight=True) for cell in row) for row in [[Cell(label, role="column") for label in piece.headers], *piece.rows]]
         first, title, last = columns
         headers = [_text(label, _style.HEADER) for label in piece.headers]
-        rows = [headers, *[[_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)] for row in piece.rows]]
+        rows = [headers]
+        for row in piece.rows:
+            cells = [_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)]
+            if not cells[first] and not cells[title]:
+                cells[title] = Text("  ").join(cell for index, cell in enumerate(cells) if index not in {first, last} and cell)
+            rows.append(cells)
         widths = _widths(headers, [rows[1:]])
         middle = self.width - widths[first] - widths[last] - 4
         lines = []

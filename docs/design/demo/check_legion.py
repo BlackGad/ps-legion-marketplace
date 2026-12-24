@@ -32,7 +32,7 @@ def sessions(output, pictures):
     ], output, pictures)
     memory = Memory.load()
     assert list(memory.guardians) == ["river"] and memory.sessions[0].work == "fix login"
-    assert memory.sessions[0].declined == ["shop"] and memory.sessions[0].account == "claude-a"
+    assert memory.sessions[0].declined == ["shop"] and memory.sessions[0].latest.account == "claude-a"
     data()
     replay.play(root, [
         ("Populated start", "%p = e94a"), "%r = 7c1e", " 2" + ENTER,
@@ -44,8 +44,8 @@ def sessions(output, pictures):
     memory = Memory.load()
     assert not memory.session("b20d") and not memory.session("e94a").pinned
     assert memory.session("7c1e").work == "shop: payment page 2"
-    assert len(memory.sessions) == 3 and memory.sessions[-1].came_from == "e94a"
-    assert memory.sessions[-1].account == "claude-a" and memory.session("e94a").account == "claude-b"
+    assert len(memory.sessions) == 2
+    assert [chat.account for chat in memory.session("e94a").conversations] == ["claude-a", "claude-b"]
     result = CliRunner().invoke(legion.legion, ["--continue", "7c1e"])
     assert result.exit_code == 0 and "7c1e: river continues" in result.output
 
@@ -72,16 +72,16 @@ def sessions(output, pictures):
     reopened = mcp("--session", short, "--chat", "first")["data"]["session"]
     assert reopened["id"] == short and reopened["call_id"] != call
     assert mcp("--session", reopened["call_id"], "--chat", "first")["data"]["session"] == reopened
-    assert not mcp("--session", call)["ok"]
-    copy = mcp("--session", short, "--chat", "other")["data"]
-    assert copy["session"]["id"] != short and copy["session"]["came_from"] == short
-    assert copy["context"]["handoff"] == "Check the test report."
+    assert mcp("--session", call, "--chat", "first")["ok"]
+    another = mcp("--session", short, "--chat", "other")["data"]
+    assert another["session"]["id"] == short and another["session"]["call_id"] != call
+    assert another["context"]["handoff"] == "Check the test report."
     assert not mcp("--session", short, "--title", "wrong")["ok"]
     assert run(legion.legion, ["session", "rename", short, "shop"]).exit_code == 0
     assert Memory.load().session(short).work == "shop"
     assert run(legion.legion, ["sample", "--many"]).exit_code == 0
     memory = Memory.load()
-    last = memory.recent(True)[-1].id
+    last = memory.recent()[-1].id
     replay.play(root, ["@all", f"%p = {last}", ESC, ENTER], replay.Window(output.size.columns, rows=16))
     assert Memory.load().recent()[0].id == last
 

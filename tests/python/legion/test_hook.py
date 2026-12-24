@@ -66,14 +66,14 @@ def test_session_start_records_the_tool_conversation(tmp_path: Path, tool: str, 
     for source in sources:
         thread = f"{source}-thread"
         assert "start overseer" in mode_text(env, event | {id_field: thread, "source": source})
-        assert SessionStore(home).read_thread(receipt.session_id) == thread
+        assert SessionStore(home).read(receipt.session_id).conversations[0].thread == thread
         if source == "startup":
             assert "start overseer" in mode_text(env, event | {id_field: thread, "source": "startup"})
             assert mode_text(env, event | {id_field: "nested-thread", "source": "startup"}) == ""
-            assert SessionStore(home).read_thread(receipt.session_id) == thread
+            assert SessionStore(home).read(receipt.session_id).conversations[0].thread == thread
     bad_event = {"hook_event_name": "Stop", id_field: "ignored", "source": "unknown"}
     assert "start overseer" in mode_text(env, bad_event)
-    assert SessionStore(home).read_thread(receipt.session_id) == f"{sources[-1]}-thread"
+    assert SessionStore(home).read(receipt.session_id).conversations[0].thread == f"{sources[-1]}-thread"
 
 
 def test_unwritable_thread_record_keeps_hook_guidance(tmp_path: Path) -> None:
@@ -81,7 +81,9 @@ def test_unwritable_thread_record_keeps_hook_guidance(tmp_path: Path) -> None:
     launch_id = register_launch(home, "codex", "codex-a", repo=tmp_path, session=True)
     receipt = read_guardian_launch(home, launch_id)
     assert receipt is not None
-    (SessionStore(home).sessions_folder() / receipt.session_id / "thread.json").mkdir()
+    record = SessionStore(home).sessions_folder() / receipt.session_id / "conversations" / f"{receipt.conversation_id}.json"
+    record.unlink()
+    record.mkdir()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     assert "start overseer" in mode_text(env, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
 

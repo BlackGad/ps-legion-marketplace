@@ -72,7 +72,7 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Review"]), "Character")
     own = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
     peer = SessionStore(tmp_path).create_session("stone", "codex", "codex-a", tmp_path)
-    SessionStore(tmp_path).save_thread(own.id, "conversation-a")
+    SessionStore(tmp_path).save_conversation_thread(own.id, own.conversations[0].id, "conversation-a")
     handoff = SessionStore(tmp_path).sessions_folder() / own.id / "handoff.md"
     handoff.write_text("## Now\nWork to resume.", encoding="utf-8")
     settings = settings_path(tmp_path)
@@ -104,7 +104,7 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
         SessionStore(tmp_path).read(own.id)
     assert SessionStore(tmp_path).read(peer.id).guardian == "stone"
     assert [link.id for link in _settings_io.load(tmp_path).channels] == ["stone-bot"]
-    SessionStore(tmp_path).save_thread(own.id, "late-conversation")
+    SessionStore(tmp_path).save_conversation_thread(own.id, own.conversations[0].id, "late-conversation")
     with pytest.raises(FileChangedError):
         SessionStore(tmp_path).save_handoff(own.id, "## Now\nMore work.", tags=SessionStore(tmp_path).read_handoff(own.id).tags)
     assert list((SessionStore(tmp_path).sessions_folder() / own.id).iterdir()) == []

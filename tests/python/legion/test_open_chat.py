@@ -37,11 +37,11 @@ def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> Non
     record = SessionStore(tmp_path).create_session("stone", "codex", "codex-a", tmp_path)
     path = launch_path(tmp_path, launch_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    publish_launch(path, "codex", "codex-a", guardian="stone", repo=tmp_path, channel="", session_id=record.id)
-    call_id = open_chat_launch(opened).call_id
+    publish_launch(path, "codex", "codex-a", guardian="stone", repo=tmp_path, channel="", session_id=record.id, conversation_id=record.conversations[0].id)
+    call_id = open_chat_launch(opened, opened.conversations[0]).call_id
 
     assert GuardianCaller(SessionStore(tmp_path), {}).find() is None
-    assert GuardianCaller(SessionStore(tmp_path), {}).find(call_id) == open_chat_launch(opened)
+    assert GuardianCaller(SessionStore(tmp_path), {}).find(call_id) == open_chat_launch(opened, opened.conversations[0])
     launched = GuardianCaller(SessionStore(tmp_path), {LAUNCH_ID: launch_id})
     launch = launched.find()
     assert launch is not None
@@ -94,10 +94,10 @@ def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monke
     for path in tmp_path.rglob("*.json"):
         assert call_id.encode() not in path.read_bytes()
     (row,) = SessionStore(tmp_path).list_sessions(pytest.fail)
-    assert (row.folder, row.tool, row.account) == (tmp_path, "codex", "")
+    assert (row.conversations[0].folder, row.conversations[0].tool, row.conversations[0].account) == (tmp_path, "codex", "")
 
 
-def test_short_id_copies_title_and_handoff(tmp_path: Path) -> None:
+def test_short_id_opens_another_conversation_with_the_same_title_and_handoff(tmp_path: Path) -> None:
     seed_guardian(tmp_path, "river", "Review the work.")
     old = SessionStore(tmp_path).create_session("river", "claude", "claude-a", tmp_path)
     SessionStore(tmp_path).rename_session(old.id, "Review shop")
@@ -109,18 +109,29 @@ def test_short_id_copies_title_and_handoff(tmp_path: Path) -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as client:
             continued = await client.call_tool("overseer", {"session": old.id, "path": str(folder), "max_tokens": 0})
             river = attached(continued)
-            copied = SessionStore(tmp_path).read(river[:4])
-            assert f"copy of session {old.id}" in answer(continued)
-            assert (copied.title, copied.copy_root, copied.folder) == ("Review shop", old.id, folder)
-            assert SessionStore(tmp_path).read_handoff(copied.id).text == SessionStore(tmp_path).read_handoff(old.id).text
+            assert river[:4] == old.id
+            record = SessionStore(tmp_path).read(old.id)
+            assert record.title == "Review shop"
+            assert [(item.account, item.folder) for item in record.conversations] == [("", folder), ("claude-a", tmp_path)]
+            assert "Review checkout." in answer(continued)
+            other = attached(await client.call_tool("overseer", {"session": old.id, "max_tokens": 0}))
+            assert other != river
+            assert attached(await client.call_tool("overseer", {"session": river, "max_tokens": 0})) == river
+            read = await client.call_tool("context", {"session": river, "handoff_session": old.id, "max_tokens": 0})
+            tags = json.loads(answer(read).split("\n\n", 1)[0])["tags"]
+            saved = await client.call_tool("overseer", {"session": other, "handoff": "## Now\nFirst change.", "tags": tags})
+            assert not saved.isError
+            stale = await client.call_tool("overseer", {"session": river, "handoff": "## Now\nSecond change.", "tags": tags})
+            assert stale.isError
+            assert f'"handoff_session": "{old.id}"' in answer(stale)
             overview = await client.call_tool("status", {"session": river, "max_tokens": 0})
             assert not overview.isError, answer(overview)
             assert (overview.structuredContent or {})["result"]["repository"]["handoff"] == "ok"
-            SessionStore(tmp_path).delete(copied.id)
-            for tool, selector in (("context", river), ("overseer", copied.id)):
+            SessionStore(tmp_path).delete(old.id)
+            for tool, selector in (("context", river), ("overseer", old.id)):
                 removed = await client.call_tool(tool, {"session": selector})
                 assert removed.isError
-                assert f"Session {copied.id} was removed." in answer(removed)
+                assert f"Session {old.id} was removed." in answer(removed)
 
     anyio.run(exercise)
 

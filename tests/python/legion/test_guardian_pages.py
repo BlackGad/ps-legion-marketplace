@@ -209,7 +209,16 @@ def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeyp
     profile = GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Review"]), "Calm")
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Write"]), "Direct")
     session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    publish_launch(launch_path(tmp_path, "a" * 32), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
+    publish_launch(
+        launch_path(tmp_path, "a" * 32),
+        session.conversations[0].tool,
+        session.conversations[0].account,
+        guardian=session.guardian,
+        repo=tmp_path,
+        channel="",
+        session_id=session.id,
+        conversation_id=session.conversations[0].id,
+    )
     settings = settings_path(tmp_path)
     settings.parent.mkdir()
     settings.write_text('{"schemaVersion":1,"agents":[],"channels":[{"id":"river-bot","kind":"telegram","target":"123","guardian":"river"}]}', encoding="utf-8")

@@ -181,7 +181,7 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
 def require_launch(launch: GuardianLaunch | None, place: Path | None = None) -> GuardianLaunch:
     if launch is None:
         message = f"no Guardian launch for {place}" if place is not None else "no Guardian launch"
-        raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.")
+        raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue the same session and read its handoff.")
     return launch
 
 

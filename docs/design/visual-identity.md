@@ -122,7 +122,9 @@ A page is a tool, not a picture of a command centre. The look belongs to its hea
 
 Sessions ──────────────────────────────────────────────────────────────
   ID     Guardian   Title                     Account    Last activity
-  7c1e   River      Fix the login page        ● codex-a  active just now
+  7c1e   River      Fix the login page        ● claude-b active just now
+                                              ↳ codex-a       2 hours ago
+                                              ↳ claude-a      yesterday
   a2f0   Stone      Write the release notes   ● claude-a active 2 min ago
 
   Show all
@@ -300,7 +302,7 @@ River · Character ────────────────────�
 
 ### Sessions
 
-**Not built** are the Pinned group and the earlier accounts of a session. Start shows a session in the same way.
+**Built.** Start shows a session in the same way. The separate Pinned group is **not built**.
 
 ```text
 Sessions ──────────────────────────────────────────────────────────────
@@ -328,7 +330,7 @@ All sessions ──────────────────────�
 - The session with all its accounts is one choice.
 - Without pinned sessions the group is left out.
 
-`A` on a session opens this page. It is **not built**.
+`A` on a session opens this page.
 
 ```text
 7c1e / Continue on another account ────────────────────────────────────

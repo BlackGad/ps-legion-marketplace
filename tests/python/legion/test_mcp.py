@@ -422,8 +422,11 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     calls_as = []
     for guardian, folder, handoff in (("river", shared_repo, b"## Now\nPublish.\n"), ("stone", other_repo, None)):
         seed_guardian(home, guardian, "Review the work.")
-        chat = SessionStore(home).create_session(guardian, "codex", "", folder, open_chat=True, handoff=handoff)
-        calls_as.append(open_chat_launch(chat).call_id)
+        chat = SessionStore(home).create_session(guardian, "codex", "", folder, open_chat=True)
+        if handoff:
+            store = SessionStore(home)
+            store.save_handoff(chat.id, handoff.decode(), tags=store.read_handoff(chat.id).tags)
+        calls_as.append(open_chat_launch(chat, chat.conversations[0]).call_id)
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)

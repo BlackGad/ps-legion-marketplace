@@ -129,7 +129,7 @@ class TableMenu:
         keys.add("down")(lambda event: self.move(1))
         keys.add("enter")(self.press)
         keys.add("space")(self.press)
-        for key in "rpx":
+        for key in "arpx":
             keys.add(key)(self.letter)
             keys.add(key.upper())(self.letter)
         keys.add("c-c")(lambda event: event.app.exit(exception=KeyboardInterrupt()))
@@ -459,7 +459,7 @@ def home(state: State, leave: str) -> str:
     return answer
 
 
-SESSION_KEYS = {"Enter": "continue", "r": "rename", "p": "pin or unpin", "x": "delete"}
+SESSION_KEYS = {"Enter": "continue", "a": "account", "r": "rename", "p": "pin or unpin", "x": "delete"}
 
 
 SESSION_HEADINGS = ["ID", "Guardian", "Working on", "Account", "Last activity", ""]
@@ -477,7 +477,6 @@ def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, st
         menu.lines.append([])
         if hidden:
             menu.row("all", [("class:command", f"Show all {len(rows) + hidden} sessions…")])
-        menu.row("move", [("class:command", "Continue existing session on another account…")])
         menu.lines.append([])
     menu.title("Legion")
     width = max(len(name) for name, _, _ in places.values())

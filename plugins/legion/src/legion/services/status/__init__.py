@@ -385,7 +385,7 @@ def status(repo: Path, stores: Stores, *, caller: GuardianLaunch | None = None, 
     visible = [session for session in sessions if session.guardian in activity]
     preview = visible[:5]
     for session in preview:
-        activity[session.guardian].append(StatusSession(id=session.id, repository=str(session.folder), last_activity=session.last_activity))
+        activity[session.guardian].append(StatusSession(id=session.id, repository=str(session.latest.folder) if session.latest else "", last_activity=session.last_activity))
     guardian_status = [GuardianStatus(id=guardian, sessions=rows) for guardian, rows in activity.items()]
     problems.extend(_project_problems(repo))
     return StatusReport(

@@ -89,13 +89,24 @@ def _paid(row: LimitRow | None) -> Cell:
     return Cell(label, role="muted" if label in ("off", "no credits") else None)
 
 
-def _windows(report: AccountLimits, display: ModuleType, now: datetime) -> list[Cell]:
+def _table_windows(report: AccountLimits, display: ModuleType) -> list[LimitRow | None]:
     windows: dict[str, LimitRow] = {}
     scopes = display.WINDOW_SCOPES
     for row in report.rows:
         if row.limit_id is None or (row.limit_id in scopes and (scopes[row.limit_id] is None or row.window in scopes[row.limit_id])):
             windows.setdefault(row.window, row)
-    return [_window(next((windows[name] for name in names if name in windows), None), now, clock_only=index == 0) for index, names in enumerate(display.TABLE_WINDOWS)]
+    return [next((windows[name] for name in names if name in windows), None) for names in display.TABLE_WINDOWS]
+
+
+def remaining_capacity_cell(report: AccountLimits) -> Cell:
+    if report.state == "current":
+        display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
+        *shorter, monthly = _table_windows(report, display)
+        rows = [monthly] if monthly is not None else shorter
+        left = [int(row.left.removesuffix("%")) for row in rows if row is not None and row.left.endswith("%")]
+        if left:
+            return Cell(parts=[_percentage(f"{min(left)}%"), Cell(" left", role="muted")])
+    return Cell("not known", role="muted")
 
 
 def _block(accounts: dict[str, AccountLimits], now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
@@ -109,7 +120,8 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str, tool
     else:
         display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
         paid = _paid(next((row for row in report.rows if row.window == "paid"), None))
-        cells = [*_windows(report, display, now), paid]
+        cells = [_window(row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display))]
+        cells.append(paid)
     descriptor = tools.get(report.tool)
     account = account_cell(report.account, report.tool, descriptor, current=report.account == session)
     mates = [account_cell(mate, report.tool, descriptor, current=mate == session, mate=True) for mate in report.pool or [] if mate != report.account]

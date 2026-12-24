@@ -42,25 +42,36 @@ def account(name: str) -> Account | None:
 
 
 @dataclass
+class Conversation:
+    account: str
+    folder: str
+    used: float = field(default_factory=time.time)
+    launch: str = ""
+    chat: str = ""
+    messages: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Session:
     id: str
     guardian: str
-    account: str
-    folder: str
     work: str = ""
-    used: float = field(default_factory=time.time)
     pinned: bool = False
-    launch: str = ""
-    chat: str = ""
     handoff: str = ""
     declined: list[str] = field(default_factory=list)
-    conversation: list[str] = field(default_factory=list)
-    history: bool = True
-    came_from: str = ""  # the session whose handoff this one started with
+    conversations: list[Conversation] = field(default_factory=list)
+
+    @property
+    def latest(self) -> Conversation:
+        return self.conversations[0]
+
+    @property
+    def used(self) -> float:
+        return self.latest.used
 
     @property
     def call_id(self) -> str:
-        return f"{self.id}-{self.launch}"
+        return f"{self.id}-{self.latest.launch}"
 
     @property
     def ago(self) -> str:
@@ -98,7 +109,7 @@ class Memory:
         if not FILE.exists():
             return cls()
         data = json.loads(FILE.read_text(encoding="utf-8"))
-        return cls({name: Guardian(**own) for name, own in data["guardians"].items()}, [Session(**item) for item in data["sessions"]], data.get("sealed", []), data.get("compaction_declined", {}), data.get("note_backups", {}), data.get("accounts_ready", True), data.get("deleted_ids", []))
+        return cls({name: Guardian(**own) for name, own in data["guardians"].items()}, [Session(**(item | {"conversations": [Conversation(**chat) for chat in item["conversations"]]})) for item in data["sessions"]], data.get("sealed", []), data.get("compaction_declined", {}), data.get("note_backups", {}), data.get("accounts_ready", True), data.get("deleted_ids", []))
 
     @classmethod
     def sample(cls) -> "Memory":
@@ -110,21 +121,17 @@ class Memory:
                 "fern": Guardian(["editor"], "plain and careful"),
             },
             [
-                Session("7c1e", "river", "claude-a", "shop", "shop: payment page", now - 20 * 60),
-                Session("b20d", "stone", "codex-a", "blog", "review of blog", now - 26 * 3600),
-                Session("e94a", "river", "claude-b", "blog", "blog: search", now - 72 * 3600),
+                Session("7c1e", "river", "shop: payment page", conversations=[Conversation("claude-a", "shop", now - 20 * 60)]),
+                Session("b20d", "stone", "review of blog", conversations=[Conversation("codex-a", "blog", now - 26 * 3600)]),
+                Session("e94a", "river", "blog: search", conversations=[Conversation("claude-b", "blog", now - 72 * 3600)]),
             ],
         )
 
     def save(self) -> None:
         FILE.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
 
-    def continued_as(self, session_id: str) -> Session | None:
-        return next((item for item in self.sessions if item.came_from == session_id), None)
-
-    def recent(self, everything: bool = False) -> list[Session]:
-        """Of a session and the one that continued it elsewhere, only the newest, unless everything is asked for."""
-        return sorted((item for item in self.sessions if everything or item.pinned or not self.continued_as(item.id)), key=lambda item: (not item.pinned, -item.used))
+    def recent(self) -> list[Session]:
+        return sorted(self.sessions, key=lambda item: (not item.pinned, -item.used))
 
     def session(self, session_id: str) -> Session | None:
         return next((item for item in self.sessions if item.id == session_id), None)
@@ -134,21 +141,25 @@ class Memory:
         self.deleted_ids.append(session_id)
         self.save()
 
-    def go_on(self, session: Session, name: str, chat: str = "", copy: bool = False) -> Session:
-        if copy or name != session.account or not session.history:
-            session = Session(self.new_id(), session.guardian, name, session.folder, session.work,
-                              handoff=session.handoff, came_from=session.id)
+    def go_on(self, session: Session, name: str, chat: str = "", *, open_chat: bool = False) -> Session:
+        folder = session.latest.folder if session.conversations else "shop"
+        conversation = None if open_chat else next((item for item in session.conversations if item.account == name), None)
+        if conversation is None:
+            conversation = Conversation("" if open_chat else name, folder)
+        else:
+            session.conversations.remove(conversation)
+        session.conversations.insert(0, conversation)
         if session not in self.sessions:
             self.sessions.append(session)
-        session.launch = secrets.token_hex(3)
-        session.chat = chat or f"console-{session.id}"
-        session.used = time.time()
+        conversation.launch = secrets.token_hex(3)
+        conversation.chat = chat or f"console-{session.id}"
+        conversation.used = time.time()
         self.save()
         return session
 
     def caller(self, call_id: str, chat: str = "") -> Session | None:
         session = self.session(call_id.partition("-")[0])
-        if session and session.launch and session.call_id == call_id and (not chat or session.chat == chat):
+        if session and any(item.launch and f"{session.id}-{item.launch}" == call_id and (not chat or item.chat == chat) for item in session.conversations):
             return session
         return None
 

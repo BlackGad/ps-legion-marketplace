@@ -74,7 +74,7 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
     from legion.services.dispatch import attention, attention_reason
     from legion.services.installation._update import stale_skills
 
-    stores.sessions.touch_session(launch.session_id)
+    stores.sessions.touch_conversation(launch.session_id, launch.conversation_id)
     pairing = environment.get(PAIRING, "")
     if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
         cwd = event.get("cwd")

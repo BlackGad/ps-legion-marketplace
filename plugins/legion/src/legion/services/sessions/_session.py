@@ -1,8 +1,9 @@
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unicodedata import category
+
+from legion.services.sessions._conversation import Conversation
 
 CALL_ID_PATTERN = re.compile(r"[0-9a-f]{4}-[0-9a-f]{32}", re.IGNORECASE)
 
@@ -33,13 +34,16 @@ def activity_text(at: datetime, now: datetime | None = None) -> str:
 class Session:
     id: str
     guardian: str
-    tool: str
-    account: str
-    folder: Path
     created: datetime
-    last_activity: datetime
     title: str | None = None
     title_by_owner: bool = False
     pinned: bool = False
-    copy_root: str | None = None
-    open_launch_id: str = ""
+    conversations: tuple[Conversation, ...] = ()
+
+    @property
+    def latest(self) -> Conversation | None:
+        return self.conversations[0] if self.conversations else None
+
+    @property
+    def last_activity(self) -> datetime:
+        return self.latest.last_activity if self.latest else self.created

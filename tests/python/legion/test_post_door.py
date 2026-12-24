@@ -106,7 +106,16 @@ def test_door_reports_a_deleted_session(tmp_path: Path, client: TestClient) -> N
     repo = mailbox(tmp_path, "repo")
     identifier = "a" * 32
     session = SessionStore(tmp_path).create_session("keeper", "codex", "fixture-account", repo)
-    publish_launch(launch_path(tmp_path, identifier), session.tool, session.account, guardian=session.guardian, repo=repo, channel="", session_id=session.id)
+    publish_launch(
+        launch_path(tmp_path, identifier),
+        session.conversations[0].tool,
+        session.conversations[0].account,
+        guardian=session.guardian,
+        repo=repo,
+        channel="",
+        session_id=session.id,
+        conversation_id=session.conversations[0].id,
+    )
     SessionStore(tmp_path).delete(session.id)
     refused = client.get(LETTERS, headers={LAUNCH_HEADER: identifier})
     assert refused.status_code == 403

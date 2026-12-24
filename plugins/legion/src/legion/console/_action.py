@@ -15,3 +15,4 @@ class Action[T]:
     enter: str = "Select"
     shortcuts: Sequence[Action[T]] = ()
     key: str | None = None
+    detail_rows: Sequence[list[Cell]] = ()

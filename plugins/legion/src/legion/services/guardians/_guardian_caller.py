@@ -34,7 +34,7 @@ class GuardianCaller:
         if launch and launch.session_id:
             if self.sessions.session_removed(launch.session_id):
                 raise SessionRemovedError(launch.session_id)
-            self.sessions.touch_session(launch.session_id)
+            self.sessions.touch_conversation(launch.session_id, launch.conversation_id)
         return launch
 
     def _open_chat(self, session: str) -> GuardianLaunch:
@@ -47,9 +47,9 @@ class GuardianCaller:
             record = self.sessions.read(short_id)
         except ValueError:
             raise ValueError(REFUSAL) from None
-        if not record.open_launch_id:
-            raise ValueError(REFUSAL)
-        launch = open_chat_launch(record)
-        if not compare_digest(session, launch.call_id):
-            raise ValueError(REFUSAL)
-        return launch
+        for conversation in record.conversations:
+            if conversation.open_launch_id:
+                launch = open_chat_launch(record, conversation)
+                if compare_digest(session, launch.call_id):
+                    return launch
+        raise ValueError(REFUSAL)
