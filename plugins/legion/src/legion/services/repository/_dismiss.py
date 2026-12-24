@@ -21,7 +21,6 @@ from legion.core._apply import (
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import same_path
 from legion.core._launch_record import (
-    LAUNCH_ID,
     GuardianLaunch,
     is_member,
     session_activity_labels,
@@ -229,15 +228,15 @@ def _readers(repo: Path, home: Path, caller: str) -> Iterator[GuardianLaunch]:
                 yield launch
 
 
-def dismiss(repo: Path, home: Path, yes: bool) -> int:
+def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None = None, launched: bool = False) -> int:
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
     repo = code_root(repo)
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
-    caller = require_guardian(repo, home).session_id if LAUNCH_ID in os.environ else ""
-    readers = session_activity_labels(home, _readers(find_place(repo, home).main, home, caller))
+    session_id = require_guardian(repo, home, caller).session_id if launched else ""
+    readers = session_activity_labels(home, _readers(find_place(repo, home).main, home, session_id))
     if readers:
         click.echo(f"Sessions that read this place: {', '.join(readers)}.")
     unfinished = _unfinished_dispatches(home, repo)

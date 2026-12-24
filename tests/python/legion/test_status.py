@@ -499,7 +499,7 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
 
 
 @pytest.mark.integration
-def test_status_handoff_uses_calling_session(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_handoff_uses_calling_session(parity_home: tuple[Path, Path]) -> None:
     repo, home = parity_home
     assert status(repo, home).repository.handoff is None
     seed_guardian(home, "keeper", "# Keeper\n")
@@ -509,14 +509,13 @@ def test_status_handoff_uses_calling_session(parity_home: tuple[Path, Path], mon
     latest = create_session(home, "keeper", "codex", "codex-a", repo)
     save_handoff(home, latest.id, "## Now\nRecent work.")
     assert status(repo, home).repository.handoff is None
-    monkeypatch.setenv("LEGION_LAUNCH_ID", caller_id)
-    assert status(repo, home).repository.handoff == "missing"
+    assert status(repo, home, caller=caller).repository.handoff == "missing"
     path = sessions_folder(home) / caller.session_id / "handoff.md"
     path.write_bytes(b"")
-    assert status(repo, home).repository.handoff == "empty"
-    assert status(repo.parent, home).repository.handoff == "empty"
+    assert status(repo, home, caller=caller).repository.handoff == "empty"
+    assert status(repo.parent, home, caller=caller).repository.handoff == "empty"
     path.write_bytes(b"\xff")
-    report = status(repo, home)
+    report = status(repo, home, caller=caller)
     assert report.repository.handoff == "damaged"
     assert any(f"damaged handoff at {path}" in warning for warning in report.warnings)
 

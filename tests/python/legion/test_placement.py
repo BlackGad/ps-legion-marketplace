@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from dispatch_fakes import JOURNAL_INTENT, reserve
-from launch_fakes import authorize
+from launch_fakes import fixture_caller, authorize
 from settings_fakes import settings_for
 
 from legion.core import _home
@@ -83,6 +83,6 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
         }
     )
     with pytest.raises(DispatchError, match="exists with other inputs"):
-        start(home, request)
+        start(home, request, fixture_caller(home))
     with pytest.raises(DispatchError, match="same account, worker and worktree"):
-        start(home, request.model_copy(update={"id": "next", "resume": "earlier"}))
+        start(home, request.model_copy(update={"id": "next", "resume": "earlier"}), fixture_caller(home))

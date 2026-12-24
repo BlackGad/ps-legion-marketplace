@@ -14,7 +14,7 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
-from launch_fakes import read_contexts, register_launch
+from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
 from legion.core._pack import build_place_pack
@@ -253,7 +253,7 @@ def test_context_write_revalidates_the_receipt_after_waiting(launched: tuple[Pat
 
     monkeypatch.setattr(_guard, "guard", guard_then_lose_the_receipt)
     with pytest.raises(RepositoryError, match="Guardian launch receipt changed"):
-        remember(repo, home, "Owner choice", "repo")
+        remember(repo, home, "Owner choice", "repo", fixture_caller(home))
     assert workflow.read_text(encoding="utf-8") == "fixture"
 
 
@@ -465,7 +465,7 @@ def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> Non
     ):
         if data is not None:
             path.write_bytes(data)
-        brief = takeover_brief(repo, home)
+        brief = takeover_brief(repo, home, fixture_caller(home))
         assert brief.files["handoff"].model_dump() == {"path": str(path), "state": state, "text": text, "truncated": False}
         assert ("handoff.md" in brief.tags) == (state != "damaged")
         if state == "missing":
@@ -480,7 +480,7 @@ def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> N
     outside = scripts.rename(repo.parent / "outside-scripts")
     make_link(scripts, outside)
 
-    entry = takeover_brief(repo, home).files["scripts"]
+    entry = takeover_brief(repo, home, fixture_caller(home)).files["scripts"]
     assert entry.state == "unreadable"
     assert entry.text is None
 
@@ -611,7 +611,7 @@ def test_takeover_lists_main_and_linked_worktree_runs_from_a_session_started_els
     assert reserve(home, "lane-run", repo=lane)
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=plain, guardian="keeper"))
 
-    brief = takeover_brief(lane, home)
+    brief = takeover_brief(lane, home, fixture_caller(home))
 
     assert brief.repository.root == str(repo.resolve())
     assert brief.repository.mode == "Shared"

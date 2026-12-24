@@ -30,6 +30,7 @@ from pydantic import (
 )
 
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._launch_record import GuardianLaunch
 from legion.core._home import (
     is_reparse,
     legion_home,
@@ -933,18 +934,19 @@ def write(
     intent: Optional[str] = None,
     tags: dict[str, str],
     home: Path | None = None,
+    caller: GuardianLaunch | None = None,
 ) -> dict[str, object]:
-    return write_request(group, {**_write_arguments(action, item, why, target, intent, tags), "repo": str(repo)}, home)
+    return write_request(group, {**_write_arguments(action, item, why, target, intent, tags), "repo": str(repo)}, home, caller)
 
 
-def write_request(group: Group, arguments: dict[str, object], home: Path | None) -> dict[str, object]:
+def write_request(group: Group, arguments: dict[str, object], home: Path | None, caller: GuardianLaunch | None) -> dict[str, object]:
     kind, raw, target = validate_write(group, arguments)
     action = cast(str, arguments["action"])
     tags = cast(dict[str, str], arguments["tags"])
     repo = Path(path) if (path := _text(arguments.get("repo"))) is not None else Path.cwd()
     why, intent = _text(arguments.get("why")), _text(arguments.get("intent"))
     home = legion_home(selected_home(home))
-    with _activity.session(repo, home, operation="write") as current:
+    with _activity.session(repo, home, operation="write", caller=caller) as current:
         state = current.state
         try:
             outcome = _plan(state, group, action, kind, raw, target, why, intent)

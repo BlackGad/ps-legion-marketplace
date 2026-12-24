@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import asdict
@@ -14,7 +15,13 @@ from legion.core._context import overseer_pack
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
 from legion.core._home import repo_key, run_folder
-from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    GuardianLaunch,
+    launch_path,
+    publish_launch,
+    read_guardian_launch,
+)
 from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._session_store import create_session
@@ -58,6 +65,10 @@ def authorize(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str = "a", *,
     if repo.is_dir():
         read_contexts(home, launch_id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+
+
+def fixture_caller(home: Path) -> GuardianLaunch | None:
+    return read_guardian_launch(home, os.environ.get(LAUNCH_ID, ""))
 
 
 def read_contexts(home: Path, launch_id: str) -> None:

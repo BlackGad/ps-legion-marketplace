@@ -6,7 +6,7 @@ A Guardian is an assistant with a name. The owner can start a Guardian in an ope
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
-The pages can be tried in a [playable demo](demo/README.md) with invented data.
+The pages can be tried in a [playable demo](demo/README.md) with invented data. The demo still shows an earlier Inbox, copies of sessions and an earlier Status.
 
 ## Who owns what
 
@@ -239,7 +239,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
 | Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `handoff_session` |
-| Own mail | **Not built.** In full, the letters that this session [took and did not finish](post.md#finishing-it), one line each. The number of this Guardian's new letters and one line for each of the first five. Letters taken by its other sessions, with the last activity. How many letters [need the owner](post.md#letters-that-need-the-owner), without their contents. The counts of messages that failed and those that may have arrived |
+| Own mail | **Not built.** One line for every letter that this session [took and did not finish](post.md#finishing-it). The number of this Guardian's new letters and one line for each of the first five. Letters taken by its other sessions, with the last activity. How many letters [need the owner](post.md#letters-that-need-the-owner) and their IDs, without their contents. The counts of messages that failed and those that may have arrived |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |
 | What to send | **Not built.** One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
@@ -271,7 +271,7 @@ The narrower note wins over the wider one. Tone and message format follow the Gu
 A long context costs quota on every read and hides what matters. Each line must pass one test: **does this Guardian need it, in this place, before it starts?** If not, the context holds a hint and the way to open the rest.
 
 - Text that Legion writes stays under 4 KiB per answer. A list that would pass it ends with the number of lines left out and the way to read them.
-- Limits apply when text is entered: 120 characters for a duty and 200 for "What to send" (**Not built**). Nothing is cut later without the owner seeing it.
+- Limits apply when text is entered: 120 characters for a duty and 200 for "What to send" and "What comes in" (**Not built**). Nothing is cut later without the owner seeing it.
 - Legion never shortens the owner's own text. Above 48 KiB it warns and names the owner's parts with their sizes.
 
 ### When it is read again
@@ -342,6 +342,7 @@ sequenceDiagram
     Note over B: Reviews in shop
     B->>P: reply with the result, then done
     P-->>A: notice of the reply
+    A->>P: take the reply, then done
     A->>O: result, to where the request came from
 ```
 

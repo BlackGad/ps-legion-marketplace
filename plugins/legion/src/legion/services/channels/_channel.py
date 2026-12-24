@@ -33,7 +33,6 @@ from legion.core._settings_models import (
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
 from legion.services.channels._inbox import folder_has_pending
-from legion.services.repository._repository import RepositoryError, calling_guardian
 
 
 class ChannelError(Exception):
@@ -122,17 +121,13 @@ def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
 
 
 # Settings are read on every call, so a removed or changed binding stops the next operation.
-def owned_channel(home: Path, tool: str) -> tuple[GuardianLaunch, Channel]:
-    try:
-        launch = calling_guardian(home)
-    except RepositoryError as error:
-        if error.removed_session:
-            raise ChannelError(str(error)) from None
-        raise ChannelError(f"{tool} needs a Guardian launch; open this repository through Legion") from None
+def owned_channel(home: Path, tool: str, launch: GuardianLaunch | None) -> Channel:
+    if launch is None:
+        raise ChannelError(f"{tool} needs a Guardian launch; open this repository through Legion")
     if not launch.channel:
         raise ChannelError("this launch has no channel; relaunch with --channel <id>")
     if binding := launch_binding(_settings_io.load(home), launch):
-        return launch, binding
+        return binding
     raise ChannelError(f"this launch does not own channel {launch.channel}")
 
 

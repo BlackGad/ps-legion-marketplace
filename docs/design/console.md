@@ -142,7 +142,7 @@ Each interactive page that shows something has a command with the same view:
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
 
-The session list includes sessions started in open chats. Their account is blank. Select one in bare `legion` to continue from a copy of the handoff on a chosen account.
+The session list includes sessions started in open chats. Their account is blank. Select one in bare `legion` to continue from a copy of the handoff on a chosen account. **Not built.** [One session with several accounts](guardians.md#one-session-several-accounts) takes the place of copies.
 
 The session list shows short ID, Guardian name, title, account, folder and last activity, with pinned sessions first and each group ordered by most recent activity. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “active 20 min ago” or “active yesterday”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, up to three duties on separate lines, a count of any further duties, and newest session activity. Long duties end after a whole word when one fits. If the first word is too long, the list shows the start of it. JSON includes every full duty. A Guardian with a broken record keeps its row and a repair hint.
 
@@ -167,6 +167,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
+- `issues` takes the place of `data.problems` and of the section Problems, which are built today. The new Status shows no sessions.
 - Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
 - `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
 - The text form prints the fix below the item as a command.
@@ -179,7 +180,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | --- | --- | --- |
 | Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits and Status. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. **Not built.** Channels with connection and failure counts, and Inbox with the number of letters that need the owner | Enter continues on the saved account. Session rows offer `R` Rename, `P` Pin or Unpin, and `X` Delete. “Continue existing session on another account…” opens the copy flow |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group and the earlier accounts](visual-identity.md#sessions) of each session | The same session actions as Start. Back or Esc returns to Start |
-| Continue existing session on another account… | **Built.** First the source session, then the other accounts. If the saved account is unavailable, the console opens the account choice for that session. **Not built.** The session itself goes on there, [without a copy](guardians.md#one-session-several-accounts) | Enter on an account creates and starts the copy. Esc goes back one page. If the copy cannot start, the console returns to the source row |
+| Continue existing session on another account… | **Built.** First the source session, then the other accounts. If the saved account is unavailable, the console opens the account choice for that session. | Enter on an account creates and starts the copy. Esc goes back one page. If the copy cannot start, the console returns to the source row |
 | Continue on another account | **Not built.** It takes the place of the page above and of its rows on Start and All sessions. The session, then the other accounts with the quota that is left. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter goes on there with the same session. Esc goes back |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
@@ -191,7 +192,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Not built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the last three days, filtered by date, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |
 
-- **Built.** Start shows up to five sessions, pinned ones first. The last active session in each line of copies appears alongside pinned rows. Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
+- **Built.** Start shows up to five sessions, pinned ones first. The last active session in each line of copies appears alongside pinned rows, until [a session has several accounts](guardians.md#one-session-several-accounts). Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 

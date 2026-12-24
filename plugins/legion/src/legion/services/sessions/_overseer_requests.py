@@ -1,11 +1,10 @@
-from collections.abc import Mapping
 from pathlib import Path
 
 from legion.core._guardian import Guardian
 from legion.core._guardian_row import guardian_rows
 from legion.core._guardian_store import create_guardian, list_guardians
 from legion.core._home import check_guardian_id, resolve_directory, same_path
-from legion.core._launch_record import REFUSAL, GuardianLaunch, resolve_guardian_call
+from legion.core._launch_record import REFUSAL, GuardianLaunch
 from legion.core._plugin import packaged_skills
 from legion.core._session import CALL_ID_PATTERN, activity_text
 from legion.core._session_copy import copy_session
@@ -20,16 +19,14 @@ OPEN = "Ask the owner which Guardian or short session ID to start here. Run `leg
 FIRST = "Ask the owner for a name and one duty. Start the first Guardian with `overseer` using name and duty from their answer."
 
 
-def overseer_launch(home: Path, environment: Mapping[str, str], session: str | None) -> GuardianLaunch | None:
-    launch = resolve_guardian_call(home, environment, session)
-    if launch and not launch.open_chat and launch.call_id:
+def check_overseer_launch(home: Path, launch: GuardianLaunch) -> None:
+    if not launch.open_chat and launch.call_id:
         try:
             record = read_session(home, launch.session_id)
         except ValueError:
             raise ValueError(REFUSAL) from None
         if record.guardian != launch.guardian or record.tool != launch.tool or record.account != launch.account or not same_path(record.folder, launch.repo):
             raise ValueError(REFUSAL)
-    return launch
 
 
 def start_open_chat(

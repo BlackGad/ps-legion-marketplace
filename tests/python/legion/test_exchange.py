@@ -17,7 +17,7 @@ from typing import IO
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import authorize
+from launch_fakes import fixture_caller, authorize
 from test_target_git import commit_result, git, stage
 from test_target_git import worktree as worktree_fixture
 
@@ -82,7 +82,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
         original.chmod(stat.S_IREAD)
         report.chmod(stat.S_IREAD)
         result.chmod(stat.S_IREAD)
-        assert collect(tmp_path, id).message == f"collected: dispatch {id}"
+        assert collect(tmp_path, id, fixture_caller(tmp_path)).message == f"collected: dispatch {id}"
         assert (output / "report.md").read_bytes() == content
         assert not run.exists()
         if outside:

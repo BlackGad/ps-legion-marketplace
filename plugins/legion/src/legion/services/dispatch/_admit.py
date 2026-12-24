@@ -704,6 +704,7 @@ def _require_orchestrated(repo: Path, *, check_tracked: bool = True) -> None:
 def close_dispatch(
     home: Path,
     id: str,
+    caller: GuardianLaunch | None,
     *,
     progress: Callable[[str], None] | None = None,
     warn: Callable[[str], None] | None = None,
@@ -717,7 +718,7 @@ def close_dispatch(
     launch = json.loads(row["launch"])
     repo = _home.resolve_directory(Path(request["repo"]))
     with _guard.guard(repo) as guard:
-        caller = _repository.require_guardian(repo, home)
+        guardian = _repository.require_guardian(repo, home, caller)
         result = _journal.close_dispatch(home, id)
         if result.startswith("closed:"):
             if git_dir := launch.get("review_git_dir"):
@@ -725,7 +726,7 @@ def close_dispatch(
                 warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
                 if warning:
                     result += f"\n{warning}"
-            warning = _activity.note(repo, home, guard, f"dispatch: closed {id}", caller.guardian)
+            warning = _activity.note(repo, home, guard, f"dispatch: closed {id}", guardian.guardian)
             if warning and warn is not None:
                 warn(warning)
 
@@ -818,8 +819,8 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
     return _RemoteRun(run_layout(path, token), identity, root, system)
 
 
-def start(home: Path, request: Request, *, copy_progress: Callable[[str], None] | None = None) -> Receipt:
-    request, receipt = _admit(home, request, copy_progress=copy_progress)
+def start(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None = None) -> Receipt:
+    request, receipt = _admit(home, request, caller, copy_progress=copy_progress)
     found = attention(home, request.repo)
     payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
     if found.error is not None:
@@ -828,13 +829,13 @@ def start(home: Path, request: Request, *, copy_progress: Callable[[str], None] 
     return receipt
 
 
-def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None] | None) -> tuple[Request, Receipt]:
+def _admit(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None) -> tuple[Request, Receipt]:
     try:
         if is_member(os.environ):
             raise _RefusalError("a member cannot dispatch another member")
         request = _normalize(request)
         _require_orchestrated(request.repo, check_tracked=False)
-        _repository.require_guardian(request.repo, home)
+        guardian = _repository.require_guardian(request.repo, home, caller)
         container = None
         # A repeat checks the project and recorded account binding without contacting a worker.
         _security.project_settings(request.repo)
@@ -904,7 +905,8 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
                 _require_repository(request.repo)
                 with _guard.guard(request.repo) as guard, ExitStack() as preparing:
                     _require_orchestrated(request.repo)
-                    guardian = _repository.require_guardian(request.repo, home)
+                    _repository.recheck_launch(home, guardian, request.repo)
+                    _repository.require_guardian(request.repo, home, guardian)
                     _require_no_update(home)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)

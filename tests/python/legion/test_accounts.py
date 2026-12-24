@@ -11,7 +11,7 @@ import pytest
 import test_activity
 from cli_runner import run
 from filelock import FileLock
-from launch_fakes import read_contexts, register_launch
+from launch_fakes import fixture_caller, read_contexts, register_launch
 from launcher_fakes import (
     fake_cli,
     only_on_path,
@@ -40,7 +40,7 @@ def memory_authority(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_remember_logs_notes_entry(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = memory_authority(local, monkeypatch)
     text = "Use short summaries"
-    receipt = remember(local, home, text, "team")
+    receipt = remember(local, home, text, "team", fixture_caller(home))
     assert receipt.status == "saved"
     assert text in Path(receipt.path).read_text(encoding="utf-8")
     entry = test_activity.entries(local)[-1]
@@ -49,11 +49,11 @@ def test_remember_logs_notes_entry(local: Path, monkeypatch: pytest.MonkeyPatch)
 
 def test_skipped_remember_logs_nothing(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = memory_authority(local, monkeypatch)
-    assert remember(local, home, "Use short summaries", "team").status == "saved"
+    assert remember(local, home, "Use short summaries", "team", fixture_caller(home)).status == "saved"
     before = test_activity.entries(local)
     assert before[-1]["what"] == "notes: saved to team"
     read_contexts(home, os.environ["LEGION_LAUNCH_ID"])
-    assert remember(local, home, "Use short summaries", "team").status == "skipped"
+    assert remember(local, home, "Use short summaries", "team", fixture_caller(home)).status == "skipped"
     assert test_activity.entries(local) == before
 
 

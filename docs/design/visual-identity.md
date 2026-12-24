@@ -219,6 +219,7 @@ Workers ────────────────────────
 ```
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
+- A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
@@ -448,7 +449,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 ❯ Type yes to allow orders:
 ```
 
-- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item or a duty, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
+- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item, a duty, a letter or all finished letters, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
 - The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -555,6 +556,7 @@ Used for ───────────────────────�
 Used for ─────────────────────────────────────────────────────────────
   Purpose         ←  Leave messages for a repository
   Repository      C:\Projects\blog
+  What comes in   problems that visitors report
 ```
 
 - The part outside the topics has the same page without the section Topic and without Delete.

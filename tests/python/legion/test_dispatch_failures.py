@@ -6,7 +6,7 @@ from pathlib import Path
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import authorize
+from launch_fakes import fixture_caller, authorize
 
 from legion.core import _home
 from legion.services.dispatch import _journal, collect, wait
@@ -42,7 +42,7 @@ def test_runner_keeps_safe_failure_reasons(tmp_path: Path, monkeypatch: pytest.M
 
     first = collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
     waited = wait(tmp_path, "task-1", timeout=0)
-    repeat = collect(tmp_path, "task-1")
+    repeat = collect(tmp_path, "task-1", fixture_caller(tmp_path))
     assert repeat.state == "settled"
     repeated = repeat.message
     assert waited.code == int(code != 0)
@@ -68,11 +68,11 @@ def test_late_collection_keeps_the_model_failure(tmp_path: Path, monkeypatch: py
     assert wait(tmp_path, "task-1", timeout=0).code == 4
     _seal(tmp_path, COPILOT_ERROR, 1, has_report=False)
 
-    assert collect(tmp_path, "task-1").message == f"collected: dispatch task-1: collected later. {MODEL_REASON}"
+    assert collect(tmp_path, "task-1", fixture_caller(tmp_path)).message == f"collected: dispatch task-1: collected later. {MODEL_REASON}"
     waited = wait(tmp_path, "task-1", timeout=0)
     assert waited.code == 1
     assert MODEL_REASON in waited.lines[0]
-    assert MODEL_REASON in collect(tmp_path, "task-1").message
+    assert MODEL_REASON in collect(tmp_path, "task-1", fixture_caller(tmp_path)).message
 
 
 @pytest.mark.parametrize(
