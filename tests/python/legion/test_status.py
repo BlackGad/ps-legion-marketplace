@@ -14,6 +14,7 @@ from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
 from launch_fakes import register_launch, seed_guardian
 from legion.core import _validate
+from legion.core._generated import owner_shell_literal
 from legion.core._home import dispatch_journal
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult
@@ -468,7 +469,7 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
 
     assert run(args) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "2 more: legion session list" in lines
+    assert f"2 more: legion --home {owner_shell_literal(str(home))} session list" in lines
     assert [line.split()[1] for line in lines if line.split()[:1] in (["keeper"], ["river"]) and "active" in line] == newest[:5]
 
 
