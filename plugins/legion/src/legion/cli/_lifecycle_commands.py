@@ -61,20 +61,25 @@ def _run_lifecycle(
     from legion.core._run import bound_commands
     from legion.core._settings_io import load_or_empty
     from legion.services.installation import _tool_install
-    from legion.services.lifecycle import _lifecycle
+    from legion.services.lifecycle import _install_plan, _plugins, _uninstall
+    from legion.services.lifecycle._account_guidance import account_guidance
+    from legion.services.lifecycle._errors import ERRORS, INSTALL_ERRORS
+    from legion.services.lifecycle._legion_command import COMMAND_TARGET
+    from legion.services.lifecycle._saved_path import saved_path
+    from legion.services.lifecycle._version_stamp import VersionStamp
 
     home = context.meta["session_home"]
     from legion.core._apply import apply
 
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...", err=True)
-    commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
-    errors = _lifecycle.INSTALL_ERRORS if intent == "install" else _lifecycle.ERRORS
+    commands = bound_commands(_plugins.COMMAND_SECONDS) if intent == "update" else nullcontext()
+    errors = INSTALL_ERRORS if intent == "install" else ERRORS
     try:
-        with _lifecycle.saved_path(), commands:
+        with saved_path(), commands:
             if intent in ("uninstall", "purge"):
-                context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
-            changes = _lifecycle.plan(
+                context.exit(_uninstall.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
+            changes = _install_plan.plan(
                 home,
                 intent,
                 source=source,
@@ -85,11 +90,11 @@ def _run_lifecycle(
             )
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
-            if intent == "install" and code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets:
-                if any(step.target == _lifecycle.COMMAND_TARGET for step in changes.steps):
-                    _lifecycle.finish_install(home)
+            if intent == "install" and code == 0 and COMMAND_TARGET in results.ready_targets:
+                if any(step.target == COMMAND_TARGET for step in changes.steps):
+                    VersionStamp(home).record_installed()
                 if not load_or_empty(home).agents:
-                    guidance = _lifecycle.account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools, legion=owner_hint(context))
+                    guidance = account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools, legion=owner_hint(context))
                     click.echo("No accounts yet.\n" + "\n".join(guidance), err=True)
             if results.summary:
                 click.echo(results.summary)

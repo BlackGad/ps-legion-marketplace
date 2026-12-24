@@ -39,9 +39,11 @@ from legion.services.lifecycle._targets import (
     LEGION_MARKETPLACE,
     LEGION_PLUGIN,
     PluginError,
+    UpdateTarget,
 )
 
 Copy = tuple[str, Path]
+COMMAND_SECONDS = 180.0
 
 
 @dataclass(frozen=True)
@@ -56,17 +58,6 @@ class PluginState:
     enabled: bool
     version: str | None
     shared_marketplace: bool
-
-
-@dataclass(frozen=True)
-class UpdateTarget:
-    tool: str
-    name: str
-    say: Say
-
-    @property
-    def label(self) -> str:
-        return f"{self.tool} for {self.name}"
 
 
 @dataclass(frozen=True)
@@ -217,6 +208,12 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
         raise
 
 
+def remove(entry: CatalogTool, folder: Path, arguments: list[list[str]], dry_run: bool, say: Say) -> str:
+    for command in arguments:
+        run_step(entry, command, folder, dry_run, say)
+    return "previewed" if dry_run else "removed"
+
+
 def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target: UpdateTarget | None = None) -> Copy | None:
     state = _plugin_state(entry, folder, LEGION_PLUGIN, target)
     if not state.enabled:
@@ -287,7 +284,6 @@ def install(
     entry: CatalogTool,
     folder: Path,
     source: Source,
-    dry_run: bool,
     say: Callable[[str], None],
     *,
     pin: PluginPin | None = None,
@@ -303,14 +299,11 @@ def install(
         return before, "already done"
 
     before_digest = None
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
-        if updating and before:
-            before_digest = _targets.plugin_digest(before[1])
+    folder.mkdir(parents=True, exist_ok=True)
+    if updating and before:
+        before_digest = _targets.plugin_digest(before[1])
     for arguments in prepared.commands:
-        run_step(entry, arguments, folder, dry_run, say, quiet=target is not None)
-    if dry_run:
-        return before, "previewed"
+        run_step(entry, arguments, folder, False, say, quiet=target is not None)
     if pin:
         item = _marketplace_item(entry, folder, pin.marketplace, target)
         if _marketplace_origin(entry, folder, item, pin.marketplace) != (pin.source, pin.tag):

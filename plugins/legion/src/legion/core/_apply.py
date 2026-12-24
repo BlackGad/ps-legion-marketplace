@@ -72,13 +72,18 @@ class Results:
         return int(bool(self.failures))
 
 
-def _approved() -> bool:
+def approved() -> bool:
     click.echo("Apply? [y/N]")
     try:
         answer = sys.stdin.readline() if sys.stdin is not None else ""
     except (EOFError, OSError, ValueError):
         answer = ""
     return answer.strip().lower() in ("y", "yes")
+
+
+# The action of a step whose plan already failed.
+def raise_error(error: Exception, _say: Say) -> str:
+    raise error
 
 
 def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
@@ -117,7 +122,7 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     for step in changes.steps:
         say(f"  {step.line}")
     needs_yes = (changes.name == "install" and bool(changes.steps)) or any(step.needs_yes for step in changes.steps)
-    if not (yes or changes.dry_run) and needs_yes and not _approved():
+    if not (yes or changes.dry_run) and needs_yes and not approved():
         flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
         say(f"Nothing changed. Run again with {flag} to apply.")
         return False
@@ -177,7 +182,7 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
         if changes.dry_run or not results.failures:
             click.echo(_DRY_RUN_RESULT if changes.dry_run else "Legion is already up to date.")
         return results
-    if not yes and not _approved():
+    if not yes and not approved():
         click.echo("Update declined. Nothing changed.")
         return results
     updated = False

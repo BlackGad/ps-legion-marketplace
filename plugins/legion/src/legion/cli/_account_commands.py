@@ -119,7 +119,7 @@ def _account_add_tool(context: click.Context, tool: str | None, account_id: str 
     from legion.core._settings_models import NAME_PATTERN
     from legion.core._validate import load_tool_descriptor
     from legion.services.installation._tool_install import ToolInstallError, load_tools
-    from legion.services.lifecycle._lifecycle import account_guidance
+    from legion.services.lifecycle._account_guidance import account_guidance
 
     legion = owner_hint(context)
     try:
@@ -199,7 +199,7 @@ def account_add(
     if provider is None:
         if endpoint or deployments or default_model or aliases or standard or list_only:
             raise click.UsageError("Foundry options require --provider foundry")
-        from legion.services.lifecycle._lifecycle import add_account
+        from legion.services.lifecycle._account_add import add_account
 
         context.exit(add_account(context.meta["session_home"], tool, account_id, worker_id, yes=yes, source=source, legion=owner_hint(context), approval=approval))
     if not endpoint:
@@ -214,7 +214,8 @@ def account_add(
         apply,
     )
     from legion.services.accounts import _accounts
-    from legion.services.lifecycle._lifecycle import ERRORS, add_notes_step
+    from legion.services.lifecycle._errors import ERRORS
+    from legion.services.lifecycle._home_files import add_notes_step
 
     home = context.meta["session_home"]
 
