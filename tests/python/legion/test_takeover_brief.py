@@ -203,7 +203,7 @@ def test_context_write_refuses_override_for_nonpersonal_scopes(launched: tuple[P
     [
         ("team", "Private", "Shared mode"),
         ("team", "none", "Shared mode"),
-        ("repo", "none", "This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository."),
+        ("repo", "none", "This folder has no usable .legion setup. In a Git repository, legion repository setup creates it."),
     ],
 )
 def test_context_write_refuses_scope_for_repository_mode(launched: tuple[Path, Path], scope: str, mode: str, refusal: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:
@@ -581,7 +581,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("case", ["no-launch", "role", "task", "no-receipt", "wrong-repo"])
+@pytest.mark.parametrize("case", ["no-launch", "role", "task", "no-receipt"])
 def test_takeover_brief_refuses_callers_without_a_guardian_launch(launched: tuple[Path, Path], case: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     if case == "no-launch":
@@ -592,14 +592,30 @@ def test_takeover_brief_refuses_callers_without_a_guardian_launch(launched: tupl
         monkeypatch.setenv("LEGION_TASK", "fixture.md")
     if case == "no-receipt":
         launch_path(home, os.environ["LEGION_LAUNCH_ID"]).unlink()
-    if case == "wrong-repo":
-        receipt = launch_path(home, os.environ["LEGION_LAUNCH_ID"])
-        receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "repo": str(repo.parent)}), encoding="utf-8")
     assert run(TAKEOVER) == 1
     if case in ("role", "task"):
         assert_failed_answer(capsys, "The Legion bridge refuses member sessions", code="refused")
     else:
         assert_failed_answer(capsys, f"open this repository through Legion: no Guardian launch for {repo}")
+
+
+@pytest.mark.integration
+def test_takeover_lists_main_and_linked_worktree_runs_from_a_session_started_elsewhere(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, home = launched
+    commit(repo)
+    lane = repo.parent / "lane"
+    git(repo, "worktree", "add", "--detach", str(lane))
+    plain = repo.parent / "plain"
+    plain.mkdir()
+    assert reserve(home, "main-run", repo=repo)
+    assert reserve(home, "lane-run", repo=lane)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=plain, guardian="keeper"))
+
+    brief = takeover_brief(lane, home)
+
+    assert brief.repository.root == str(repo.resolve())
+    assert brief.repository.mode == "Shared"
+    assert {row.id for row in brief.dispatches.items} == {"main-run", "lane-run"}
 
 
 @pytest.mark.integration

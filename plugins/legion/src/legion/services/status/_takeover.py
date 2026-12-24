@@ -135,16 +135,14 @@ def takeover_launch(folder: Path, home: Path) -> GuardianLaunch:
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot read a takeover brief.")
     place = find_place(folder, home)
-    receipt = calling_guardian(home, place.main)
-    if not same_path(find_place(receipt.repo, home).main, place.main):
-        raise RepositoryError(f"open this repository through Legion: no Guardian launch for {place.main}")
-    return receipt
+    return calling_guardian(home, place.main)
 
 
 def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
     home = resolve_directory(legion_home(home))
     receipt = takeover_launch(folder, home)
-    repo = find_place(folder, home).main
+    place = find_place(folder, home)
+    repo = place.main
     settings_state, settings, _ = read_settings_state(home)
     channel = receipt.channel if _channel.launch_binding(settings, receipt) is not None else ""
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=channel, session=receipt.session_id or None)
@@ -173,6 +171,8 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
             handoff_warning.append(handoff.message)
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
+    if not same_path(place.worktree, repo):
+        dispatches.extend(dispatch_status(place.worktree, home, dispatch_warnings))
     return TakeoverBrief(
         repository=BriefRepository(root=str(repo), mode=repository_mode(repo)),
         launch=launch,

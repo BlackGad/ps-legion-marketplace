@@ -94,7 +94,6 @@ def test_launcher_lists_and_refuses_a_guardian_with_a_broken_record(repo: Path, 
         assert run(["--home", str(home), "--repo", str(repo), "--account", "copilot-a", "--no-channel"]) == 1
     assert "fixture" in screen.getvalue()
     assert "fixture/guardian.json is unreadable. Fix: Restore a regular guardian.json" in capsys.readouterr().err
-    assert not (repo / ".legion/guardian").exists()
 
 
 @pytest.mark.integration
@@ -112,7 +111,6 @@ def test_existing_guardian_gets_details_once_without_changing_its_id(repo: Path,
     assert profile.read_text(encoding="utf-8") == "# Fixture\n"
     assert profile.with_name("notes.md").read_text(encoding="utf-8") == ""
     assert _home.settings_path(home).read_bytes() == settings
-    assert not (repo / ".legion/guardian").exists()
     assert json.loads(recording_account.read_bytes())["receipt"]["guardian"] == "fixture"
     scripted_input(monkeypatch, "", terminal=False)
     assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "copilot-a", "--no-channel"]) == 0
@@ -286,7 +284,6 @@ def test_prepared_admission_refuses_when_the_row_changed_after_build(repo: Path,
     with pytest.raises(_overseer.OverseerError, match="channel settings changed since this launch was prepared"):
         original_start(repo, launch)
     assert not recording_account.exists()
-    assert not (repo / ".legion/guardian").exists()
     assert not _home.guardian_profile(home, "fixture").exists()
     assert not list(_home.run_folder(home).glob("*.pid"))
     assert not list(_home.run_folder(home).glob("*.launch"))
@@ -359,7 +356,6 @@ def test_missing_token_skips_a_default_channel_and_refuses_a_required_one(
     setup = TELEGRAM_SETUP if kind == "telegram" else "configure the fixture"
     assert capsys.readouterr().err.splitlines()[-1] == f"Error: {token} is missing; {setup}"
     assert not token.parent.exists()
-    assert not (repo / ".legion/guardian").exists()
     assert not sessions_folder(home).exists()
     assert not recording_account.exists()
     assert run(command) == 0
@@ -505,7 +501,6 @@ def test_fast_start_selects_or_creates_a_guardian_without_repository_setup(
     assert "Which Guardian?" in first
     assert first.index("fixture · developer") < first.index("+ New Guardian")
     assert recording_account.is_file()
-    assert not (repo / ".legion/guardian").exists()
     if create:
         assert "Guardian id: sentinel" in first
         assert "Guardian id [" not in first
@@ -586,7 +581,6 @@ def test_fast_start_derives_an_available_guardian_id(
     assert output.err.splitlines() == ["starting overseer: claude-a, console only", f"session {list_sessions(home, pytest.fail)[0].id}"]
     assert f"Guardian id: {guardian}" in screen.getvalue()
     assert "Persona and tone (optional, you can change it later in conversation)" in screen.getvalue()
-    assert not (repo / ".legion/guardian").exists()
     assert (home / ".legion/guardians" / guardian / "profile.md").read_text(encoding="utf-8") == f"# {name}\n"
     assert recording_account.is_file()
 
@@ -634,7 +628,6 @@ def test_cancelled_launch_leaves_home_and_folder_unchanged(
         assert run(["--home", str(home)]) == 1
         assert "--guardian <id> --account <id>" in capsys.readouterr().err
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
-    assert not (repo / ".legion/guardian").exists()
     assert sorted(path.name for path in (home / ".legion/guardians").iterdir()) == ["fixture"]
     assert not sessions_folder(home).exists()
 
@@ -1090,8 +1083,6 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(repo: Path, tmp
             first.communicate(timeout=20)
             second.communicate(timeout=20)
     assert winner.returncode == 0
-    assert not (repo / ".legion/guardian").exists()
-    assert not (other_repo / ".legion/guardian").exists()
     guardians = _home.guardians_folder(home)
     folder = guardians / "shared"
     profile = folder / "profile.md"
@@ -1111,7 +1102,6 @@ def test_start_discards_a_crashed_launch_note(repo: Path, home: Path) -> None:
     _launch_record.publish_launch(note, "copilot", "copilot-a", guardian="fixture", repo=repo, channel="")
     launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture")
     assert _overseer.start_launch(repo, launch) == 0
-    assert not (repo / ".legion/guardian").exists()
     assert not note.exists()
 
 
@@ -1188,22 +1178,6 @@ def test_launch_and_continue_from_a_repository_subfolder(home: Path, tmp_path: P
 
 
 @pytest.mark.integration
-def test_continuation_ignores_unused_repository_assignment(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    session = seed_session(home, repo, "codex-a", THREAD)
-    codex_transcript(home, THREAD)
-    assignment = repo / ".legion/guardian"
-    assignment.write_text("invalid guardian ID\n", encoding="utf-8")
-    git = shutil.which("git")
-    assert git
-    subprocess.run([git, "-C", str(repo), "add", "-f", ".legion/guardian"], check=True)
-    calls = fake_account(monkeypatch, 0)
-
-    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == 0
-    assert calls[0][0] == "codex-a"
-    assert assignment.read_text(encoding="utf-8") == "invalid guardian ID\n"
-
-
-@pytest.mark.integration
 def test_channel_refusal_leaves_repository_unconfigured(unconfigured_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     scripted_input(monkeypatch, "", terminal=False)
 
@@ -1213,20 +1187,31 @@ def test_channel_refusal_leaves_repository_unconfigured(unconfigured_repo: Path,
     assert ".env is missing" in error
     assert not (unconfigured_repo / ".legion/configuration/project.json").exists()
     assert not (unconfigured_repo / ".legion/state").exists()
-    assert not (unconfigured_repo / ".legion/guardian").exists()
     assert not recording_account.exists()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("kind", ["personalisation", "project"])
-def test_validation_refuses_before_history_or_launch(home: Path, repo: Path, launched: list, kind: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    path = _home.settings_path(home) if kind == "personalisation" else repo / ".legion/configuration/project.json"
+def test_validation_refuses_before_history_or_launch(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    path = _home.settings_path(home)
     path.write_text('{"schemaVersion":99}', encoding="utf-8")
     with terminal_keys(monkeypatch):
         assert run(["--home", str(home), "--repo", str(repo)]) == 1
     assert "schemaVersion" in capsys.readouterr().err
     assert not sessions_folder(home).exists()
     assert not launched
+
+
+@pytest.mark.integration
+def test_launch_and_continue_with_an_invalid_project_file(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = repo / ".legion/configuration/project.json"
+    project.write_text('{"schemaVersion":99}', encoding="utf-8")
+    calls = fake_account(monkeypatch, 0)
+
+    assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "codex-a", "--no-channel"]) == 0
+    session = saved_launch(repo, home)
+    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == 0
+    assert [call[3] for call in calls] == [repo, repo]
+    assert project.read_text(encoding="utf-8") == '{"schemaVersion":99}'
 
 
 @pytest.mark.parametrize(("tool", "channels", "expected"), [("copilot", (), "copilot-a"), ("claude", ("main",), "claude-a")])
@@ -2180,22 +2165,12 @@ def test_continuation_refuses_a_replaced_repository(home: Path, repo: Path) -> N
         _overseer.continue_session(home, session.id)
 
 
-@pytest.mark.parametrize(
-    ("problem", "message"),
-    [
-        ("project", "project.json: invalid JSON"),
-        ("guardian", "is missing, so restore the Guardian or choose New session"),
-    ],
-)
-def test_continuation_refusal_explains_the_problem(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, problem: str, message: str) -> None:
-    session = seed_session(home, repo, "codex-a", THREAD, guardian="gone" if problem == "guardian" else "fixture")
-    if problem == "project":
-        (repo / _repository.PROJECT_FILE).write_text("{", encoding="utf-8")
-    else:
-        codex_transcript(home, THREAD)
+def test_continuation_refusal_explains_a_missing_guardian(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = seed_session(home, repo, "codex-a", THREAD, guardian="gone")
+    codex_transcript(home, THREAD)
     with terminal_keys(monkeypatch, "\x1b[B\r\x1b\r", columns=160, rows=28) as screen:
         assert run(["--home", str(home)]) == 0
-    assert message in screen.getvalue()
+    assert "is missing, so restore the Guardian or choose New session" in screen.getvalue()
     assert f"❯ {session.id}" in screen.getvalue()
 
 

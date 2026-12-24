@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
@@ -35,6 +37,17 @@ def write_orchestrated_scaffold(repo: Path) -> None:
     # The files a repository needs to count as orchestrated; the caller tracks them in Git.
     write_scaffold(repo)
     write_json(repo / ".legion/configuration/project.json", {"schemaVersion": 1})
+
+
+def track_scaffold(repo: Path) -> None:
+    write_orchestrated_scaffold(repo)
+    (repo / ".legion/state").mkdir()
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
+    subprocess.run([git, "-C", str(repo), "add", ".legion/configuration", ".legion/scripts"], check=True)
+    subprocess.run([git, "-C", str(repo), "-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture"], check=True)
+    backlog_list(repo)
 
 
 def item(identifier: str, title: str, status: str, **more: Any) -> dict[str, Any]:

@@ -193,7 +193,7 @@ status report and `action` selects what to do. `context`, `limits` and
 
 | Tool | Actions and inputs |
 | --- | --- |
-| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt for the repository. |
+| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt. |
 | `limits` | `accounts` lists the accounts to check. |
 | `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
 | `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |

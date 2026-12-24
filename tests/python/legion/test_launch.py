@@ -51,7 +51,6 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
     for name in _home.REQUIRED_FILES:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
-    (repo / ".legion/guardian").write_text("fixture-guardian\n", encoding="utf-8")
     seed_guardian(repo, "fixture-guardian", "# Fixture\n")
     return Launch(account=account, home=str(repo), arguments=arguments, guardian="fixture-guardian")
 

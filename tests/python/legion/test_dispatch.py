@@ -1908,7 +1908,7 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
     shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
-    with pytest.raises(DispatchError, match=r"^This folder has no usable \.legion setup\. Ask the owner to run legion repository setup in the repository\.$"):
+    with pytest.raises(DispatchError, match=r"^This folder has no usable \.legion setup\. In a Git repository, legion repository setup creates it\.$"):
         start(dispatch.home, request)
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert _journal.get(dispatch.home, "automatic") is None

@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from legion.cli.reports._report import Reading, ReportError, report_errors
-from legion.core._home import legion_home, resolve_directory, same_path
-from legion.core._place import Place, find_place
+from legion.core._home import legion_home
+from legion.core._place import find_place
 from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, repository_mode
 
 if TYPE_CHECKING:
@@ -21,11 +21,7 @@ def strategy_reading[T: GoalList | GoalShow | BacklogList](data: T) -> Reading[T
 
 
 def roadmap_folder(folder: Path, home: Path | None) -> Path:
-    folder = resolve_directory(folder)
-    selected_home = resolve_directory(legion_home(home))
-    if Place(folder, folder, at_home=same_path(folder, selected_home)).sealed:
-        return folder
-    place = find_place(folder, selected_home)
+    place = find_place(folder, legion_home(home))
     if place.sealed and repository_mode(place.main) != "none":
         return place.main
     raise ReportError(MISSING_REPOSITORY_SETUP)

@@ -48,7 +48,8 @@ _HEADER = (
 )
 _SAFETY = "Ask before installing. Speak in plain words."
 _OVERSEER_DEFAULT = (
-    "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. Dispatch tasks through Legion and review the results before delivery. "
+    "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. "
+    "Dispatch tasks through Legion where the folder has .legion and review the results before delivery. "
     "Before the first change in a repository with no .legion, offer setup once per session for that repository and, if the owner declines, continue without project memory."
 )
 _MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer."

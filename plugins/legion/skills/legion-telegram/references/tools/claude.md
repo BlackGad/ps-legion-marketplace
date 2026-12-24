@@ -10,7 +10,7 @@
     "steps": [
       "Create a bot with BotFather using /newbot if you do not already have one for this channel.",
       "Save the token privately in {token_path} as TELEGRAM_BOT_TOKEN=<token from BotFather> (unquoted).",
-      "In the same repository and Legion home, run {command} to open Claude for pairing.",
+      "In the same Legion home, run {command} to open Claude for pairing.",
       "Message the bot privately and approve access in Claude with /telegram:access. Legion finishes pairing at the end of that turn."
     ]
   },

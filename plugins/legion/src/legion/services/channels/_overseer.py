@@ -38,7 +38,6 @@ from legion.core._launch_record import (
     publish_launch,
 )
 from legion.core._output import NO_ACCOUNTS, error_line
-from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._session_store import (
     SHORT_ID,
@@ -69,7 +68,6 @@ from legion.services.channels import (
     _telegram,
 )
 from legion.services.channels._guardian_choice import GuardianChoice
-from legion.services.repository import _repository
 
 LAUNCH_OPTIONS = "legion --guardian <id> --account <id>"
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
@@ -551,12 +549,6 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
     return code
 
 
-def _validate_project(project: Path) -> None:
-    issues = _validate.project_issues(project)
-    if issues:
-        raise OverseerError("; ".join(issues))
-
-
 def check_pairing(settings: PersonalisationSettings, pair: str, kind: str, home: Path, guardian: str | None = None, *, new: bool = False) -> None:
     if not re.fullmatch(NAME_PATTERN, pair):
         raise OverseerError(f"id '{pair}' must match ^{NAME_PATTERN}$")
@@ -638,15 +630,10 @@ def check_launch_options(*, channels: tuple[str, ...], no_channel: bool, pair: s
         raise OverseerError("choose --channel or --no-channel, not both")
 
 
-def launch_folder(path: Path, home: Path) -> Path:
+def launch_folder(path: Path) -> Path:
     folder = _home.resolve_directory(path)
     if not folder.is_dir():
         raise OverseerError(f"Choose an existing folder: {path}")
-    place = find_place(folder, home)
-    if place.sealed:
-        project = (place.main if place.private else place.worktree) / _repository.PROJECT_FILE
-        if project.exists():
-            _validate_project(project)
     return folder
 
 
@@ -713,7 +700,7 @@ def continue_session(
             raise OSError
     except (OSError, RuntimeError):
         raise OverseerError(f"The folder for session {session_id} is unavailable, so restore its original folder.") from None
-    repo = launch_folder(folder, home)
+    repo = launch_folder(folder)
     settings = _settings_io.load_or_empty(home)
     agent = next((item for item in settings.agents if item.id == session.account and item.tool == session.tool), None)
     if agent is None or not _leads(settings, agent):

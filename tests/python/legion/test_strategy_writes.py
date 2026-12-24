@@ -372,7 +372,7 @@ def test_write_refuses_a_repository_without_orchestration(tmp_path: Path) -> Non
     failed, value = call(repo, "backlog_write", {**ADDS_BY_TOOL["backlog_write"], "tags": {}})
 
     assert failed, value
-    assert value == "Error executing tool backlog_write: This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository."
+    assert value == "Error executing tool backlog_write: This folder has no usable .legion setup. In a Git repository, legion repository setup creates it."
     assert not (repo / ".legion").exists()
     assert git(repo, "rev-parse", "HEAD") == head
 

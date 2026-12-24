@@ -348,6 +348,26 @@ def test_stop_in_another_repository_checks_context_without_dispatch_reminders(tm
 
 
 @pytest.mark.integration
+def test_stop_reminds_a_session_started_in_a_plain_folder_about_runs_in_a_place_it_read(tmp_path: Path, hook_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    home, repo = make_repo(tmp_path, receipt_repo=plain)
+    open_runs(home, repo)
+    read_current(home)
+    launch = read_guardian_launch(home, LAUNCH)
+    assert launch is not None
+    place = find_place(repo, home)
+    reads = Reads(home, launch)
+    reads.record(place.key, overseer_pack(home, launch, place).read_tag, reads.generation)
+
+    assert decision(run_command(hook_startup, "command", home, plain, STOP)) == {
+        "decision": "block",
+        "reason": "Wait on run build-a and collect run build-b.",
+    }
+
+
+@pytest.mark.integration
 def test_stop_allows_with_a_zero_budget(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)

@@ -32,7 +32,7 @@ from legion.core._text import (
 )
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
-MISSING_REPOSITORY_SETUP = "This folder has no usable .legion setup. Ask the owner to run legion repository setup in the repository."
+MISSING_REPOSITORY_SETUP = "This folder has no usable .legion setup. In a Git repository, legion repository setup creates it."
 GENERATED_FILES = (
     *REQUIRED_FILES,
     "scripts/check-task.ps1",

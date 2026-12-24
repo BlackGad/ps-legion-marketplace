@@ -18,7 +18,7 @@ If the base or `overseer` says your session was removed, stop Guardian work in t
 
 ## Takeover brief
 
-After the full context read, call `status` once with `view=takeover` and finish any pages using the shared rule above. If discovery or startup fails, report the fallback and run `legion mcp status -p view takeover`. Add `-p repo <repo>` from a different directory. On refusal, follow the [takeover checks](#takeover-checks).
+After the full context read, call `status` once with `view=takeover` and finish any pages using the shared rule above. If discovery or startup fails, report the fallback and run `legion mcp status -p view takeover`. Set `repo` to the place you want to read. In the shell, pass `-p repo <folder>` when it differs from the current directory. On refusal, follow the [takeover checks](#takeover-checks).
 
 Use the session handoff preview. If it is `truncated`, read all pages of `context({"session":"<short ID>"})` using `launch.session` from the brief. Start from the [template](handoff-template.md) for a missing or empty handoff. If the part is damaged, use the same context call to read its available text and repair message. Keep the work you can recover and save a replacement with the returned tag. Check the project and scripts files the brief points to. For a collection marked `partial`, run its `full_read` command from the brief's repository. If strategy reports `interrupted`, show the owner the message before any roadmap write and follow the [strategy recovery and tag rules](read-tools.md#strategy).
 
@@ -40,7 +40,7 @@ To start a Guardian session, ask the owner to run `legion` from any folder and c
 
 At takeover, continue only after a complete context read and a successful takeover brief. Goals and backlog writes, dispatch and manual settlement check whether this session has read the current base and the relevant place.
 
-For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read.
+For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open a Guardian with `legion`. After fixing the cause, start again with the full context read.
 
 ## Save the handoff
 

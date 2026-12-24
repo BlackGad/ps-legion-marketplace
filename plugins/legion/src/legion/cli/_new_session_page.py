@@ -179,7 +179,7 @@ def launch(
                 click.echo(message, err=True)
                 return None
         raise _overseer.OverseerError(message)
-    repo = _overseer.launch_folder(repo, home)
+    repo = _overseer.launch_folder(repo)
     pairing_kind = "telegram" if kind is None else kind
     if pair is not None:
         check_pairing_request(settings, home, pair, pairing_kind, account=account, tool=tool, terminal=interactive_input, owner_command=owner_command)

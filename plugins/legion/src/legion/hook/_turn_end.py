@@ -26,7 +26,7 @@ from legion.core._launch_record import (
     is_member,
     read_guardian_launch,
 )
-from legion.core._place import find_place
+from legion.core._place import Place, find_place
 from legion.core._reads import Reads
 from legion.core._session_store import session_removed, touch_session
 from legion.core._settings_io import SettingsError, load_or_empty
@@ -66,58 +66,58 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if not rule or event.get(rule[0]) != rule[1]:
         return {}
     touch_session(home, launch.session_id)
-    cwd = event.get("cwd")
-    repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
-    same_repository = same_path(find_repo_root(launch.repo), repo)
     pairing = environment.get(PAIRING, "")
-    if (
-        same_repository
-        and pairing
-        and launch.pairing == ("telegram", pairing)
-        and environment.get(PAIRING_KIND) == "telegram"
-        and not launch.channel
-        and launch.tool == _channel._descriptor("telegram").pairing_tool
-    ):
-        result = finish_pairing(pairing, home, launch.guardian)
-        return {"systemMessage": result} if result else {}
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+    if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
+        cwd = event.get("cwd")
+        repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
+        if same_path(find_repo_root(launch.repo), repo):
+            result = finish_pairing(pairing, home, launch.guardian)
+            return {"systemMessage": result} if result else {}
+    if time.monotonic() >= deadline:
         return {}
-    reason = ""
-    if same_repository:
-        found = attention(home, repo, budget_seconds=remaining)
+    launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
+    places = _session_places(home, launch, launch_place)
+    reasons = []
+    for place in places:
+        found = attention(home, place.worktree, budget_seconds=deadline - time.monotonic())
         if found.error:
             return {}
-        reason = attention_reason(found)
+        if reason := attention_reason(found):
+            reasons.append(reason)
     if time.monotonic() >= deadline:
         return {}
     context_messages = ""
     try:
-        if (context_messages := _context_reason(home, launch)) and (versions := stale_skills(launch.tool, environment)):
+        if (context_messages := _context_reason(home, launch, places, launch_place)) and (versions := stale_skills(launch.tool, environment)):
             loaded, installed = versions
             context_messages += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
     except (OSError, RuntimeError, ValueError):
         pass  # A context error still permits an attention reminder.
     if context_messages and time.monotonic() < deadline:
-        reason = f"{reason}\n{context_messages}" if reason else context_messages
-    return {"decision": "block", "reason": reason} if reason else {}
+        reasons.append(context_messages)
+    return {"decision": "block", "reason": "\n".join(reasons)} if reasons else {}
 
 
-def _context_reason(home: Path, launch: GuardianLaunch) -> str:
+def _session_places(home: Path, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:
+    places = {launch_place.key: launch_place} if launch_place else {}
+    if launch.session_id:
+        with suppress(OSError, RuntimeError, ValueError):
+            for path in Reads(home, launch).places():
+                if path.is_dir() and (launch_place is None or not same_path(path, launch_place.worktree)):
+                    place = find_place(path, home)
+                    places[place.key] = place
+    return list(places.values())
+
+
+def _context_reason(home: Path, launch: GuardianLaunch, places: list[Place], launch_place: Place | None) -> str:
     if not launch.session_id or session_removed(home, launch.session_id):
         return ""
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
             hours = load_or_empty(home, references=False).reread_hours
-    launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
-    places = {launch_place.key: launch_place} if launch_place else {}
-    for path in Reads(home, launch).places():
-        if path.is_dir() and (launch_place is None or not same_path(path, launch_place.worktree)):
-            place = find_place(path, home)
-            places[place.key] = place
     problems: list[str] = []
-    calls = required_reads(home, launch, list(places.values()), hours=hours, launch_place=launch_place, problems=problems)
+    calls = required_reads(home, launch, places, hours=hours, launch_place=launch_place, problems=problems)
     if calls:
         problems.insert(0, read_prompt(calls))
     return "\n".join(problems)

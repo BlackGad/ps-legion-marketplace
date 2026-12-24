@@ -92,12 +92,11 @@ def configure(home: Path) -> Path:
     return folder
 
 
-def prepared(repo: Path, guardian: str) -> None:
+def prepared(repo: Path) -> None:
     for name in REQUIRED_FILES:
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"schemaVersion":1}' if name.endswith(".json") else "fixture", encoding="utf-8")
-    (repo / ".legion/guardian").write_text(f"{guardian}\n", encoding="utf-8")
 
 
 def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
@@ -212,7 +211,7 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\rdeveloper\rPlain.\r", "9\n2\n9\n1\nBad id\n\nmaybe\ny\n"):
+    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\rdeveloper\rPlain.\r", "9\n2\n9\n1\nBad id\n\n"):
         assert run(["--home", str(home)]) == 0
     folder = (home / FOLDER).with_name("second-telegram")
     output = capsys.readouterr().out
@@ -222,18 +221,16 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     assert "1) Create a new channel\n" in output
     assert output.count("Channel id [second-telegram]") == 2
     assert "id 'Bad id' must match" in output
-    assert "Answer yes or no." in output
     assert "BotFather" in output
     assert "/newbot" in output
     assert str(folder / ".env") in output
     assert "legion --pair second-telegram --kind telegram" in output
     assert list(folder.iterdir()) == []
-    assert (repo / ".legion/configuration/project.json").is_file()
-    assert (repo / ".legion/guardian").read_text(encoding="utf-8") == "second\n"
+    assert not (repo / ".legion").exists()
     assert (home / ".legion/guardians/second/profile.md").read_text(encoding="utf-8") == "# Second\n\n## Persona and tone\nPlain.\n"
     assert not (home / SESSIONS).exists()
     assert not record.exists()
-    assert run(["--home", str(home), "--pair", "second-telegram"]) == 0
+    assert run(["--home", str(home), "--pair", "second-telegram", "--guardian", "second", "--account", "claude-a"]) == 0
     assert str(folder / ".env") in capsys.readouterr().out
 
 
@@ -296,7 +293,7 @@ def test_fast_start_uses_pairing_kind_and_steps_from_a_second_descriptor(
     for kind in ("fixture-channel", "fixture-chat"):
         shutil.copytree(fixtures / f"legion-{kind}", plugin / "skills" / f"legion-{kind}")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\r\r\r", "2\n1\n\ny\n"):
+    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\r\r\r", "2\n1\n\n"):
         assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
@@ -312,7 +309,7 @@ def test_fast_start_uses_pairing_kind_and_steps_from_a_second_descriptor(
     assert not record.exists()
 
     (folder / "secret.txt").touch()
-    assert run(["--home", str(home), "--pair", "second-fixture-chat", "--kind", "fixture-chat"]) == 0
+    assert run(["--home", str(home), "--pair", "second-fixture-chat", "--kind", "fixture-chat", "--guardian", "second", "--account", "claude-a"]) == 0
     child = json.loads(record.read_bytes())
     assert child["environment"]["FIXTURE_CLAUDE_DIR"] == str(folder)
     assert child["environment"]["LEGION_PAIRING_KIND"] == "fixture-chat"
@@ -353,8 +350,8 @@ def test_two_pairing_creators_leave_one_folder(session: tuple[Path, Path, Path],
     home, repo, record = session
     other = make_repo(tmp_path / "other")
     make_profile(home, "second")
-    prepared(repo, "first")
-    prepared(other, "second")
+    prepared(repo)
+    prepared(other)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(run, words(home, repo))
         second = pool.submit(run, words(home, other, "second"))
@@ -370,7 +367,7 @@ def test_rerun_without_the_token_file_repeats_the_instruction(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    prepared(repo, "first")
+    prepared(repo)
     for _ in range(2):
         assert run(words(home, repo)) == 0
         output = capsys.readouterr()
@@ -386,7 +383,7 @@ def test_second_run_starts_claude_in_the_pairing_folder(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    prepared(repo, "first")
+    prepared(repo)
     folder = configure(home)
     stored = create_session(home, "first", "codex", "codex-a", repo)
     path = home / SESSIONS / stored.id / "session.json"
@@ -413,7 +410,7 @@ def test_pairing_checks_both_receiver_pid_files(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    prepared(repo, "first")
+    prepared(repo)
     folder = configure(home)
     for filename in ("bot.pid", "listener.pid"):
         path = folder / filename
@@ -446,8 +443,8 @@ def test_two_second_runs_cannot_share_the_folder(
     home, repo, record = session
     other = make_repo(tmp_path / "other")
     make_profile(home, "second")
-    prepared(repo, "first")
-    prepared(other, "second")
+    prepared(repo)
+    prepared(other)
     configure(home)
     release = hold_receiver(record)
 
@@ -476,8 +473,8 @@ def test_channel_add_from_the_pairing_session_completes(
     home, repo, record = session
     other = make_repo(tmp_path / "other")
     make_profile(home, "second")
-    prepared(repo, "first")
-    prepared(other, "second")
+    prepared(repo)
+    prepared(other)
     configure(home)
     release = hold_receiver(record)
 
@@ -503,32 +500,6 @@ def test_channel_add_from_the_pairing_session_completes(
 
 
 @pytest.mark.integration
-def test_pairing_rechecks_bindings_before_repository_setup(
-    session: tuple[Path, Path, Path],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    home, repo, record = session
-    make_profile(home, "second")
-
-    class SetupAnswer(io.StringIO):
-        def readline(self, size: int = -1, /) -> str:
-            # Another session saves the ID while this launch waits for setup consent.
-            assert run(added(home, "second")) == 0
-            return super().readline(size)
-
-        def isatty(self) -> bool:
-            return True
-
-    monkeypatch.setattr(sys, "stdin", SetupAnswer("y\n"))
-    assert run(words(home, repo)) == 1
-    assert capsys.readouterr().err.splitlines() == ["Error: channel bot already exists"]
-    assert not (repo / ".legion").exists()
-    assert not (home / FOLDER).exists()
-    assert not record.exists()
-
-
-@pytest.mark.integration
 def test_channel_add_with_an_explicit_home_writes_only_that_home(
     session: tuple[Path, Path, Path],
     tmp_path: Path,
@@ -541,7 +512,7 @@ def test_channel_add_with_an_explicit_home_writes_only_that_home(
     make_profile(other, "first")
     assert run(added(home, target="456")) == 0
     original = (home / SETTINGS).read_bytes()
-    prepared(repo, "first")
+    prepared(repo)
     configure(other)
     assert run(words(other, repo)) == 0
     child = json.loads(record.read_text(encoding="utf-8"))
@@ -558,7 +529,7 @@ def test_interrupted_pair_resumes_with_the_same_id(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    prepared(repo, "first")
+    prepared(repo)
     assert run(words(home, repo)) == 0
     folder = configure(home)
     script = record.parent / "bin/record.py"

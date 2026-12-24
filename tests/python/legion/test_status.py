@@ -420,7 +420,22 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("case", ["none", "no-session", "here", "elsewhere", "missing"])
+def test_status_reads_repository_facts_from_a_subfolder(parity_home: tuple[Path, Path]) -> None:
+    repo, home = parity_home
+    seed(repo)
+    folder = repo / "src"
+    folder.mkdir()
+    at_root = status(repo, home, check_uv=False)
+    in_folder = status(folder, home, check_uv=False)
+    assert at_root.repository.mode == "Shared"
+    assert at_root.strategy is not None
+    assert at_root.strategy.goal is not None
+    assert in_folder.repository == at_root.repository
+    assert in_folder.strategy == at_root.strategy
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["none", "no-session", "here", "elsewhere"])
 def test_status_lists_valid_guardians_without_a_repository_assignment(parity_home: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     repo, home = parity_home
     guardians = home / ".legion/guardians"
@@ -428,7 +443,6 @@ def test_status_lists_valid_guardians_without_a_repository_assignment(parity_hom
     (guardians / "incomplete").mkdir()
     if case != "none":
         seed_guardian(home, "keeper", "# Keeper\n")
-        write(repo / ".legion/guardian", "vanished" if case == "missing" else "keeper")
     location = repo if case == "here" else tmp_path / "other repo"
     session = create_session(home, "keeper", "codex", "codex-a", location) if case in ("here", "elsewhere") else None
     registration = registered(home, account=("codex", "codex-a", "member"))

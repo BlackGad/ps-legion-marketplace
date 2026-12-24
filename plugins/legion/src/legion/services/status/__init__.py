@@ -341,6 +341,9 @@ def _repository_handoff(home: Path, session_id: str, warnings: list[str]) -> Han
 
 def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) -> StatusReport:
     home = legion_home(home)
+    if shutil.which("git") is not None:
+        with suppress(OSError, RepositoryError):
+            repo = code_root(repo)
     settings_state, parsed_settings, problems = read_settings_state(home)
     tools, kinds = validation_descriptors()
     if tools is None or kinds is None:
@@ -380,10 +383,6 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
     channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)
     if repository.mode != "none":
         repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings)})
-    dispatch_repo = repo
-    if shutil.which("git") is not None:
-        with suppress(OSError, RepositoryError):
-            dispatch_repo = code_root(repo)
     caller = ""
     with suppress(RepositoryError):
         caller = calling_guardian(home).session_id
@@ -395,7 +394,7 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
     for session in preview:
         activity[session.guardian].append(StatusSession(id=session.id, repository=str(session.folder), last_activity=session.last_activity))
     guardian_status = [GuardianStatus(id=guardian, sessions=rows) for guardian, rows in activity.items()]
-    problems.extend(_project_problems(dispatch_repo))
+    problems.extend(_project_problems(repo))
     return StatusReport(
         settings=settings_state,
         accounts=accounts,
@@ -411,8 +410,8 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
             missing_accounts=missing_wiki,
         ),
         strategy=summary(repo) if repository.mode != "none" else None,
-        dispatches=dispatch_status(dispatch_repo, home, warnings),
-        recent_dispatches=_recent_dispatch_status(dispatch_repo, home, warnings),
+        dispatches=dispatch_status(repo, home, warnings),
+        recent_dispatches=_recent_dispatch_status(repo, home, warnings),
         problems=problems,
         warnings=warnings,
     )
