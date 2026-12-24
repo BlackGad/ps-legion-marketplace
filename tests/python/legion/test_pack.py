@@ -123,7 +123,8 @@ def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path,
 
 
 def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, notes, workflow, _ = sources
+    home, repo, notes, workflow, profile = sources
+    profile.parent.rmdir()
     notes.write_bytes(b"\xff")
     workflow.mkdir()
     base = build_base_pack(home, "example", tool="codex")

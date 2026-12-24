@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from io import StringIO
+from math import ceil
 import re
 from typing import Literal, TextIO
 from unicodedata import category
@@ -50,13 +51,20 @@ def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool 
     tool_color = cell.tool_color_16 if console.color_system in {"standard", "windows"} else cell.tool_color
     if tool_color and console.color_system == "256":
         tool_color = f"color({Color.parse(tool_color).downgrade(ColorSystem.EIGHT_BIT).number})"
+    bullet = ""
     if cell.mark:
         mark = cell.fallback if console.color_system is None and cell.fallback is not None else _style.MARKS[cell.mark]
         if cell.mark == "account" and console.color_system is not None and not tool_color and cell.fallback:
             mark += f" {cell.fallback}"
-        value = mark * cell.repeat + value if mark else ""
+        if cell.mark == "bullet" and value:
+            bullet = mark * cell.repeat + " "
+        else:
+            spacing = " " if cell.mark == "add" and value else ""
+            value = mark * cell.repeat + spacing + value if mark else ""
     style = "" if cell.role == "title" else cell.role or ""
     text = _text(value, tool_color or style)
+    if bullet:
+        text = Text().append(_text(bullet, _style.NOTE)).append(text)
     for part in cell.parts:
         text.append(_cell_text(part, console, tight=tight, bars=bars))
     return text
@@ -194,6 +202,18 @@ class Renderer:
         lines = self._aligned_rows(piece, console)
         if lines is None:
             lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
+        if self.width is not None and self.width > 2 and not piece.headers:
+            for index, row in enumerate(piece.rows):
+                if len(row) == 1 and row[0].mark == "bullet" and (indent := cell_len(_style.MARKS["bullet"]) + 1) < self.width:
+                    text = lines[index][0]
+                    wrapped = text.wrap(console, self.width, overflow="fold")
+                    if len(wrapped) > 1:
+                        target = ceil((cell_len(text.plain) - indent) / len(wrapped))
+                        width = max(1, min(self.width - indent, target + indent))
+                        balanced = text[indent:].wrap(console, width, overflow="fold")
+                        if len(balanced) > len(wrapped):
+                            balanced = text[indent:].wrap(console, self.width - indent, overflow="fold")
+                        lines[index] = [text[:indent].append(balanced[0]), *(Text(" " * indent).append(line) for line in balanced[1:])]
         result = []
         for row in lines:
             if self.width is not None:
@@ -257,7 +277,8 @@ class Renderer:
             if separated and lines and lines[-1].plain:
                 lines.append(Text())
             if isinstance(piece, Section):
-                title_lines = self._wrap(_text(piece.title, _style.SECTION), console)
+                title = _cell_text(piece.title, console) if isinstance(piece.title, Cell) else _text(piece.title, _style.SECTION)
+                title_lines = self._wrap(title, console)
                 lines.extend(title_lines)
                 headings.append(title_lines[-1])
             elif isinstance(piece, ListPiece):

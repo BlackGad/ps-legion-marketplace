@@ -10,6 +10,8 @@ Enter on a session opens its conversation in its saved repository and account. I
 
 Use `legion guardian list` to see Guardian names, IDs, duties and latest session activity, or `legion session list` to find a session by short ID. Both commands accept `--json`. Session JSON includes the full title, folder path and exact last activity. The owner can give a session a one-line title of up to 60 characters with `legion session rename <short id> <title>`.
 
+To change a Guardian, point the owner to **Guardians** on the `legion` start page. **+ New Guardian** creates one without starting a session. Select a Guardian and press Enter to change its name, character, notes or duties, or to see the fix for a damaged file. `R` renames it from the list. `X` asks for a typed `yes` to delete it and shows any channel links that will be deleted.
+
 On Start and All sessions, the owner can select a session and press `R` to rename it, `P` to pin or unpin it, or `X` to ask before deleting it. **Continue existing session on another account…** starts a new conversation with a copy of the chosen session's title and handoff.
 
 For a new session, Legion uses the sole eligible account after `--tool` and `--channel` narrowing. If several accounts fit, the account page starts on the most recently used eligible account for this Guardian in the repository. Use Up and Down to move and Enter to choose. Esc goes back, asking whether to leave on the first page. Ctrl+C cancels the launch. Only accounts whose tools declare `overseer` are offered, including for pairing. An explicit ineligible account or tool is refused with `Tool <tool> cannot oversee this repository. Choose an overseer account.`

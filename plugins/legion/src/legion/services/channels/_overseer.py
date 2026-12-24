@@ -276,9 +276,9 @@ def _environment(launch: Launch) -> dict[str, str]:
 def new_guardian_id(home: Path, name: str) -> str:
     words = [re.sub(r"[^a-z0-9-]", "", word) for word in name.lower().split()]
     base = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words))) or "guardian"
-    folder = _home.guardians_folder(home)
     guardian = base
     suffix = 2
+    folder = _home.guardians_folder(home)
     while os.path.lexists(folder / guardian):
         guardian = f"{base}-{suffix}"
         suffix += 1
@@ -287,7 +287,7 @@ def new_guardian_id(home: Path, name: str) -> str:
 
 def _check_guardian(home: Path, guardian: str, profile: str | None) -> None:
     path = _home.guardian_profile(home, guardian)
-    if profile is not None and path.parent.exists():
+    if profile is not None and os.path.lexists(path.parent):
         raise OverseerError(f"{guardian} already exists; run legion again")
     if profile is None and not path.is_file():
         raise OverseerError(f"Guardian {guardian} does not exist")

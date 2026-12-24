@@ -43,13 +43,13 @@ from legion.core._atomic_write import FileChangedError
 from legion.core._context import context_call, overseer_pack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
-from legion.core._pack import text_tag
 from legion.core._place import find_place
 from legion.core._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
 from legion.core._session_store import SHORT_ID, read_session
 from legion.core._reads import Reads
 from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import ActivityLog
+from legion.core._text import text_tag
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._paging import (
     DEFAULT_PAGE_TOKENS,

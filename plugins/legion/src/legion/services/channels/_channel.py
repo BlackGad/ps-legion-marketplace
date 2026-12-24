@@ -95,16 +95,16 @@ def add(
         return f"added: channel {channel_id}"
 
 
-def remove(home: Path, channel_id: str) -> str:
+def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
     with FileLock(guardians_lock(home)), _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
-        kept = [channel for channel in settings.channels if channel.id != channel_id]
-        if len(kept) == len(settings.channels):
+        binding = next((channel for channel in settings.channels if channel.id == channel_id), None)
+        if binding is None or (guardian is not None and binding.guardian != guardian):
             return f"skip: channel remove {channel_id} (already done)"
-        binding = next(channel for channel in settings.channels if channel.id == channel_id)
+        kept = [channel for channel in settings.channels if channel.id != channel_id]
         sessions = [row for row in session_launches(home) if row.channel == channel_id and row.guardian == binding.guardian]
         labels = session_activity_labels(home, sessions)
         result = f"removed: channel {channel_id}"

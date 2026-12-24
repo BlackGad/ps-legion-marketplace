@@ -111,13 +111,13 @@ class Page[T]:
             always_hide_cursor=True,
             wrap_lines=False,
         )
-        heading = self._view_window(lambda: self.view)
 
         def space() -> Dimension:
             # A small window needs these rows for the list.
             return Dimension.exact(1 if get_app().output.get_size().rows >= 12 else 0)
 
-        layout = Layout(HSplit([heading, Window(height=space), body, keys.window(self.color)]), focused_element=body)
+        heading = [self._view_window(lambda: self.view), Window(height=space)] if self.view.pieces or self.view.note else []
+        layout = Layout(HSplit([*heading, body, keys.window(self.color)]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
             nonlocal observing
@@ -166,7 +166,7 @@ class Page[T]:
         surface = _style.selection_background(renderer.screen_colors) if renderer.color else ""
         pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
         for index, group in enumerate(groups):
-            if not group.actions and not group.heading:
+            if not group.actions and not group.heading and not group.empty:
                 continue
             if group.rule:
                 fragments.extend(ANSI(renderer.rule()).__pt_formatted_text__())
@@ -187,6 +187,8 @@ class Page[T]:
                 fragments.extend(ANSI(columns).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             for action, label in zip(group.actions, labels, strict=True):
+                if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
+                    fragments.append(("", "\n"))
                 current = action.id == at
                 if current:
                     fragments.append(("[SetCursorPosition]", ""))

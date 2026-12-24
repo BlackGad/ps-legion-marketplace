@@ -7,10 +7,9 @@ from typing import Literal
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe
-from legion.core._pack import text_tag
 from legion.core._session import CALL_ID_PATTERN
 from legion.core._session_store import SHORT_ID, session_removed, sessions_folder
-from legion.core._text import markdown_headings, outside_fences
+from legion.core._text import markdown_headings, outside_fences, text_tag
 
 type HandoffState = Literal["ok", "missing", "empty", "damaged", "unreadable"]
 _MAX_BYTES = 1024 * 1024

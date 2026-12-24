@@ -7,8 +7,12 @@ from threading import Thread
 
 from click import ClickException
 
+from legion.cli._guardian_page import GuardianPage
+from legion.cli._guardians_page import GuardiansPage
 from legion.cli._launch_refused import LaunchRefused
+from legion.cli._new_session_page import NewSessionPage
 from legion.cli._output_options import color_enabled
+from legion.cli._page_actions import PageActions
 from legion.cli._report_output import ReportOutput
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
@@ -75,34 +79,23 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     pending: dict[str, Future[View]] = {}
     previews: dict[str, Cell] = {}
     pending_previews: dict[str, Future[None]] = {}
-    selected = ""
+    actions = PageActions()
     show_all = False
-    message = ""
     code = None
     session_actions = SessionActions(home, color=color)
 
     def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
-        nonlocal code, selected
-        selected = identity or "new"
+        nonlocal code
+        actions.selected = identity or "new"
         code = session_actions.launch(identity, launch, copy_to=copy_to)
 
-    def apply(identity: str, action: Callable[[], str | None]) -> None:
-        nonlocal selected, message
-        selected = identity
-        try:
-            if (next_id := action()) is not None:
-                selected = next_id
-        except (LaunchRefused, SettingsError, OSError, ValueError) as error:
-            message = error_line(str(error)).removeprefix("Error: ")
-
     def open_all() -> None:
-        nonlocal show_all, selected
+        nonlocal show_all
         show_all = True
-        selected = ""
+        actions.selected = ""
 
     def open_report(name: str, report: Report) -> None:
-        nonlocal selected
-        selected = name
+        actions.selected = name
         existing = pending.get(name)
 
         page = Page(View([Section(name)]), color=color)
@@ -112,6 +105,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
 
     guardians = GuardiansReport(home, command)
+    guardians_page = GuardiansPage(home, guardians, GuardianPage(home, color=color), NewSessionPage(home, color=color), color=color)
     status = StatusReport(repo, home, command)
 
     def guardian_names() -> Cell:
@@ -121,7 +115,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
 
     reports = ActionGroup(
         [
-            report_action("Guardians", guardians),
+            Action("Guardians", Cell("Guardians", role="hint"), partial(actions.run, "Guardians", guardians_page.show), enter="Open"),
             report_action("Limits", LimitsReport(home, command=command)),
             report_action("Status", status),
         ],
@@ -132,23 +126,23 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         reading = sessions.read()
         available = reading.data if show_all else recent_sessions(reading.data)
         shown = available if show_all else available[:RECENT]
-        if selected in {row.id for row in reading.data} - {row.id for row in shown}:
+        if actions.selected in {row.id for row in reading.data} - {row.id for row in shown}:
             show_all = True
             continue
-        view = session_list_view(show_all=show_all, message=message, warnings=reading.warnings, command=command)
-        groups = [session_actions.group(shown, lambda identity: apply(identity, partial(run_session, identity)), apply=apply, show_empty=not reading.warnings)]
+        view = session_list_view(show_all=show_all, message=actions.message, warnings=reading.warnings, command=command)
+        groups = [session_actions.group(shown, lambda identity: actions.run(identity, partial(run_session, identity)), apply=actions.run, show_empty=not reading.warnings)]
         if not show_all:
-            groups.insert(0, ActionGroup([Action("new", Cell(" New session", mark="add", role="add"), partial(apply, "new", partial(run_session, None)), enter="Open")]))
-        groups.extend(session_actions.navigation(available, show_all=open_all if len(reading.data) > len(shown) else None, launch=run_session, apply=apply))
+            groups.insert(0, ActionGroup([Action("new", Cell("New session", mark="add", role="add"), partial(actions.run, "new", partial(run_session, None)), enter="Open")]))
+        groups.extend(session_actions.navigation(available, show_all=open_all if len(reading.data) > len(shown) else None, launch=run_session, apply=actions.run))
         if not show_all:
             groups.append(reports)
-        action = Page(view, groups, color=color).choose(first=not show_all, selected=selected, previews=None if show_all else previews, refresh=None if show_all else refresh_previews)
-        message = ""
+        action = Page(view, groups, color=color).choose(first=not show_all, selected=actions.selected, previews=None if show_all else previews, refresh=None if show_all else refresh_previews)
+        actions.message = ""
         if action is not None:
             action()
         elif show_all:
             show_all = False
-            selected = "all"
+            actions.selected = "all"
         else:
             return 0
     return code

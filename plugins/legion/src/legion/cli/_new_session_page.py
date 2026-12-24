@@ -29,8 +29,8 @@ from legion.services.channels._guardian_choice import GuardianChoice
 from legion.services.lifecycle._lifecycle import first_run
 
 
-def _view(prompt: str, *notes: str) -> View:
-    return View([Section("New session"), Lines([prompt, *notes])])
+def _view(prompt: str, *notes: str, heading: str = "New session") -> View:
+    return View([Section(heading), Lines([prompt, *notes])])
 
 
 class NewSessionPage:
@@ -44,7 +44,7 @@ class NewSessionPage:
         listing = list_guardians(self.home)
         problems = [_validate.problem_line(problem) for key, problem in listing.problems.items() if key not in listing.guardians]
         if not listing.guardians:
-            return self._identity(None, finish, first=first, problems=problems)
+            return self.ask_identity(None, finish, first=first, problems=problems)
         selected = ""
         new_action = "new guardian"
 
@@ -56,7 +56,7 @@ class NewSessionPage:
         def new_guardian() -> _overseer.Launch | None:
             nonlocal selected
             selected = new_action
-            return self._identity(None, finish, first=False)
+            return self.ask_identity(None, finish, first=False)
 
         rows = []
         for key, guardian in listing.guardians.items():
@@ -67,7 +67,7 @@ class NewSessionPage:
             if issue := listing.problems.get(key):
                 parts.append(Cell(_style.SEPARATOR + issue["problem"]))
             rows.append(Action(key, Cell(parts=parts), partial(open_guardian, key)))
-        add = ActionGroup([Action(new_action, Cell(" New Guardian", mark="add", role="add"), new_guardian)])
+        add = ActionGroup([Action(new_action, Cell("New Guardian", mark="add", role="add"), new_guardian)])
         page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), add], color=self.color)
         while (action := page.choose(first=first, selected=selected)) is not None:
             if (launch := action()) is not None:
@@ -95,9 +95,17 @@ class NewSessionPage:
     def _existing(self, choice: GuardianChoice, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
         if _overseer.read_identity(self.home, choice.id) is not None:
             return finish(choice, first)
-        return self._identity(choice, finish, first=first)
+        return self.ask_identity(choice, finish, first=first)
 
-    def _identity(self, choice: GuardianChoice | None, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool, problems: Sequence[str] = ()) -> _overseer.Launch | None:
+    def ask_identity[R](
+        self,
+        choice: GuardianChoice | None,
+        finish: Callable[[GuardianChoice, bool], R | None],
+        *,
+        first: bool,
+        problems: Sequence[str] = (),
+        heading: str = "New session",
+    ) -> R | None:
         guardian = choice.id if choice else ""
         values = [_overseer.guardian_name(self.home, guardian) if choice else "Guardian", "developer"]
         if choice is None:
@@ -113,18 +121,18 @@ class NewSessionPage:
                     ready = GuardianChoice(guardian, "first", Guardian(guardian, name, [duty]), profile)
                 else:
                     ready = replace(choice, identity=Guardian(choice.id, name, [duty]))
-                if (launch := finish(ready, False)) is not None:
-                    return launch
+                if (result := finish(ready, False)) is not None:
+                    return result
                 step -= 1
                 continue
             if step == 0:
-                view = _view("Guardian name", *problems)
+                view = _view("Guardian name", *problems, heading=heading)
                 validate = validate_name
             elif step == 1:
-                view = _view("Guardian duty", f"Guardian id: {guardian}")
+                view = _view("Guardian duty", f"Guardian id: {guardian}", heading=heading)
                 validate = validate_duty
             else:
-                view = _view("Persona and tone (optional, you can change it later in conversation)")
+                view = _view("Persona and tone (optional, you can change it later in conversation)", heading=heading)
                 validate = None
             answer = Page(view, color=self.color).read(values[step], first=first and step == 0, validate=validate)
             if answer is None:

@@ -4,7 +4,6 @@ import json
 import re
 import stat
 from dataclasses import dataclass
-from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
@@ -31,6 +30,7 @@ from legion.core._text import (
     imports_rules,
     markdown_headings,
     outside_fences,
+    text_tag,
 )
 from legion.core._validate import finding, problem_line
 
@@ -137,10 +137,6 @@ def _note_parts(text: str) -> tuple[str | None, str]:
         else:
             notes.extend(lines[start:end])
     return "".join(overrides) if overrides else None, "".join(notes)
-
-
-def text_tag(text: str) -> str:
-    return sha256(text.encode("utf-8")).hexdigest()
 
 
 def _newlines(text: str) -> str:

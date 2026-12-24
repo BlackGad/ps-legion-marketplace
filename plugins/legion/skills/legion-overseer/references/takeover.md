@@ -14,6 +14,8 @@ Give the session a short title once the work is clear. Call `overseer({"session"
 
 When the owner tells you a file changed or a tool names a required read, read that answer again from page one. If a write was refused, retry it after following every page of the requested answers. Follow the fix Legion gives for an unreadable context file, then read that answer again. If session context is busy, retry shortly. Changes to handoffs and to other Guardians leave your completed read current. A note you save leaves the affected read current if nothing else in that answer changed. When your tool shortens the conversation, reread the base and current place before continuing. If a change affects work in progress, tell the owner in one line what changes and continue under the current instructions. After a compaction or restart, also reread recorded rulings and the strategy items before answering about plans.
 
+If the base or `overseer` says your session was removed, stop Guardian work in that chat.
+
 ## Takeover brief
 
 After the full context read, call `status` once with `view=takeover` and finish any pages using the shared rule above. If discovery or startup fails, report the fallback and run `legion mcp status -p view takeover`. Add `-p repo <repo>` from a different directory. On refusal, follow the [takeover checks](#takeover-checks).

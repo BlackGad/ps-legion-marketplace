@@ -73,6 +73,8 @@ Read `ok` first. On success, `data` holds the result and `error` is null. On fai
 
 Goal and backlog reads also return `tags`, a map from each state file read to its tag (`none` for a file that does not exist), and `interrupted`, the message while an interrupted write blocks tags (then `tags` is empty). Linked worktrees get empty `tags` and a null `interrupted`. The plain-text reads print `interrupted` after the listing.
 
+The owner's **Guardians** page in `legion` creates and edits Guardians and confirms deletion. A chat whose session was deleted receives `Session <short id> was removed.` on its next base context or overseer call.
+
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
 Use plain `legion goals list` for the human-readable roadmap, including milestones and tasks. Status, limits (including `--details`), the account, channel, Guardian and session lists, and goals and backlog list and show commands accept `--width <columns>` after the final verb. Use `--no-color` before the command or after that verb, or set `NO_COLOR`. These flags affect the displayed text and leave the JSON answer intact. Status uses `~` for paths within the selected home in text. Read JSON when you need the original path value. [Strategy commands and tools](docs/reference.md#strategy-commands-and-tools)
@@ -185,7 +187,7 @@ An explicit owner override goes under `## Overrides` in `repo` or `global`. `kno
 
 Legion adds missing sections and creates repository personal notes in the Legion home on first save. The key derives from the resolved repository path so aliases use the same file. Legion creates the candidates file outside the configured knowledge hub. A candidate reaches the hub only after owner approval during Reflect. Reflect reads the current candidates file and removes each handled line after the owner answers.
 
-All scopes require the caller's Guardian session and a completed read of its current base. The launch can be for any repository. For `repo` or `team`, the session must also have read the place named by `repo`, which defaults to the working directory. Legion takes the repository guard and adds an activity entry only for a sealed place. The session's own save keeps the affected context read current if nothing else in that answer changed. Either member marker blocks the write. A refusal is an MCP error or CLI exit 1 with the reason in `error.message`. Legion gives native and shell calls for missing reads and gives a fix for unreadable context files. If the session context is busy, retry the call shortly.
+All scopes require the caller's Guardian session and a completed read of its current base. The launch can be for any repository. The `guardian` scope also requires the Guardian profile to exist. For `repo` or `team`, the session must also have read the place named by `repo`, which defaults to the working directory. Legion takes the repository guard and adds an activity entry only for a sealed place. The session's own save keeps the affected context read current if nothing else in that answer changed. Either member marker blocks the write. A refusal is an MCP error or CLI exit 1 with the reason in `error.message`. Legion gives native and shell calls for missing reads and gives a fix for unreadable context files. If the session context is busy, retry the call shortly.
 
 ### Dispatch and strategy
 

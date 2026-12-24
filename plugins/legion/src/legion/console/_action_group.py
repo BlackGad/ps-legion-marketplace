@@ -12,3 +12,4 @@ class ActionGroup[T]:
     empty: str = ""
     compact_columns: list[int] = field(default_factory=list)
     rule: bool = False
+    separate_rows: bool = False

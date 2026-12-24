@@ -230,7 +230,7 @@ For a read-only check, use `legion status --json`. It reads local plugin version
 
 Status, limits, the account, channel, Guardian and session lists, and goals and backlog list and show commands fit the terminal width. A narrow display stacks rows or wraps the roadmap and messages. Set `--width <columns>` after the last verb to choose a width, for example `legion account list --width 36`. Heading rules extend to the chosen width. Redirected output uses full width by default, with rules ending at the widest line. Status uses `~` for paths within the selected home in text. Set `NO_COLOR` or use `--no-color` before the command or after the last verb to get plain text in a terminal. These options affect the text display. [Console output](design/console.md)
 
-Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID a usable `profile.md` and a `guardian.json` with a name and duties. Status gives the settings path if the file has a problem. Each problem identifies affected records by their IDs and shows its fix on the next line. The problems section ends with a count.
+Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID, a usable `profile.md` and a `guardian.json` with a name and duties. Status skips the empty folders that reserve deleted Guardian IDs. Status gives the settings path if the file has a problem. Each problem identifies affected records by their IDs and shows its fix on the next line. The problems section ends with a count.
 
 `legion status --json` exits 0 when it can build the report. When `ok` is true, check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`. Status reads the worker settings locally and lists workers that need `legion remote deploy <worker>` under Problems.
 
@@ -332,6 +332,10 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag), work, and configuration problems with fixes. JSON puts the status report in `data`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
+
+From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes` and shows any channel links it will delete.
+
+The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 
 Choose **Continue existing session on another account…**, then pick the session and the account. Legion starts a new conversation with a copy of the title and handoff. The console also offers a copy if the saved account is unavailable. If the copy cannot start, Legion removes it and selects the source. Start shows the last active session in each line of copies and includes pinned sessions. Show all includes every session.
 

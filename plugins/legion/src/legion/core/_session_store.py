@@ -1,6 +1,5 @@
 import json
 import re
-import stat
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
@@ -11,7 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
-from legion.core._home import is_reparse_stat, owner_path_safe, resolve_directory
+from legion.core._clear_folder import clear_folder
+from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
@@ -111,31 +111,9 @@ def session_removed(home: Path, session_id: str) -> bool:
     return False
 
 
-def _delete_entry(path: Path) -> None:
-    def remove() -> None:
-        info = path.lstat()
-        if stat.S_ISDIR(info.st_mode):
-            if not is_reparse_stat(info):
-                for child in path.iterdir():
-                    _delete_entry(child)
-            path.rmdir()
-        else:
-            path.unlink()
-
-    with suppress(FileNotFoundError):
-        retry_busy(remove, lambda error: OSError(f"Close {path.name} and try deleting again.") if isinstance(error, PermissionError) else error)
-
-
 def delete_session(home: Path, session_id: str) -> None:
     record = _record_path(home, session_id, "session.json")
-    try:
-        entries = list(record.parent.iterdir())
-    except FileNotFoundError:
-        return
-    for entry in entries:
-        if entry != record:
-            _delete_entry(entry)
-    _delete_entry(record)
+    clear_folder(record.parent, last=record.name)
 
 
 def remove_unstarted_session(home: Path, session_id: str) -> None:

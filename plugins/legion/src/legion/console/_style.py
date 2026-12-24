@@ -85,6 +85,8 @@ COLORS_16 = {
 SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"
 COMPACT_TITLE_WIDTH = 24
+TEXT_BOX_STYLE = f"fg:{COLORS[BORDER]}"
+TEXT_BOX_STYLE_16 = "fg:ansibrightblack"
 
 _KEY_LABELS = {"up": "↑", "down": "↓", "enter": "Enter", "escape": "Esc"}
 

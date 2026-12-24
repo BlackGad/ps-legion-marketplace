@@ -420,8 +420,7 @@ def test_report_error_leaves_the_page_once(monkeypatch: pytest.MonkeyPatch) -> N
     assert screen.getvalue().count("\x1b[?1049l") == 1
 
 
-@pytest.mark.parametrize(("keys", "visible"), [("\x1b[B" * 3, "Guardians yet. Run"), ("\x1b[B" * 5, "Next: add your first account")])
-def test_start_page_opens_the_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, visible: str) -> None:
+def test_start_page_opens_the_status_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     create_session(home, "river", "fixture", "sample", tmp_path)
     before = {p.relative_to(home): p.read_bytes() if p.is_file() else None for p in home.rglob("*")}
@@ -432,8 +431,8 @@ def test_start_page_opens_the_report(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         def visit() -> None:
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
-                pipe.send_text(keys + "\r")
-                eventually(lambda: visible in screen.getvalue(), "finished report", timeout=5)
+                pipe.send_text("\x1b[B" * 5 + "\r")
+                eventually(lambda: "Next: add your first account" in screen.getvalue(), "finished report", timeout=5)
             finally:
                 pipe.send_text("\r\x1b\r\x03")
 

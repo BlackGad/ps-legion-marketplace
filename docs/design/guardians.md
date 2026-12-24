@@ -388,13 +388,17 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 
 ## Changing and removing a Guardian
 
-**Not built.**
+**Built.** Open Guardians from Start to create a Guardian or change its name, character, notes and duties. The page shows the file problem and its fix and still offers Delete.
 
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
+- Name and duty changes use the current record, even when the profile is missing. They keep unrelated changes.
+- Character and notes saves check the tag of the text that was read. When the text changes, the editor keeps the draft and offers to replace the newer text. A duty edit replaces the original text wherever it is in the list. When the original is gone, Save asks before replacing the one changed row or adding the draft as a new duty if the rest of the list changed too.
 - Deleting a Guardian also deletes its character, notes, duties, handoff and sessions, including [sessions in use](#naming-pinning-and-deleting). The [question](visual-identity.md#the-danger-box) names the Guardian and its links to channels.
-- Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
-- Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
+- Deletion removes the links first, clears the Guardian's readable sessions, then clears its folder with `profile.md` last. A failed cleanup leaves the Guardian listed so deletion can be repeated. The empty folder reserves the ID.
+- The next base context read or `overseer` call from a deleted session reports that the session was removed. Saving a Guardian note requires the profile.
+- **Not built.** Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
+- **Not built.** Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 
 ## What the Guardian must do
 
