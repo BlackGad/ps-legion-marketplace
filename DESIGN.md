@@ -68,7 +68,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |
-| `services/post/` | Private letter packs and mailbox state for Guardians and repositories. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
+| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 

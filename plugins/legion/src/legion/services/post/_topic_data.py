@@ -1,0 +1,150 @@
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+)
+
+
+from legion.core._home import same_path
+
+
+GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
+Mode = Literal["simple", "topics"]
+Purpose = Literal["talk", "follow", "leave"]
+CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
+
+
+class PostData(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class Capabilities(PostData):
+    incoming: frozenset[Literal["text", "files", "menu"]] = frozenset()
+    outgoing: frozenset[Literal["text", "files", "emojis"]] = frozenset()
+    modes: frozenset[Mode]
+
+
+class Channel(PostData):
+    id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
+    name: str
+    capabilities: Capabilities
+    mode: Mode
+    writer: str | None = None
+    place: str | None = None
+
+
+class Topic(PostData):
+    id: str | None = None
+    name: str
+    purpose: Purpose | None = None
+    guardians: frozenset[GuardianName] | None = None
+    repositories: frozenset[Path] | None = None
+    what_to_send: str | None = None
+    what_comes_in: str | None = None
+
+
+class TopicRef(PostData):
+    channel: str
+    id: str | None
+    name: str
+
+
+class FilterText(PostData):
+    id: str
+    text: str
+
+
+class Filters(PostData):
+    version: str
+    texts: list[FilterText]
+    failed: int = 0
+    unconfirmed: int = 0
+
+
+class Message(PostData):
+    id: str = Field(min_length=1, max_length=256)
+    repository: Path | None = None
+    version: str
+    text_ids: frozenset[str] = frozenset()
+    reply_to: str | None = None
+
+
+class SendReceipt(PostData):
+    status: Literal["accepted", "nobody", "current", "no_way_back"]
+    topics: list[TopicRef] = Field(default_factory=list)
+    current: Filters | None = None
+    letter_id: str | None = None
+    failed: int = 0
+    unconfirmed: int = 0
+
+
+class OutsideMessage(PostData):
+    id: str = Field(min_length=1, max_length=256)
+    topic: str | None = None
+    writer: str | None = None
+    place: str | None = None
+    written_at: FiniteFloat
+    answers: str | None = None
+
+
+class OutsideReceipt(PostData):
+    status: Literal["accepted", "dropped", "changed", "unread"]
+    letter_id: str | None = None
+    answer: str | None = None
+
+
+class MenuItem(PostData):
+    name: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
+    text: str
+
+
+class Command(PostData):
+    kind: CommandKind
+    topic: str | None = None
+    name: str | None = None
+    mode: Mode | None = None
+    items: list[MenuItem] = Field(default_factory=list)
+
+
+class Result(PostData):
+    status: Literal["done", "arrived", "retry", "unconfirmed", "failed"]
+    message_ids: list[str] = Field(default_factory=list)
+    retry_at: FiniteFloat | None = None
+    topic_id: str | None = None
+    reason: Literal["unavailable", "unsupported", "too_large", "rejected"] | None = None
+
+
+class Entry(PostData):
+    id: str
+    topic: str | None
+    provider_topic: str | None = None
+    sender_session: str | None = None
+    kind: Literal["message", "command"]
+    command: Command | None = None
+    result: Result | None = None
+    failure: str | None = None
+
+
+@dataclass(frozen=True)
+class SavedTopic:
+    channel: Channel
+    topic: Topic
+    revision: str
+    epoch: str
+    changed_at: float
+    text_id: str | None
+    last_session: str | None
+
+    @property
+    def ref(self) -> TopicRef:
+        return TopicRef(channel=self.channel.id, id=self.topic.id, name=self.topic.name)
+
+    def allows(self, guardian: str, repository: Path | None) -> bool:
+        return (self.topic.guardians is None or guardian in self.topic.guardians) and (
+            self.topic.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.topic.repositories))
+        )

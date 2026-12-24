@@ -164,8 +164,10 @@ class PostDoor:
             destination = submission.destination.known(self.stores.guardians)
             return post.upload(self.reader(launch), destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
-        form = PostForm(request, begin)
-        return {"letter_id": await form.parse(self.work, partial(self.recheck, launch))}
+        form = PostForm(request, PostSubmission, begin)
+        upload = await form.parse(self.work, partial(self.recheck, launch))
+        assert upload.letter_id is not None
+        return {"letter_id": upload.letter_id}
 
     def read_as(self, request: Request) -> Reader:
         return self.reader(self.verify(request))

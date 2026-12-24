@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes and private HTTP operations for verified Guardian sessions. The other parts carry a **Not built** mark. The current sessions use [channels and the Guardian inbox](channels.md) until they are connected to Post.
+**Built.** Guardian and repository mailboxes, topic routing, and the outgoing queue. Verified Guardian sessions can call Post through the private HTTP door. A test channel brings and carries messages through Post's Python interface. The current sessions use [channels and the Guardian inbox](channels.md) until they are connected to Post.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -29,7 +29,7 @@ flowchart LR
 
 ## What a topic is for
 
-**Not built.**
+**Built** in Post. Choosing purposes in the console is **not built**.
 
 The owner chooses one purpose for each topic in `legion`.
 
@@ -65,7 +65,7 @@ If a capability goes away later, a purpose that needs it stops and `legion` show
 
 ## Who gets a message
 
-**Not built.**
+**Built** in Post. Guardian tools and context are **not built**.
 
 A Guardian sends one message and does not name topics. Post finds them. Three checks decide, and all three must pass:
 
@@ -187,7 +187,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Not built.**
+**Built** between Post and its test channel. Talk letters carry the owner's word. Pairing and orders are **not built**.
 
 ```mermaid
 sequenceDiagram
@@ -248,11 +248,11 @@ A channel from a skill gives the time when the provider says the message was wri
 
 ### Which session gets the notice
 
-**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. For a Guardian letter, Legion tries the most recently active recipient session with a launch note, a supported tool and a known conversation ID. It tries the next window or session when a wake fails. The Post routing rules below are **not built**.
+**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. For a Guardian letter, Legion tries the most recently active recipient session with a launch note, a supported tool and a known conversation ID. It tries the next window or session when a wake fails. Post records a preferred session when the sending session or the last writer is known. Waking sessions from Post is **not built**.
 
 **Built.** Post records the sending session with each Guardian letter.
 
-**Not built.** A message in a topic shows the sending session's title or short ID.
+**Built.** An outgoing entry carries the sending session ID. Showing its title or short ID is **not built**.
 
 | Letter | Session to notify |
 | --- | --- |
@@ -359,7 +359,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
 | Owner on the computer | **Not built.** Inspect all mail, give and delete letters, pair channels and control their rights |
-| Channel | **Not built.** Bring or carry mail within its rights |
+| Channel | Bring or carry mail within its rights through the internal Python interface. External access is **not built** |
 
 ### How a session proves its address
 
@@ -369,7 +369,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 ## What travels
 
-**Built.** Post accepts information letters between Guardians and to repositories. A letter carries text, a stable message ID, an optional ID of the letter it answers, and all its files. Post supplies the letter ID, source Guardian and session, time and state. Quotes and forwarded text carry information.
+**Built.** Post accepts information letters between Guardians and to repositories. A letter carries text, a stable message ID, an optional ID of the letter it answers, and all its files. Post supplies the letter ID, source Guardian and session or source channel and topic, time and state. Quotes and forwarded text carry information.
 
 - Send one multipart form. The first field is `metadata`. Its JSON manifest gives every file's part ID, display name, byte count and SHA-256 digest. Each attachment field uses its part ID.
 - Post rejects missing, extra, duplicate, truncated or mismatched parts. It stores the text as sent. It replaces path separators, colons and control characters in display names and opens only its own pack files.
@@ -381,7 +381,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-**Not built.** A channel can have its own limit. If a file is too large, the channel answers `failed` with the reason, and the Guardian sees it.
+A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count.
 
 ## Saving a letter
 
@@ -436,10 +436,12 @@ Every operation needs the host guard and one `Legion-Call-Id` header. A missing 
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |
 | `POST /post/letters/{letter_id}/put-back` | Send JSON with the `taken_at` you saw. Returns the current envelope |
 | `POST /post/letters/{letter_id}/done` | Finish it. Accepts an empty body or JSON with a `note`. Returns the finished envelope |
+| `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
+| `POST /post/messages` | Send for topic routing. The multipart metadata is `id`, `version`, `manifest`, and optionally `repository`, `text_ids` and `reply_to`. The receipt lists the accepted topics, says nobody received it or there is no way back, or supplies the current list |
 
 ## Connecting a channel
 
-**Not built.**
+**Built.** Post stores capabilities, mode, and topics and checks what the channel may carry. Pairing and console controls are **not built**.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
@@ -632,11 +634,13 @@ The owner is told on the computer when a right changes.
 
 ## Carrying messages out
 
-**Not built.**
+**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries and clean up expired packs. A retry is ready again when its recorded time is due. A channel can send any ready entry independently of the other entries.
+
+**Not built.** Own-program HTTP calls, channel pages, menu actions, and emojis.
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
-The answer to the Guardian lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
+For private Guardian calls, Post includes the number of failed and unconfirmed messages in a filter list or new send receipt. The answer lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. If a check fails, the entry fails.
 - A temporary failure stays in the queue. An entry that is not delivered within three days fails.

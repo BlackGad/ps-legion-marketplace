@@ -6,11 +6,14 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
+from legion.host._post_topics_door import PostTopicsDoor
 from legion.host._service_state import ServiceState
 
 
 def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor) -> FastAPI:
+    topics = PostTopicsDoor(post)
     app = FastAPI(
+        lifespan=topics.lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
@@ -19,6 +22,7 @@ def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor) -> F
     address = state.address
     authorization = state.authorization.encode("ascii")
     post.mount(app)
+    topics.mount(app)
 
     @app.middleware("http")
     async def guard(request: Request, next_request: RequestResponseEndpoint) -> Response:

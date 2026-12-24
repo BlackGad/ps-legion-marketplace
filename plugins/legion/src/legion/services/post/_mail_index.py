@@ -7,9 +7,10 @@ from legion.services.post._envelope import Envelope
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
+from legion.services.post._topic_schema import TOPIC_SCHEMA
 
 
-_VERSION = 4
+_VERSION = 5
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     letter_id TEXT NOT NULL UNIQUE CHECK(length(letter_id) = 32 AND letter_id NOT GLOB '*[^0-9a-f]*'),
@@ -27,13 +28,21 @@ _SCHEMA = """CREATE TABLE letters (
     taken_conversation TEXT,
     taken_at REAL,
     done_at REAL,
-    note TEXT
+    note TEXT,
+    authority TEXT NOT NULL DEFAULT 'information',
+    source_channel TEXT,
+    source_topic TEXT,
+    source_epoch TEXT,
+    what_comes_in TEXT,
+    notice_session TEXT,
+    answer_missing INTEGER NOT NULL DEFAULT 0
 )"""
 _STATEMENTS = (
     _SCHEMA,
     "CREATE INDEX waiting ON letters(destination_key, sequence) WHERE state IN ('new', 'taken')",
     "CREATE INDEX done ON letters(done_at) WHERE done_at IS NOT NULL",
     "CREATE UNIQUE INDEX repeats ON letters(source, message_id) WHERE state IN ('new', 'taken', 'done')",
+    *TOPIC_SCHEMA,
 )
 _RESET = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken_session = NULL,
     taken_conversation = NULL, taken_at = NULL"""
@@ -41,9 +50,14 @@ _REPEAT = """SELECT * FROM letters WHERE state IN ('new', 'taken', 'done') AND s
     AND (done_at IS NULL OR done_at > ?)"""
 
 
+def expire_repeat(db: sqlite3.Connection, source: str, message_id: str, cutoff: float) -> None:
+    db.execute("UPDATE letters SET state = 'expired' WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [source, message_id, cutoff])
+
+
 def envelope(row: sqlite3.Row) -> Envelope:
     data = dict(row)
-    data["source"] = Mailbox(guardian=row["source"])
+    data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
+    data["answer_missing"] = bool(row["answer_missing"])
     data["destination"] = Mailbox.model_validate_json(row["destination"])
     return Envelope.model_validate(data)
 
@@ -55,7 +69,7 @@ class MailIndex:
         if path.exists():
             try:
                 with self.connection() as db:
-                    schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE name IN ('letters', 'waiting', 'done', 'repeats')")}
+                    schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")}
                     version = db.execute("PRAGMA user_version").fetchone()[0]
                     if db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and version == _VERSION and schema == set(_STATEMENTS):
                         return
@@ -88,15 +102,37 @@ class MailIndex:
                 self.available = False
             raise storage_error(error) from None
 
-    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, at: float, cutoff: float) -> str:
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
         with self.connection() as db:
-            db.execute("UPDATE letters SET state = 'expired' WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [reader.guardian, message_id, cutoff])
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, at: float, cutoff: float) -> str:
+        with self.transaction() as db:
+            self.reject_routed_repeat(db, reader.guardian, message_id)
+            expire_repeat(db, reader.guardian, message_id, cutoff)
             inserted = db.execute(
-                """INSERT INTO letters (letter_id, source, source_session, destination, destination_key, message_id, reply_to, state, saved_at, manifest_digest)
-                   SELECT ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?
+                """INSERT INTO letters (letter_id, source, source_session, destination, destination_key, message_id, reply_to, state, saved_at, manifest_digest, notice_session)
+                   SELECT ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, (SELECT source_session FROM letters WHERE letter_id = ?)
                    WHERE ? IS NULL OR EXISTS (SELECT 1 FROM letters WHERE letter_id = ? AND state = 'taken' AND taken_session = ? AND taken_guardian = ?)
                    ON CONFLICT(source, message_id) WHERE state IN ('new', 'taken', 'done') DO NOTHING""",
-                [letter_id, reader.guardian, reader.session, destination.model_dump_json(), destination.key, message_id, reply_to, at, digest, reply_to, reply_to, reader.session, reader.guardian],
+                [
+                    letter_id,
+                    reader.guardian,
+                    reader.session,
+                    destination.model_dump_json(),
+                    destination.key,
+                    message_id,
+                    reply_to,
+                    at,
+                    digest,
+                    reply_to,
+                    reply_to,
+                    reply_to,
+                    reader.session,
+                    reader.guardian,
+                ],
             )
             if inserted.rowcount:
                 return letter_id
@@ -113,7 +149,19 @@ class MailIndex:
 
     def repeat(self, source: str, message_id: str, cutoff: float) -> sqlite3.Row | None:
         with self.connection() as db:
+            db.execute("BEGIN")
+            self.reject_routed_repeat(db, source, message_id)
             return db.execute(_REPEAT, [source, message_id, cutoff]).fetchone()
+
+    @staticmethod
+    def reject_routed_repeat(db: sqlite3.Connection, source: str, message_id: str) -> None:
+        if db.execute("SELECT 1 FROM sends WHERE guardian = ? AND message_id = ?", [source, message_id]).fetchone() is not None:
+            raise PostError("This message ID already names a routed message", code="conflict")
+
+    @staticmethod
+    def reject_letter_repeat(db: sqlite3.Connection, source: str, message_id: str, cutoff: float) -> None:
+        if db.execute(_REPEAT, [source, message_id, cutoff]).fetchone() is not None:
+            raise PostError("This message ID already names a letter", code="conflict")
 
     def waiting(self, session: str, mailboxes: str, after: int, limit: int) -> list[sqlite3.Row]:
         with self.connection() as db:
@@ -125,7 +173,7 @@ class MailIndex:
 
     def letter_ids(self) -> set[str]:
         with self.connection() as db:
-            return {row[0] for row in db.execute("SELECT letter_id FROM letters")}
+            return {row[0] for row in db.execute("SELECT letter_id FROM letters UNION SELECT id FROM outgoing_packs")}
 
     def lookup(self, letter_id: str) -> sqlite3.Row | None:
         with self.connection() as db:
@@ -170,7 +218,12 @@ class MailIndex:
 
     def expire(self, cutoff: float) -> str | None:
         with self.connection() as db:
-            row = db.execute("SELECT letter_id, state FROM letters WHERE done_at <= ? ORDER BY state = 'expired', done_at LIMIT 1", [cutoff]).fetchone()
+            row = db.execute(
+                """SELECT letter_id, state FROM letters WHERE done_at <= ?
+                   AND NOT EXISTS (SELECT 1 FROM outgoing_packs WHERE id = letter_id)
+                   ORDER BY state = 'expired', done_at LIMIT 1""",
+                [cutoff],
+            ).fetchone()
             if row is None:
                 return None
             if row["state"] == "done":

@@ -397,3 +397,21 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
         assert client.get("/status").json()["post_available"] is False
         assert client.post("/stop").status_code == 204
         assert stopped == [True]
+
+
+def test_private_topic_routes_use_the_verified_guardian(tmp_path: Path, client: TestClient) -> None:
+    place = mailbox(tmp_path, "source", "sender")
+    launch = proof(caller(tmp_path, place, guardian="sender"))
+    assert client.post("/post/filters", content="null").status_code == 403
+    filters = client.post("/post/filters", content="null", headers=launch)
+    assert filters.status_code == 200
+    assert filters.json()["texts"] == []
+    metadata = {"id": "one", "version": filters.json()["version"], "manifest": {"text": "A message"}}
+    form = {"metadata": (None, json.dumps(metadata))}
+    assert client.post("/post/messages", files=form).status_code == 403
+    first = client.post("/post/messages", files=form, headers=launch)
+    assert first.status_code == 200
+    assert first.json()["status"] == "nobody"
+    metadata["version"] = "obsolete"
+    repeat = client.post("/post/messages", files={"metadata": (None, json.dumps(metadata))}, headers=launch)
+    assert repeat.json() == first.json()

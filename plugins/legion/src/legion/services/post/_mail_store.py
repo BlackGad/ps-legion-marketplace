@@ -1,4 +1,3 @@
-import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -6,10 +5,13 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from time import time
 from typing import Self
-from uuid import uuid4
 
 from legion.core._home import resolve_directory
 
+from legion.services.post._channel_mailbox import ChannelMailbox
+from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
+from legion.services.post._topic_catalog import TopicCatalog
+from legion.services.post._topic_post import TopicPost
 from legion.services.post._attachment import Attachment
 from legion.services.post._envelope import Envelope
 from legion.services.post._error import PostError, storage_error
@@ -19,10 +21,8 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
+from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._upload import Upload
-
-
-_RETENTION_SECONDS = 3 * 24 * 60 * 60
 
 
 def _missing() -> PostError:
@@ -37,15 +37,26 @@ def _conflict(row: sqlite3.Row) -> PostError:
 
 
 class MailStore:
-    def __init__(self, home: Path, *, session_exists: Callable[[str], bool], clock: Callable[[], float] = time) -> None:
+    def __init__(
+        self,
+        home: Path,
+        *,
+        session_exists: Callable[[str], bool],
+        clock: Callable[[], float] = time,
+        guardian_exists: Callable[[str], bool] = lambda _: True,
+        repository_root: Callable[[Path], Path] = resolve_directory,
+    ) -> None:
         self._clock = clock
         self._session_exists = session_exists
-        self._closed = False
         try:
             self._files = PackFiles(home)
             self._index = MailIndex(self._files.index(), has_packs=self._files.has_packs())
             self._files.recover(self._index.letter_ids())
-            self._cleanup()
+            self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root)
+            self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
+            self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)
+            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, session_exists)
+            self.maintain()
         except OSError as error:
             raise storage_error(error) from None
 
@@ -54,15 +65,20 @@ class MailStore:
 
     @property
     def available(self) -> bool:
-        return not self._closed and self._index.available
+        return self._index.available
 
     def __exit__(self, *_error: object) -> None:
-        self._closed = True
+        self._index.available = False
+
+    def maintain(self) -> None:
+        if self.available:
+            self.outgoing.maintain()
+            self._cleanup()
 
     def _cleanup(self) -> float:
         if not self.available:
             raise PostError("Post storage is unavailable", code="unavailable")
-        cutoff = self._clock() - _RETENTION_SECONDS
+        cutoff = self._clock() - KEEP_SECONDS
         if letter_id := self._index.expire(cutoff):
             # Leave the row for recovery if Windows has the pack open.
             with suppress(OSError, PostError):
@@ -77,13 +93,11 @@ class MailStore:
         if destination.repository is not None:
             with suppress(OSError, RuntimeError, ValueError):
                 destination = destination.model_copy(update={"repository": resolve_directory(destination.repository)})
-        manifest = manifest.model_copy(update={"parts": sorted(manifest.parts, key=lambda part: part.part_id)})
-        data = manifest.model_dump_json().encode()
-        digest = hashlib.sha256(data).hexdigest()
+        prepared = PackManifest.prepare(manifest)
         cutoff = self._cleanup()
         if repeat := self._index.repeat(reader.guardian, message_id, cutoff):
-            receipt = self._index.receipt(repeat, destination, reply_to, digest)
-            upload = Upload(None, manifest)
+            receipt = self._index.receipt(repeat, destination, reply_to, prepared.digest)
+            upload = Upload(None, prepared.manifest)
             yield upload
             upload.complete()
             upload.letter_id = receipt
@@ -93,32 +107,25 @@ class MailStore:
             original = self._addressed(reader, reply_to, cutoff)
             if original["state"] != "taken" or original["taken_session"] != reader.session:
                 raise _conflict(original)
-            if destination.guardian != original["source"]:
+            if original["source_channel"] is not None or destination.guardian != original["source"]:
                 raise PostError("A reply goes to the original sender")
 
-        letter_id = uuid4().hex
-        try:
-            with self._files.stage(letter_id, data) as stage:
-                upload = Upload(stage, manifest)
-                try:
-                    yield upload
-                    upload.complete()
-                finally:
-                    upload.close()
-                self._files.publish(stage, letter_id)
+        with stage_pack(self._files, prepared) as pack:
+            upload = pack.upload
+            yield upload
+            upload.complete()
+            self._files.publish(pack.folder, pack.id)
             try:
-                upload.letter_id = self._index.accept(letter_id, reader, destination, message_id, reply_to, digest, self._clock(), cutoff)
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, pack.digest, self._clock(), cutoff)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
                     with suppress(OSError):
-                        self._files.discard(letter_id)
+                        self._files.discard(pack.id)
                 raise
-            if upload.letter_id != letter_id:
+            if upload.letter_id != pack.id:
                 with suppress(OSError):
-                    self._files.discard(letter_id)
-        except OSError as error:
-            raise storage_error(error) from None
+                    self._files.discard(pack.id)
 
     def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100) -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:

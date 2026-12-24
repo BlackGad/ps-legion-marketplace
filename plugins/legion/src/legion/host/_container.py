@@ -9,6 +9,7 @@ from ps.di import DI
 from ps.service import Service, ServiceError
 
 from legion.core import _home
+from legion.core._place import find_place
 from legion.core._service_contract import COMMAND_FAILED, login_fenced
 from legion.host._commands import HostCommands
 from legion.host._host import Host
@@ -27,10 +28,23 @@ def build_container(home: Path) -> DI:
     container.register(ServiceFolder).factory(ServiceFolder, home)
     container.register(Stores).factory(Stores, home)
 
+    def repository_root(path: Path) -> Path:
+        place = find_place(path, home)
+        if place.at_home or not (place.sealed or (place.main / ".git").exists()):
+            raise ValueError("Post needs a repository")
+        return place.main
+
     @contextmanager
     def open_post() -> Iterator[Post]:
         with DI() as resources:
-            register_post(resources, home, container.require(Stores).sessions.session_exists)
+            stores = container.require(Stores)
+            register_post(
+                resources,
+                home,
+                stores.sessions.session_exists,
+                guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
+                repository_root=repository_root,
+            )
             yield resources.require(Post)
 
     def runner() -> ServerRunner:

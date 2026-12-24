@@ -57,7 +57,7 @@ class ServerRunner:
                 make_app(state, self._stop, post),
                 host=LOOPBACK,
                 port=port,
-                lifespan="off",
+                lifespan="on",
                 ws="none",
                 proxy_headers=False,
                 access_log=False,
