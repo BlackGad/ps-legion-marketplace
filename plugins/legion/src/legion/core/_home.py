@@ -30,6 +30,23 @@ def selected_home(home: Optional[Path]) -> Optional[Path]:
     return full_path(Path(launched)) if launched else None
 
 
+# The selected home, refused when it names the .legion folder instead of its parent.
+def checked_home(home: Optional[Path]) -> Optional[Path]:
+    path = selected_home(home)
+    if path is None:
+        return None
+    source = "--home" if home is not None else "LEGION_HOME"
+    checked = path
+    if not same_path(path, path.parent / ".legion"):
+        try:
+            checked = resolve_directory(path)
+        except (OSError, RuntimeError):
+            return path
+    if same_path(checked, checked.parent / ".legion") and ((checked / "configuration").is_dir() or footprint_index(checked.parent).is_file()):
+        raise ValueError(f'{source} points to the .legion folder "{checked}". Use its parent "{checked.parent}" instead.')
+    return path
+
+
 # No selected home means the owner's real home.
 def legion_home(home: Optional[Path]) -> Path:
     return home if home is not None else Path.home()

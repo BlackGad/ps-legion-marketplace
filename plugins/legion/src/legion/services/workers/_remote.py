@@ -22,6 +22,7 @@ from legion.core import (
     _settings_io,
 )
 from legion.core._attachment_inbox import INBOX
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._run import (
     CommandTimeoutError,
@@ -64,7 +65,7 @@ _PATTERNS = {
     "identity": _HEX_ID,
     "token": _HEX_ID,
     "account": NAME_PATTERN,
-    "tool": "|".join(_exchange_archive.EXCHANGE_TOOLS),
+    "tool": "|".join(EXCHANGE_TOOLS),
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-remove", "signin", "probe"}
@@ -105,7 +106,7 @@ def _worker_agents(home: Path) -> list[Agent]:
 
 
 def _worker_account_state(home: Path, agent: Agent) -> Literal["incomplete", "ok", "mismatch"]:
-    if agent.tool not in _exchange_archive.EXCHANGE_TOOLS or placement(agent) != "local" or agent.provider or agent.command:
+    if agent.tool not in EXCHANGE_TOOLS or placement(agent) != "local" or agent.provider or agent.command:
         return "mismatch"
     wanted = home / ".legion" / "agents" / agent.id
     configured = _home.home_path(agent.config_dir, home)
@@ -278,7 +279,7 @@ def _context(home: Path) -> RunContext:
 def _read_worker(verb: str, home: Path, operands: dict[str, str]) -> None:
     if verb == "versions":
         versions = {}
-        for tool in _exchange_archive.EXCHANGE_TOOLS:
+        for tool in EXCHANGE_TOOLS:
             with suppress(SecurityError):
                 if installed := host_tool_version(tool):
                     versions[tool] = installed
@@ -310,7 +311,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         if verb == "hello":
             identity = _read_identity(identity_file)
             version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
-            programs = {name: _launchers.find_command(name) is not None for name in (*_exchange_archive.EXCHANGE_TOOLS, "git")}
+            programs = {name: _launchers.find_command(name) is not None for name in (*EXCHANGE_TOOLS, "git")}
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs}))
         else:
             identity = _read_identity(identity_file)
