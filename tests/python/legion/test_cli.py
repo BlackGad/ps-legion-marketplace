@@ -582,7 +582,7 @@ def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, mon
     received: list[Path] = []
     report = status(Stores(tmp_path / "owner"), read_service)
 
-    def status_report(stores: Stores, _read_service: object) -> StatusReport:
+    def status_report(stores: Stores, _read_service: object, **_options: object) -> StatusReport:
         received.append(stores.home)
         return report
 
