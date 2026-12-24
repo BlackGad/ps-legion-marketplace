@@ -298,8 +298,8 @@ def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path
     (folder / "access.json").write_text('{"allowFrom":["42","77"]}', encoding="utf-8")
     assert pairing_stop(home, repo, {"stop_hook_active": True}) == {}
     assert pairing_stop(home, repo, {"hook_event_name": "SubagentStop"}) == {}
-    assert pairing_stop(home, repo, {"cwd": str(home)}) == {}
     read_current(home)
+    assert pairing_stop(home, repo, {"cwd": str(home)}) == {}
     monkeypatch.setenv(PAIRING_KIND, "fixture-chat")
     assert pairing_stop(home, repo) == {}
     monkeypatch.setenv(PAIRING_KIND, "telegram")
