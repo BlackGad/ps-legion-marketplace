@@ -4,7 +4,6 @@ from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
-
 from legion.services.post import (
     Capabilities,
     Channel,
@@ -582,3 +581,31 @@ def test_entries_ready_callback_sees_committed_queue(tmp_path: Path) -> None:
         count = len(signals)
         submit(post, _RIVER, "send")
         assert len(signals) == count
+
+
+def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) -> None:
+    clock = Clock()
+    signals: list[str] = []
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=signals.append) as post:
+        add_channel(post, "example")
+        post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        [entry] = post.outgoing.ready("example")
+        post.maintain()
+        signals.clear()
+        for _ in range(3):
+            post.maintain()
+        assert not signals
+        post.outgoing.record("example", entry.id, Result(status="retry", retry_at=clock.now + 10))
+        post.maintain()
+        signals.clear()
+        post.maintain()
+        assert not signals
+        clock.now += 10
+        post.maintain()
+        post.maintain()
+        assert signals == ["example"]
+        post.outgoing.record("example", entry.id, Result(status="retry", retry_at=clock.now + 2))
+        signals.clear()
+        clock.now += 5
+        post.maintain()
+        assert signals == ["example"]

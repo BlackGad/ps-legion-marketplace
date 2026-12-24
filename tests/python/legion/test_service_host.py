@@ -20,6 +20,7 @@ from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._post_door import PostDoor
+from legion.host._runner import Ready
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.stores import Stores
@@ -28,7 +29,7 @@ from pydantic import SecretStr
 
 class FakeRunner:
     def __init__(self) -> None:
-        self.serve: Callable[[Callable[[int], ServiceState], Callable[[ServiceState], None]], None] = lambda _make_state, _ready: None
+        self.serve: Callable[[Callable[[int], ServiceState], Ready], None] = lambda _make_state, _ready: None
 
     def handle_interrupts(self) -> nullcontext[None]:
         return nullcontext()
@@ -47,7 +48,7 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
 def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     state = tmp_path / ".legion/service/state.json"
 
-    def serve(make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
+    def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
         assert not state.exists()
         publication = make_state(9090)
         ready(publication)
@@ -137,7 +138,7 @@ def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner, monke
     parser_log = logging.getLogger("python_multipart.multipart")
     monkeypatch.setattr(parser_log, "disabled", False)
 
-    def serve(make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
+    def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
         assert parser_log.disabled
         ready(make_state(9090))
         assert host.folder.state.exists()
