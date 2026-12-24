@@ -7,7 +7,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.core._launch_record import launch_path
+from legion.core._launch_record import launch_path, publish_launch
+from legion.core._session_store import create_session, delete_session
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
@@ -98,6 +99,17 @@ def test_door_requires_a_guardian_launch_note(tmp_path: Path, client: TestClient
     headers = {} if mode == "missing" else {LAUNCH_HEADER: launch(tmp_path, repo, mode=mode)}
     for verb, path in (("GET", LETTERS), ("GET", f"{LETTERS}/letter"), ("POST", LETTERS), ("POST", f"{LETTERS}/letter/delivered"), ("POST", f"{LETTERS}/letter/handled")):
         assert client.request(verb, path, headers=headers).status_code == 403
+
+
+def test_door_reports_a_deleted_session(tmp_path: Path, client: TestClient) -> None:
+    repo = mailbox(tmp_path, "repo")
+    identifier = "a" * 32
+    session = create_session(tmp_path, "keeper", "codex", "fixture-account", repo)
+    publish_launch(launch_path(tmp_path, identifier), session.tool, session.account, guardian=session.guardian, repo=repo, channel="", session_id=session.id)
+    delete_session(tmp_path, session.id)
+    refused = client.get(LETTERS, headers={LAUNCH_HEADER: identifier})
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": f"Session {session.id} was removed."}
 
 
 def test_door_rejects_bad_headers_and_forged_authority(tmp_path: Path, client: TestClient) -> None:

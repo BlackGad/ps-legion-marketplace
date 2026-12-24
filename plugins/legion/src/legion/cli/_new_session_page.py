@@ -74,7 +74,7 @@ class NewSessionPage:
                 return launch
         return None
 
-    def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool) -> str | None:
+    def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool, heading: str = "New session", note: str = "") -> str | None:
         tools = account_tools(agent.tool for agent in accounts)
         rows = [
             Action(
@@ -84,7 +84,9 @@ class NewSessionPage:
             )
             for agent in accounts
         ]
-        action = Page(_view(f"Which account should {name} use?"), [ActionGroup(rows)], color=self.color).choose(first=first, selected=last or "")
+        question = f"Which account should {name} use?"
+        view = View([Section(heading), Lines([note, question] if note else [question])])
+        action = Page(view, [ActionGroup(rows)], color=self.color).choose(first=first, selected=last or "")
         return action() if action is not None else None
 
     def no_accounts(self, message: str, *, first: bool) -> None:

@@ -34,7 +34,7 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_store import create_session, sessions_folder
+from legion.core._session_store import create_session, delete_session, sessions_folder
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
@@ -414,6 +414,16 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
 
 def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
     return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
+
+
+def test_deleted_session_can_end_its_turn_without_rereading_context(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    launch = read_guardian_launch(home, LAUNCH)
+    assert launch is not None
+    assert stop(home, repo)["decision"] == "block"
+    delete_session(home, launch.session_id)
+    assert stop(home, repo) == {}
+    assert stop(home, repo) == {}
 
 
 def test_turn_end_uses_the_reads_of_its_own_window(reader: tuple[Path, Path]) -> None:

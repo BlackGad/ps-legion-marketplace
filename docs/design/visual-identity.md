@@ -276,6 +276,8 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### The danger box
 
+**Built** for session deletion. The box shows the title, short ID, Guardian and last activity. It wraps in a narrow terminal and its text reads without colour. The box can show several links on separate rows under one label.
+
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
 │                                                              │

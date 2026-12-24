@@ -11,7 +11,7 @@ from legion.core._launch_record import (
 )
 from legion.core._session import CALL_ID_PATTERN, activity_text
 from legion.core._session_rename import rename_session
-from legion.core._session_row import session_rows
+from legion.core._session_row import recent_sessions, session_rows
 from legion.core._session_store import read_session
 from legion.core._validate import problem_line
 from legion.services.repository._repository import RepositoryError, calling_guardian
@@ -27,7 +27,9 @@ def overseer_launch(home: Path, environment: Mapping[str, str], session: str | N
         raise ValueError(MEMBER)
     try:
         launch = calling_guardian(home, launch_id=environment.get(LAUNCH_ID, ""))
-    except RepositoryError:
+    except RepositoryError as error:
+        if error.removed_session:
+            raise ValueError(str(error)) from None
         if session:
             raise ValueError(REFUSAL) from None
         return None
@@ -48,7 +50,8 @@ def overseer_launch(home: Path, environment: Mapping[str, str], session: str | N
 
 def overseer_list(home: Path) -> str:
     problems: list[str] = []
-    sessions = [f"- {row.id} · {row.guardian_name} · {row.title or 'no work yet'} · {activity_text(row.last_activity)}" for row in session_rows(home, problems.append)[:5]]
+    rows = recent_sessions(session_rows(home, problems.append))
+    sessions = [f"- {row.id} · {row.guardian_name} · {row.title or 'no work yet'} · {activity_text(row.last_activity)}" for row in rows[:5]]
     try:
         guardians = [f"- {problem_line(row.problem)}" if row.problem else f"- {row.name} ({row.id}) · {', '.join(row.duties)}" for row in guardian_rows(home)]
     except ValueError as error:

@@ -14,9 +14,17 @@ from legion.core._settings_models import ToolDescriptor
 SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last activity"]
 
 
+def session_list_view(*, show_all: bool, message: str, warnings: list[str], command: str) -> View:
+    notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
+    notes.extend(warnings[:1])
+    if len(warnings) > 1:
+        notes.append(f"{len(warnings) - 1} more: {command} session list")
+    return View([Section("All sessions"), Lines(notes)] if show_all else [Lines(notes)], header=not show_all)
+
+
 def session_cells(session: SessionRow, now: datetime, descriptor: ToolDescriptor | None) -> list[Cell]:
     return [
-        Cell(session.id, role="id"),
+        Cell(session.id, role="id", parts=[Cell(" "), Cell(role="muted", mark="bullet")] if session.pinned else []),
         Cell(session.guardian_name, role="guardian"),
         Cell(session.title or "no work yet", role="title"),
         account_cell(session.account, session.tool, descriptor),
