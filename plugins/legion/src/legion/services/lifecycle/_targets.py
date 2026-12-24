@@ -3,6 +3,8 @@
 import hashlib
 import os
 import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._apply import Say
@@ -22,6 +24,7 @@ from legion.core._settings_models import (
     PluginManifest,
     PluginPin,
     ToolDescriptor,
+    ToolsCatalog,
     placement,
 )
 from legion.core._skill_limits import load_skill
@@ -100,6 +103,27 @@ def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *,
         if key not in targets or targets[key][1] is None:
             targets[key] = folder, command
     return list(targets.values())
+
+
+@dataclass(frozen=True)
+class RemovalTarget:
+    tool: CatalogTool
+    folder: Path
+    command: str | None
+    wiki_account: str | None
+
+
+def removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[RemovalTarget]:
+    wiki_accounts: dict[tuple[str, str], str] = {}
+    if settings.knowledge_enabled:
+        for agent in settings.agents:
+            if placement(agent) == "local":
+                wiki_accounts.setdefault((agent.tool, folder_key(account_folder(home, agent))), agent.id)
+    for entry in catalog.tools:
+        for folder, command in folders(home, entry, settings):
+            account = wiki_accounts.get((entry.id, folder_key(folder)))
+            wiki_account = account if account is not None and not is_default_folder(home, entry, folder) else None
+            yield RemovalTarget(entry, folder, command, wiki_account)
 
 
 def plugin_names(pin: PluginPin) -> dict[str, str]:

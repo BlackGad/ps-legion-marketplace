@@ -9,9 +9,12 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from legion.core._apply import Say
+import click
+
+from legion.core._apply import Failure, Plan, Say
 from legion.core._home import (
     is_reparse,
     owner_path_safe,
@@ -30,8 +33,10 @@ from legion.core._settings_models import (
     Plugin,
     PluginManifest,
     PluginPin,
+    PersonalisationSettings,
+    placement,
 )
-from legion.core._skill_limits import load_skill
+from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import command_prefix
 from legion.services.lifecycle import _targets
@@ -42,6 +47,7 @@ from legion.services.lifecycle._targets import (
 )
 
 Copy = tuple[str, Path]
+COMMAND_SECONDS = 180.0
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,20 @@ class UpdateTarget:
     @property
     def label(self) -> str:
         return f"{self.tool} for {self.name}"
+
+    @classmethod
+    def for_folder(cls, home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> "UpdateTarget":
+        account = next(
+            (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
+            None,
+        )
+        name = f"{account} ({folder})" if account else str(folder)
+        return cls(tool_label(entry.id), name, partial(click.echo, err=True))
+
+    def record_failure(self, changes: Plan, error: Exception) -> None:
+        reason = " ".join(str(error).split())
+        self.say(f"{self.label} check failed. {reason.rstrip('.')}.")
+        changes.failures.append(Failure(self.label, reason))
 
 
 @dataclass(frozen=True)
@@ -215,6 +235,12 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
         if detail:
             raise PluginError(f"{error}\n{detail}") from error
         raise
+
+
+def remove(entry: CatalogTool, folder: Path, arguments: list[list[str]], dry_run: bool, say: Say) -> str:
+    for command in arguments:
+        run_step(entry, command, folder, dry_run, say)
+    return "previewed" if dry_run else "removed"
 
 
 def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target: UpdateTarget | None = None) -> Copy | None:

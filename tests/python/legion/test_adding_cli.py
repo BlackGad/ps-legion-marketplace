@@ -84,7 +84,7 @@ from legion.services.launch import _start
 from legion.services.launch._plan import LaunchPlan
 from legion.services.launch._request import LaunchRequest
 from legion.services.launch._session import prepare_continuation
-from legion.services.lifecycle import _catalog, _lifecycle, _plugins
+from legion.services.lifecycle import _account_add, _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
 from legion.services.limits._pool import enroll_identity
 from legion.services.limits.limit_probes import (
@@ -394,7 +394,7 @@ def test_container_admission_reads_packaged_placement(sample: Agent, packaged_fi
 @pytest.mark.usefixtures("client_environment")
 def test_account_add_refuses_ineligible_placements(sample: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for placement, reason in (("container", "does not run in a container"), ("build-box", "Sample Studio does not run on SSH workers")):
-        assert _lifecycle.add_account(tmp_path, sample.tool, PLACEMENT_ACCOUNT_ID, placement, yes=False, source=None) == 1
+        assert _account_add.add_account(tmp_path, sample.tool, PLACEMENT_ACCOUNT_ID, placement, yes=False, source=None) == 1
         assert reason in capsys.readouterr().err
     assert not settings_path(tmp_path).exists()
 
@@ -408,7 +408,7 @@ def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(packa
     settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}], "channels": []}
     path.write_text(json.dumps(settings), encoding="utf-8")
 
-    assert _lifecycle.add_account(tmp_path, "claude", PLACEMENT_ACCOUNT_ID, "build-box", yes=False, source=None) == 1
+    assert _account_add.add_account(tmp_path, "claude", PLACEMENT_ACCOUNT_ID, "build-box", yes=False, source=None) == 1
     assert "Claude Code does not support SSH workers running linux; its skill lists: windows." in capsys.readouterr().err
     assert json.loads(path.read_bytes()) == settings
 

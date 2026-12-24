@@ -76,9 +76,12 @@ from legion.services.installation import (
 )
 from legion.services.lifecycle import (
     _catalog,
-    _lifecycle,
+    _account_profile,
+    _first_run,
+    _install_plan,
     _plugins,
     _targets,
+    _uninstall,
 )
 from legion.services.workers import _container
 from settings_fakes import save_settings, settings_for
@@ -420,7 +423,7 @@ def test_copilot_plugin_commands_use_an_isolated_account_environment(tmp_path: P
 def test_account_add_repeats_with_an_explicit_fork(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("codex")
     catalog = _catalog.load_catalog(lifecycle.source, "release")
-    monkeypatch.setattr(_lifecycle, "load_catalog", lambda *_args: catalog)
+    monkeypatch.setattr(_account_profile, "load_catalog", lambda *_args: catalog)
     args = ("account", "add", "codex", "codex1", "--source", "sample/fork", "--yes")
     folder = lifecycle.account("codex")
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
@@ -910,7 +913,7 @@ def test_update_reports_one_result_when_planning_raises_unexpectedly(lifecycle: 
     def broken_catalog(*_args: object) -> None:
         raise RuntimeError("test error in catalog loading")
 
-    monkeypatch.setattr(_lifecycle, "load_catalog", broken_catalog)
+    monkeypatch.setattr(_install_plan, "load_catalog", broken_catalog)
 
     output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
 
@@ -1909,7 +1912,7 @@ def test_first_run_after_version_change_reports_pending_work(knowledge_ready: Li
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
 
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     result = capsys.readouterr()
 
     assert "Prepare the knowledge hub" not in result.out + result.err
@@ -1931,7 +1934,7 @@ def test_first_run_after_version_change_reports_pending_work(knowledge_ready: Li
 def test_declined_install_leaves_home_untouched(lifecycle: Lifecycle, answer: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     lifecycle.enable("claude")
     before = list(lifecycle.home.iterdir())
-    changes = _lifecycle.plan(lifecycle.home, "install", source=lifecycle.source, source_explicit=True)
+    changes = _install_plan.plan(lifecycle.home, "install", source=lifecycle.source, source_explicit=True)
     monkeypatch.setattr(sys, "stdin", io.StringIO(answer))
 
     assert apply(changes).exit_code == 0
@@ -2439,7 +2442,7 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle, capsys: pytest
     stamp.write_text("0.0.1\n", encoding="utf-8")
     folder = lifecycle.account("claude")
     (plugin_root("claude", folder) / "plugin.json").unlink()
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     result = capsys.readouterr()
     ordered(result.err, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.")
     assert result.out == ""
@@ -2447,7 +2450,7 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle, capsys: pytest
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
     assert not (plugin_root("claude", folder) / "plugin.json").exists()
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     assert capsys.readouterr().err == ""
 
 
@@ -2605,14 +2608,14 @@ def test_first_run_failure_retries_and_status_stays_available(lifecycle: Lifecyc
     notes.mkdir()
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     failure = capsys.readouterr().err
     assert "First-run check:" in failure
     assert "Error:" not in failure
     assert "Accounts ─" in lifecycle.invoke("status").stdout
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     notes.rmdir()
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     assert "Finish plan" in capsys.readouterr().err
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
@@ -2629,16 +2632,16 @@ def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: 
     stamp.write_text("0.0.1\n", encoding="utf-8")
     (plugin_root("claude", lifecycle.account("claude")) / "plugin.json").unlink()
     for _ in range(2):
-        _lifecycle.first_run(lifecycle.home)
+        _first_run.first_run(lifecycle.home)
         failed = capsys.readouterr().err
         assert "First-run check:" in failed
         assert NEEDS_APPROVAL not in failed
         assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     notes.rmdir()
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     assert NEEDS_APPROVAL in capsys.readouterr().err
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
-    _lifecycle.first_run(lifecycle.home)
+    _first_run.first_run(lifecycle.home)
     assert NEEDS_APPROVAL not in capsys.readouterr().err
 
 
@@ -2850,7 +2853,7 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     lifecycle.enable("codex")
     lifecycle.install()
     lifecycle.publish_update()
-    monkeypatch.setattr(_lifecycle, "COMMAND_SECONDS", 3)
+    monkeypatch.setattr(_plugins, "COMMAND_SECONDS", 3)
     monkeypatch.delenv("LEGION_HOME", raising=False)
     monkeypatch.setenv("FAKE_CLI_STALL", stall)
     folder = lifecycle.outlander("codex")
@@ -3102,7 +3105,7 @@ def test_purge_keeps_the_hub_without_separate_approval(lifecycle: Lifecycle, ans
     start = Mock()
     monkeypatch.setattr(subprocess, "Popen", start)
 
-    assert _lifecycle.uninstall(home, purge=True, dry_run=False, yes=True) == 0
+    assert _uninstall.uninstall(home, purge=True, dry_run=False, yes=True) == 0
 
     assert "Also delete the knowledge hub" in capsys.readouterr().out
     assert note.read_text(encoding="utf-8") == "keep this"
@@ -3121,7 +3124,7 @@ def test_purge_keeps_the_hub_without_separate_approval(lifecycle: Lifecycle, ans
 def test_uninstall_decline_keeps_installations(installed_accounts: Lifecycle, answer: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     env = installed_accounts
     monkeypatch.setattr(sys, "stdin", io.StringIO(answer))
-    assert _lifecycle.uninstall(env.home, purge=False, dry_run=False, yes=False) == 0
+    assert _uninstall.uninstall(env.home, purge=False, dry_run=False, yes=False) == 0
     output = capsys.readouterr().out
     ordered(output, "Uninstall plan:", QUESTION, "Nothing changed. Run again with --yes to apply.")
     assert f"\n{WAITING}\n" not in output

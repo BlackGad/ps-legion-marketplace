@@ -16,7 +16,7 @@ from cli_runner import run
 
 from legion.core import _plugin, _stop_event
 from legion.services.installation import _update
-from legion.services.lifecycle import _lifecycle
+from legion.services.lifecycle import _first_run
 
 SOURCE = "BlackGad/ps-legion-marketplace"
 URL = f"https://raw.githubusercontent.com/{SOURCE}/stable/plugins/legion/plugin.json"
@@ -174,7 +174,7 @@ def test_update_json_requires_check(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     def refuse(_home: Path) -> None:
         pytest.fail("update started before rejecting --json")
 
-    monkeypatch.setattr(_lifecycle, "first_run", refuse)
+    monkeypatch.setattr(_first_run, "first_run", refuse)
     assert run(["--home", str(tmp_path), "update", "--json", "--dry-run"]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""

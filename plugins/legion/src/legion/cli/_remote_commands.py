@@ -28,9 +28,9 @@ def remote_setup(context: click.Context, alias: str) -> None:
 @click.option("--approval", hidden=True, help="Apply a specific preview.")
 @click.pass_context
 def remote_deploy(context: click.Context, alias: str, tool: tuple[str, ...], ref: str, yes: bool, approval: str | None) -> None:
-    from legion.services.lifecycle import _lifecycle
+    from legion.services.lifecycle import _worker_deploy
 
-    context.exit(_lifecycle.remote_deploy(context.meta["session_home"], alias, list(tool), ref, yes=yes, legion=owner_hint(context), approval=approval))
+    context.exit(_worker_deploy.remote_deploy(context.meta["session_home"], alias, list(tool), ref, yes=yes, legion=owner_hint(context), approval=approval))
 
 
 def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> None:
