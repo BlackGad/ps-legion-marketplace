@@ -4,7 +4,7 @@ from legion.cli._command_context import select_home
 from legion.cli._report_command import report_options, show_report
 
 
-@click.group(help="Read letters that need the owner.")
+@click.group(help="Read letters that need the owner")
 def inbox() -> None:
     pass
 
