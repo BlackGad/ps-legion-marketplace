@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.services.dispatch import _journal
+from legion.services.dispatch._wait_mark import WaitMark
 
 POLL_SECONDS = 1.0
 EXIT_CODES = {"done": 0, "failed": 1, "stopped": 3, "lost": 4}
@@ -27,18 +28,20 @@ def wait(home: Path, id: str, timeout: float | None) -> WaitResult:
     # An end still ahead when the wait began stops this wait once; a later wait blocks until the run ends.
     stop_at_end = _expected_end(first) is not None and (_expected_end(first) or 0) > began
     row = first
-    while True:
-        if row["state"] in _journal.TERMINAL and not _journal.cleaning(row):
-            break
-        now = time.time()
-        end = _expected_end(row)
-        elapsed = time.monotonic() - began_clock
-        if timeout is not None and elapsed >= timeout:
-            break
-        if stop_at_end and end is not None and now >= end:
-            break
-        time.sleep(POLL_SECONDS if timeout is None else max(0.0, min(POLL_SECONDS, timeout - elapsed)))
-        row = _read(home, id) or row
+    with WaitMark(home, id) as mark:
+        while True:
+            if row["state"] in _journal.TERMINAL and not _journal.cleaning(row):
+                break
+            now = time.time()
+            end = _expected_end(row)
+            elapsed = time.monotonic() - began_clock
+            if timeout is not None and elapsed >= timeout:
+                break
+            if stop_at_end and end is not None and now >= end:
+                break
+            mark.touch()
+            time.sleep(POLL_SECONDS if timeout is None else max(0.0, min(POLL_SECONDS, timeout - elapsed)))
+            row = _read(home, id) or row
     return _result(row, time.time())
 
 
