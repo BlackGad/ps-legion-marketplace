@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from legion.core import _settings_io
 from legion.core._apply import Say
-from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT
 from legion.core._run import display_command
 from legion.core._settings_models import (

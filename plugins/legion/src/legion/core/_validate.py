@@ -11,7 +11,7 @@ from pydantic import (
 from pydantic_core import ErrorDetails
 
 from legion.core._skill_limits import load_limits
-from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import (
     NAME_PATTERN,
     PLUGIN_ROOT,

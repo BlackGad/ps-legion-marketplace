@@ -18,7 +18,6 @@ INPUT_BRIEF = "brief.md"
 INPUT_LAUNCH = "launch.json"
 # Pinned verbs still under development may change without raising the number before the first release.
 EXCHANGE_PROTOCOL = 5
-EXCHANGE_TOOLS = ("claude", "codex", "copilot")
 VERBS = (
     ("hello", ("protocol",)),
     ("versions", ("protocol", "identity")),
