@@ -144,3 +144,7 @@ def _save(path: Path, data: bytes) -> None:
         os.utime(path)
     else:
         atomic_write_bytes(path, data, keep_mode=False)
+
+
+async def folder_key_of(folder: Path) -> str:
+    return await finish_in_thread(lambda: os.path.normcase(str(resolve_directory(folder))))

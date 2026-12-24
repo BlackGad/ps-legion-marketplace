@@ -172,8 +172,6 @@ suppress-dummy-args = true
 suppress-none-returning = true
 
 [tool.ruff.lint.per-file-ignores]
-# timeout is the approved MCP argument and bounds the synchronous probe, not an async wait.
-"plugins/legion/src/legion/mcp/server.py" = ["ASYNC109"]
 "plugins/legion/src/legion/cli/__init__.py" = ["PLC0415"]
 "plugins/legion/src/legion/cli/_command_context.py" = ["PLC0415"]
 "plugins/legion/src/legion/cli/_*_command*.py" = ["PLC0415"] # Keep each command's services off the start of every other command.

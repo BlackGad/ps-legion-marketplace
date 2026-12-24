@@ -392,9 +392,9 @@ each point it needs:
 
 | Part | Where it is called | Without it |
 | --- | --- | --- |
-| Send: text split to the kind's limit, `format` `text` or `markdown`, `reply_to`, and files through the outgoing-file checks (today inside the shipped provider, with the outgoing file model `mcp/server.py` imports from it) | `channel_write` in `mcp/server.py` | No answers. Required. |
+| Send: text split to the kind's limit, `format` `text` or `markdown`, `reply_to`, and files through the outgoing-file checks (today inside the shipped provider, with the outgoing file model `mcp/_channel_tools.py` imports from it) | `channel_write` in `mcp/_channel_tools.py` | No answers. Required. |
 | Credential lookup: the shipped provider reads `state` from `channel.json` (not a tool's own `state`) and parses its credential file | The provider module | No send, no listener. Required. |
-| React, passing back the kind's own rejection | `channel_write` in `mcp/server.py` | `react` fails. |
+| React, passing back the kind's own rejection | `channel_write` in `mcp/_channel_tools.py` | `react` fails. |
 | Listener: fetch, filter, save files then records, confirm after saving | `run` in `_listener.py`, started by `start_listener` in `_receivers.py`; `read_channel` in `core/_validate.py` refuses `listener: true` for other kinds | Push only. Stop here for queue and wake or pull until this code exists. |
 | Warning to the bound chat when a receiver stops | `warn_stopped` in `_receivers.py` | The warning goes to the console only. |
 | Command menu from Legion's list of owner commands | The menu refresh in `services/channels/_launch_channels.py` | No menu in the outside app. |

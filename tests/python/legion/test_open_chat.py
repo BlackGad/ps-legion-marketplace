@@ -14,7 +14,7 @@ from legion.core._launch_record import (
     launch_path,
 )
 from legion.core._launch_writer import publish_launch
-from legion.mcp import server
+from legion.mcp import _context_tools
 from legion.mcp.server import build
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.sessions._launch_session import open_chat_launch
@@ -141,14 +141,14 @@ def test_two_chats_keep_their_notes_separate_on_one_connection(tmp_path: Path, m
     seed_guardian(tmp_path, "river", "Review the work.")
     seed_guardian(tmp_path, "stone", "Run the checks.")
     both_writing = Barrier(2, timeout=10)
-    remember = server.remember
+    remember = _context_tools.remember
 
     def overlapping_write(folder, home, text, scope, caller, **options):
         assert caller is not None
         both_writing.wait()
         return remember(folder, home, text, scope, caller, **options)
 
-    monkeypatch.setattr(server, "remember", overlapping_write)
+    monkeypatch.setattr(_context_tools, "remember", overlapping_write)
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as client:

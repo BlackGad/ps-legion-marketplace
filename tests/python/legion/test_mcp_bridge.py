@@ -16,7 +16,7 @@ from launch_fakes import register_launch, seed_guardian
 from launcher_fakes import only_on_path
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path
-from legion.mcp import server
+from legion.mcp import _dispatch_tool, server
 from legion.mcp.server import build
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status import _takeover
@@ -302,7 +302,7 @@ def test_limits_equals_mcp_and_is_a_fresh_array(tmp_path: Path, monkeypatch: pyt
     [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("close", "close_dispatch", "closed: dispatch run-1")],
 )
 def test_string_results_are_the_unwrapped_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], action: str, service: str, text: str) -> None:
-    monkeypatch.setattr(server, service, lambda *_args, **_kwargs: text)
+    monkeypatch.setattr(_dispatch_tool, service, lambda *_args, **_kwargs: text)
     code, result = mcp_call(capsys, "dispatch", "-p", "action", action, "-p", "id", "run-1", home=tmp_path)
     assert code == 0
     assert result == {"ok": True, "data": text, "warnings": [], "error": None}

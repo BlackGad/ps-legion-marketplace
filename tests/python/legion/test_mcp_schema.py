@@ -59,7 +59,7 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         entered.append(value)
         return receipt
 
-    monkeypatch.setattr("legion.mcp.server.start", record)
+    monkeypatch.setattr("legion.mcp._dispatch_tool.start", record)
     invalid = [
         {"request": request},
         {"action": "start"},
@@ -153,7 +153,7 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
             skip=False,
         )
 
-    monkeypatch.setattr("legion.mcp.server.start", record)
+    monkeypatch.setattr("legion.mcp._dispatch_tool.start", record)
     attachment = tmp_path / "input.txt"
     arguments = {
         "id": "fixture",

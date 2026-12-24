@@ -22,7 +22,7 @@ from launcher_fakes import only_on_path, write_executable
 from legion.core._process import process_started_at
 from legion.core._run import RunResult, run_command
 from legion.core._strategy_models import TITLE_LIMIT
-from legion.mcp import _paging, server
+from legion.mcp import _paging, _status_tool
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
 from legion.services.installation import _uv_tool
@@ -294,7 +294,7 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
     [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("close", "close_dispatch", "closed: dispatch run-1")],
 )
 def test_mcp_string_results_keep_sdk_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str, service: str, text: str) -> None:
-    monkeypatch.setattr(f"legion.mcp.server.{service}", lambda *_args, **_kwargs: text)
+    monkeypatch.setattr(f"legion.mcp._dispatch_tool.{service}", lambda *_args, **_kwargs: text)
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
@@ -468,7 +468,7 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     assert answers[7]["structuredContent"]["result"][0]["account"] == "claude-a"
 
 
-@pytest.mark.parametrize(("module", "step"), [(server, "existing_folder"), (server, "resolve_directory"), (_paging, "atomic_write_bytes")])
+@pytest.mark.parametrize(("module", "step"), [(_status_tool, "existing_folder"), (_paging, "resolve_directory"), (_paging, "atomic_write_bytes")])
 def test_a_slow_disk_step_of_a_read_leaves_other_tools_answering(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, step: str) -> None:
     reading, other_answered = threading.Event(), threading.Event()
     waited: list[bool] = []

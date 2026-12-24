@@ -59,6 +59,15 @@ def test_mcp_takes_nothing_from_the_command_line_entry_point() -> None:
         assert not any(isinstance(node, ast.ImportFrom) and node.module == "legion.cli" for node in ast.walk(tree)), source
 
 
+def test_one_file_reaches_into_the_private_parts_of_fastmcp() -> None:
+    reaching = set()
+    for source in PACKAGE.rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        if any(isinstance(node, ast.Attribute) and node.attr in ("_mcp_server", "_tool_manager") for node in ast.walk(tree)):
+            reaching.add(source.relative_to(PACKAGE).as_posix())
+    assert reaching == {"mcp/_fastmcp.py"}
+
+
 def test_console_target_uses_cli_package() -> None:
     project = (ROOT / "plugins/legion/pyproject.toml").read_text(encoding="utf-8")
     assert 'legion = "legion.cli:main"' in project
