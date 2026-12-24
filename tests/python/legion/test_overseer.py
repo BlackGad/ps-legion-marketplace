@@ -717,14 +717,7 @@ def test_two_live_guardians_share_repository_operations(
         with running_guardian(repo, home, first, waiting_account):
             sessions = SessionStore(home).list_sessions(pytest.fail)
             assert {session.guardian for session in sessions} == {"fixture", "second"}
-            assert (
-                [str(session.latest.folder) for session in sessions if session.latest]
-                == [root, root]
-                == {
-                    "fixture": [root],
-                    "second": [root],
-                }
-            )
+            assert [str(session.latest.folder) for session in sessions if session.latest] == [root, root]
             for launch, thread in zip((first, peer), threads, strict=True):
                 environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch.launch_id}
                 instructions = mode_text(environment, {"hook_event_name": "SessionStart", "session_id": thread})
@@ -763,14 +756,7 @@ def test_two_live_guardians_share_repository_operations(
             assert _admit.close_dispatch(Stores(home), "prior-run", fixture_caller(home)).splitlines()[0] == "closed: dispatch prior-run"
         sessions = SessionStore(home).list_sessions(pytest.fail)
         assert {session.guardian for session in sessions} == {"fixture", "second"}
-        assert (
-            [str(session.latest.folder) for session in sessions if session.latest]
-            == [root, root]
-            == {
-                "fixture": [root],
-                "second": [root],
-            }
-        )
+        assert [str(session.latest.folder) for session in sessions if session.latest] == [root, root]
         assert _repository.require_guardian(repo, Stores(home), fixture_caller(home)).guardian == "second"
 
 

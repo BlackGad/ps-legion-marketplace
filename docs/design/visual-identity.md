@@ -191,13 +191,12 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Built.** Status shows whether Legion is healthy on this computer. The takeover brief and roadmap show the work.
+**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
 
 ```text
 Status / 2 problems ───────────────────────────────────────────────────
 
 Legion ────────────────────────────────────────────────────────────────
-  Item            State
   Version         0.55.0
   Service         Running  since yesterday 08:12
   Post            Ready

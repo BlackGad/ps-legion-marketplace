@@ -126,7 +126,7 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
     blocked = any(issue.item == "Settings" for issue in report.issues)
     hidden = "Not shown until the settings are fixed."
     return [
-        StatusGroup("Legion", system_rows, ["Item", "State"]),
+        StatusGroup("Legion", system_rows),
         StatusGroup("Accounts", sorted(accounts, key=_problem_row), ["Account", "Runs on", "Plugin", "State"], hidden if blocked else "No accounts yet."),
         StatusGroup("Workers", sorted(workers, key=_problem_row), ["Worker", "System", "Legion", "State"], hidden if blocked else "No workers yet."),
     ]
