@@ -280,7 +280,7 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 
 Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. The base context tells every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
-The turn-end hook reports due reads alongside unreadable files. It can find a bound open chat when its stop event carries the same conversation ID. Without that binding, the app's hook cannot give these reminders. It checks for runs needing waits or collection in the launch place and the places this session has read. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives the call ID and the turn-end hook keeps any dispatch reminder it already found.
+The turn-end hook reports due reads alongside unreadable files. It can find a bound open chat when its stop event carries the same conversation ID. Without that binding, the app's hook cannot give these reminders. It checks for runs needing waits or collection in the launch place, and for this Guardian's own runs in every repository. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives the call ID and the turn-end hook keeps any dispatch reminder it already found.
 
 ## Finding the right Guardian
 

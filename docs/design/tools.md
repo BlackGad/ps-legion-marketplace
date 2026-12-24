@@ -61,7 +61,7 @@ form of tool, including a desktop app.
 | The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
 | The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the plan adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
-| An interactive session started in the repository, taking a positional first prompt | Overseer | Yes | Legion starts it in the repository and appends `start overseer`, which asks the model to call the `overseer` tool. |
+| An interactive session started in the selected folder, taking a positional first prompt | Overseer | Yes | Legion starts it in that folder and appends `start overseer`, which asks the model to call the `overseer` tool. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
 | The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the plan's fallback. |
 | An exit status that tells failure from success | Member | Yes | No. A tool that exits 0 after a refused action reports success. |

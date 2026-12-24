@@ -146,10 +146,11 @@ def initial_prompt(repo: Path) -> str:
     return read_prompt([context_call(), context_call(repo)])
 
 
-def open_runs(home: Path, repo: Path) -> None:
+def open_runs(home: Path, repo: Path, caller: str = "guardian-a") -> None:
     assert reserve(home, "build-a", repo=repo, requested_at=1)
     assert reserve(home, "build-b", repo=repo, requested_at=2)
     with closing(sqlite3.connect(home / ".legion/dispatch.sqlite3")) as db, db:
+        db.execute("UPDATE dispatches SET caller = ?", (caller,))
         db.execute("UPDATE dispatches SET state = 'done' WHERE id = 'build-b'")
 
 
@@ -333,10 +334,10 @@ def test_stop_allows_during_global_shutdown(tmp_path: Path, hook_startup: Path) 
 
 
 @pytest.mark.integration
-def test_stop_in_another_repository_checks_context_without_dispatch_reminders(tmp_path: Path, hook_startup: Path) -> None:
+def test_stop_in_another_repository_leaves_out_runs_of_other_guardians(tmp_path: Path, hook_startup: Path) -> None:
     _, peer = make_repo(tmp_path / "second", receipt=False)
     home, repo = make_repo(tmp_path / "first", receipt_repo=peer)
-    open_runs(home, repo)
+    open_runs(home, repo, caller="guardian-b")
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": initial_prompt(peer)}
     read_current(home)
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
@@ -349,18 +350,13 @@ def test_stop_in_another_repository_checks_context_without_dispatch_reminders(tm
 
 
 @pytest.mark.integration
-def test_stop_reminds_a_session_started_in_a_plain_folder_about_runs_in_a_place_it_read(tmp_path: Path, hook_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stop_reminds_a_guardian_of_its_own_runs_in_a_place_it_has_not_read(tmp_path: Path, hook_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     plain = tmp_path / "plain"
     plain.mkdir()
     home, repo = make_repo(tmp_path, receipt_repo=plain)
     open_runs(home, repo)
     read_current(home)
-    launch = read_guardian_launch(home, LAUNCH)
-    assert launch is not None
-    place = find_place(repo, home)
-    reads = Reads(home, launch)
-    reads.record(place.key, overseer_pack(home, launch, place).read_tag, reads.generation)
 
     assert decision(run_command(hook_startup, "command", home, plain, STOP)) == {
         "decision": "block",

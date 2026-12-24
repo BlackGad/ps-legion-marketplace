@@ -79,19 +79,16 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
             return {"systemMessage": result} if result else {}
     if time.monotonic() >= deadline:
         return {}
-    launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
-    places = _session_places(home, launch, launch_place)
-    reasons = []
-    for place in places:
-        found = attention(home, place.worktree, budget_seconds=deadline - time.monotonic())
-        if found.error:
-            return {}
-        if reason := attention_reason(found):
-            reasons.append(reason)
+    found = attention(home, find_repo_root(launch.repo), guardian=launch.guardian, budget_seconds=deadline - time.monotonic())
+    if found.error:
+        return {}
+    reasons = [reason] if (reason := attention_reason(found)) else []
     if time.monotonic() >= deadline:
         return {}
     context_messages = ""
     try:
+        launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
+        places = _session_places(home, launch, launch_place)
         if (context_messages := _context_reason(home, launch, places, launch_place)) and (versions := stale_skills(launch.tool, environment)):
             loaded, installed = versions
             context_messages += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
