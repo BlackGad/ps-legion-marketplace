@@ -51,22 +51,34 @@ class Place:
         return [self.file, *([self.companion] if self.companion else [])]
 
 
+@dataclass(frozen=True)
+class PlacedItem[Model]:
+    place: Place
+    item: Model
+
+
+@dataclass(frozen=True)
+class Move:
+    source: Path
+    destination: Path
+
+
 @dataclass
 class Change:
     writes: dict[Path, bytes] = field(default_factory=dict)
     companions: dict[Path, bytes] = field(default_factory=dict)
     created: set[Path] = field(default_factory=set)  # Files in `writes` that the plan found absent.
     removes: list[Path] = field(default_factory=list)
-    move: Optional[tuple[Path, Path]] = None
+    move: Optional[Move] = None
 
     @property
     def paths(self) -> list[Path]:
-        return [*self.writes, *self.companions, *self.removes, *(self.move or ())]
+        return [*self.writes, *self.companions, *self.removes, *([self.move.source, self.move.destination] if self.move else [])]
 
     @property
     def trees(self) -> list[Path]:
         # What leaves its place: removed files and folders, and a moved folder.
-        return [*self.removes, *([self.move[0]] if self.move else [])]
+        return [*self.removes, *([self.move.source] if self.move else [])]
 
 
 @dataclass
@@ -87,6 +99,5 @@ class Files:
 
 @dataclass
 class Snapshot:
-    state: Path
     files: Files
     hashes: dict[Path, Optional[str]]  # Absolute path to a BLAKE2b digest, or None for absent.

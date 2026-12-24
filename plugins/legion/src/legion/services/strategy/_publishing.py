@@ -15,9 +15,8 @@ GIT_SECONDS = 20
 def _planned_files(state: Path, change: Change, snapshot: Snapshot) -> list[str]:
     # Every file the change writes, creates, deletes or moves: never a folder, so a file saved meanwhile is not collected.
     paths = {*change.writes, *change.companions, *(state / name for name in snapshot.files.removed)}
-    if change.move:
-        source, destination = change.move
-        paths.update(destination / path.relative_to(source) for path in list(paths) if path.is_relative_to(source))
+    if move := change.move:
+        paths.update(move.destination / path.relative_to(move.source) for path in list(paths) if path.is_relative_to(move.source))
     return sorted(path.relative_to(state).as_posix() for path in paths)
 
 

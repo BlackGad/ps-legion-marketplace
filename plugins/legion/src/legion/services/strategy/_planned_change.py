@@ -21,19 +21,25 @@ from legion.services.strategy._places import (
     Places,
     check_id,
     invalid_text,
+    new_id,
     text_value,
 )
 from legion.services.strategy._publishing import GIT_SECONDS
 from legion.services.strategy._read import StrategyError, task_key
 from legion.services.strategy._write_inputs import (
     CLOSABLE,
-    DERIVED,
     FIXED,
     MOVES,
     Group,
     Target,
 )
-from legion.services.strategy._write_models import Change, Outcome, Place
+from legion.services.strategy._write_models import (
+    Change,
+    Move,
+    Outcome,
+    Place,
+    PlacedItem,
+)
 
 
 class RevisionChangedError(StrategyError):
@@ -54,15 +60,9 @@ def _order_bytes(order: list[str]) -> bytes:
     return (json.dumps(order, indent=2) + "\n").encode("utf-8")
 
 
-def _parse(kind: str, raw: dict[str, object], **replace: Any) -> Any:
-    data = {key: value for key, value in raw.items() if key not in DERIVED}
-    for key, value in replace.items():
-        if value is None:
-            data.pop(key, None)
-        else:
-            data[key] = value
+def _parse(kind: str, raw: dict[str, object]) -> Any:
     try:
-        return MODELS[kind].model_validate(data)
+        return MODELS[kind].model_validate(raw)
     except ValidationError as error:
         raise StrategyError(invalid_text(error)) from None
 
@@ -90,10 +90,23 @@ def _check_children(place: Place, old: Any) -> None:
         raise StrategyError(f"goal {old.title} has unclosed milestones; close or drop them first")
 
 
+def _task_drop_reason(place: Place) -> str:
+    # The task number and milestone ID survive a change of goal. An add or close
+    # marks the boundary if the same task number has been used before.
+    pattern = f":(glob)goals/*/milestones/{place.milestone}/tasks/{place.id}.json"
+    args = ["-C", str(place.state), "log", "-1", "--format=%s%n%b", "--extended-regexp", '--grep=^goals: (add|drop|close) "', "--", pattern]
+    result = run_command("git", args, timeout=GIT_SECONDS)
+    if result.exit_code:
+        raise StrategyError("task drop reason could not be read from Git")
+    subject, _, body = result.output.partition("\n")
+    if not subject.startswith('goals: drop "'):
+        return ""
+    return re.sub(rf"(?:\A|\n\n){_activity.TRAILER_LINE}\Z", "", body.strip()).strip()
+
+
 class ChangePlanner:
     def __init__(self, places: Places) -> None:
         self._places = places
-        self._change = Change()
 
     def plan(self, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
         self._change = Change()
@@ -123,7 +136,7 @@ class ChangePlanner:
         return self._pick_up(place, why, target, old)
 
     # Builds a planned (or open) item, and for a task its place in the plan order.
-    def _create(self, kind: str, fields: dict[str, object], target: Target, from_backlog: Optional[str] = None) -> tuple[Place, Any]:
+    def _create(self, kind: str, fields: dict[str, object], target: Target, from_backlog: Optional[str] = None) -> PlacedItem[Any]:
         self._places.check_parents(kind, target.goal_id, target.milestone_id)
         probe = self._places.siblings(kind, target.goal_id, target.milestone_id)
         if kind == "task":
@@ -132,7 +145,7 @@ class ChangePlanner:
             if place.file.exists():
                 raise StrategyError(f"task {number} already exists")
         else:
-            place = Place(self._places.state, kind, probe.goal, id=self._places.new_id(probe.collection, ".md" if kind == "backlog" else ""))
+            place = Place(self._places.state, kind, probe.goal, id=new_id(probe.collection, ".md" if kind == "backlog" else ""))
         data: dict[str, object] = {**fields, "id": place.id, "status": "open" if kind == "backlog" else "planned", "revision": 1}
         if kind in ("milestone", "task"):
             data["goalId"] = target.goal_id
@@ -149,16 +162,16 @@ class ChangePlanner:
             order = self._places.order(place)
             later = next((index for index, entry in enumerate(order) if task_key(entry) > task_key(place.id)), len(order))
             self._change.writes[place.order] = _order_bytes([*order[:later], place.id, *order[later:]])
-        return place, model
+        return PlacedItem(place, model)
 
     def _add(self, group: str, kind: str, raw: dict[str, object], target: Target, intent: str, why: Optional[str]) -> Outcome:
-        place, model = self._create(kind, raw, target)
-        if (companion := place.companion) is not None:
+        created = self._create(kind, raw, target)
+        if (companion := created.place.companion) is not None:
             quote = "\n".join(f"> {line}" if line else ">" for line in intent.splitlines())
-            reason = model.reason if kind == "backlog" else why
+            reason = created.item.reason if kind == "backlog" else why
             text = f"{quote}\n\n{reason.strip()}\n" if reason and reason.strip() else f"{quote}\n"
             self._change.companions[companion] = text.encode("utf-8")
-        return Outcome({"item": _dict(model)}, f'{group}: add "{model.title}"', change=self._change)
+        return Outcome({"item": _dict(created.item)}, f'{group}: add "{created.item.title}"', change=self._change)
 
     def _set(self, place: Place, group: str, raw: dict[str, object], old: Any) -> Outcome:
         before = _dict(old)
@@ -193,10 +206,10 @@ class ChangePlanner:
         if problems:
             raise StrategyError("\n".join(problems))
         if kind != "backlog" and old.status == "planned" and desired == "done":
-            if goal_id not in (None, place.goal):
+            if goal_id is not None:
                 raise StrategyError("a milestone cannot move to another goal and finish in the same write")
             self._check_finished_children(place)
-        if goal_id in (None, place.goal) and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
+        if goal_id is None and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
             return Outcome({"skip": "already done", "item": _dict(old)})
         if desired == "dropped" and kind in ("goal", "milestone"):
             if goal_id is not None:
@@ -213,7 +226,7 @@ class ChangePlanner:
         if kind == "milestone" and desired == "done":
             data.pop("stage", None)
         updated = _dict(_parse(kind, data))
-        if goal_id is not None and goal_id != place.goal:
+        if goal_id is not None:
             place = self._move_milestone(place, goal_id)
             updated["goalId"] = goal_id
         self._change.writes[place.file] = _bytes(updated)
@@ -264,8 +277,8 @@ class ChangePlanner:
         fields: dict[str, object] = {"title": target.title or old.title}
         if target.kind != "task" and old.external is not None:
             fields["external"] = _dict(old)["external"]
-        destination, model = self._create(target.kind, fields, target, from_backlog=old.id)
-        if (companion := destination.companion) is not None:
+        created = self._create(target.kind, fields, target, from_backlog=old.id)
+        if (companion := created.place.companion) is not None:
             source = place.companion
             assert source is not None
             self._places.refuse_links(source)
@@ -275,8 +288,8 @@ class ChangePlanner:
                 self._change.companions[companion] = b""
             except OSError as error:
                 raise StrategyError(f"could not read {source.name}: {error}") from None
-        self._archive(place, old, f"taken into {model.title}", why or old.reason, "-")
-        return Outcome({"item": _dict(model), "taken": old.id}, f'backlog: pick up "{old.title}"', change=self._change)
+        self._archive(place, old, f"taken into {created.item.title}", why or old.reason, "-")
+        return Outcome({"item": _dict(created.item), "taken": old.id}, f'backlog: pick up "{old.title}"', change=self._change)
 
     def _move_milestone(self, place: Place, goal_id: str) -> Place:
         self._places.check_parents("milestone", goal_id, None)
@@ -284,25 +297,17 @@ class ChangePlanner:
         self._places.refuse_links(destination.folder)
         if destination.folder.exists():
             raise StrategyError(f"milestone {place.id} already exists in goal {goal_id}")
-        for task_place, task in self._places.tasks(place):
-            updated = {**_dict(task), "goalId": goal_id, "revision": task.revision + 1}
-            self._change.writes[destination.folder / task_place.file.relative_to(place.folder)] = _bytes(updated)
+        for task in self._places.tasks(place):
+            updated = {**_dict(task.item), "goalId": goal_id, "revision": task.item.revision + 1}
+            self._change.writes[destination.folder / task.place.file.relative_to(place.folder)] = _bytes(updated)
         self._leave_order(place)
-        self._change.move = (place.folder, destination.folder)
+        self._change.move = Move(place.folder, destination.folder)
         return destination
 
     def _leave_order(self, place: Place) -> None:
         order = self._places.order(place)
         if place.id in order:
             self._change.writes[place.order] = _order_bytes([entry for entry in order if entry != place.id])
-
-    def _remove(self, place: Place) -> None:
-        # A companion the agent never wrote does not exist, and Git would reject it as a pathspec.
-        owned = [path for path in place.owned if path.exists()]
-        for path in owned:
-            self._places.refuse_links(path)
-        self._change.removes.extend(owned)
-        self._leave_order(place)
 
     def _archive(self, place: Place, old: Any, outcome: str, why: str, link: str) -> None:
         now = datetime.now(UTC)
@@ -315,12 +320,17 @@ class ChangePlanner:
                 parent = self._places.stored(self._places.place("milestone", place.milestone, place.goal), missing=f"item {place.milestone} not found").title
             elif place.kind == "milestone":
                 parent = self._places.stored(self._places.place("goal", place.goal), missing=f"item {place.goal} not found").title
-                for task_place, task in self._places.tasks(place):
-                    if task.status == "dropped":
-                        reason = self._task_drop_reason(task_place) or why
-                        self._add_history("goals", [task.id, "task", task.title, old.title, date, "dropped", reason, "-"], now)
+                for task in self._places.tasks(place):
+                    if task.item.status == "dropped":
+                        reason = _task_drop_reason(task.place) or why
+                        self._add_history("goals", [task.item.id, "task", task.item.title, old.title, date, "dropped", reason, "-"], now)
             self._add_history("goals", [old.id, place.kind, old.title, parent, date, outcome, why, link], now)
-        self._remove(place)
+        # A companion the agent never wrote does not exist, and Git would reject it as a pathspec.
+        owned = [path for path in place.owned if path.exists()]
+        for path in owned:
+            self._places.refuse_links(path)
+        self._change.removes.extend(owned)
+        self._leave_order(place)
 
     def _add_history(self, prefix: str, cells: list[str], now: datetime) -> None:
         path = self._places.state / "history" / f"{prefix}-{now.year}.md"
@@ -333,19 +343,6 @@ class ChangePlanner:
             self._change.created.add(path)
         existing = self._change.writes.get(path) or (path.read_bytes() if path.is_file() else header.encode("utf-8"))
         self._change.writes[path] = existing + _row(cells).encode("utf-8")
-
-    def _task_drop_reason(self, place: Place) -> str:
-        # The task number and milestone ID survive a change of goal. An add or close
-        # marks the boundary if the same task number has been used before.
-        pattern = f":(glob)goals/*/milestones/{place.milestone}/tasks/{place.id}.json"
-        args = ["-C", str(place.state), "log", "-1", "--format=%s%n%b", "--extended-regexp", '--grep=^goals: (add|drop|close) "', "--", pattern]
-        result = run_command("git", args, timeout=GIT_SECONDS)
-        if result.exit_code:
-            raise StrategyError("task drop reason could not be read from Git")
-        subject, _, body = result.output.partition("\n")
-        if not subject.startswith('goals: drop "'):
-            return ""
-        return re.sub(rf"(?:\A|\n\n){_activity.TRAILER_LINE}\Z", "", body.strip()).strip()
 
     def _check_finished_children(self, place: Place) -> None:
         # Planned work goes straight to done only when nothing under it, at any depth, is unfinished.

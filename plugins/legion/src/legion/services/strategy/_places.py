@@ -21,7 +21,7 @@ from legion.core._strategy_models import (
 )
 from legion.services.strategy._read import StrategyError, is_order, task_key
 from legion.services.strategy._write_inputs import Target
-from legion.services.strategy._write_models import Place
+from legion.services.strategy._write_models import PlacedItem, Place
 
 STALE = "changed since you read it; read it again"
 MODELS: dict[str, type[Any]] = {"goal": Goal, "milestone": Milestone, "task": Task, "backlog": BacklogItem}
@@ -47,6 +47,13 @@ def check_id(adapter_type: Any, value: Optional[str], name: str) -> str:
         raise StrategyError(f"{name}: not a valid id") from None
 
 
+def new_id(collection: Path, suffix: str) -> str:
+    while True:
+        identifier = datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        if not (collection / identifier).exists() and not (collection / f"{identifier}{suffix}").exists():
+            return identifier
+
+
 class Places:
     def __init__(self, state: Path) -> None:
         self.state = state
@@ -63,12 +70,6 @@ class Places:
     # The place of the items of one kind under these parents. The id is a stand-in: only the folder and order count.
     def siblings(self, kind: str, goal: Optional[str], milestone: Optional[str]) -> Place:
         return self.place(kind, "1" if kind == "task" else "20260101-000000-0000", goal, milestone)
-
-    def new_id(self, collection: Path, suffix: str) -> str:
-        while True:
-            identifier = datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
-            if not (collection / identifier).exists() and not (collection / f"{identifier}{suffix}").exists():
-                return identifier
 
     def refuse_links(self, path: Path) -> None:
         current = path
@@ -108,12 +109,12 @@ class Places:
             return sorted(child.name for child in folder.iterdir() if (child / f"{place.kind}.json").is_file())
         return sorted(path.stem for path in folder.glob("*.json") if path.name != "order.json")
 
-    def tasks(self, milestone: Place) -> Iterator[tuple[Place, Task]]:
+    def tasks(self, milestone: Place) -> Iterator[PlacedItem[Task]]:
         tasks = Place(self.state, "task", milestone.goal, milestone.id)
         self.refuse_links(tasks.collection)
         for number in sorted(self.open_ids(tasks), key=task_key):
             place = self.place("task", number, milestone.goal, milestone.id)
-            yield place, self.stored(place)
+            yield PlacedItem(place, self.stored(place))
 
     def history_link(self, name: Optional[str]) -> str:
         folder = self.state / "history"
@@ -147,7 +148,7 @@ class Places:
             raise StrategyError("\n".join(problems))
         goal = goal or target_goal
         milestone = milestone or (None if kind == "milestone" else target.milestone_id)
-        if kind in ("goal", "backlog") or (kind == "milestone" and goal) or (kind == "task" and goal and milestone):
+        if kind == "goal" or (kind == "milestone" and goal) or (kind == "task" and goal and milestone):
             return self.place(kind, ident, goal, milestone)
         identifier = check_id(TaskNumber if kind == "task" else TimestampId, ident, "id")
         candidates = iter([Place(self.state, "goal", id=identifier), *self._candidates("milestone", identifier)]) if kind is None else self._candidates(kind, identifier)

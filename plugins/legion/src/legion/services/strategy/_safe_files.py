@@ -47,12 +47,11 @@ class SafeFiles:
         for name in sorted(files.created):
             if os.path.lexists(self._state / name):
                 raise StrategyError(f"{name.as_posix()} already exists; read it first")
-        if self._change.move:
-            source, destination = self._change.move
+        if move := self._change.move:
             for path in self._change.writes:
-                if path.is_relative_to(destination):
-                    hashes[path] = hashes.get(source / path.relative_to(destination))
-        return Snapshot(self._state, files, hashes)
+                if path.is_relative_to(move.destination):
+                    hashes[path] = hashes.get(move.source / path.relative_to(move.destination))
+        return Snapshot(files, hashes)
 
     def check_tags(self, current: _activity.StrategySession, snapshot: Snapshot, tags: dict[str, str]) -> None:
         files = snapshot.files
@@ -119,14 +118,13 @@ class SafeFiles:
         self._hashes = snapshot.hashes
         self._done = []
         try:
-            if self._change.move is not None:
-                source, destination = self._change.move
-                self._check_tree(source)
-                if os.path.lexists(destination):
-                    raise _ChangedError(destination)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                source.rename(destination)
-                self._done.append(destination)
+            if move := self._change.move:
+                self._check_tree(move.source)
+                if os.path.lexists(move.destination):
+                    raise _ChangedError(move.destination)
+                move.destination.parent.mkdir(parents=True, exist_ok=True)
+                move.source.rename(move.destination)
+                self._done.append(move.destination)
             for path, data in self._change.companions.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("xb") as file:
@@ -146,8 +144,8 @@ class SafeFiles:
             message = f"changed while Legion was writing: {self._name(error.path)}; nothing was committed"
         if self._done:
             message += f"; already written: {', '.join(self._name(path) for path in self._done)}"
-        if self._change.move is not None and self._change.move[1] in self._done:
-            source, destination = (self._name(path) for path in self._change.move)
+        if (move := self._change.move) and move.destination in self._done:
+            source, destination = self._name(move.source), self._name(move.destination)
             message += f"; the move from {source} to {destination} stopped half way. Keep your edits, reconcile the move against the state Git history, then retry"
         return message
 
@@ -161,7 +159,7 @@ class SafeFiles:
         return [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=on_error) for name in names]
 
     def _change_files(self) -> Files:
-        destination = self._change.move[1] if self._change.move else None
+        destination = self._change.move.destination if self._change.move else None
         created = {*self._change.companions, *self._change.created, *([destination] if destination else [])}
         # Files under a move destination are checked against their source file.
         rewritten = {path for path in self._change.writes if path not in created and not (destination and path.is_relative_to(destination))}
