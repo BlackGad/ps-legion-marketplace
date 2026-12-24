@@ -157,7 +157,7 @@ def _keep_read_current(
     with suppress(OSError, ValueError):
         current = overseer_pack(stores, receipt, place)
         if current.matches_note_save(previous, path, original, updated):
-            reads.record(place.key if place else "", current.read_tag, generation, previous_tag=previous.read_tag)
+            reads.record(place.key if place else "", current.read_tag, generation, repository=place.main if place else None, previous_tag=previous.read_tag)
 
 
 def _check_note(text: str, scope: MemoryScope, override: bool) -> None:

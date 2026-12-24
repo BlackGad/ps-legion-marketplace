@@ -1,0 +1,58 @@
+import hashlib
+import os
+from pathlib import Path
+from typing import BinaryIO
+
+from legion.services.post._error import PostError
+from legion.services.post._manifest import Manifest
+from legion.services.post._part import Part
+
+
+class Upload:
+    def __init__(self, folder: Path | None, manifest: Manifest) -> None:
+        self._folder = folder
+        self._remaining = {part.part_id: index for index, part in enumerate(manifest.parts)}
+        self._manifest = manifest
+        self._part: Part | None = None
+        self._stream: BinaryIO | None = None
+        self._size = 0
+        self._digest = hashlib.sha256()
+        self.letter_id: str | None = None
+
+    def start(self, part_id: str) -> None:
+        index = self._remaining.pop(part_id, None)
+        if index is None or self._part is not None:
+            raise PostError("Unexpected or duplicate attachment")
+        self._part = self._manifest.parts[index]
+        self._size = 0
+        self._digest = hashlib.sha256()
+        if self._folder is not None:
+            self._stream = (self._folder / f"part-{index}").open("xb")
+
+    def write(self, data: bytes) -> None:
+        assert self._part is not None
+        self._size += len(data)
+        if self._size > self._part.size:
+            raise PostError("Attachment exceeds its declared size")
+        self._digest.update(data)
+        if self._stream is not None:
+            self._stream.write(data)
+
+    def end(self) -> None:
+        assert self._part is not None
+        if self._size != self._part.size or self._digest.hexdigest() != self._part.digest:
+            raise PostError("Attachment does not match its size or digest")
+        if self._stream is not None:
+            self._stream.flush()
+            os.fsync(self._stream.fileno())
+        self.close()
+        self._part = None
+
+    def complete(self) -> None:
+        if self._part is not None or self._remaining:
+            raise PostError("The letter is missing an attachment")
+
+    def close(self) -> None:
+        if self._stream is not None:
+            stream, self._stream = self._stream, None
+            stream.close()

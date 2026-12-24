@@ -8,7 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from post_fixtures import launch, mailbox
+from legion.services.sessions._session_store import SessionStore
+from post_fixtures import caller, mailbox
 from waiting import eventually
 
 
@@ -24,6 +25,7 @@ def service_env(tmp_path: Path) -> dict[str, str]:
     env["LEGION_HOME"] = str(tmp_path)
     env["LEGION_TEST_SERVICE_LOOPBACK"] = "1"
     env["LEGION_TEST_NO_LOGIN_START"] = "1"
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
     if sys.platform == "win32":
         # Keep the virtual environment while bypassing its Windows redirector process.
         env["__PYVENV_LAUNCHER__"] = sys.executable
@@ -142,12 +144,10 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from email import policy
-from email.parser import BytesParser
 from pathlib import Path
 
 import httpx
-from post_fixtures import LAUNCH_HEADER, LETTERS, PARTS, pack
+from post_fixtures import CALL_HEADER, LETTERS, PARTS, pack
 from legion.host._service_state import ServiceState
 
 phase = sys.argv[1]
@@ -156,7 +156,7 @@ home = Path(os.environ['LEGION_HOME'])
 state = ServiceState.model_validate_json((home / '.legion/service/state.json').read_bytes())
 
 def headers(name):
-    return {LAUNCH_HEADER: ids[name]}
+    return {CALL_HEADER: ids[name]}
 
 with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': state.authorization}, trust_env=False, timeout=5) as client:
     assert client.get('/status').json()['post_available'] is (phase != 'unavailable')
@@ -175,26 +175,24 @@ with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': 
         response.raise_for_status()
         print(response.json()['letter_id'])
         assert client.get(LETTERS, headers=headers('sender')).json() == []
-    elif phase == 'deliver':
+    elif phase == 'take':
         pending = client.get(LETTERS, headers=headers('recipient')).json()
         assert len(pending) == 1 and pending[0]['letter_id'] == ids['letter']
         path = f"{LETTERS}/{ids['letter']}"
         response = client.get(path, headers=headers('recipient'))
         response.raise_for_status()
-        data = f"Content-Type: {response.headers['content-type']}\\r\\n\\r\\n".encode('ascii') + response.content
-        parts = BytesParser(policy=policy.default).parsebytes(data)
-        bodies = {part.get_param('name', header='content-disposition'): part.get_payload(decode=True) for part in parts.iter_parts()}
         expected = json.loads(pack(home / 'target')['metadata'])['manifest']
-        assert json.loads(bodies.pop('manifest')) == expected
-        assert json.loads(bodies.pop('envelope')) == pending[0]
-        assert bodies == PARTS
-        assert client.post(f'{path}/delivered', headers=headers('recipient')).json()['delivered_at'] is not None
-    elif phase == 'handle':
+        assert response.json()['manifest'] == expected
+        assert response.json()['envelope'] == pending[0]
+        downloaded = client.get(f'{path}/files/note', headers={**headers('recipient'), 'Range': 'bytes=1-'})
+        assert downloaded.status_code == 206 and downloaded.content == PARTS['note'][1:]
+        assert client.post(f'{path}/take', headers=headers('recipient')).json()['envelope']['state'] == 'taken'
+    elif phase == 'finish':
         items = client.get(LETTERS, headers=headers('recipient')).json()
-        assert len(items) == 1 and items[0]['delivered_at'] is not None and items[0]['handled_at'] is None
-        path = f"{LETTERS}/{items[0]['letter_id']}/handled"
+        assert len(items) == 1 and items[0]['state'] == 'taken'
+        path = f"{LETTERS}/{items[0]['letter_id']}/done"
         settled = client.post(path, headers=headers('recipient')).json()
-        assert settled['handled_at'] is not None and settled['handled_by'] != settled['delivered_by']
+        assert settled['state'] == 'done' and settled['taken_session'] == items[0]['taken_session']
         assert client.post(path, headers=headers('recipient')).json() == settled
         assert client.get(LETTERS, headers=headers('recipient')).json() == []
     else:
@@ -202,11 +200,11 @@ with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': 
 """
 
 
-def test_post_replays_a_lost_receipt_and_resumes_handling(service_env: dict[str, str], tmp_path: Path) -> None:
+def test_post_replays_a_lost_receipt_and_resumes_taken_work(service_env: dict[str, str], tmp_path: Path) -> None:
     state = tmp_path / ".legion/service/state.json"
-    source = mailbox(tmp_path, "source")
+    source = mailbox(tmp_path, "source", "sender")
     target = mailbox(tmp_path, "target")
-    sender = launch(tmp_path, source)
+    sender = caller(tmp_path, source, guardian="sender").call_id
     service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
 
     def probe(phase: str, **proof: str) -> str:
@@ -234,23 +232,24 @@ def test_post_replays_a_lost_receipt_and_resumes_handling(service_env: dict[str,
                 pytest.fail("private Post data appeared in service output")
 
     with running_host(service_env) as first:
-        peer = launch(tmp_path, source)
+        peer = caller(tmp_path, source, guardian="sender").call_id
         probe("send", sender=sender, peer=peer)
         stop_and_check(first, sender, peer)
 
     with running_host(service_env) as second:
         letter = probe("retry", sender=sender)
-        recipient = launch(tmp_path, target)
-        probe("deliver", recipient=recipient, letter=letter)
-        stop_and_check(second, sender, recipient)
+        recipient = caller(tmp_path, target)
+        probe("take", recipient=recipient.call_id, letter=letter)
+        stop_and_check(second, sender, recipient.call_id)
 
     with running_host(service_env) as third:
-        resumed = launch(tmp_path, target)
-        probe("handle", recipient=resumed)
-        stop_and_check(third, recipient, resumed)
+        session = SessionStore(tmp_path).read(recipient.session_id)
+        resumed = caller(tmp_path, target, session=session).call_id
+        probe("finish", recipient=resumed)
+        stop_and_check(third, recipient.call_id, resumed)
 
     (state.parent / "post/index.sqlite3").write_bytes(b"unreadable Post index")
     with running_host(service_env) as fourth:
-        resumed = launch(tmp_path, target)
+        resumed = caller(tmp_path, target).call_id
         probe("unavailable", recipient=resumed)
         stop_and_check(fourth, resumed, available=False)

@@ -24,7 +24,7 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
 
     async def complete() -> None:
         if not pack.unreadable:
-            await finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
+            await finish_in_thread(lambda: reads.record(key, pack.read_tag, generation, repository=place.main if place else None))
 
     try:
         # The base read tag covers required text. Its optional text stays as it was on page one.
