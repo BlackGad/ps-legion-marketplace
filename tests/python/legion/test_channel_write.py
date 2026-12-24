@@ -94,7 +94,7 @@ def test_channel_write_schema_names_no_chat_or_channel() -> None:
 
     schema = anyio.run(read)
     properties = schema["properties"]
-    assert set(properties) == {"action", "text", "format", "reply_to", "files", "message", "emoji"}
+    assert set(properties) == {"action", "text", "format", "reply_to", "files", "message", "emoji", "session"}
     assert set(schema["$defs"]["OutgoingFile"]["properties"]) == {"path", "as"}
 
 

@@ -4,8 +4,10 @@ import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
+from hmac import compare_digest
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
@@ -14,15 +16,27 @@ from legion.core._home import (
     owner_path_safe,
     resolve_directory,
     run_folder,
+    same_path,
 )
 from legion.core._plugin import tool_file
-from legion.core._session import activity_text
-from legion.core._session_store import SHORT_ID, read_session, save_thread
+from legion.core._session import CALL_ID_PATTERN, Session, activity_text
+from legion.core._session_removed import SessionRemovedError
+from legion.core._session_store import (
+    SHORT_ID,
+    read_session,
+    save_thread,
+    session_removed,
+    touch_session,
+)
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
 PAIRING_KIND = "LEGION_PAIRING_KIND"
 LAUNCH_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+MEMBER = "Legion members do not use MCP tools"
+REFUSAL = "This chat cannot use that Guardian session. Use the call ID from overseer, or ask the owner which session to start."
+REATTACH = "This call ID is not for this launch. Call `overseer({})` to attach to this chat's own session."
+OPEN_CHAT_LIMITS = "This chat has no channel, and a waiting letter cannot wake it."
 
 
 @dataclass(frozen=True)
@@ -37,6 +51,20 @@ class GuardianLaunch:
     pairing: tuple[str, str] | None = None
     session_id: str = ""
     thread: str = ""
+    open_chat: bool = False
+
+    @classmethod
+    def from_open_chat(cls, session: Session) -> "GuardianLaunch":
+        return cls(
+            tool=session.tool,
+            account=session.account,
+            launch_id=session.open_launch_id,
+            guardian=session.guardian,
+            repo=resolve_directory(session.folder),
+            channel="",
+            session_id=session.id,
+            open_chat=True,
+        )
 
     @property
     def call_id(self) -> str:
@@ -45,6 +73,46 @@ class GuardianLaunch:
             return ""
         suffix = sha256(f"overseer\0{self.launch_id}".encode()).hexdigest()[:32]
         return f"{self.session_id}-{suffix}"
+
+
+guardian_call: ContextVar[GuardianLaunch | None] = ContextVar("guardian_call", default=None)
+
+
+def resolve_guardian_call(home: Path, environment: Mapping[str, str], session: str | None = None, *, launch_id: str | None = None) -> GuardianLaunch | None:
+    if is_member(environment):
+        raise ValueError(MEMBER)
+    identifier = environment.get(LAUNCH_ID, "") if launch_id is None else launch_id
+    if identifier:
+        launch = read_guardian_launch(home, identifier)
+        if session and (launch is None or not CALL_ID_PATTERN.fullmatch(session) or not compare_digest(session, launch.call_id)):
+            raise ValueError(REATTACH)
+    elif session:
+        if not CALL_ID_PATTERN.fullmatch(session):
+            raise ValueError(REFUSAL)
+        short_id = session[:4].lower()
+        if session_removed(home, short_id):
+            raise SessionRemovedError(short_id)
+        try:
+            record = read_session(home, short_id)
+        except ValueError:
+            raise ValueError(REFUSAL) from None
+        launch = GuardianLaunch.from_open_chat(record) if record.open_launch_id else None
+        if launch is None or not compare_digest(session, launch.call_id):
+            raise ValueError(REFUSAL)
+    else:
+        launch = guardian_call.get() if launch_id is None else None
+    if launch and launch.session_id:
+        if session_removed(home, launch.session_id):
+            raise SessionRemovedError(launch.session_id)
+        if not launch.open_chat and launch.call_id:
+            try:
+                record = read_session(home, launch.session_id)
+            except ValueError:
+                raise ValueError(REFUSAL) from None
+            if record.guardian != launch.guardian or record.tool != launch.tool or record.account != launch.account or not same_path(record.folder, launch.repo):
+                raise ValueError(REFUSAL)
+        touch_session(home, launch.session_id)
+    return launch
 
 
 # Either marker alone makes a session a member. The session-start hook needs this without third-party packages.

@@ -15,7 +15,7 @@ else:
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, run_folder
 from legion.core._launch_record import GuardianLaunch
-from legion.core._session_store import SHORT_ID
+from legion.core._session_store import SHORT_ID, sessions_folder
 
 SESSION_LOCK_SECONDS = 2
 
@@ -24,7 +24,7 @@ class Reads:
     def __init__(self, home: Path, launch: GuardianLaunch) -> None:
         if not SHORT_ID.fullmatch(launch.session_id):
             raise ValueError("Context needs a Legion session; reopen this Guardian through Legion.")
-        self.path = run_folder(home) / f"{launch.launch_id}.reads"
+        self.path = sessions_folder(home) / launch.session_id / "open.reads" if launch.open_chat else run_folder(home) / f"{launch.launch_id}.reads"
         self.home = home
         self.launch = launch.launch_id
 

@@ -104,7 +104,7 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
             schema = dispatch.inputSchema
             print(json.dumps(schema, indent=2, sort_keys=True))
-            assert set(schema["properties"]) == {"action", "request", "id", "abandon"}
+            assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
             assert schema["required"] == ["action"]
             assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]
@@ -223,7 +223,7 @@ def test_activity_tool_schema_is_the_published_activity_log(tmp_path: Path) -> N
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             activity = next(tool for tool in (await session.list_tools()).tools if tool.name == "activity")
             assert activity.inputSchema["required"] == ["since"]
-            assert set(activity.inputSchema["properties"]) == {"since", "repo", "page", "tag", "max_tokens"}
+            assert set(activity.inputSchema["properties"]) == {"since", "repo", "page", "tag", "max_tokens", "session"}
             assert activity.outputSchema is not None
             schema = activity.outputSchema
             assert schema["properties"]["result"]["anyOf"] == [{"$ref": "#/$defs/ActivityLog"}, {"$ref": "#/$defs/Page"}]
@@ -263,8 +263,8 @@ def test_context_read_takes_no_write_fields(tmp_path: Path) -> None:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             read, write = tools["context"], tools["context_write"]
             assert "remember" not in tools
-            assert set(read.inputSchema["properties"]) == {"path", "page", "tag", "max_tokens", "session"}
-            assert set(write.inputSchema["properties"]) == {"action", "text", "repo", "scope", "override"}
+            assert set(read.inputSchema["properties"]) == {"path", "page", "tag", "max_tokens", "session", "handoff_session"}
+            assert set(write.inputSchema["properties"]) == {"action", "text", "repo", "scope", "override", "session"}
             assert set(write.inputSchema["required"]) == {"action", "text"}
             assert read.annotations is not None
             assert read.annotations.readOnlyHint is True

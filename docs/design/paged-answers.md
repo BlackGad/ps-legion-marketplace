@@ -51,7 +51,9 @@ page comes from the same snapshot as sources change. Each paged call removes
 expired snapshots. Strategy answers retain their [per-file tags](coordination.md#tags)
 inside the rendered JSON.
 Context and takeover continuations check the Guardian receipt before loading the saved
-rendering for that launch.
+rendering for that launch. In an open chat, include the same call ID as
+`session` on each page. The first page from `overseer` points to `context`
+for the remaining pages.
 
 ## Reading every page
 

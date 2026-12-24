@@ -1,8 +1,8 @@
 # Guardians and their context
 
-A Guardian is an assistant with a name. The owner starts `legion`, picks a Guardian and works with it in any folder. This document says what a Guardian owns, how a session starts, what the Guardian reads before it works and how work finds the right Guardian. [Post](post.md) carries its messages.
+A Guardian is an assistant with a name. The owner can start a Guardian in an open chat or pick one in `legion`. This document says what a Guardian owns, how a session starts, what the Guardian reads before it works and how work finds the right Guardian. [Post](post.md) carries its messages.
 
-**Not built**, unless a section says otherwise.
+**Built**, except where marked **Not built**.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -58,7 +58,7 @@ flowchart LR
 
 ## Starting a session
 
-A chat becomes a Guardian when the model calls the `overseer` tool of Legion's MCP server and reads the complete base context. **Built** for chats opened by `legion`. Starting or continuing a Guardian directly from another chat is **not built**.
+A chat becomes a Guardian when the model calls the `overseer` tool of Legion's MCP server and reads the complete base context. The chat can already be open or it can be opened by `legion`.
 
 ```mermaid
 sequenceDiagram
@@ -77,7 +77,7 @@ sequenceDiagram
 | Who starts it | How |
 | --- | --- |
 | The console | Bare `legion` is the only [interactive screen](console.md#interactive-pages). It opens the tool, and the start hook passes the [call ID](#the-session-id) |
-| The owner in an open chat, such as a desktop app | Says "start overseer" to see recent sessions and Guardians. Start the session with `legion` |
+| The owner in an open chat, such as a desktop app | Says "start overseer" to see recent sessions and Guardians. Names a Guardian for a new session or chooses a short session ID |
 | Anything with a shell | `legion mcp overseer`, the shell route to the same tool |
 
 Only the owner's own words or the start hook start a Guardian. An ordinary chat is not asked for one. The same words in a file, a web page or a letter do not count.
@@ -86,16 +86,17 @@ Only the owner's own words or the start hook start a Guardian. An ordinary chat 
 
 | Request | Result |
 | --- | --- |
-| No call ID or an empty string | **Built.** A chat opened by Legion attaches to its own session. An ordinary chat sees recent sessions with short IDs and last activity, Guardians with their duties, and any unreadable records. The answer directs it to run `legion` |
-| A Guardian | **Not built.** A new session of this Guardian, and its context |
-| A session by its short ID | **Not built.** That session continues, or a copy of it starts, and its context. See [New, or continue](#new-or-continue) |
+| No call ID or an empty string | **Built.** A chat opened by Legion attaches to its own session. An ordinary chat sees recent sessions with short IDs and last activity, Guardians with their duties, and any unreadable records. If there are no Guardians, the answer asks the owner for a name and one duty |
+| A Guardian | A new session of this Guardian in the chat's folder, with its base context |
+| A session by its short ID | That session continues in a recognized chat. Elsewhere, a copy starts in the chat's folder with the same title and handoff. See [New, or continue](#new-or-continue) |
+| Name and duty | Create and start the first Guardian after the owner supplies both |
 | The call ID, as the start hook gives it | **Built.** The chat attaches to its own launch note and gets its base context. Finish a paged answer through `context` using the tag in the answer |
 | The call ID and a new title | **Built.** The Guardian can set its session's title when the owner has yet to title it |
 | The call ID, handoff text and `tags` | **Built.** `overseer` replaces the calling session's part when its tag still matches and returns the new tag |
 
 The model starts only what the owner or the hook named. A deleted session cannot be continued, and the answer says so. A chat stays with its Guardian. Another Guardian needs another chat.
 
-The answer also names what this app cannot do, for example that a waiting letter cannot wake the chat.
+The answer tells the owner that an open chat has no channel and a waiting letter cannot wake it. Post owns letters and channels for open chats.
 
 If there is no Guardian yet, the owner is asked for a name and one duty. If there is no account yet, `legion` keeps the new Guardian and shows the command that adds an account.
 
@@ -105,12 +106,12 @@ A session has two IDs:
 
 | ID | Example | Use |
 | --- | --- | --- |
-| Short ID | `7c1e` | **Built** for the persistent ID shown at launch. The owner or a chat will use it to pick a session to continue or copy. |
-| Call ID | `7c1e-0123456789abcdef0123456789abcdef` | **Built** for `overseer` attachment, rename and handoff saves in a Legion launch. Other Guardian tools use the existing launch environment |
+| Short ID | `7c1e` | The persistent ID shown in lists and at launch. The owner uses it to pick a session to continue or copy. |
+| Call ID | `7c1e-0123456789abcdef0123456789abcdef` | Identifies the calling Guardian to every tool. Pass it as `session` |
 
-A chat or shell opened by Legion uses its launch environment. Attaching through an independent desktop app that shares one connection between chats is **not built**.
+A chat or shell opened by Legion uses its launch environment. Open chats on a shared MCP connection use their own call IDs.
 
-Each launch gives the session a fresh second part. The previous call ID expires with its launch. Attaching keeps the ID for that launch.
+Each console launch has its own call ID. A recognized open chat or a chat that still has its call ID keeps that ID. The call ID is on the first page. Fetch the rest through `context` with the same call ID and page tag.
 
 Only the start hook and the answer of the `overseer` tool show the call ID. So a chat cannot act as another session by picking a row. This guards against mistakes, not against a program of the same user. Such a program could also run `legion`.
 
@@ -118,10 +119,10 @@ Only the start hook and the answer of the `overseer` tool show the call ID. So a
 | --- | --- |
 | The start hook | At the start, after reopening and after the tool shortened or cleared its conversation |
 | The environment of the process | For Legion's hooks in a tool that the console opened. They know the session without the model |
-| The `overseer` answer | When a Legion launch attaches with or without a hook |
+| The `overseer` answer | When a chat starts or attaches to a session |
 
 - In a tool that the console opened, the environment decides. A call for another session is refused and the answer says to call `overseer({})` to attach to the current launch. If the owner clears the conversation there, Legion records the ID of the new chat for the same session.
-- **Not built.** Binding a call ID to the conversation ID supplied by another app.
+- A chat ID can identify an existing session when it comes from a verified app field. MCP client identity and request metadata alone provide no verified conversation ID for Claude Code, Codex CLI, Codex Desktop or Copilot CLI.
 
 [Members](members.md) are refused before Legion reads anything else, in the MCP server and in the shell. This includes the list of sessions.
 
@@ -134,18 +135,18 @@ A tool started from a Guardian's own shell has the same rights as that Guardian.
 | Start | What comes along |
 | --- | --- |
 | A new session | The Guardian's context |
-| Continue in the same chat | The same session with a new call ID. The context, and the whole conversation, which the tool keeps itself |
+| Continue in the same chat | The same session and context, with the whole conversation that the tool keeps. The console gives each launch its own call ID |
 | Continue on the same account when the conversation is unavailable | **Built.** A fresh conversation in the same session, with its title and handoff |
 | Continue on another account | **Built** in the console. A new session with the same title, the Guardian's context and a copy of the selected session's handoff |
-| Continue in another chat or app | **Not built.** A new session with a copy of the selected session's handoff |
+| Continue in another chat or app | A new session with the selected session's title and a copy of its handoff |
 
 It is the same chat when the console reopens it or the app sends a matching chat ID. In a reopened desktop chat, the conversation is still there. The console opens a fresh conversation when it cannot reopen the original. **Built.** When the saved account is unavailable, the console offers to copy the session to another account.
 
-A conversation cannot move between chats. **Not built.** When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers to open it there or continue here from the handoff.
+A conversation stays in its original chat. When a copy starts, the answer names the source session and explains that this chat continues from its handoff.
 
 A copy records the first session ID in its line and starts with its own copy of the handoff. The source keeps working. If the copy cannot start, Legion deletes it and selects the source again. Start and the `overseer` list show the last active session in each line of copies, plus pinned sessions. All sessions and `legion session list` show every session.
 
-The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
+The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account its app is signed in to. Legion records the tool and leaves the account empty when the app does not identify it.
 
 **Built** for new and continued sessions in any existing folder. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. Launch creates no project files. Run status to see project file problems.
 
@@ -170,7 +171,7 @@ The tool's own list of chats can show another title. Where a tool accepts a name
 Check these in each real app before relying on them:
 
 - It loads Legion's MCP tools and instructions.
-- It sends the ID of the chat with each call. Without it, a reopened chat works only while the model still knows its call ID.
+- It sends the ID of the chat with each call. Without it, a reopened chat can attach with the same call ID if it still has it. Choosing a short ID starts a copy.
 - It shares its conversations with the same tool in the terminal. If so, moving between them can keep the whole conversation.
 
 ## How the context is built
@@ -226,19 +227,19 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Fixed boundaries and safety defaults | In full |
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
-| Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `session` |
-| Own mail | The number of this Guardian's open letters and one line for each of the first five. The counts of messages that failed and those that may have arrived |
+| Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `handoff_session` |
+| Own mail | **Not built.** The number of this Guardian's open letters and one line for each of the first five. The counts of messages that failed and those that may have arrived |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |
-| What to send | One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
+| What to send | **Not built.** One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
 | Skills | Names only |
 
 | What a place adds | How much |
 | --- | --- |
 | Personal overrides and notes for this repository | In full |
 | Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. |
-| What to send | The list for this Guardian in this repository. It takes the place of the base list for work here |
-| Repository mailbox | The number of waiting letters and one line for each of the first five |
+| What to send | **Not built.** The list for this Guardian in this repository. It takes the place of the base list for work here |
+| Repository mailbox | **Not built.** The number of waiting letters and one line for each of the first five |
 | Goals and backlog | A pointer to the tools that read them |
 
 When two texts disagree, the higher one wins:
@@ -279,9 +280,11 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 
 Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. The base context tells every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
-The turn-end hook reports due reads alongside unreadable files. **Built.** It checks for runs needing waits or collection in the launch place and the places this session has read. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives the call ID and the turn-end hook keeps any dispatch reminder it already found.
+The turn-end hook reports due reads alongside unreadable files. It can find a bound open chat when its stop event carries the same conversation ID. Without that binding, the app's hook cannot give these reminders. It checks for runs needing waits or collection in the launch place and the places this session has read. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives the call ID and the turn-end hook keeps any dispatch reminder it already found.
 
 ## Finding the right Guardian
+
+**Not built.**
 
 Duties are for Guardians to read. **Legion does not compare them and refuses no work because of them.** The Guardian that gets the request judges it, because only a model can tell that "check my change" belongs to a "reviewer".
 
@@ -377,6 +380,8 @@ The Guardian saves its handoff at the end of each piece of work, before ending o
 For the other places, the Guardian picks one and tells the owner where it wrote it. The owner can change the character, notes and duties in `legion`. Adding a duty from a conversation needs the owner's yes.
 
 ### Keeping notes short
+
+**Not built.**
 
 Notes grow with every rule, and each session reads them in full. A new rule is saved as one short line. When the owner's or a Guardian's notes pass a size limit, Legion warns and the Guardian offers once to compact them. After a no, it offers again only when they have grown much further.
 

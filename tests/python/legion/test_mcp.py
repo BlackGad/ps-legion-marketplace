@@ -99,7 +99,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert status["annotations"]["readOnlyHint"] is True
     assert status["annotations"]["openWorldHint"] is True
     status_inputs = status["inputSchema"]["properties"]
-    assert set(status_inputs) == {"view", "repo", "page", "tag", "max_tokens"}
+    assert set(status_inputs) == {"view", "repo", "page", "tag", "max_tokens", "session"}
     assert status_inputs["page"]["minimum"] == status_inputs["page"]["default"] == 1
     assert status_inputs["max_tokens"]["anyOf"] == [{"minimum": 0, "type": "integer"}, {"type": "null"}]
     assert not status["inputSchema"].get("required")
@@ -108,7 +108,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert view["default"] == "overview"
     writer = next(tool["inputSchema"] for tool in tools if tool["name"] == "context_write")
     properties = writer["properties"]
-    assert set(properties) == {"action", "text", "scope", "repo", "override"}
+    assert set(properties) == {"action", "text", "scope", "repo", "override", "session"}
     assert writer["required"] == ["action", "text"]
     assert properties["scope"]["default"] == "repo"
     assert set(properties["scope"]["enum"]) == {"repo", "guardian", "global", "team", "knowledge"}
@@ -117,7 +117,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
     schema = dispatch["inputSchema"]
     assert schema["required"] == ["action"]
-    assert set(schema["properties"]) == {"action", "request", "id", "abandon"}
+    assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
     assert schema["properties"]["action"]["enum"] == ["start", "progress", "collect", "close"]
     request = schema["$defs"]["Request"]
     assert set(request["required"]) == {"id", "account", "mode", "brief", "report", "repo", "intent"}
@@ -137,7 +137,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert reads["annotations"]["readOnlyHint"] is True
     log = next(tool for tool in tools if tool["name"] == "activity")
     assert log["inputSchema"]["required"] == ["since"]
-    assert set(log["inputSchema"]["properties"]) == {"since", "repo", "page", "tag", "max_tokens"}
+    assert set(log["inputSchema"]["properties"]) == {"since", "repo", "page", "tag", "max_tokens", "session"}
     assert log["annotations"]["readOnlyHint"] is True
     for name in ("goals", "backlog"):
         assert "without changing anything" not in next(tool for tool in tools if tool["name"] == name)["description"]

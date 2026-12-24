@@ -13,7 +13,7 @@ import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import reserve
 from launcher_fakes import only_on_path
-from launch_fakes import register_launch
+from launch_fakes import register_launch, seed_guardian
 from legion.core._session_store import sessions_folder
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -80,6 +80,20 @@ def answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def mcp_call(capsys: pytest.CaptureFixture[str], *words: str, home: Path | None = None) -> tuple[int, dict[str, Any]]:
     code = run([*(["--home", str(home)] if home is not None else []), "mcp", *words])
     return code, answer(capsys)
+
+
+def test_shell_starts_and_attaches_an_open_chat(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    seed_guardian(tmp_path, "river", "Review the work.")
+    monkeypatch.chdir(tmp_path)
+    assert run(["--home", str(tmp_path), "mcp", "overseer", "-p", "guardian", "river"]) == 0
+    started = capsys.readouterr().out
+    call_id = started.split("`")[1]
+    assert started.count(call_id) == 1
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"session": call_id}).encode()), encoding="utf-8"))
+    code, result = mcp_call(capsys, "context", "--input", "-", home=tmp_path)
+    assert code == 0
+    assert "Review the work." in result["data"]
+    assert call_id not in result["data"]
 
 
 def test_dispatch_collect_refuses_missing_runs_and_other_actions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

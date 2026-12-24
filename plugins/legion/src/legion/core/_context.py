@@ -31,7 +31,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     others = [session for session in list_sessions(home, lambda _: None) if session.guardian == launch.guardian and session.id != launch.session_id][:5]
     if not others:
         return "\n".join([*lines, "None."])
-    lines.extend(['For information about their work. To read one in full, call `context({"session":"<short ID>"})`.', ""])
+    lines.extend(['For information about their work. To read one in full, call `context({"handoff_session":"<short ID>"})`.', ""])
     for session in others:
         part = read_handoff(home, session.id)
         if part.state == "damaged":
@@ -47,7 +47,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
 
 def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None, show_extras: bool = True) -> ContextPack:
     if place is not None:
-        hooks = tool_hooks(launch.tool)
+        hooks = {} if launch.open_chat else tool_hooks(launch.tool)
         rules = hooks.get("rulesFile", "")
         if launch_place is None and rules and launch.repo.is_dir():
             launch_place = find_place(launch.repo, home)
@@ -58,12 +58,14 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         knowledge = f"Knowledge hub index: {hub / '_index.md'}"
         if notice := baseline_notice(hub):
             knowledge += f"\n{notice}"
-    channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
-    session = f"Guardian launch: {launch.tool}/{launch.account}.\nYou are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
+    session = f"Guardian launch: {launch.tool}/{launch.account or 'account unknown'}.\nYou are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}"
+    if not launch.open_chat:
+        channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
+        session += f"\n{channel}"
     return build_base_pack(
         home,
         launch.guardian,
-        tool=launch.tool,
+        tool=None if launch.tool in ("shell", "unknown") else launch.tool,
         channel=launch.channel_kind or None,
         session=session,
         handoff=_handoff_summary(home, launch) if show_extras else "",

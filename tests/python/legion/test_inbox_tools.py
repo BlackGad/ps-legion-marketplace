@@ -172,12 +172,12 @@ def test_inbox_schema_has_no_sender(tmp_path: Path) -> None:
     write = tools["inbox_write"]
     assert write.annotations is not None
     assert write.annotations.openWorldHint
-    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian"}
+    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian", "session"}
     assert "guardian" in write.inputSchema["required"]
     read = tools["inbox"]
     assert read.annotations is not None
     assert read.annotations.readOnlyHint
-    assert set(read.inputSchema["properties"]) == {"max_tokens"}
+    assert set(read.inputSchema["properties"]) == {"max_tokens", "session"}
     for name in ("context", "context_write", "inbox", "inbox_write"):
         assert tools[name].inputSchema["additionalProperties"] is False
 

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from functools import partial
 from os import fstat, utime
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._clear_folder import clear_folder
@@ -36,7 +36,7 @@ def _record_path(home: Path, session_id: str, file: str) -> Path:
     return path
 
 
-def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path, *, source: Session | None = None, handoff: bytes | None = None) -> Session:
+def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path, *, source: Session | None = None, handoff: bytes | None = None, open_chat: bool = False) -> Session:
     root = sessions_folder(home)
     if not owner_path_safe(root, home):
         raise ValueError("sessions folder is linked or unreadable")
@@ -49,7 +49,7 @@ def create_session(home: Path, guardian: str, tool: str, account: str, folder: P
         except FileExistsError:
             continue
         now = datetime.now(UTC)
-        session = Session(session_id, guardian, tool, account, resolve_directory(folder), now, now)
+        session = Session(session_id, guardian, tool, account, resolve_directory(folder), now, now, open_launch_id=uuid4().hex if open_chat else "")
         if source is not None:
             session = replace(session, title=source.title, title_by_owner=source.title_by_owner, copy_root=source.copy_root or source.id)
         try:
@@ -84,6 +84,8 @@ def _write_session(home: Path, session: Session, *, verify: Callable[[], bool] |
         del data["pinned"]
     if session.copy_root is None:
         del data["copy_root"]
+    if not session.open_launch_id:
+        del data["open_launch_id"]
     atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify, keep_mtime=keep_activity)
 
 
@@ -146,7 +148,12 @@ def read_session_snapshot(home: Path, session_id: str) -> SessionSnapshot:
         if not isinstance(data, dict) or data.get("id") != session_id:
             raise ValueError
         guardian, tool, account, folder, created = [data[key] for key in ("guardian", "tool", "account", "folder", "created")]
-        if not all(isinstance(value, str) and value for value in (guardian, tool, account, folder, created)) or not Path(folder).is_absolute():
+        open_launch_id = data.get("open_launch_id", "")
+        if not isinstance(open_launch_id, str) or (open_launch_id and UUID(hex=open_launch_id).hex != open_launch_id):
+            raise ValueError
+        if not isinstance(account, str) or (not account and not open_launch_id):
+            raise ValueError
+        if not all(isinstance(value, str) and value for value in (guardian, tool, folder, created)) or not Path(folder).is_absolute():
             raise ValueError
         created_at = datetime.fromisoformat(created)
         if created_at.tzinfo is None:
@@ -163,7 +170,7 @@ def read_session_snapshot(home: Path, session_id: str) -> SessionSnapshot:
         copy_root = data.get("copy_root")
         if copy_root is not None and (not isinstance(copy_root, str) or not SHORT_ID.fullmatch(copy_root)):
             raise ValueError
-        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned, copy_root)
+        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned, copy_root, open_launch_id)
         return SessionSnapshot(session, raw)
     except (ValueError, OSError, OverflowError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None
