@@ -90,6 +90,15 @@ When a plan claims a rule, its arguments also tell the tool to stop if the
 protection fails to start. The owner then sees the tool's own error, and
 Legion does not try again without the protection.
 
+### Legion makes the commit
+
+A member that builds only changes files. When it ends, Legion commits the
+changes in the private checkout and brings the commit to the task's branch.
+The member suggests the commit message in its report. So the member needs no
+write access to the Git folder, and a tool may protect that folder. It works
+the same for every tool, with and without full rights. The price: one run
+arrives as one commit. Today the member commits itself (**Built**).
+
 ### Temporary folder and package cache
 
 Legion points the member's temporary folder into the run folder. A shared
@@ -189,9 +198,10 @@ Building starts after the running clean-ups of launch and dispatch.
 
 1. **Trial without code.** Try Codex first. Start one throwaway member for
    each tool and system with the new arguments by hand. Check that it edits,
-   commits, runs this repository's checks and writes its report. Try a
+   runs this repository's checks and writes its report, and that the changes
+   can be committed after it ends. Try a
    blocked write and an account setting that switches the protection off.
-2. **Smallest step.** Add `confine`, the answer, `fullRights`, the labels,
+2. **Smallest step.** Let Legion make the commit. Add `confine`, the answer, `fullRights`, the labels,
    the temporary folder and the safety test, with one tool. The others keep
    their start arguments and claim nothing.
 3. **The rest.** Add the other tools one by one, each after its safety test.
