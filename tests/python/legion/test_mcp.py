@@ -734,7 +734,7 @@ def test_bridge_continues_snapshot_in_another_process(paging_repo: Path, tmp_pat
 
     expected = read("backlog", "list", "--all", "--json")
     first = read("mcp", "backlog", "--input", "-", payload=arguments)
-    assert first["pages"] == 3
+    assert first["pages"] == 4
     state = paging_repo / ".legion/state"
     (state / f"backlog/{ITEM_ONE}.json").unlink()
     parts = [first["text"]]

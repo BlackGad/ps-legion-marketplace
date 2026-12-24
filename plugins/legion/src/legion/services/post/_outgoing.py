@@ -14,6 +14,7 @@ from legion.services.post._pack_files import PackFiles
 from legion.services.post._part import Part
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._reader import Reader
+from legion.services.post._receipts import RECEIPT_SECONDS
 from legion.services.post._staged_pack import StagedPack
 from legion.services.post._topic_catalog import (
     REPLACED_COMMAND,
@@ -31,7 +32,7 @@ from legion.services.post._topic_data import (
     SavedTopic,
 )
 
-KEEP_SECONDS = 3 * 24 * 60 * 60
+
 RETRY_SECONDS = 5
 _RESULT_REASONS = {
     "unavailable": "The channel is unavailable",
@@ -122,8 +123,8 @@ class Outgoing:
         )
 
     def check(self, db: sqlite3.Connection, row: sqlite3.Row, at: float, target: SavedTopic | None, addresses: Addresses, config: Channel | None) -> bool:
-        if row["created"] + KEEP_SECONDS <= at:
-            self.fail(db, row["id"], row["created"] + KEEP_SECONDS, "Delivery time expired")
+        if row["created"] + RECEIPT_SECONDS <= at:
+            self.fail(db, row["id"], row["created"] + RECEIPT_SECONDS, "Delivery time expired")
             return False
         if row["command"] is not None:
             if self.command_allowed(config, Command.model_validate_json(row["command"]), target):
@@ -324,7 +325,7 @@ class Outgoing:
 
     def maintain(self) -> None:
         at = self.clock()
-        cutoff = at - KEEP_SECONDS
+        cutoff = at - RECEIPT_SECONDS
         addresses = self.catalog.addresses()
         ready: dict[str, set[ReadyEntry]] = {}
         with self.index.transaction() as db:
@@ -337,12 +338,6 @@ class Outgoing:
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
             db.execute("DELETE FROM sends WHERE saved_at <= ?", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
-            db.execute(
-                """DELETE FROM outside_receipts WHERE saved_at <= ? AND NOT EXISTS (
-                    SELECT 1 FROM letters WHERE letter_id = json_extract(outside_receipts.receipt, '$.letter_id')
-                )""",
-                [cutoff],
-            )
             packs = db.execute("SELECT id FROM outgoing_packs WHERE NOT EXISTS (SELECT 1 FROM entries WHERE pack = outgoing_packs.id)").fetchall()
             for row in packs:
                 pack = row["id"]

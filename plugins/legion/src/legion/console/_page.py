@@ -274,7 +274,7 @@ class Page[T]:
             result.result()
         return result
 
-    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None, prefill: bool = False, prompt: str = "") -> str | None:
+    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], object] | None = None, prefill: bool = False, prompt: str = "") -> str | None:
         buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None)
         keys = PageKeys()
 

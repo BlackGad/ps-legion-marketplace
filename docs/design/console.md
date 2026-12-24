@@ -178,7 +178,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits and Status. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. **Not built.** Channels with connection and failure counts | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
+| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Inbox and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. **Not built.** Channels with connection and failure counts | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
@@ -189,7 +189,8 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
 | One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
-| Inbox | **Built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the last three days, filtered by date, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |
+| Inbox | **Built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the [time they are kept](post.md#looking-back), filtered by days, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |
+| Options | **Built.** Each choice about Legion with its present value and what it means. [How long finished letters are kept](post.md#looking-back) | Enter changes the value. Esc goes back |
 
 - **Built.** Start shows up to five sessions, pinned ones first. Earlier accounts appear under the session row. Show all opens the full list. A narrow terminal shortens the title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
@@ -200,6 +201,7 @@ flowchart LR
     Start --> All[All sessions]
     Start --> New[New session]
     Start --> Reports["Limits, Status, Inbox"]
+    Start --> Options
     Start --> Guardians
     Guardians -->|Enter| Guardian[One Guardian]
     Guardian -->|Back| Guardians

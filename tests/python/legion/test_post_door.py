@@ -593,7 +593,7 @@ def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_
     assert row["letter_id"] == letter_id
     assert "message_id" not in row
     assert "taken_session" not in row
-    assert client.post(route, json={"action": "delete_finished", "read_at": datetime.now(UTC).timestamp()}, headers=sender).status_code == 400
+    assert client.post(route, json={"action": "delete_finished", "oldest": 0, "read_at": datetime.now(UTC).timestamp()}, headers=sender).status_code == 400
 
     stale = {"letter_id": letter_id, "revision": before["revision"]}
     changed = client.post(route, json={"action": "put_back", "selection": stale}, headers=sender).json()

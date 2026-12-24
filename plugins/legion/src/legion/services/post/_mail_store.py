@@ -8,24 +8,36 @@ from time import time
 from typing import Literal, Self
 
 from legion.core._home import resolve_directory
+from legion.core._settings_io import finished_letter_days
 from legion.services.post._attachment import Attachment
 from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError, storage_error
-from legion.services.post._inbox_models import ATTENTION_SECONDS, InboxAttention, InboxSelection
+from legion.services.post._inbox_models import (
+    ATTENTION_SECONDS,
+    ExpiringLetters,
+    InboxAttention,
+    InboxSelection,
+)
 from legion.services.post._letter import Letter
 from legion.services.post._mail_group import MailGroup
 from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
-from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
+from legion.services.post._outgoing import Outgoing
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._reader import Reader
+from legion.services.post._receipts import Receipts, fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
 from legion.services.post._upload import Upload
+
+
+# Maintenance deletes this many at a time, so a long backlog leaves room for other calls.
+CLEANUP_BATCH = 200
+_DAY_SECONDS = 24 * 60 * 60
 
 
 def _missing() -> PostError:
@@ -55,10 +67,11 @@ class MailStore:
         waiting_per_topic: int = 1000,
     ) -> None:
         self._clock = clock
+        self._home = home
         self._session_exists = session_exists
         try:
             self._files = PackFiles(home)
-            self._index = MailIndex(self._files.index(), has_packs=self._files.has_packs())
+            self._index = MailIndex(self._files.index(), Receipts(clock), has_packs=self._files.has_packs())
             self._files.recover(self._index.letter_ids())
             self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready)
             self.keys = ProgramKeys(self._index, self.catalog, clock)
@@ -82,18 +95,20 @@ class MailStore:
     def maintain(self) -> None:
         if self.available:
             self.outgoing.maintain()
-            self._cleanup()
+            self._files.retry_released(CLEANUP_BATCH)
+            for letter_id in self._index.clean(self._finished_cutoff, CLEANUP_BATCH):
+                self._files.release(letter_id)
 
-    def _cleanup(self) -> float:
-        if not self.available:
-            raise PostError("Post storage is unavailable", code="unavailable")
-        cutoff = self._clock() - KEEP_SECONDS
-        if letter_id := self._index.expire(cutoff):
-            # Leave the row for recovery if Windows has the pack open.
-            with suppress(OSError, PostError):
-                self._files.discard(letter_id)
-                self._index.forget(letter_id)
-        return cutoff
+    def finished_days(self) -> int | None:
+        return finished_letter_days(self._home)
+
+    def _cutoff(self, days: int) -> float:
+        return self._clock() - days * _DAY_SECONDS
+
+    # A letter finished at or before this time is over. While the owner's number is unknown, none is.
+    def _finished_cutoff(self) -> float:
+        days = self.finished_days()
+        return float("-inf") if days is None else self._cutoff(days)
 
     @contextmanager
     def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> Iterator[Upload]:
@@ -103,20 +118,17 @@ class MailStore:
             with suppress(OSError, RuntimeError, ValueError):
                 destination = destination.model_copy(update={"repository": resolve_directory(destination.repository)})
         prepared = PackManifest.prepare(manifest)
-        cutoff = self._cleanup()
-        receipt = self._index.inbox.deleted(reader.guardian, message_id, cutoff)
-        if receipt is None and (repeat := self._index.repeat(reader.guardian, message_id, cutoff)):
-            receipt = self._index.receipt(repeat, destination, reply_to, prepared.digest)
-        if receipt is not None:
+        content = fingerprint(destination.model_dump_json(), reply_to, prepared.digest)
+        if repeated := self._index.repeat(reader.guardian, message_id, content):
             upload = Upload(None, prepared.manifest)
             yield upload
             upload.complete()
-            upload.letter_id = receipt
+            upload.letter_id = repeated
             return
 
         reply_session = None
         if reply_to is not None:
-            original = self._addressed(reader, reply_to, cutoff)
+            original = self._addressed(reader, reply_to, self._finished_cutoff())
             if original["state"] != "taken" or original["taken_session"] != reader.session:
                 raise _conflict(original)
             if original["source_channel"] is not None or destination.guardian != original["source"]:
@@ -129,7 +141,7 @@ class MailStore:
             upload.complete()
             self._files.publish(pack.folder, pack.id)
             try:
-                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), cutoff)
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), content)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
@@ -145,7 +157,6 @@ class MailStore:
     def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise PostError("Post needs a valid cursor and a page size from 1 to 100")
-        self._cleanup()
         result: list[Envelope] = []
         mailboxes = json.dumps(reader.mailboxes)
         while len(result) < limit:
@@ -170,7 +181,6 @@ class MailStore:
 
     def mail_groups(self, reader: Reader, repository: Path | None) -> dict[str, MailGroup]:
         groups = {name: MailGroup() for name in ("own", "new", "others")}
-        self._cleanup()
         key = Mailbox(repository=repository).key if repository is not None else None
         mailboxes = json.dumps([key] if key else reader.mailboxes)
         session_exists = cache(self._session_exists)
@@ -216,16 +226,16 @@ class MailStore:
         return row
 
     def fetch(self, reader: Reader, letter_id: str) -> Letter:
-        row = self._addressed(reader, letter_id, self._cleanup())
+        row = self._addressed(reader, letter_id, self._finished_cutoff())
         return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
 
     def attachment(self, reader: Reader, letter_id: str, part_id: str) -> Attachment:
-        row = self._addressed(reader, letter_id, self._cleanup())
+        row = self._addressed(reader, letter_id, self._finished_cutoff())
         manifest = self._files.manifest(letter_id, row["manifest_digest"])
         return self._files.attachment(letter_id, manifest, part_id)
 
     def take(self, reader: Reader, letter_id: str) -> Letter:
-        cutoff = self._cleanup()
+        cutoff = self._finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff)
         manifest = self._files.manifest(letter_id, row["manifest_digest"])
         saved = self._index.take(letter_id, reader.guardian, reader.session, reader.conversation, self._clock())
@@ -236,7 +246,7 @@ class MailStore:
         return Letter(envelope=envelope(saved), manifest=manifest)
 
     def put_back(self, reader: Reader, letter_id: str, taken_at: float) -> Envelope:
-        cutoff = self._cleanup()
+        cutoff = self._finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff, release=True)
         if row["taken_at"] != taken_at:
             return envelope(row)
@@ -248,7 +258,7 @@ class MailStore:
     def finish(self, reader: Reader, letter_id: str, note: str | None = None) -> Envelope:
         if note is not None and len(note.encode("utf-8")) > METADATA_LIMIT:
             raise PostError("Post metadata exceeds 64 MiB")
-        cutoff = self._cleanup()
+        cutoff = self._finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff)
         if row["taken_session"] != reader.session:
             raise _conflict(row)
@@ -260,7 +270,7 @@ class MailStore:
         return envelope(saved)
 
     def inbox_envelopes(self, *, finished: bool = False, reply_to: str | None = None, letter_id: str | None = None) -> list[Envelope]:
-        cutoff = self._cleanup()
+        cutoff = self._finished_cutoff()
         if letter_id is None:
             rows = self._index.inbox.rows(cutoff, finished=finished, reply_to=reply_to)
         else:
@@ -273,7 +283,7 @@ class MailStore:
         return row if row is not None and (row["done_at"] is None or row["done_at"] > cutoff) else None
 
     def inbox_letter(self, letter_id: str) -> Letter:
-        row = self._inbox_row(letter_id, self._cleanup())
+        row = self._inbox_row(letter_id, self._finished_cutoff())
         if row is None or (row := self._current(row)) is None:
             raise _missing()
         return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
@@ -303,6 +313,9 @@ class MailStore:
                     ids.append(row["letter_id"])
         return InboxAttention(count, ids)
 
+    def inbox_expiring(self, days: int) -> ExpiringLetters:
+        return self._index.inbox.expiring(self._finished_cutoff(), self._cutoff(days))
+
     def inbox_change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool:
         if action == "delete":
             return self._inbox_delete(selection=selection)
@@ -310,13 +323,11 @@ class MailStore:
             raise PostError("Choose a Guardian")
         return self._index.inbox.move(selection, Mailbox(guardian=guardian) if action == "give" else None, self._clock())
 
-    def inbox_delete_finished(self, read_at: float) -> bool:
-        return self._inbox_delete(read_at=read_at)
+    def inbox_delete_finished(self, oldest: float, read_at: float) -> bool:
+        return self._inbox_delete(oldest=oldest, read_at=read_at)
 
-    def _inbox_delete(self, *, selection: InboxSelection | None = None, read_at: float = 0) -> bool:
-        ids = self._index.inbox.delete(self._clock(), self._cleanup(), selection=selection, read_at=read_at)
+    def _inbox_delete(self, *, selection: InboxSelection | None = None, oldest: float = 0, read_at: float = 0) -> bool:
+        ids = self._index.inbox.delete(self._finished_cutoff(), selection=selection, oldest=oldest, read_at=read_at)
         for letter_id in ids:
-            # The next start removes files that Windows still holds open.
-            with suppress(OSError, PostError):
-                self._files.discard(letter_id)
+            self._files.release(letter_id)
         return bool(ids)
