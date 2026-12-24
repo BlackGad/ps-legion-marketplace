@@ -25,10 +25,7 @@ from legion.services.post import (
     PostError,
     register_post,
 )
-
-if sys.platform == "win32":
-    import _winapi
-
+from app_fakes import make_link
 
 _DAY = 24 * 60 * 60
 _MIB = 1024**2
@@ -63,10 +60,7 @@ def test_offline_mailbox_uses_guardian_and_full_resolved_repository(tmp_path: Pa
     destination = address(tmp_path, "b@repo/clone")
     destination.repository.mkdir(parents=True)
     alias = address(tmp_path, "alias")
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(destination.repository), str(alias.repository))
-    else:
-        alias.repository.symlink_to(destination.repository, target_is_directory=True)
+    make_link(alias.repository, destination.repository)
     other_clone = address(tmp_path, "c/clone")
     other_guardian = address(tmp_path, "b@repo/clone", "someone")
     try:

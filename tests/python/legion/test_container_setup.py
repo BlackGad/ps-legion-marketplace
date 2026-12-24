@@ -6,6 +6,7 @@ from subprocess import CompletedProcess
 from types import SimpleNamespace
 
 import pytest
+from app_fakes import make_link
 from container_fakes import Containers, _script
 from launcher_fakes import only_on_path
 from test_lifecycle import Lifecycle
@@ -18,9 +19,6 @@ from legion.services.dispatch import _contained
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits._pool import enroll_identity, pinned_identity_matches
 from legion.services.workers import _container
-
-if sys.platform == "win32":
-    import _winapi
 
 lifecycle = lifecycle_fixture
 
@@ -339,12 +337,7 @@ def test_refuses_links_before_preparing_or_mounting(tmp_path: Path, monkeypatch:
     folder.mkdir(parents=True)
     source = tmp_path / "outside"
     source.mkdir()
-    try:
-        (folder / target).symlink_to(source, target_is_directory=True)
-    except OSError:
-        if sys.platform != "win32":
-            raise
-        _winapi.CreateJunction(str(source), str(folder / target))
+    make_link(folder / target, source)
     if target == "config.toml":
         with pytest.raises(SecurityError, match=r"config\.toml is linked\. Replace the link with a regular file\."):
             _container.prepare_container_profile(tmp_path, agent)

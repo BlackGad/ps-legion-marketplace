@@ -11,6 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 from cli_runner import run
+from app_fakes import make_link
 from container_fakes import SAFE_IMAGE, Containers
 from legion.core import _plugin, _settings_io
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
@@ -30,7 +31,6 @@ from legion.services.dispatch.container_environments import (
     verify_lock,
 )
 from legion.services.runs._named_run import Launch, RunRefusalError
-from test_contained import link
 
 NAME = "analysis"
 IMAGE_ID = "sha256:" + "a" * 64
@@ -394,7 +394,7 @@ def test_snapshot_refuses_linked_components(repo: Path, tmp_path: Path, componen
     path.mkdir(exist_ok=True)
     target = tmp_path / "outside"
     path.rename(target)
-    link(path, target)
+    make_link(path, target)
     with pytest.raises(ContainerEnvironmentError, match=UNSAFE):
         capture_source(repo, NAME)
 
@@ -457,7 +457,7 @@ def test_selector_and_missing_refusals(repo: Path) -> None:
 
 def test_repo_aliases_share_locks_and_clones_do_not(repo: Path, tmp_path: Path, record: LockRecord) -> None:
     alias, clone, home = (tmp_path / name for name in ("alias", "clone", "owner"))
-    link(alias, repo)
+    make_link(alias, repo)
     source_folder(clone).mkdir(parents=True)
     (source_folder(clone) / "Dockerfile").write_bytes(b"FROM scratch\n")
     assert repository_key(repo) == repository_key(alias) != repository_key(clone)
@@ -507,7 +507,7 @@ def test_approval_refuses_links_and_exposed_folders(repo: Path, tmp_path: Path, 
     _settings_io.save_locked(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": []}))
     target = tmp_path / "outside"
     target.mkdir()
-    link(store, target)
+    make_link(store, target)
     with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
         save_lock(home, repo, NAME, record)
     assert list(target.iterdir()) == []

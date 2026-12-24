@@ -13,9 +13,7 @@ from legion.services.context._pack import (
 )
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-
-if sys.platform == "win32":
-    import _winapi
+from app_fakes import make_link
 
 
 @pytest.fixture
@@ -143,10 +141,7 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
     outside.mkdir()
     (outside / "notes.md").write_text("Linked notes contents", encoding="utf-8")
     configuration = home / ".legion/configuration"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(configuration))
-    else:
-        configuration.symlink_to(outside, target_is_directory=True)
+    make_link(configuration, outside)
     try:
         pack = build_base_pack(GuardianStore(home), "example", tool="codex")
         assert "notes.md (unreadable)" in pack.text

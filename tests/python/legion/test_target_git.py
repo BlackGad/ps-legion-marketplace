@@ -7,10 +7,9 @@ from shutil import which
 import pytest
 from legion.core import _exchange_archive
 from legion.services.dispatch import DispatchError, _target_git, _exchange
+from app_fakes import make_link
 
 if sys.platform == "win32":
-    import _winapi
-
     import win32con
     import win32file
 
@@ -269,10 +268,7 @@ def test_import_refuses_a_linked_output_directory(worktree: Path, tmp_path: Path
     git(guest, "bundle", "create", str(exchange.out / "result.bundle"), "refs/heads/legion-result")
     outside = tmp_path / "outside"
     exchange.out.rename(outside)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(exchange.out))
-    else:
-        exchange.out.symlink_to(outside, target_is_directory=True)
+    make_link(exchange.out, outside)
     before = host_state(worktree)
     try:
         with pytest.raises(DispatchError, match="contains a link"):

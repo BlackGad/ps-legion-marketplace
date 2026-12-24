@@ -8,6 +8,7 @@ from threading import Barrier, Event
 
 import pytest
 from cli_runner import run
+from app_fakes import make_link
 from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
@@ -22,9 +23,6 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import MemoryScope, remember
 from legion.services.stores import Stores
 from waiting import eventually
-
-if sys.platform == "win32":
-    import _winapi
 
 pytest_plugins = ["status_parity"]
 
@@ -68,10 +66,7 @@ def test_rules_read_failure_gives_a_fix(tmp_path: Path, monkeypatch: pytest.Monk
         real = repo / "real"
         real.mkdir()
         (real / rules.name).write_text("Use the repository checks.", encoding="utf-8")
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(real), str(folder))
-        else:
-            folder.symlink_to(real, target_is_directory=True)
+        make_link(folder, real)
         expected = f"`{rules}` goes through a link. Use the real file: replace the link, or for a rules file name the real one in `workflow.md`."
     elif problem == "encoding":
         folder.mkdir()

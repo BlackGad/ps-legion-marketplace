@@ -39,12 +39,12 @@ def test_missing_powershell_path_fails_in_ci(monkeypatch: pytest.MonkeyPatch) ->
         unwrap(pwsh_path)()
 
 
-def test_fence_points_the_environment_at_the_linked_home(fence: Fence) -> None:
+def test_fence_points_the_environment_at_the_temporary_home(fence: Fence) -> None:
     assert Path(os.environ["HOME"]) == fence.home
     assert Path(os.environ["USERPROFILE"]) == fence.home
     assert {name: os.environ.get(name) for name in SYSTEM_TEMP_ENV} == SYSTEM_TEMP_ENV
     assert tempfile.gettempdir() == SYSTEM_TEMP
-    assert fence.link.is_dir()
+    assert fence.home.is_dir()
     assert fence.config_environments
     for name in fence.config_environments:
         assert Path(os.environ[name]) == fence.home / name
