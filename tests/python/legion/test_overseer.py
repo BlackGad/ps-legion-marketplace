@@ -48,7 +48,6 @@ from legion.services.accounts import _launch, _overseer_eligibility
 from legion.services.accounts._accounts import get_tool
 from legion.services.channels import (
     _channel,
-    _inbox,
     _listener,
     _receivers,
     _telegram,
@@ -56,7 +55,6 @@ from legion.services.channels import (
 from legion.services.context._context import required_reads
 from legion.services.dispatch import _admit, _journal
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_store import GuardianStore
@@ -736,9 +734,6 @@ def test_two_live_guardians_share_repository_operations(
                 capsys.readouterr()
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, first.launch_id)
-            assert run(["--home", str(home), "mcp", "inbox_write", "-p", "action", "send", "-p", "guardian", "second", "-p", "text", "for the peer"]) == 0
-            assert not _inbox.has_pending("fixture", home)
-            assert _inbox.has_pending("second", home)
             item = write_strategy(repo, "backlog", "add", {"title": "Idea", "origin": "owner", "reason": "Later"}, intent="Record the idea", tags={}, home=home, caller=fixture_caller(home))
             entry = cast(dict[str, object], item["item"])
             seen = backlog_list(repo).tags
@@ -748,9 +743,6 @@ def test_two_live_guardians_share_repository_operations(
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, peer.launch_id)
             capsys.readouterr()
-            assert run(["mcp", "inbox"]) == 0
-            [message] = json.loads(capsys.readouterr().out)["data"]["messages"]
-            assert (message["from"], message["text"]) == ("Guardian fixture", "for the peer")
             with pytest.raises(StrategyError, match="changed since you read it"):
                 write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home, caller=fixture_caller(home))
             assert _admit.close_dispatch(Stores(home), "prior-run", fixture_caller(home)).splitlines()[0] == "closed: dispatch prior-run"
@@ -877,8 +869,7 @@ def test_running_session_reopens_the_same_conversation_without_its_channel(
             assert SessionStore(home).read(first.session_id).conversations[0].thread == changed
             receiver.unlink()
             assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
-            _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
-            assert [json.loads(line)[2] for line in live_codex[1].read_text(encoding="utf-8").splitlines()] == [changed, changed]
+            assert [json.loads(line)[2] for line in live_codex[1].read_text(encoding="utf-8").splitlines()] == [changed]
             assert len(SessionStore(home).list_sessions(pytest.fail)) == 1
         finally:
             if second is not None:
@@ -904,21 +895,14 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     [owner_pointer] = queued.read_text(encoding="utf-8").splitlines()
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
     assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
-    assert not _inbox.has_pending("fixture", home)
-    _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
-    [_, guardian_pointer] = queued.read_text(encoding="utf-8").splitlines()
-    nudge = json.loads(guardian_pointer)
 
     assert session.latest is not None
-    assert (str(session.latest.folder), listener, nudge) == (
-        str(_home.resolve_directory(repo)),
-        _receivers.STOPPED,
-        ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."],
-    )
+    assert str(session.latest.folder) == str(_home.resolve_directory(repo))
+    assert listener == _receivers.STOPPED
 
 
 @pytest.mark.integration
-def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newest(
+def test_new_session_beside_a_live_session_leaves_its_channel(
     repo: Path,
     home: Path,
     live_codex: tuple[LaunchPlan, Path],
@@ -947,12 +931,10 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
 
         receiver.unlink()
         assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
-        _inbox.send("fixture", "repo-a", "message before the newest has a thread", SessionStore(home))
         mode_text({"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: receipt.launch_id}, {"hook_event_name": "SessionStart", "session_id": "newest-thread"})
         assert deliver_owner_messages(repo, home, first.launch_id, 2) == _receivers.STOPPED
         assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
-        owner_before_thread, waiting, owner_after_thread = map(json.loads, queued.read_text(encoding="utf-8").splitlines())
-        assert waiting[:3] == ["queue", "--thread", THREAD]
+        owner_before_thread, owner_after_thread = map(json.loads, queued.read_text(encoding="utf-8").splitlines())
         assert owner_before_thread == owner_after_thread == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
 
         output = capsys.readouterr()
@@ -961,14 +943,6 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
         sessions = SessionStore(home).list_sessions(pytest.fail)
         assert [row.id for row in sessions] == [receipt.session_id, original.session_id, older.id]
         assert all(row.guardian == "fixture" for row in sessions)
-        earlier = datetime.now(UTC).timestamp() - 60
-        os.utime(SessionStore(home).sessions_folder() / receipt.session_id / "conversations" / f"{receipt.conversation_id}.json", (earlier, earlier))
-        _inbox.send("fixture", "repo-a", "message for older launch with newer activity", SessionStore(home))
-        assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[:3] == ["queue", "--thread", THREAD]
-        GuardianCaller(SessionStore(home), {}).find(launch_id=receipt.launch_id)
-        _inbox.send("fixture", "repo-a", "message for the newest", SessionStore(home))
-        pointer = queued.read_text(encoding="utf-8").splitlines()[-1]
-        assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]
         return 0
 
     monkeypatch.setattr(_start, "run_account", console_only)
@@ -977,8 +951,6 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
     assert f"{receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in capsys.readouterr().err
     assert run(["--home", str(home), "--guardian", "fixture", "--account", "codex-a"]) == 0
     assert [channel.id for channel in _settings_io.load(home).channels] == ["main"]
-    _inbox.send("fixture", "repo-a", "message after closing", SessionStore(home))
-    assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
     assert _channel.remove(SessionStore(home), "main") == (
         f"removed: channel main from session {original.session_id} (active just now). Unread messages stay saved; add the channel again for fixture to read them."
     )
@@ -999,40 +971,17 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
 
 
 @pytest.mark.integration
-def test_channel_and_inbox_work_after_dismiss(repo: Path, home: Path, live_codex: tuple[LaunchPlan, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_channel_works_after_dismiss(repo: Path, home: Path, live_codex: tuple[LaunchPlan, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     launch, _ = live_codex
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "dismiss", "--yes"]) == 0
     capsys.readouterr()
 
     assert deliver_owner_messages(repo, home, launch.launch_id, 1) == _receivers.STOPPED
-    _inbox.send("fixture", "repo-a", "A Guardian letter after dismiss", SessionStore(home))
     monkeypatch.setenv(_launch_record.LAUNCH_ID, launch.launch_id)
-    for tool, text in (("channel", "hello"), ("inbox", "A Guardian letter after dismiss")):
-        assert run(["--home", str(home), "mcp", tool]) == 0
-        assert text in capsys.readouterr().out
+    assert run(["--home", str(home), "mcp", "channel"]) == 0
+    assert "hello" in capsys.readouterr().out
     assert not (repo / ".legion").exists()
-
-
-@pytest.mark.integration
-def test_guardian_letter_skips_a_newer_session_without_wake_support(repo: Path, home: Path, live_codex: tuple[LaunchPlan, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    first, queued = live_codex
-
-    def console_only(_agent: Agent, _arguments: list[str], _home_dir: Path, **options: Any) -> int:
-        options["before_start"]({_launch_record.LAUNCH_ID: options["launch_id"]})
-        receipt = _launch_record.read_guardian_launch(home, options["launch_id"])
-        assert receipt is not None
-        mode_text({"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: receipt.launch_id}, {"hook_event_name": "SessionStart", "session_id": "newer-claude-thread"})
-        assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
-        _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
-        return 0
-
-    monkeypatch.setattr(_start, "run_account", console_only)
-    with terminal_keys(monkeypatch, "\r"):
-        assert run(["--home", str(home), "--repo", str(repo), "--tool", "claude", "--no-channel"]) == 0
-    owner, letter = map(json.loads, queued.read_text(encoding="utf-8").splitlines())
-    assert owner == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
-    assert letter == ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."]
 
 
 @pytest.mark.integration
@@ -1050,7 +999,6 @@ def test_listener_rejects_wrong_repo_and_stale_receipt(repo: Path, home: Path, l
     assert _listener.run("main", other, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
     receipt.write_text(json.dumps(published | {"launchId": "a" * 32}), encoding="utf-8")
     assert _listener.run("main", repo, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
-    _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
     assert not queued.exists()
 
 

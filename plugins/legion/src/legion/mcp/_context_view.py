@@ -3,6 +3,7 @@ from pathlib import Path
 
 from legion.core._launch_record import SHORT_ID, GuardianLaunch
 from legion.core._place import find_place
+from legion.mcp._context_mail import context_mail
 from legion.mcp._paging import Page, paged
 from legion.mcp._threading import finish_in_thread
 from legion.services.context._context import context_call, overseer_pack
@@ -14,20 +15,23 @@ from legion.services.stores import Stores
 async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, attaching: bool = False) -> str | Page:
     home = stores.home
     reads = Reads(stores.sessions, launch)
-    generation = await finish_in_thread(lambda: reads.generation)
     place = await finish_in_thread(lambda: find_place(Path(path), home)) if path is not None else None
     key = place.key if place else ""
-    pack = await finish_in_thread(lambda: overseer_pack(stores, launch, place, show_extras=tag is None))
-
-    async def produce() -> str:
-        return pack.text
-
-    async def complete() -> None:
-        if not pack.unreadable:
-            await finish_in_thread(lambda: reads.record(key, pack.read_tag, generation, repository=place.main if place else None))
 
     try:
-        # The base read tag covers required text. Its optional text stays as it was on page one.
+        generation = await finish_in_thread(lambda: reads.generation)
+        pack = await finish_in_thread(lambda: overseer_pack(stores, launch, place, show_extras=tag is None))
+
+        async def produce() -> str:
+            mail = await context_mail(home, launch, place.main if place else None)
+            heading = "Repository mailbox" if place is not None else "Own mail"
+            return f"{pack.text}\n## {heading}\n\n{mail}\n"
+
+        async def complete() -> None:
+            if not pack.unreadable:
+                await finish_in_thread(lambda: reads.record(key, pack.read_tag, generation, repository=place.main if place else None))
+
+        # Required inputs stay in the read tag. Optional mail stays in the page-one snapshot.
         return await paged(
             "context",
             produce,
@@ -37,8 +41,9 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
             tag=tag,
             max_tokens=max_tokens,
             complete=complete,
-            check_current_text=place is not None,
+            check_current_text=False,
         )
+
     except ValueError as error:
         if attaching:
             raise

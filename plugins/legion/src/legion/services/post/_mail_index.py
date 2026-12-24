@@ -7,9 +7,10 @@ from legion.services.post._envelope import Envelope
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
+from legion.services.post._post import MailView
 
 
-_VERSION = 4
+_VERSION = 5
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     letter_id TEXT NOT NULL UNIQUE CHECK(length(letter_id) = 32 AND letter_id NOT GLOB '*[^0-9a-f]*'),
@@ -19,6 +20,8 @@ _SCHEMA = """CREATE TABLE letters (
     destination_key TEXT NOT NULL,
     message_id TEXT NOT NULL,
     reply_to TEXT,
+    reply_session TEXT,
+    first_line TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('new', 'taken', 'done', 'expired')),
     saved_at REAL NOT NULL,
     manifest_digest TEXT NOT NULL,
@@ -88,15 +91,31 @@ class MailIndex:
                 self.available = False
             raise storage_error(error) from None
 
-    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, at: float, cutoff: float) -> str:
+    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, at: float, cutoff: float) -> str:
         with self.connection() as db:
             db.execute("UPDATE letters SET state = 'expired' WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [reader.guardian, message_id, cutoff])
             inserted = db.execute(
-                """INSERT INTO letters (letter_id, source, source_session, destination, destination_key, message_id, reply_to, state, saved_at, manifest_digest)
-                   SELECT ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?
+                """INSERT INTO letters (letter_id, source, source_session, destination, destination_key, message_id, reply_to, reply_session, first_line, state, saved_at, manifest_digest)
+                   SELECT ?, ?, ?, ?, ?, ?, ?, (SELECT source_session FROM letters WHERE letter_id = ?), ?, 'new', ?, ?
                    WHERE ? IS NULL OR EXISTS (SELECT 1 FROM letters WHERE letter_id = ? AND state = 'taken' AND taken_session = ? AND taken_guardian = ?)
                    ON CONFLICT(source, message_id) WHERE state IN ('new', 'taken', 'done') DO NOTHING""",
-                [letter_id, reader.guardian, reader.session, destination.model_dump_json(), destination.key, message_id, reply_to, at, digest, reply_to, reply_to, reader.session, reader.guardian],
+                [
+                    letter_id,
+                    reader.guardian,
+                    reader.session,
+                    destination.model_dump_json(),
+                    destination.key,
+                    message_id,
+                    reply_to,
+                    reply_to,
+                    first_line,
+                    at,
+                    digest,
+                    reply_to,
+                    reply_to,
+                    reader.session,
+                    reader.guardian,
+                ],
             )
             if inserted.rowcount:
                 return letter_id
@@ -115,12 +134,15 @@ class MailIndex:
         with self.connection() as db:
             return db.execute(_REPEAT, [source, message_id, cutoff]).fetchone()
 
-    def waiting(self, session: str, mailboxes: str, after: int, limit: int) -> list[sqlite3.Row]:
+    def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > ?
-                   AND (taken_session = ? OR destination_key IN (SELECT value FROM json_each(?))) ORDER BY sequence LIMIT ?""",
-                [after, session, mailboxes, limit],
+                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (
+                       (:view IN ('all', 'taken') AND taken_session = :session)
+                    OR (:view IN ('all', 'waiting') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
+                    OR (:view IN ('all', 'others') AND taken_guardian = :guardian AND taken_session <> :session)
+                ) ORDER BY sequence LIMIT :limit""",
+                {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit},
             ).fetchall()
 
     def letter_ids(self) -> set[str]:

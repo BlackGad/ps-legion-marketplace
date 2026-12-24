@@ -15,7 +15,6 @@ from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._place import find_place
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels import _channel, _queue
-from legion.services.channels._inbox import has_pending
 from legion.services.limits._summary import limit_summary
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -93,7 +92,6 @@ class TakeoverBrief(BaseModel):
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
     recent_dispatches: list[RecentDispatchStatus]
-    inbox_pending: bool
     channel_pending: bool
     warnings: list[str]
 
@@ -192,7 +190,6 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
         strategy=_strategy(repo, full=full),
         dispatches=_collection(dispatches, FULL_TAKEOVER, full=full, read_failed=dispatch_read_failed),
         recent_dispatches=recent,
-        inbox_pending=not receipt.open_chat and has_pending(receipt.guardian, home),
         channel_pending=_queue.has_pending(home, receipt.guardian, channel),
         warnings=dispatch_warnings + handoff_warning + repository_warnings,
     )

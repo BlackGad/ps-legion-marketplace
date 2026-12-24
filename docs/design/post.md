@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes and private HTTP operations for verified Guardian sessions. The other parts carry a **Not built** mark. The current sessions use [channels and the Guardian inbox](channels.md) until they are connected to Post.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, and notices on new letters. Owner messages still use [channels](channels.md).
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -248,7 +248,7 @@ A channel from a skill gives the time when the provider says the message was wri
 
 ### Which session gets the notice
 
-**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. For a Guardian letter, Legion tries the most recently active recipient session with a launch note, a supported tool and a known conversation ID. It tries the next window or session when a wake fails. The Post routing rules below are **not built**.
+**Built** for Guardian and repository letters. Telegram notices use the launch that received the channel message.
 
 **Built.** Post records the sending session with each Guardian letter.
 
@@ -256,18 +256,18 @@ A channel from a skill gives the time when the provider says the message was wri
 
 | Letter | Session to notify |
 | --- | --- |
-| A reply from the owner or a Guardian | The one that sent the message it answers |
-| Another message in a talk topic | The one of this Guardian that wrote last in that topic |
+| A reply from the owner (not built) or a Guardian | The one that sent the message it answers |
+| Another message in a talk topic (not built) | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
-If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. A notice only shows the letter. The session still [takes it](#who-takes-a-letter), so a lost notice loses nothing.
+If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session. The sender’s session is skipped. A failed wake goes in the service log and the next eligible conversation can be tried. The service can stop during a wake. The session still [takes the letter](#who-takes-a-letter), so a lost notice loses nothing.
 
 If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again and offers [one phrase for each action](#messages-from-outside).
 
 ## The life of a letter
 
-**Built.** Guardian and repository mailboxes, taking, putting back, finishing and keeping finished letters for three days. Session tools, notices, context lines and owner administration are **not built**.
+**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. Owner administration is **not built**.
 
 ```mermaid
 stateDiagram-v2
@@ -293,7 +293,7 @@ A Guardian sees letters sent to it wherever its sessions work. A repository lett
 
 A session takes a letter with one conditional write. The first session gets it. Another is told who has it. The same session gets it again with the original conversation and time, even if it has reopened in a different conversation. The session can list, read, download and reply to its taken letters after its context resets. A session can take several letters.
 
-**Not built.** The Guardian compares repository letters with **What comes in** and its duties and takes the ones it can handle. A Guardian can add a line that says what a letter for a repository is about. If a Guardian takes work outside its duties, it [asks the owner](guardians.md#finding-the-right-guardian).
+The Guardian checks its duties before taking a repository letter. **Not built.** What comes in and adding a line about a repository letter.
 
 ### Finishing it
 
@@ -302,7 +302,7 @@ A session takes a letter with one conditional write. The first session gets it. 
 - When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
-**Not built.** The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
+The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. **Not built.** A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
 
 - If another conversation of the session is still active, leave the letter to it.
 - After a pause, look whether the session still has the letter before replying or finishing.
@@ -387,7 +387,7 @@ The content type can use 256 characters and a multipart boundary can use 70 byte
 
 **Built.** Private packs, a SQLite index, repeat checks, retention and startup recovery.
 
-Post owns `<home>/.legion/service/post/`. Only the running service writes there. SQLite keeps the envelope, state, sender's message ID and manifest digest. Text, attachment metadata and file bytes live together on disk beside it. A generated ID locates the pack. Post checks storage paths for links and reparse points and uses owner-private storage.
+Post owns `<home>/.legion/service/post/`. Only the running service writes there. SQLite keeps the envelope, state, sender's message ID and manifest digest. At acceptance it saves the first line of text and, for an answer, the original sender's session. Lists and context previews use the index. Text, attachment metadata and file bytes live together on disk beside it. A generated ID locates the pack. Post checks storage paths for links and reparse points and uses owner-private storage.
 
 ```mermaid
 sequenceDiagram
@@ -409,7 +409,7 @@ A unique sender Guardian and message ID decide concurrent repeats. The same dest
 | Interruption | Recovery |
 | --- | --- |
 | The upload or publication stops before the acceptance commit | Remove unfinished stages and packs without an index row at startup. A sender can retry with the same message ID |
-| The commit succeeds but the connection breaks before the receipt | Return the saved ID when the sender repeats the same letter |
+| The commit succeeds but the connection breaks before the receipt | Return the saved ID when the sender repeats the same letter. If the client generated the message ID, its transport error gives the sender that ID |
 | A record lacks a complete pack | Keep the record and report damage when it is read |
 | There are no packs and the index is missing, damaged or incompatible | Start with a fresh index |
 | Packs exist and the index is missing, empty, unreadable or incompatible at startup | Preserve the files and refuse Post calls. Status reports that Post is unavailable. Host management stays available |
@@ -429,8 +429,9 @@ Every operation needs the host guard and one `Legion-Call-Id` header. A missing 
 
 | Operation | Request and result |
 | --- | --- |
-| `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` |
-| `GET /post/letters` | List new and taken envelopes. Use `after` and `limit` for paging |
+| `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` and can report that the letter waits for a Guardian session |
+| `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
+| `GET /post/letters` | List envelopes. Use `view` to choose `all`, `waiting` (new), `taken` (this session) or `others` (other sessions of this Guardian). Use `after` and `limit` for paging |
 | `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |
 | `GET /post/letters/{letter_id}/files/{part_id}` | Read the file bytes. A single HTTP byte range can return part of the file |
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |

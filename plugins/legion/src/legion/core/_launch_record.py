@@ -23,7 +23,7 @@ SHORT_ID = re.compile(r"[0-9a-f]{4}")
 MEMBER = "Legion members do not use MCP tools"
 REFUSAL = "This chat cannot use that Guardian session. Use the call ID from overseer, or ask the owner which session to start."
 REATTACH = "This call ID is not for this launch. Call `overseer({})` to attach to this chat's own session."
-OPEN_CHAT_LIMITS = "This chat has no channel, and a waiting letter cannot wake it."
+OPEN_CHAT_LIMITS = "This chat has no channel, and a waiting letter cannot wake it. Read letters with inbox."
 OPEN_CHAT_WAIT = "Legion cannot remind this chat at the end of a turn. Wait for each run you start, and collect it. Legion can show a reminder when you call a Guardian tool again."
 
 
