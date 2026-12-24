@@ -26,7 +26,7 @@ from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._run import (
     CommandTimeoutError,
-    _native_command,
+    native_command,
     bound_commands,
     launch_environment,
 )
@@ -192,7 +192,7 @@ def _account(home: Path, verb: str, account: str) -> int:
         if verb == "signin":
             if profile := account_profile(home, folder, tool, worker=True):
                 profile.changes("apply")
-            code = subprocess.run(_native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
+            code = subprocess.run(native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         return _probe_account(tool.id, folder, account_command)
     return 0
@@ -206,7 +206,7 @@ def _probe_account(tool: str, folder: Path, account_command: AccountCommand) -> 
         print(json.dumps({"id": 1, "result": {reader.LOCAL_PROVIDER_REPLY: True}}), flush=True)
         return 0
     executable, *arguments = probe_words(tool, account_command, deadline)
-    command = _native_command(executable, arguments)
+    command = native_command(executable, arguments)
     try:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
             cwd = Path(scratch)
@@ -238,7 +238,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
     try:
         tool = _accounts.get_tool(agent.tool)
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
-        command = _native_command(str(program), [*prefix, *launch.args])
+        command = native_command(str(program), [*prefix, *launch.args])
     except (_accounts.AccountError, _launchers.LauncherError) as error:
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))

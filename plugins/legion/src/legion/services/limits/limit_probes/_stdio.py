@@ -119,7 +119,7 @@ def open_stdio(
         raise ProbeError("check stopped")
     windows = sys.platform == "win32"
     process = subprocess.Popen(
-        _run._native_command(words[0], words[1:]),
+        _run.native_command(words[0], words[1:]),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -127,13 +127,13 @@ def open_stdio(
         cwd=cwd,
         env=env,
         start_new_session=not windows,
-        creationflags=_run.hidden_creation_flags() | (_run._CREATE_SUSPENDED if windows else 0),
+        creationflags=_run.hidden_creation_flags() | (_run.CREATE_SUSPENDED if windows else 0),
     )
     job = None
     reader = None
     try:
         if windows:
-            job = _run._windows_job(process.pid)
+            job = _run.windows_job(process.pid)
         assert isinstance(process.stdin, io.FileIO)
         assert isinstance(process.stdout, io.FileIO)
         replies: SimpleQueue[bytes | None] = SimpleQueue()
@@ -150,11 +150,11 @@ def open_stdio(
                     if code == unreachable_exit_code:
                         raise ProbeError("worker unreachable")
             finally:
-                _run._kill_tree(process, job)
+                _run.kill_tree(process, job)
                 process.wait(timeout=max(0, deadline - time.monotonic()))
         finally:
             if job:
-                _run._close_job(job)
+                _run.close_job(job)
             if process.stdin is not None:
                 with suppress(OSError):
                     process.stdin.close()

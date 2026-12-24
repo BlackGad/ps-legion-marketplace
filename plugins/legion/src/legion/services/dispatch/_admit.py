@@ -34,7 +34,7 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
-from legion.core._conversation_id import valid_session_id
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
 from legion.core._plugin import PackagedToolsError, tool_file
@@ -271,7 +271,7 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
             if plan.session != session or argument not in plan.args:
                 raise ValueError
         if resume is not None:
-            if plan.session is None or not valid_session_id(plan.session):
+            if plan.session is None or not valid_conversation_id(plan.session):
                 raise ValueError
         elif session is not None:
             plan.session = None  # The plan confirmed the resume. The result still comes from the tool.
@@ -305,7 +305,7 @@ def _git(worktree: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
         raise _RefusalError(f"could not check Git worktree {worktree}") from None
 
 
-def _git_dirs(worktree: Path) -> tuple[Path, Path, Path]:
+def git_dirs(worktree: Path) -> tuple[Path, Path, Path]:
     result = _git(worktree, "rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir")
     lines = result.stdout.splitlines()
     if result.returncode or len(lines) != 3:
@@ -324,10 +324,10 @@ def review_unchanged(worktree: Path, commit: str, *, include_ignored: bool = Fal
 
 def _check_worktree_identity(request: Request) -> None:
     worktree = request._checkout
-    top, common, git_dir = _git_dirs(worktree)
+    top, common, git_dir = git_dirs(worktree)
     if not _home.same_path(top, worktree):
         raise _RefusalError(f"{worktree} is not the Git worktree root")
-    _, repo_common, _ = _git_dirs(request.repo)
+    _, repo_common, _ = git_dirs(request.repo)
     if not _home.same_path(common, repo_common):
         raise _RefusalError(f"{worktree} is not a worktree of {request.repo}")
     if request.mode == "build" and _home.same_path(git_dir, common):
@@ -369,8 +369,8 @@ def _remove_review_checkout(repo: Path, worktree: Path, commit: str, git_dir: st
         if _home.same_path(worktree.parent, temp) and _home.owner_path_safe(worktree / ".git", repo):
             if not worktree.exists():
                 return ""
-            top, common, actual = _git_dirs(worktree)
-            _, repo_common, _ = _git_dirs(repo)
+            top, common, actual = git_dirs(worktree)
+            _, repo_common, _ = git_dirs(repo)
             if (
                 _home.same_path(top, worktree)
                 and _home.same_path(common, repo_common)
@@ -401,7 +401,7 @@ def _prepare_review(request: Request, worktree: Path | None) -> Iterator[tuple[R
     try:
         if _git(repo, "worktree", "add", "--detach", "--no-checkout", "--", str(worktree), commit).returncode:
             raise _RefusalError("Git could not create the detached review checkout")
-        _, _, directory = _git_dirs(worktree)
+        _, _, directory = git_dirs(worktree)
         git_dir = str(directory)
         _target_git.populate_review_checkout(worktree, commit)
         yield request.model_copy(update={"worktree": worktree}), commit, git_dir
@@ -523,8 +523,8 @@ def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path, cwd:
 
 
 def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
-    _, common, _ = _git_dirs(repo)
-    _, worktree_common, git_dir = _git_dirs(worktree)
+    _, common, _ = git_dirs(repo)
+    _, worktree_common, git_dir = git_dirs(worktree)
     return _security.guest_folder(home, agent, _settings_io.load(home), (repo, worktree, common, worktree_common, git_dir))
 
 
@@ -539,7 +539,7 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
         if (
             previous.get("remote_outcome") == "collected"
             and session
-            and valid_session_id(session)
+            and valid_conversation_id(session)
             and "review_git_dir" not in previous
             and _home.same_path(Path(original["repo"]), request.repo)
             and _home.same_path(Path(original["worktree"]), request._checkout)

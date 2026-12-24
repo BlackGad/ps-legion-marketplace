@@ -23,7 +23,7 @@ from legion.core import _exchange_archive as exchange
 from legion.core import _home, _lifetime
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._attachment_inbox import INBOX
-from legion.core._conversation_id import valid_session_id
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._limit_hit import Hit
 from legion.core._line_stream import LineStream
 from legion.core._plugin import PackagedToolsError
@@ -69,7 +69,7 @@ class RunRefusalError(Exception):
 
 def require_session(folder: Path, account: str, tool: ToolDescriptor, session: str) -> None:
     resume = tool.member_resume
-    if resume is not None and valid_session_id(session):
+    if resume is not None and valid_conversation_id(session):
         path = folder / resume.directory / session
         if _home.owner_path_safe(path, folder) and path.is_dir():
             return
@@ -214,7 +214,7 @@ def _read_launch(root: Path) -> Launch:
     launch = Launch.model_validate_json(data)
     if any("\0" in argument for argument in launch.args):
         raise ValueError("invalid launch argument")
-    if launch.session is not None and not valid_session_id(launch.session):
+    if launch.session is not None and not valid_conversation_id(launch.session):
         raise ValueError("invalid launch session")
     return launch
 
@@ -421,9 +421,9 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
-    if not uses_admitted_session and stdout_reader is not None and stdout_reader.session_id and valid_session_id(stdout_reader.session_id):
+    if not uses_admitted_session and stdout_reader is not None and stdout_reader.session_id and valid_conversation_id(stdout_reader.session_id):
         session = stdout_reader.session_id
-    elif session and not valid_session_id(session):
+    elif session and not valid_conversation_id(session):
         session = None
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
     _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)

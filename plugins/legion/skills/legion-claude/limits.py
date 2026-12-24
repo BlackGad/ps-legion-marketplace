@@ -219,10 +219,10 @@ def probe_arguments(deadline: float, renewal_command: str | Sequence[str], statu
 
 
 def probe_command(command: AccountCommand, deadline: float) -> list[str]:
-    from legion.core._run import _native_command  # noqa: PLC0415
+    from legion.core._run import native_command  # noqa: PLC0415
 
-    renewal = _native_command(str(command.program), [*command.prefix, *RENEWAL_ARGUMENTS])
-    status = _native_command(str(command.program), [*command.prefix, *AUTH_STATUS_ARGUMENTS])
+    renewal = native_command(str(command.program), [*command.prefix, *RENEWAL_ARGUMENTS])
+    status = native_command(str(command.program), [*command.prefix, *AUTH_STATUS_ARGUMENTS])
     return [sys.executable, *probe_arguments(deadline, renewal, status)]
 
 

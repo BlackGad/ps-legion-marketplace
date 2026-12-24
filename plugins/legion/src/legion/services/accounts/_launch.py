@@ -17,7 +17,7 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._conversation_id import valid_session_id
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
@@ -27,7 +27,7 @@ from legion.core._launch_record import (
 from legion.core._launch_writer import publish_launch
 from legion.core._line_stream import LineStream
 from legion.core._run import (
-    _cmd_line,
+    cmd_line,
 )
 from legion.core._settings_models import Agent
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
@@ -140,7 +140,7 @@ def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReade
             sys.stdout.buffer.flush()
         reported = stdout_reader.session_id
         session_id = reported
-    if private and session_id and not valid_session_id(session_id):
+    if private and session_id and not valid_conversation_id(session_id):
         session_id = None
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
@@ -227,7 +227,7 @@ def run_account_result(
                     print(command.notice, flush=True)
                 words = command.words(arguments)
                 batch = sys.platform == "win32" and command.program.suffix.lower() in (".cmd", ".bat")
-                line = _cmd_line(words) if batch else words
+                line = cmd_line(words) if batch else words
                 stdout = None if sys.stdout.isatty() and stdout_reader is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not (member and agent.provider is None) else subprocess.PIPE
                 if launch is not None and not guardian:

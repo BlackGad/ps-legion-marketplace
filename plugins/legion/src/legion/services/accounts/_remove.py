@@ -7,7 +7,7 @@ from legion.core._settings_models import (
     UnknownWorkerError,
     resolve_worker,
 )
-from legion.services.accounts._accounts import AccountError, _find
+from legion.services.accounts._accounts import AccountError, find_agent
 from legion.services.dispatch import _journal
 from legion.services.limits import _pool
 from legion.services.workers import WorkerError, _setup
@@ -51,7 +51,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
     # Dispatch reservation uses the same writer lock, so it cannot race the unsettled check and deletion.
     with _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
-        agent = _find(settings, account)
+        agent = find_agent(settings, account)
         if agent is None:
             return [f"skip: account remove {account} (already done)"]
         try:

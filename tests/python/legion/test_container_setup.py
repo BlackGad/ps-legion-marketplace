@@ -194,7 +194,7 @@ def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, mo
         return CompletedProcess(args, 7 if login == "failed" else 0)
 
     monkeypatch.setattr(_container, "subprocess", SimpleNamespace(run=fake_terminal))
-    monkeypatch.setattr(_container, "_native_command", lambda executable, arguments: [executable, *arguments])
+    monkeypatch.setattr(_container, "native_command", lambda executable, arguments: [executable, *arguments])
     assert _container.container_signin(tmp_path, agent.id) == (0 if login == "present" else 1)
     output = capsys.readouterr()
     if login == "remapped":
