@@ -177,8 +177,8 @@ class MailIndex:
             raise storage_error(error) from None
 
     @contextmanager
-    def transaction(self, *, wait: float = BUSY_SECONDS) -> Iterator[sqlite3.Connection]:
-        with self.connection(wait=wait) as db:
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             yield db
 

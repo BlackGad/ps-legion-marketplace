@@ -202,7 +202,7 @@ def add_inbox_tools(server: FastMCP) -> None:
         inbox,
         description=(
             "List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced. "
-            "topics: the list version and each text the owner's topics want for repo, with its ID."
+            "topics: what the owner's topics want for repo, with IDs, and the list version at the end."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
     )
@@ -210,7 +210,7 @@ def add_inbox_tools(server: FastMCP) -> None:
         inbox_write,
         description=(
             "Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at. "
-            "tell_topics sends news to the owner's topics, not a letter to a Guardian: pass the list version, every ID that fits and the repo it is about. Do not also use it for a reply."
+            "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo. For a reply use only answer."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )

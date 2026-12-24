@@ -9,7 +9,7 @@ from typing import TypedDict
 
 from legion.core._home import resolve_directory
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import BUSY_SECONDS, MailIndex, held_letter
+from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
     KEEP_SECONDS,
@@ -49,10 +49,17 @@ class TopicPost:
         self.clock = clock
         self.outgoing = outgoing
 
-    def filters(self, reader: Reader, place: Path | None, wait: float = BUSY_SECONDS) -> Filters:
+    # Only reads, so a session's context never holds up a writer.
+    def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
         repository = self.catalog.repository(place)
         addresses = self.catalog.addresses()
-        with self.index.transaction(wait=wait) as db:
+        with self.index.connection(wait=wait) as db:
+            return self.current(db, reader, repository, self.reachable(self.catalog.topics(db), addresses, reader, repository))
+
+    def filters(self, reader: Reader, place: Path | None) -> Filters:
+        repository = self.catalog.repository(place)
+        addresses = self.catalog.addresses()
+        with self.index.transaction() as db:
             topics = self.catalog.refresh(db, addresses)
             return self.current(db, reader, repository, self.reachable(topics, addresses, reader, repository))
 

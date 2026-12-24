@@ -16,7 +16,7 @@ Use native tool discovery for names and input schemas. Successful `legion mcp ov
 
 ## Paged reads
 
-For `context`, either `status` view, `goals`, `backlog` and `activity`, follow `next` with the same arguments and budget, using the original snapshot `tag` and the next page number. Keep going until `next` is empty. Join the page text in order before using it or parsing JSON. If the tag expires or the budget changes, discard the partial text and start again at page one. A changed context answer or a session restart also requires a fresh read from page one. For `activity`, keep the original `since` cursor. The snapshot tag joins pages, while the per-file `tags` inside strategy JSON guard writes. Shell reads return the whole answer by default. Use an explicit budget only when you need pages. Keep [attachment dumps](task-loop.md#host-facts-dump) whole.
+For `context`, either `status` view, `goals`, `backlog`, `inbox` topics and `activity`, follow `next` with the same arguments and budget, using the original snapshot `tag` and the next page number. Keep going until `next` is empty. Join the page text in order before using it or parsing JSON. If the tag expires or the budget changes, discard the partial text and start again at page one. A changed context answer or a session restart also requires a fresh read from page one. For `activity`, keep the original `since` cursor. The snapshot tag joins pages, while the per-file `tags` inside strategy JSON guard writes. Shell reads return the whole answer by default. Use an explicit budget only when you need pages. Keep [attachment dumps](task-loop.md#host-facts-dump) whole.
 
 ## Placement and system
 

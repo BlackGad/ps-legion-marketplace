@@ -10,7 +10,7 @@ from legion.services.sessions._session_store import SessionStore
 
 TOPIC_LINES = 5
 TEXT_LIMIT = 120
-TOPICS_LATE = "Topics were not read in time: look with `inbox` topics before deciding that none fits."
+TOPICS_LATE = "Topics were not read in time. Read `inbox` topics before deciding that none fits."
 
 
 def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
@@ -40,18 +40,18 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
 
 
 def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: float) -> str:
-    current = post.topics.filters(reader, repository, wait)
+    current = post.topics.preview(reader, repository, wait)
     lines = []
     if current.texts:
         if repository is None:
-            lines.append("Topics: news that fits a quoted text goes in one `inbox_write` tell_topics without repo. News of one repository uses its own list and `repo`.")
+            lines.append("Topics for general news. For news of one repository use its list and pass `repo` on both calls.")
         else:
-            lines.append("Topics: news of this repository that fits a quoted text goes in one `inbox_write` tell_topics with it as repo.")
+            lines.append("Topics for news of this repository. Pass it as `repo` on both calls.")
         for item in current.texts[:TOPIC_LINES]:
             shown = item.text if len(item.text) <= TEXT_LIMIT else item.text[: TEXT_LIMIT - 1] + "…"
             lines.append(f"- {item.id} · {json.dumps(shown, ensure_ascii=False)}")
         if len(current.texts) > TOPIC_LINES or any(len(item.text) > TEXT_LIMIT for item in current.texts):
-            lines.append(f"Not every text is shown in full ({len(current.texts)} in all): read `inbox` topics before deciding whether one fits.")
+            lines.append(f"Preview of {len(current.texts)} texts. Read all of `inbox` topics before deciding that none fits.")
         else:
             lines.append(f"Topic list version: {current.version}")
     if current.failed or current.unconfirmed:

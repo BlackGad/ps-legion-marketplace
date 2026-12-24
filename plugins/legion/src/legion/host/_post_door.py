@@ -76,7 +76,8 @@ async def read_metadata(request: Request) -> bytearray:
 
 async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
     if asyncio.get_running_loop().time() < deadline:
-        with suppress(TimeoutError, OSError, ValueError):
+        # These lines are optional. No failure of theirs may cost the letters.
+        with suppress(Exception):
             async with asyncio.timeout_at(deadline):
                 return await asyncio.to_thread(operation)
     return None
@@ -228,11 +229,13 @@ class PostDoor:
         # Topic lines are read beside the letters.
         wait = deadline - loop.time()
         lookup = asyncio.create_task(before(deadline, lambda: topic_summary(post, reader, repository, wait)))
-        summary = await self.work(partial(mail_summary, post, self.stores.sessions, reader, repository))
-        attention = await before(deadline, lambda: post.inbox_ids(self.known_inbox_address)) if repository is None else None
-        await asyncio.wait([lookup], timeout=max(min(_TOPIC_GRACE_SECONDS, deadline - loop.time()), 0))
-        topics = lookup.result() if lookup.done() else None
-        lookup.cancel()
+        try:
+            summary = await self.work(partial(mail_summary, post, self.stores.sessions, reader, repository))
+            attention = await before(deadline, lambda: post.inbox_ids(self.known_inbox_address)) if repository is None else None
+            await asyncio.wait([lookup], timeout=max(min(_TOPIC_GRACE_SECONDS, deadline - loop.time()), 0))
+            topics = lookup.result() if lookup.done() else None
+        finally:
+            lookup.cancel()
         if topics is None:
             summary = f"{summary}\n{TOPICS_LATE}"
         elif topics:
