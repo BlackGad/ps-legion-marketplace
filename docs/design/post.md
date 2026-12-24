@@ -267,7 +267,7 @@ If Post cannot find the message being answered, it delivers the letter as anothe
 
 ## The life of a letter
 
-**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. The owner can read, give, put back and delete letters in Inbox.
+**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for [the time the owner chose](#looking-back). The owner can read, give, put back and delete letters in Inbox.
 
 ```mermaid
 stateDiagram-v2
@@ -275,7 +275,7 @@ stateDiagram-v2
     New --> Taken: a session takes it
     Taken --> New: put back or its session is deleted
     Taken --> Done: the session finishes it
-    Done --> [*]: after three days
+    Done --> [*]: after the chosen time
     New --> [*]: owner deletes
     Taken --> [*]: owner deletes
     Taken --> New: owner gives it to another Guardian
@@ -287,7 +287,7 @@ stateDiagram-v2
 | --- | --- |
 | New | It waits without expiring. Nobody has to be running |
 | Taken | One session has it. Post records its Guardian, session, conversation and time. There is no time limit or renewal |
-| Done | The session finished it and may leave a note. The letter and its files stay for [three days](#looking-back) |
+| Done | The session finished it and may leave a note. The letter and its files stay for [the chosen time](#looking-back) |
 
 ### Who takes a letter
 
@@ -341,15 +341,19 @@ You:    Give the first one to Stone and delete the other
 
 ### Looking back
 
-Three days after a letter is done, Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
+A finished letter can be read for the number of days that the owner chose on the [Options page](console.md#interactive-pages), 3 by default and at most 365. Then Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
 
-**Built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
+The number counts at once, also while the Legion service runs: a letter whose time is over is hidden from the next call, and maintenance deletes a long backlog in parts. While the settings cannot be read, nothing is deleted. Before fewer days delete letters, the page shows how many and asks.
+
+The number changes only how long a finished letter can be read. Post recognises a repeated message, tries to send, keeps the results of sending and keeps the receipts of topics for three days, whatever the number is.
+
+**Built.** Within this time the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
 
 - the text and file details. Post checks a file's digest when it sends the full file
 - who took it and when, who finished it, and the note
 - the reply, if there was one
 
-Looking back changes nothing. The owner can delete a finished letter before the three days are over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
+Looking back changes nothing. The owner can delete a finished letter before its time is over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
 
 ## Addresses and access
 

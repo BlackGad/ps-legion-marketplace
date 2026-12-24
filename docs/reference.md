@@ -215,6 +215,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
@@ -231,6 +232,8 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
 On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read.
+
+On Start, open **Options** to choose how long finished letters can be read: 1 to 365 days, 3 by default. It counts at once. When fewer days would delete letters, Legion shows their number and size and asks first. It needs the running Legion service to count them.
 
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
@@ -320,7 +323,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits and Status views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
+| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
 | `legion --session <short id> [--account <id>]` | Continue a session without opening the start page. Set `--account` to choose the account. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and the most recent session activity. If a Guardian needs a repair, the list shows its ID and the fix. |
