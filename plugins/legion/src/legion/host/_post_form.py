@@ -5,12 +5,11 @@ from contextlib import AbstractContextManager, ExitStack
 from functools import partial
 
 from fastapi import Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect
 
-from legion.host._post_submission import PostSubmission
 from legion.services.post import PostError, Upload
 from legion.services.post._manifest import METADATA_LIMIT
 
@@ -22,9 +21,10 @@ _PARSER_LOG = logging.getLogger("legion.post.multipart")
 _PARSER_LOG.setLevel(logging.CRITICAL + 1)
 
 
-class PostForm:
-    def __init__(self, request: Request, begin: Callable[[PostSubmission], AbstractContextManager[Upload]]) -> None:
+class PostForm[T: BaseModel]:
+    def __init__(self, request: Request, metadata_type: type[T], begin: Callable[[T], AbstractContextManager[Upload]]) -> None:
         self.request = request
+        self.metadata_type = metadata_type
         self.begin = begin
         self.resources = ExitStack()
         self.upload: Upload | None = None
@@ -38,7 +38,7 @@ class PostForm:
         self,
         work: Callable[[Callable[[], object]], Awaitable[object]],
         verify: Callable[[], None],
-    ) -> str:
+    ) -> Upload:
         boundary = self.boundary()
         parser = MultipartParser(
             boundary,
@@ -73,8 +73,7 @@ class PostForm:
             if isinstance(error, (MultipartParseError, ClientDisconnect)):
                 raise PostError("Invalid Post multipart form") from None
             raise
-        assert self.upload.letter_id is not None
-        return self.upload.letter_id
+        return self.upload
 
     def boundary(self) -> bytes:
         types = self.request.headers.getlist("content-type")
@@ -125,7 +124,7 @@ class PostForm:
             self.upload.end()
             return
         try:
-            submission = PostSubmission.model_validate_json(self.metadata)
+            submission = self.metadata_type.model_validate_json(self.metadata)
         except ValidationError:
             raise PostError("Invalid Post metadata") from None
         self.metadata.clear()

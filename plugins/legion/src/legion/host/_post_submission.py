@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict
 
-from legion.services.post import Mailbox, Manifest
+from legion.services.post import Mailbox, Manifest, Message
 
 
 class PostSubmission(BaseModel):
@@ -10,3 +10,7 @@ class PostSubmission(BaseModel):
     message_id: str
     manifest: Manifest
     reply_to: str | None = None
+
+
+class TopicSubmission(Message):
+    manifest: Manifest

@@ -567,7 +567,7 @@ Read the base and place context in full at takeover, including after a resume an
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, and the caller's handoff. The base includes owner and Guardian notes, the Guardian's name, duties and profile, the session's “Now” and short summaries of its Guardian's five latest other sessions. The place answer includes its notes and rules.
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
-- **Letters.** Guardians use `inbox` to read letters and `inbox_write` to send, answer and manage work. The context shows up to five letters each for work you took, new letters and work held by other sessions. The first place read shows repository mail. Complete that read before using the letter tools on new repository mail. [Letter tools](../plugins/legion/skills/legion-overseer/references/inbox.md)
+- **Letters.** Guardians use `inbox` to read letters and `inbox_write` to send, answer and manage work. Answers go back to the Guardian or talk topic that sent the letter. The context shows up to five letters each for work you took, new letters and work held by other sessions. The first place read shows repository mail. Complete that read before using the letter tools on new repository mail. [Letter tools](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 

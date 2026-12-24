@@ -3,18 +3,22 @@ from contextlib import AbstractContextManager
 from typing import Literal, Protocol
 
 from legion.services.post._attachment import Attachment
-from legion.services.post._envelope import Envelope
+from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._inbox_models import InboxRow, InboxSelection
 from legion.services.post._letter import Letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._reader import Reader
+from legion.services.post._topic_post import TopicPost
 from legion.services.post._upload import Upload
-
-type MailView = Literal["all", "waiting", "taken", "others"]
 
 
 class Post(Protocol):
+    @property
+    def topics(self) -> TopicPost: ...
+
+    def maintain(self) -> None: ...
+
     @property
     def available(self) -> bool: ...
 

@@ -34,6 +34,10 @@ def address(mailbox: Mailbox, *, full: bool = False) -> Cell:
     return Cell(parts=parts)
 
 
+def sender(row: InboxRow) -> Cell:
+    return address(row.source) if row.source else Cell(safe_text(row.source_name or ""))
+
+
 def columns(*, finished: bool) -> list[str]:
     return ["From", "For", "Letter", "Finished" if finished else "Age"]
 
@@ -50,7 +54,7 @@ def letter_cells(row: InboxRow, now: datetime) -> list[Cell]:
         detail = Cell(f"{safe_text(row.taken_guardian or '')}{note}", role="muted")
     elif row.state == "taken" and not row.reason:
         detail = Cell(f"Taken by {safe_text(row.taken_guardian or '')}", role="muted")
-    return [address(row.source), address(row.destination), Cell(subject(row), below=[detail] if detail.text else []), Cell(age, role="muted")]
+    return [sender(row), address(row.destination), Cell(subject(row), below=[detail] if detail.text else []), Cell(age, role="muted")]
 
 
 def inbox_view(data: InboxListing, now: datetime) -> View:
@@ -77,7 +81,7 @@ def file_size(size: int) -> str:
 def letter_view(letter: InboxLetter, now: datetime, *, message: str = "", excerpt: bool = False) -> View:
     row = letter.row
     facts: dict[str, str | Cell] = {
-        "From": address(row.source),
+        "From": sender(row),
         "For": address(row.destination, full=True),
         "Arrived": activity_text(datetime.fromtimestamp(row.saved_at, UTC), now, clock=True),
     }

@@ -10,7 +10,8 @@ from legion.services.post._manifest import Manifest
 class InboxRow(BaseModel):
     letter_id: str
     revision: int
-    source: Mailbox
+    source: Mailbox | None
+    source_name: str | None = None
     destination: Mailbox
     state: Literal["new", "taken", "done"]
     first_line: str

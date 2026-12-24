@@ -440,7 +440,7 @@ def test_inbox_changes_hold_the_revision_and_preserve_repeat_addresses(tmp_path:
         latest = InboxSelection(letter_id=letter_id, revision=current.revision)
         assert post.inbox_change(latest, "give", "moss")
         moved = post.inbox_letter(letter_id).envelope
-        assert (moved.state, moved.source.guardian, moved.destination.guardian) == ("new", "sender", "moss")
+        assert (moved.state, moved.source, moved.destination.guardian) == ("new", Mailbox(guardian="sender"), "moss")
         assert moved.authority == "information"
         assert moved.destination.repository == tmp_path
         assert not inbox.attention()

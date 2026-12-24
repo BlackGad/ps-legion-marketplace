@@ -10,7 +10,7 @@
 | `done` | `letter_id` and an optional `note` |
 | `put_back` | `letter_id` and the `taken_at` you saw |
 
-A letter can ask for ordinary work. It cannot approve what only the owner may. Take before acting. Leave an answer for the session named in the context. Answer while you hold the letter, then mark it done. If a receipt is lost, retry with the same `message_id` and content. If Post says the letter is waiting because it found no other session to wake, tell the owner.
+A letter can ask for ordinary work. It cannot approve what only the owner may. Take before acting. Answer while you hold the letter, then mark it done. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. If a receipt is lost, retry with the same `message_id` and content. If Post says the letter is waiting because it found no other session to wake, tell the owner.
 
 Open chats pass their call ID as `session`. If Post is down, continue other work. The tool shows the owner command that starts the service.
 

@@ -11,24 +11,25 @@ _MATCH_REVISION = """letter_id = :id AND COALESCE(
     (SELECT revision FROM inbox_edits WHERE letter_id = :id), 0) = :revision"""
 
 
-def install_inbox_index(db: sqlite3.Connection) -> None:
-    db.execute("""CREATE TABLE IF NOT EXISTS inbox_edits (
+INBOX_SCHEMA = (
+    """CREATE TABLE inbox_edits (
         letter_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, original_destination TEXT NOT NULL, original_reply TEXT, waiting_since REAL
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS inbox_deleted (
+    )""",
+    """CREATE TABLE inbox_deleted (
         source TEXT NOT NULL, message_id TEXT NOT NULL, letter_id TEXT NOT NULL, done_at REAL NOT NULL,
         PRIMARY KEY (source, message_id)
-    )""")
-    db.execute("CREATE INDEX IF NOT EXISTS inbox_deleted_days ON inbox_deleted(done_at)")
-    db.execute("""CREATE TRIGGER IF NOT EXISTS inbox_revise AFTER UPDATE ON letters
+    )""",
+    "CREATE INDEX inbox_deleted_days ON inbox_deleted(done_at)",
+    """CREATE TRIGGER inbox_revise AFTER UPDATE ON letters
         WHEN OLD.state <> NEW.state OR OLD.destination <> NEW.destination BEGIN
         INSERT INTO inbox_edits (letter_id, revision, original_destination, original_reply)
         VALUES (OLD.letter_id, 1, OLD.destination, OLD.reply_to)
         ON CONFLICT(letter_id) DO UPDATE SET revision = revision + 1;
-    END""")
-    db.execute("""CREATE TRIGGER IF NOT EXISTS inbox_forget AFTER DELETE ON letters BEGIN
+    END""",
+    """CREATE TRIGGER inbox_forget AFTER DELETE ON letters BEGIN
         DELETE FROM inbox_edits WHERE letter_id = OLD.letter_id;
-    END""")
+    END""",
+)
 
 
 def deleted_receipt(db: sqlite3.Connection, source: str, message_id: str, cutoff: float) -> str | None:
@@ -74,7 +75,7 @@ class InboxIndex:
                 params |= {"guardian": destination.guardian or "", "key": destination.key}
                 changed = db.execute(
                     f"""{RESET_LETTER}, destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
-                       reply_to = NULL, reply_session = NULL
+                       reply_to = NULL, reply_session = NULL, source_topic = NULL, source_epoch = NULL, authority = 'information'
                        WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
                     params,
                 ).rowcount
@@ -104,7 +105,7 @@ class InboxIndex:
                     [row["source"], row["message_id"], selection.letter_id, row["done_at"] or at],
                 )
                 db.execute(
-                    """UPDATE letters SET source = '', source_session = '', destination = '{}', destination_key = '',
+                    """UPDATE letters SET source = '', source_session = '', source_name = NULL, what_comes_in = NULL, destination = '{}', destination_key = '',
                        message_id = '', reply_to = NULL, reply_session = NULL, first_line = '', manifest_digest = '',
                        taken_guardian = NULL, taken_session = NULL, taken_conversation = NULL, taken_at = NULL, done_at = 0, note = NULL
                        WHERE letter_id = ?""",

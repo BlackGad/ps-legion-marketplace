@@ -182,6 +182,8 @@ with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': 
         response = client.get(path, headers=headers('recipient'))
         response.raise_for_status()
         expected = json.loads(pack(home / 'target')['metadata'])['manifest']
+        for part in expected['parts']:
+            part.update(type='application/octet-stream', voice=False)
         assert response.json()['manifest'] == expected
         assert response.json()['envelope'] == pending[0]
         downloaded = client.get(f'{path}/files/note', headers={**headers('recipient'), 'Range': 'bytes=1-'})
