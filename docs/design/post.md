@@ -357,7 +357,7 @@ Within these days the owner can find a finished letter by date, Guardian and rep
 - who took it and when, who finished it, and the note
 - the reply, if there was one
 
-So the owner can see whether a file was already broken when it arrived or went wrong later. Looking back changes nothing. To have the work done again, the owner asks a Guardian to send it as a new letter.
+So the owner can see whether a file was already broken when it arrived or went wrong later. Looking back changes nothing. The owner can delete a finished letter before the three days are over, for example a very large one. `legion` can also delete all finished letters at once. A Guardian cannot do that. After such a deletion Post keeps only the message ID and the time until the three days are over, so that it still recognises a repeat. To have the work done again, the owner asks a Guardian to send it as a new letter.
 
 ## Addresses and access
 

@@ -273,6 +273,8 @@ What a person can do with the whole thing that a page shows stands in the sectio
 | Channel | Send a test message, change the key, delete |
 | Topic | Send a test message, delete |
 | Menu item | Delete |
+| Letter | Give it to a Guardian, put it back if it was taken, delete |
+| Finished letters | Delete all finished letters |
 
 "+ Add" stays with its list, because it adds a row there.
 
@@ -609,6 +611,83 @@ What is it for? ─────────────────────�
 
 - A key is amber, because it is something that only the owner gets.
 - While Legion waits for the other side, the line is yellow and the page goes on by itself.
+
+### Inbox
+
+**Not built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
+
+```text
+Inbox ─────────────────────────────────────────────────────────────────
+
+Needs you ─────────────────────────────────────────────────────────────
+  From          For           Letter                               Age
+❯ Site forms    blog          The search shows old results       1 day
+                              Nobody took it
+  My test bot   nobody yet    Plan the week                    3 hours
+                              Choose a Guardian
+  River         Moss          Look at the pictures              2 days
+                              Moss is deleted
+  Stone         River · shop  Check the payment change          3 days
+                              Taken by River, last active 2 days ago
+
+  Show all letters    2 more are waiting or in work
+  Finished letters    last 3 days
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [X] Delete · [Esc] Back
+```
+
+```text
+Inbox / The search shows old results ──────────────────────────────────
+
+Letter ────────────────────────────────────────────────────────────────
+  From            Site forms  own program
+  For             blog  C:\Projects\blog
+  What comes in   problems that visitors report
+  Arrived         yesterday 14:20
+  Files           search.png  48 KB
+  Needs you       Nobody took it for a day
+
+  The search page shows old results since Monday. New articles are
+  missing, also after a restart.
+
+Actions ───────────────────────────────────────────────────────────────
+❯ Give it to a Guardian
+  Delete this letter
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Choose · [Esc] Back
+```
+
+```text
+Inbox / Finished letters ──────────────────────────────────────────────
+
+Show ──────────────────────────────────────────────────────────────────
+  Days            last 3 days
+  Guardian        River
+  Repository      any
+
+Finished ──────────────────────────────────────────────────────────────
+  From          For           Letter                          Finished
+❯ Site forms    shop          The invoice picture is empty  today 10:12
+                              River: file was broken, asked again
+  Stone         River · shop  The payment change is ready     yesterday
+                              River: nothing to do
+
+Actions ───────────────────────────────────────────────────────────────
+  Delete all finished letters    3 letters, 48 MB
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [X] Delete · [Esc] Back
+```
+
+- For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is yellow.
+- A finished letter shows who finished it and the note, muted.
+- Enter on a line of Show changes that filter.
+- "Delete all finished letters" deletes all of them, also those that the filters hide. Its number counts them all.
 
 ## Where the look lives
 
