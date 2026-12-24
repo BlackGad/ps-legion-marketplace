@@ -63,6 +63,11 @@ class Change:
     def paths(self) -> list[Path]:
         return [*self.writes, *self.companions, *self.removes, *(self.move or ())]
 
+    @property
+    def trees(self) -> list[Path]:
+        # What leaves its place: removed files and folders, and a moved folder.
+        return [*self.removes, *([self.move[0]] if self.move else [])]
+
 
 @dataclass
 class Outcome:

@@ -33,10 +33,16 @@ from legion.services.strategy import (
     activity as read_activity,
 )
 from legion.services.strategy._activity import repair, session
-from legion.services.strategy._planned_change import plan_change
-from legion.services.strategy._safe_files import apply_change, check_saved, take_snapshot
+from legion.services.strategy._places import Places
+from legion.services.strategy._planned_change import ChangePlanner
+from legion.services.strategy._safe_files import SafeFiles
 from legion.services.strategy._write_inputs import Target, validate_write
-from legion.services.strategy._write_models import Change, Files, Outcome
+from legion.services.strategy._write_models import (
+    Change,
+    Files,
+    Outcome,
+    Snapshot,
+)
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -60,7 +66,7 @@ from waiting import eventually
 
 Mode = Literal["private", "shared"]
 
-# Decision tests plan each change with `plan_change` on a plain folder and apply it with `apply_change`: no Git.
+# Decision tests plan each change with `ChangePlanner` on a plain folder and apply it with `SafeFiles`: no Git.
 # Tests marked `integration` go through the MCP server and real Git: ownership, publishing, rollback and writers.
 
 
@@ -173,7 +179,16 @@ def plan(repo: Path, tool: str, **arguments: Any) -> Outcome:
     group: Literal["goals", "backlog"] = "goals" if tool == "goals_write" else "backlog"
     sent = {"tags": {}, **{name: value for name, value in arguments.items() if value is not None}}
     kind, raw, target = validate_write(group, sent)
-    return plan_change(repo / ".legion/state", group, sent["action"], kind, raw, target, sent.get("why"), sent.get("intent"))
+    planner = ChangePlanner(Places(repo / ".legion/state"))
+    return planner.plan(group, sent["action"], kind, raw, target, sent.get("why"), sent.get("intent"))
+
+
+def take_snapshot(state: Path, change: Change) -> Snapshot:
+    return SafeFiles(state, change).take_snapshot()
+
+
+def apply_change(change: Change, snapshot: Snapshot) -> None:
+    SafeFiles(snapshot.state, change).apply(snapshot)
 
 
 def data(outcome: Outcome) -> dict[str, Any]:
@@ -1721,7 +1736,7 @@ def test_a_name_with_a_line_break_is_refused(tmp_path: Path) -> None:
     files = Files(created=set(), rewritten=set(), removed={Path("folder/odd\nname.md")})
 
     with pytest.raises(StrategyError, match="contains a line break; rename it first"):
-        check_saved(tmp_path, change, files)
+        SafeFiles(tmp_path, change).check_saved(files)
 
 
 # Exercise tag checks through the guarded public write, including the first creation of an order file.

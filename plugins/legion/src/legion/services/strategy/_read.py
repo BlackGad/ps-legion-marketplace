@@ -12,7 +12,12 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Optional, TypeVar
+from typing import (
+    Any,
+    Optional,
+    TypeGuard,
+    TypeVar,
+)
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -56,6 +61,11 @@ def current[Item: BaseModel](items: list[Item]) -> Optional[Item]:
 
 def task_key(number: str) -> tuple[int, ...]:
     return tuple(int(part) for part in number.split("."))
+
+
+# An order file holds the ids of the ordered items, each once.
+def is_order(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(entry, str) for entry in value) and len(set(value)) == len(value)
 
 
 def _first_line(error: Exception) -> str:
@@ -151,7 +161,7 @@ class _Reader:
         except (OSError, ValueError) as error:
             self._problem(path, _first_line(error))
             return []
-        if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value) or len(set(value)) < len(value):
+        if not is_order(value):
             self._problem(path, "the order must be a list of unique ids")
             return []
         return value
