@@ -50,7 +50,9 @@ def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> Non
     assert GuardianCaller(tmp_path, {}).find() is None
     assert GuardianCaller(tmp_path, {}).find(call_id) == GuardianLaunch.from_open_chat(opened)
     launched = GuardianCaller(tmp_path, {LAUNCH_ID: launch_id})
-    assert launched.require().guardian == "stone"
+    launch = launched.find()
+    assert launch is not None
+    assert launch.guardian == "stone"
     with pytest.raises(ValueError, match="This call ID is not for this launch"):
         launched.find(call_id)
     with pytest.raises(ValueError, match=MEMBER):

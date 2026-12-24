@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import read_prompt, required_reads
-from legion.core._guardian_caller import missing_guardian
 from legion.core._home import (
     REQUIRED_FILES,
     resolve_directory,
@@ -179,29 +178,37 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
 
 def require_launch(launch: GuardianLaunch | None, place: Path | None = None) -> GuardianLaunch:
     if launch is None:
-        raise RepositoryError(missing_guardian(place))
+        message = f"no Guardian launch for {place}" if place is not None else "no Guardian launch"
+        raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.")
     return launch
 
 
-def recheck_launch(home: Path, launch: GuardianLaunch, place: Path) -> None:
+def recheck_launch(home: Path, launch: GuardianLaunch, place: Path | None) -> GuardianLaunch:
     try:
-        require_launch(current_guardian_launch(home, launch), place)
+        if launch.open_chat:
+            if session_removed(home, launch.session_id):
+                raise SessionRemovedError(launch.session_id)
+            return launch
+        current = current_guardian_launch(home, launch)
     except ValueError as error:
         raise RepositoryError(str(error)) from None
+    return require_launch(current, place)
 
 
 def require_guardian(repo: Path | None, home: Path, caller: GuardianLaunch | None) -> GuardianLaunch:
     home = resolve_directory(home)
-    launch = require_launch(caller, repo)
+    launch = recheck_launch(home, require_launch(caller, repo), repo)
+    require_context(repo, home, launch)
+    return launch
+
+
+def require_context(repo: Path | None, home: Path, launch: GuardianLaunch) -> None:
     try:
-        if launch.session_id and session_removed(home, launch.session_id):
-            raise SessionRemovedError(launch.session_id)
         calls = required_reads(home, launch, [find_place(repo, home)] if repo is not None else [])
     except ValueError as error:
         raise RepositoryError(str(error)) from None
     if calls:
         raise RepositoryError(read_prompt(calls))
-    return launch
 
 
 def _has_rules(path: Path) -> bool:
