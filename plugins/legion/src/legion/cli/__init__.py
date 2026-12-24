@@ -33,6 +33,8 @@ from legion.mcp._bridge import (
 )
 
 if TYPE_CHECKING:
+    from ps.di import DI
+
     from legion.cli.reports._report import Report
 
 
@@ -182,6 +184,12 @@ def _select_home(context: click.Context, *, as_json: bool = False) -> None:
     context.meta["session_home"] = _home.legion_home(selected_home)
 
 
+def _store_container(context: click.Context) -> "DI":
+    from legion.services.stores import build_store_container
+
+    return context.with_resource(build_store_container(context.meta["session_home"]))
+
+
 def _resolve_home(home: Path | None) -> Path | None:
     path = _home.selected_home(home)
     if path is None:
@@ -222,6 +230,13 @@ def _report_overseer(
     kind: str | None = None,
     show_start: bool = False,
 ) -> None:
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
     home = context.meta["session_home"]
     owner_command = _owner_command(context)
     no_color = context.find_root().color is False
@@ -247,8 +262,10 @@ def _report_overseer(
         pair=pair,
         kind=kind,
         interactive_page=interactive_page,
+        guardian_store=guardian_store,
+        session_store=session_store,
     )
-    code = start_page(repo, home, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(session_id)
+    code = start_page(repo, home, owner_command, no_color=no_color, launch=launch, guardian_store=guardian_store, session_store=session_store) if interactive_page else launch(session_id)
     context.exit(code or 0)
 
 
@@ -281,7 +298,17 @@ def _launch_command() -> click.Command:
         if session_id is not None and any(value is not None for value in (account, guardian, tool, repo, pair, kind)):
             raise click.UsageError("--session uses the session's saved Guardian, account and folder and cannot be combined with pairing")
         _report_overseer(
-            context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, session_id=session_id, pair=pair, kind=kind
+            context,
+            repo=repo or Path.cwd(),
+            account=account,
+            guardian=guardian,
+            tool=tool,
+            channels=channels,
+            no_channel=no_channel,
+            arguments=arguments,
+            session_id=session_id,
+            pair=pair,
+            kind=kind,
         )
 
     return launch
@@ -545,12 +572,19 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
     from legion.cli.reports._status import StatusReport
 
     _select_home(context, as_json=as_json)
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
     home = context.meta["session_home"]
     if not as_json:
         from legion.services.lifecycle._lifecycle import first_run
 
         first_run(_home.legion_home(home), report_settings_errors=False)
-    _show_report(context, StatusReport(Path.cwd(), home, _owner_command(context)), as_json, no_color, width)
+    _show_report(context, StatusReport(Path.cwd(), home, _owner_command(context), guardian_store=guardian_store, session_store=session_store), as_json, no_color, width)
 
 
 @main.group(help="See your Guardians")
@@ -564,7 +598,14 @@ def guardian_list(context: click.Context, as_json: bool, no_color: bool, width: 
     from legion.cli.reports._guardians import GuardiansReport
 
     _select_home(context, as_json=as_json)
-    report = GuardiansReport(context.meta["session_home"], _owner_command(context))
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
+    report = GuardiansReport(context.meta["session_home"], _owner_command(context), guardian_store=guardian_store, session_store=session_store)
     _show_report(context, report, as_json, no_color, width)
 
 
@@ -579,7 +620,14 @@ def session_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.cli.reports._sessions import SessionsReport
 
     _select_home(context, as_json=as_json)
-    report = SessionsReport(context.meta["session_home"], _owner_command(context))
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
+    report = SessionsReport(context.meta["session_home"], _owner_command(context), guardian_store=guardian_store, session_store=session_store)
     _show_report(context, report, as_json, no_color, width)
 
 
@@ -588,12 +636,14 @@ def session_list(context: click.Context, as_json: bool, no_color: bool, width: i
 @click.argument("title")
 @click.pass_context
 def session_rename(context: click.Context, short_id: str, title: str) -> None:
-    from legion.services.sessions._session_rename import rename_session
-
     _select_home(context)
-    home = context.meta["session_home"]
+    container = _store_container(context)
+    from legion.services.sessions._session_store import SessionStore
+
+    session_store = container.require(SessionStore)
+
     try:
-        renamed = rename_session(home, short_id, title, list_command=f"{_owner_command(context)} session list")
+        renamed = session_store.rename_session(short_id, title, list_command=f"{_owner_command(context)} session list")
     except (OSError, ValueError) as error:
         raise click.ClickException(str(error)) from None
     click.echo(f"Renamed session {renamed.id}." if renamed else "skip: session title (already done)")
@@ -677,6 +727,11 @@ def _limit_check_progress(account: str) -> None:
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
+    container = _store_container(context)
+    from legion.services.sessions._session_store import SessionStore
+
+    session_store = container.require(SessionStore)
+
     from legion.services.guardians._guardian_caller import GuardianCaller
     from legion.services.repository import _dismiss
     from legion.services.repository._repository import RepositoryError
@@ -685,8 +740,8 @@ def dismiss(context: click.Context, yes: bool) -> None:
         home = context.meta["session_home"]
         caller = None
         with suppress(ValueError):
-            caller = GuardianCaller(home, os.environ).find()
-        context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller))
+            caller = GuardianCaller(home, os.environ, session_store=session_store).find()
+        context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller, session_store=session_store))
     except (RepositoryError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -696,13 +751,20 @@ def dismiss(context: click.Context, yes: bool) -> None:
 @_repo_option
 @click.pass_context
 def repair(context: click.Context, repo: Path | None) -> None:
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
     from legion.services.guardians._guardian_caller import GuardianCaller
     from legion.services.strategy._activity import repair as repair_activity
     from legion.services.strategy._read import StrategyError
 
     try:
         home = context.meta["session_home"]
-        click.echo(repair_activity(repo or Path.cwd(), home, GuardianCaller(home, os.environ).find))
+        click.echo(repair_activity(repo or Path.cwd(), home, GuardianCaller(home, os.environ, session_store=session_store).find, guardian_store=guardian_store, session_store=session_store))
     except (StrategyError, ValueError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
@@ -738,7 +800,14 @@ def channel_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.cli.reports._status_list import StatusListReport
 
     _select_home(context, as_json=as_json)
-    status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context))
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
+    status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context), guardian_store=guardian_store, session_store=session_store)
     _show_report(context, StatusListReport(status, "Channels", lambda data: data.channels, channel_list_piece), as_json, no_color, width)
 
 
@@ -774,8 +843,13 @@ _channel_accounts_option = click.option("--account", "accounts", required=True, 
 @click.pass_context
 def channel_add(context: click.Context, channel_id: str, kind: str, target: str, guardian: str) -> None:
     from legion.services.channels import _channel
+    from legion.services.guardians._guardian_store import GuardianStore
 
-    _report_channel(context, lambda: [_channel.add(context.meta["session_home"], channel_id, kind, target, guardian)])
+    def add() -> list[str]:
+        guardian_store = _store_container(context).require(GuardianStore)
+        return [_channel.add(context.meta["session_home"], channel_id, kind, target, guardian, guardian_store=guardian_store)]
+
+    _report_channel(context, add)
 
 
 @channel.command("remove", help="Remove a channel binding")
@@ -783,8 +857,13 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
 @click.pass_context
 def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
+    from legion.services.sessions._session_store import SessionStore
 
-    _report_channel(context, lambda: [_channel.remove(context.meta["session_home"], channel_id)])
+    def remove() -> list[str]:
+        session_store = _store_container(context).require(SessionStore)
+        return [_channel.remove(context.meta["session_home"], channel_id, session_store=session_store)]
+
+    _report_channel(context, remove)
 
 
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
@@ -825,7 +904,14 @@ def account_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.cli.reports._status_list import StatusListReport
 
     _select_home(context, as_json=as_json)
-    status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context))
+    container = _store_container(context)
+    from legion.services.guardians._guardian_store import GuardianStore
+    from legion.services.sessions._session_store import SessionStore
+
+    guardian_store = container.require(GuardianStore)
+    session_store = container.require(SessionStore)
+
+    status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context), guardian_store=guardian_store, session_store=session_store)
     _show_report(context, StatusListReport(status, "Accounts", lambda data: data.accounts, account_list_piece), as_json, no_color, width)
 
 
@@ -1222,9 +1308,12 @@ def dispatch_runner(context: click.Context, dispatch_id: str) -> None:
     import psutil
 
     from legion.services.dispatch import DispatchError, run_dispatch
+    from legion.services.sessions._session_store import SessionStore
+
+    session_store = _store_container(context).require(SessionStore)
 
     try:
-        context.exit(run_dispatch(context.meta["session_home"], dispatch_id))
+        context.exit(run_dispatch(context.meta["session_home"], dispatch_id, session_store=session_store))
     except (DispatchError, OSError, ValueError, psutil.Error) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)

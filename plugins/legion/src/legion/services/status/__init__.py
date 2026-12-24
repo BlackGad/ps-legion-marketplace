@@ -9,12 +9,7 @@ from pydantic import (
     Field,
 )
 
-from legion.core._home import (
-    guardian_profile,
-    legion_home,
-    owner_path_safe,
-    settings_path,
-)
+from legion.core._home import legion_home, owner_path_safe, settings_path
 from legion.core._launch_record import GuardianLaunch
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._settings_models import (
@@ -39,7 +34,7 @@ from legion.core._validate import (
 )
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
-from legion.services.guardians._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
+from legion.services.guardians._guardian_store import GUARDIAN_FOLDER_FIX, GuardianStore
 from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle._catalog import load_catalog
@@ -50,8 +45,8 @@ from legion.services.repository._repository import (
     code_root,
     repository_mode,
 )
-from legion.services.sessions._session_handoff import HandoffState, read_handoff
-from legion.services.sessions._session_store import list_sessions
+from legion.services.sessions._session_handoff import HandoffState
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status._status_session import StatusSession
 from legion.services.strategy import (
     StrategyError,
@@ -261,9 +256,9 @@ def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSet
         return None
 
 
-def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
+def _guardian_profiles(problems: list[Problem], *, guardian_store: GuardianStore) -> list[str]:
     try:
-        listing = list_guardians(home)
+        listing = guardian_store.list_guardians()
     except (OSError, ValueError) as error:
         problems.append(finding(" ".join(str(error).split()), GUARDIAN_FOLDER_FIX))
         return []
@@ -272,7 +267,7 @@ def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
 
 
 def _channel_status(
-    home: Path, settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, show_rows: bool
+    settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, show_rows: bool, guardian_store: GuardianStore
 ) -> list[ChannelStatus]:
     if settings is None:
         return []
@@ -283,7 +278,7 @@ def _channel_status(
         if not known:
             # Keep bindings to a known Guardian whose profile needs repair.
             with suppress(OSError, ValueError):
-                known = guardian_profile(home, channel.guardian).parent.is_dir()
+                known = guardian_store.guardian_profile(channel.guardian).parent.is_dir()
             owner = "no usable Guardian profile"
             fix = f"Set guardian to the ID of an existing Guardian, or run legion channel remove --id {channel.id}"
             if known:
@@ -329,16 +324,16 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     return accounts, missing_wiki
 
 
-def repository_handoff(home: Path, session_id: str, warnings: list[str]) -> HandoffState | None:
+def repository_handoff(session_id: str, warnings: list[str], *, session_store: SessionStore) -> HandoffState | None:
     if not session_id:
         return None
-    part = read_handoff(home, session_id)
+    part = session_store.read_handoff(session_id)
     if part.state in {"damaged", "unreadable"}:
         warnings.append(part.message)
     return part.state
 
 
-def status(repo: Path, home: Optional[Path] = None, *, caller: GuardianLaunch | None = None, check_uv: bool = True) -> StatusReport:
+def status(repo: Path, home: Optional[Path] = None, *, caller: GuardianLaunch | None = None, check_uv: bool = True, guardian_store: GuardianStore, session_store: SessionStore) -> StatusReport:
     home = legion_home(home)
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
@@ -378,13 +373,13 @@ def status(repo: Path, home: Optional[Path] = None, *, caller: GuardianLaunch | 
     if uv is not None and version is not None and (notice := _uv_tool.path_notice(uv, version)):
         warnings.append(notice)
     repository = repository_status(repo)
-    guardians = _guardian_profiles(home, problems)
-    channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)
+    guardians = _guardian_profiles(problems, guardian_store=guardian_store)
+    channels = _channel_status(parsed_settings, guardians, problems, kinds, show_rows=settings is not None, guardian_store=guardian_store)
     if repository.mode != "none":
         repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings)})
     session_id = caller.session_id if caller else ""
-    sessions = list_sessions(home, warnings.append) if guardians else []
-    repository = repository.model_copy(update={"handoff": repository_handoff(home, session_id, warnings)})
+    sessions = session_store.list_sessions(warnings.append) if guardians else []
+    repository = repository.model_copy(update={"handoff": repository_handoff(session_id, warnings, session_store=session_store)})
     activity: dict[str, list[StatusSession]] = {guardian: [] for guardian in guardians}
     visible = [session for session in sessions if session.guardian in activity]
     preview = visible[:5]

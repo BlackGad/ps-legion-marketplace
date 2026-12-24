@@ -16,13 +16,7 @@ from dispatch_fakes import reserve
 from filelock import FileLock
 from launch_fakes import read_contexts, seed_guardian
 from legion.cli import main
-from legion.core._context import (
-    context_call,
-    overseer_pack,
-    read_prompt,
-    required_reads,
-)
-from legion.core._home import guardian_profile, settings_path
+from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -32,12 +26,19 @@ from legion.core._launch_record import (
     read_guardian_launch,
 )
 from legion.core._place import find_place
-from legion.core._reads import Reads
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
-from legion.services.sessions._session_store import create_session, delete_session, sessions_folder
+from legion.services.context._context import (
+    context_call,
+    overseer_pack,
+    read_prompt,
+    required_reads,
+)
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 LAUNCH = "a" * 32
@@ -111,7 +112,7 @@ def make_repo(
         launch = launch_path(home, LAUNCH)
         launch.parent.mkdir(parents=True)
         tool, account = identity or ("claude", "claude-a")
-        session = create_session(home, "guardian-a", tool, account, receipt_repo or repo)
+        session = SessionStore(home).create_session("guardian-a", tool, account, receipt_repo or repo)
         publish_launch(launch, tool, account, guardian="guardian-a", repo=receipt_repo or repo, channel="", pairing=pairing, session_id=session.id)
     return home, repo
 
@@ -119,9 +120,9 @@ def make_repo(
 def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:
     home, repo = tmp_path / "home", tmp_path / "repo"
     (repo / ".legion/state").mkdir(parents=True)
-    session = create_session(home, "guardian-a", "claude", "claude-a", repo)
+    session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
     publish_launch(launch_path(home, LAUNCH), session.tool, session.account, guardian=session.guardian, repo=repo, channel="", session_id=session.id)
-    record = sessions_folder(home) / session.id / "session.json"
+    record = SessionStore(home).sessions_folder() / session.id / "session.json"
     old = time.time() - 600
     os.utime(record, (old, old))
     before = record.read_bytes()
@@ -137,7 +138,7 @@ def read_current(home: Path) -> None:
 def launch_reads(home: Path) -> Reads:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    return Reads(home, launch)
+    return Reads(home, launch, session_store=SessionStore(home))
 
 
 def initial_prompt(repo: Path) -> str:
@@ -155,7 +156,7 @@ def open_runs(home: Path, repo: Path, caller: str = "guardian-a") -> None:
 @pytest.fixture
 def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
     home, repo = make_repo(tmp_path, identity=None, pairing=("telegram", "bot"))
-    profile = guardian_profile(home, "guardian-a")
+    profile = GuardianStore(home).guardian_profile("guardian-a")
     profile.parent.mkdir(parents=True)
     profile.write_text("# Fixture\n", encoding="utf-8")
     settings = settings_path(home)
@@ -435,7 +436,7 @@ def test_deleted_session_can_end_its_turn_without_rereading_context(reader: tupl
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
     assert stop(home, repo)["decision"] == "block"
-    delete_session(home, launch.session_id)
+    SessionStore(home).delete_session(launch.session_id)
     assert stop(home, repo) == {}
     assert stop(home, repo) == {}
 
@@ -480,15 +481,15 @@ def test_start_event_clears_this_launchs_reads(tmp_path: Path, tool: str, source
     _, peer = make_repo(tmp_path / "second", receipt=False)
     places = [find_place(repo, home), find_place(peer, home)]
     read_current(home)
-    reads = Reads(home, launch)
-    reads.record(places[1].key, overseer_pack(home, launch, places[1]).read_tag, reads.generation)
-    assert required_reads(home, launch, places) == []
+    reads = Reads(home, launch, session_store=SessionStore(home))
+    reads.record(places[1].key, overseer_pack(home, launch, places[1], guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag, reads.generation)
+    assert required_reads(home, launch, places, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
 
     event = {"source": source, "hook_event_name": "SessionStart", "session_id": "thread-a", "sessionId": "thread-a"}
     env = {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}
     notice = mode_text(env, event)
 
-    assert required_reads(home, launch, places) == [context_call(), context_call(repo), context_call(peer)]
+    assert required_reads(home, launch, places, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == [context_call(), context_call(repo), context_call(peer)]
     assert "start overseer" in notice
     assert "If the tool is missing or still fails, tell the owner and do not act as a Guardian." in notice
 
@@ -525,13 +526,13 @@ def continue_read(page: dict, number: int = 2) -> dict:
 def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = reader
     peer = "b" * 32
-    other_session = create_session(home, "guardian-a", "claude", "claude-a", repo)
+    other_session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
     publish_launch(launch_path(home, peer), "claude", "claude-a", guardian="guardian-a", repo=repo, channel="", session_id=other_session.id)
     assert bridge("context", "-p", "path", str(repo))["ok"]
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    reads = Reads(home, launch)
-    tag = overseer_pack(home, launch).read_tag
+    reads = Reads(home, launch, session_store=SessionStore(home))
+    tag = overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag
     assert stop(home, repo) == {"decision": "block", "reason": read_prompt([context_call()])}
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
     assert first["pages"] > 1

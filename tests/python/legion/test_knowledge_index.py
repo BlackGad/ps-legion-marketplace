@@ -4,11 +4,12 @@ from pathlib import Path
 import pytest
 from launch_fakes import register_launch, seed_guardian
 from legion.core import _knowledge_index
-from legion.core._context import overseer_pack, required_reads
 from legion.core._knowledge_index import baseline_notice, knowledge_hub
 from legion.core._launch_record import read_guardian_launch
-from legion.core._reads import Reads
-from legion.services.guardians._guardian_store import guardian_notes
+from legion.services.context._context import overseer_pack, required_reads
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
 
 
 def make_hub(home: Path) -> Path:
@@ -106,19 +107,19 @@ def test_hub_changes_leave_the_base_read_current(tmp_path: Path, no_baseline_bun
     (hub / "topics/alpha/_index.md").write_text("# Title of alpha\n", encoding="utf-8")
     launch = read_guardian_launch(home, register_launch(home, repo=tmp_path, guardian="river", session=True))
     assert launch is not None
-    base = overseer_pack(home, launch)
+    base = overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
     assert f"Knowledge hub index: {hub / '_index.md'}" in base.text
     assert BASELINE_LINE in base.text
     assert "Title of alpha" not in base.text
-    reads = Reads(home, launch)
+    reads = Reads(home, launch, session_store=SessionStore(home))
     reads.record("", base.read_tag, reads.generation)
 
     index.write_text(index.read_text(encoding="utf-8") + "| [Two](two.md) | summary | 2026-11-27 |\n", encoding="utf-8")
-    assert required_reads(home, launch, []) == []
+    assert required_reads(home, launch, [], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
     (hub / "topics" / SHIPPED_TOPIC).mkdir()
     record_baseline(hub, json.dumps({"checkpointId": SHIPPED_ID, "topic": SHIPPED_TOPIC}))
-    assert BASELINE_LINE not in overseer_pack(home, launch).text
-    assert required_reads(home, launch, []) == []
+    assert BASELINE_LINE not in overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)).text
+    assert required_reads(home, launch, [], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
 
-    guardian_notes(home, "river").write_text("Keep notes short.", encoding="utf-8")
-    assert required_reads(home, launch, []) == ["`context({})` or `legion mcp context`"]
+    GuardianStore(home).guardian_notes("river").write_text("Keep notes short.", encoding="utf-8")
+    assert required_reads(home, launch, [], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == ["`context({})` or `legion mcp context`"]

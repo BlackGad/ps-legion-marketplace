@@ -8,11 +8,11 @@ from typing import Any, BinaryIO, Optional
 import pytest
 from cli_runner import run as cli
 from launch_fakes import write_guardian_registration
-
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
 from legion.services.channels import _channel, _listener, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
+from legion.services.sessions._session_store import SessionStore
 
 BOT_KEY = "123456:secret-token"
 LAUNCH_ID = "a" * 32
@@ -96,7 +96,7 @@ def test_listener_rechecks_the_launch_after_a_poll(tmp_path: Path, bot_folder: P
             assert calls == ["getUpdates"]
             assert claim.read_text(encoding="utf-8") == str(os.getpid())
             if loss == "row-removed":
-                assert _channel.remove(tmp_path, "main") == "removed: channel main"
+                assert _channel.remove(tmp_path, "main", session_store=SessionStore(tmp_path)) == "removed: channel main"
             else:
                 child.kill()
                 child.wait(timeout=5)

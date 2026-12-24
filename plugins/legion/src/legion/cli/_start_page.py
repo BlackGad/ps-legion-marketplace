@@ -32,7 +32,9 @@ from legion.console._page import Page
 from legion.core._output import error_line
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_row import recent_sessions
+from legion.services.sessions._session_store import SessionStore
 
 RECENT = 5
 
@@ -74,7 +76,7 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
         existing.add_done_callback(lambda _done: invalidate())
 
 
-def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
+def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None], guardian_store: GuardianStore, session_store: SessionStore) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
     previews: dict[str, Cell] = {}
@@ -82,7 +84,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     actions = PageActions()
     show_all = False
     code = None
-    session_actions = SessionActions(home, color=color)
+    session_actions = SessionActions(home, color=color, guardian_store=guardian_store, session_store=session_store)
 
     def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
         nonlocal code
@@ -104,9 +106,16 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     def report_action(name: str, report: Report) -> Action[str | None]:
         return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
 
-    guardians = GuardiansReport(home, command)
-    guardians_page = GuardiansPage(home, guardians, GuardianPage(home, color=color), NewSessionPage(home, color=color), color=color)
-    status = StatusReport(repo, home, command)
+    guardians = GuardiansReport(home, command, guardian_store=guardian_store, session_store=session_store)
+    guardians_page = GuardiansPage(
+        home,
+        guardians,
+        GuardianPage(home, color=color, guardian_store=guardian_store, session_store=session_store),
+        NewSessionPage(home, color=color, guardian_store=guardian_store),
+        color=color,
+        guardian_store=guardian_store,
+    )
+    status = StatusReport(repo, home, command, guardian_store=guardian_store, session_store=session_store)
 
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
@@ -121,7 +130,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         ],
         "Legion views",
     )
-    sessions = SessionsReport(home, command)
+    sessions = SessionsReport(home, command, guardian_store=guardian_store, session_store=session_store)
     while code is None:
         reading = sessions.read()
         available = reading.data if show_all else recent_sessions(reading.data)
@@ -164,6 +173,8 @@ def launch_selected(
     pair: str | None,
     kind: str | None,
     interactive_page: bool,
+    guardian_store: GuardianStore,
+    session_store: SessionStore,
 ) -> int | None:
     from legion.cli._new_session_page import launch
     from legion.services.accounts._accounts import AccountError
@@ -182,12 +193,7 @@ def launch_selected(
         if selected is not None:
             _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
             return _overseer.continue_session(
-                home,
-                selected,
-                after_start=mark_started,
-                channels=channels,
-                no_channel=no_channel,
-                arguments=arguments,
+                home, selected, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments, guardian_store=guardian_store, session_store=session_store
             )
 
         return launch(
@@ -205,6 +211,8 @@ def launch_selected(
             kind=kind,
             first=not interactive_page,
             after_start=mark_started,
+            guardian_store=guardian_store,
+            session_store=session_store,
         )
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")

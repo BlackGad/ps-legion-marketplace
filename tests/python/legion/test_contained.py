@@ -19,12 +19,54 @@ from pathlib import Path
 import anyio
 import psutil
 import pytest
-from launch_fakes import fixture_caller
 from click.testing import CliRunner
-from container_fakes import FAKE_DOCKER, Containers, _script
 from conftest import REPO
+from container_fakes import FAKE_DOCKER, Containers, _script
 from dispatch_fakes import hold_attachment_open, reserve
+from launch_fakes import fixture_caller
 from launcher_fakes import only_on_path
+from legion.cli import main
+from legion.core import _home, _settings_io, _stop_event
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL, INPUT_LAUNCH, INPUT_PACK
+from legion.core._plugin import PLUGIN_ROOT
+from legion.core._run import hidden_creation_flags
+from legion.core._settings_models import Agent, resolve_worker
+from legion.services.accounts._launch import run_account_result
+from legion.services.accounts._launchers import LauncherError
+from legion.services.dispatch import (
+    DispatchError,
+    _attachments,
+    _contained,
+    _contained_up,
+    _exchange,
+    _journal,
+    _security,
+    _target_git,
+    container_environments,
+)
+from legion.services.dispatch import (
+    close_dispatch as close_run,
+)
+from legion.services.dispatch import (
+    collect as collect_run,
+)
+from legion.services.dispatch import (
+    progress as read_progress,
+)
+from legion.services.dispatch._contained_run import ContainedRun
+from legion.services.dispatch._container_base import BaseEngine
+from legion.services.dispatch._exchange import CollectError
+from legion.services.dispatch._security import SecurityError
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.installation import _uv_tool
+from legion.services.installation._uv_tool import plugin_version
+from legion.services.limits import limit_reached_line
+from legion.services.limits._pool import enroll_identity
+from legion.services.sessions._session_store import SessionStore
+from legion.services.strategy._write import write_request
+from legion.services.strategy._write_inputs import Group
+from legion.services.workers import _container
+from settings_fakes import settings_for
 from ssh_fake import Workers
 from test_dispatch import (
     BRIEF_TEXT,
@@ -38,41 +80,6 @@ from test_dispatch import dispatch as dispatch_fixture
 from test_lifecycle import Lifecycle
 from test_lifecycle import lifecycle as lifecycle_fixture
 from test_limits import copilot_quota, copilot_replies
-
-from legion.cli import main
-from legion.core import _home, _settings_io, _stop_event
-from legion.core._exchange_archive import EXCHANGE_PROTOCOL, INPUT_LAUNCH, INPUT_PACK
-from legion.core._run import hidden_creation_flags
-from legion.core._plugin import PLUGIN_ROOT
-from legion.services.accounts._launch import run_account_result
-from legion.services.accounts._launchers import LauncherError
-from legion.services.installation._uv_tool import plugin_version
-from legion.core._settings_models import Agent, resolve_worker
-from settings_fakes import settings_for
-from legion.services.dispatch import (
-    DispatchError,
-    _attachments,
-    _contained,
-    _target_git,
-    _contained_up,
-    _exchange,
-    _journal,
-    _security,
-    close_dispatch as close_run,
-    collect as collect_run,
-    progress as read_progress,
-)
-from legion.services.dispatch._security import SecurityError
-from legion.services.dispatch._container_base import BaseEngine
-from legion.services.dispatch._contained_run import ContainedRun
-from legion.services.dispatch._exchange import CollectError
-from legion.services.dispatch import container_environments
-from legion.services.installation import _uv_tool
-from legion.services.limits import limit_reached_line
-from legion.services.limits._pool import enroll_identity
-from legion.services.strategy._write import write_request
-from legion.services.strategy._write_inputs import Group
-from legion.services.workers import _container
 from waiting import eventually
 
 if sys.platform == "win32":
@@ -981,7 +988,7 @@ else:
     remote = data["agents"][-1]
     remote.update(worker="container", configDir=str(dispatch.home / "elsewhere"))
     path.write_text(json.dumps(data), encoding="utf-8")
-    collect_run(dispatch.home, "remote", fixture_caller(dispatch.home))
+    collect_run(dispatch.home, "remote", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
     assert "remote" not in dict(journal_rows(dispatch))["remote"]
     assert containers.calls() == before
 
@@ -1151,7 +1158,10 @@ def test_attachment_copy_allows_competing_admission(
     (snapshot,) = dispatch.snapshots()
     assert [path.name for path in (snapshot / "inbox").iterdir()] == [winner_source.name]
     assert dispatch.wait("same", CONTAINED_WAIT).returncode == 0
-    assert close_run(dispatch.home, "same", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch same"
+    assert (
+        close_run(dispatch.home, "same", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
+        == "closed: dispatch same"
+    )
     assert not dispatch.snapshots()
 
 
@@ -1206,7 +1216,10 @@ def test_contained_build_delivers_attachment_snapshot(
     assert dispatch.admit("boxed", account="claude-g", attachments=[note, binary]).warning == receipt.warning
     (snapshot,) = dispatch.snapshots()
     assert list(snapshot.iterdir()) == [snapshot / "inbox"]
-    assert close_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch boxed"
+    assert (
+        close_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
+        == "closed: dispatch boxed"
+    )
     assert not snapshot.exists()
 
 
@@ -1228,17 +1241,20 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     output = result.stdout + Path(receipt.log).read_text(encoding="utf-8")
     assert all(private not in output for private in (str(source), source.name, "private attachment sentinel"))
     assert not (containers.state / "member.json").exists()
-    result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home))
+    result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
     assert result.state == "unreachable"
     assert "Docker has not confirmed Contained cleanup" in result.message
     assert len(list(containers.state.glob("*.container"))) == 1
     fail_remove.unlink()
-    collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home))
+    collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
     assert not list(containers.state.glob("*.container"))
     assert not list(dispatch.temp.rglob("input.tar"))
     (snapshot,) = dispatch.snapshots()
     assert list(snapshot.iterdir()) == [snapshot / "inbox"]
-    assert close_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch boxed"
+    assert (
+        close_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
+        == "closed: dispatch boxed"
+    )
     assert not snapshot.exists()
 
 
@@ -1590,18 +1606,24 @@ def test_contained_retries_removal_of_only_the_recorded_container(dispatch: Disp
     foreign = containers.state / ("e" * 64 + ".container")
     foreign.write_text(json.dumps(record | {"Id": foreign.stem}), encoding="utf-8")
     before = len(containers.calls())
-    result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home))
+    result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
     assert result.state == "unreachable"
     assert "Docker has not confirmed Contained cleanup" in result.message
     assert dict(journal_rows(dispatch))["boxed"]["container_pending"]
     assert not any(call[3:4] == ["rm"] for call in containers.calls()[before:])
     foreign.unlink()
 
-    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).model_dump() == {"state": "settled", "message": "skip: dispatch boxed (already collected)"}
+    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).model_dump() == {
+        "state": "settled",
+        "message": "skip: dispatch boxed (already collected)",
+    }
     assert not original.exists()
     assert "container_pending" not in dict(journal_rows(dispatch))["boxed"]
     assert not any(call[3:4] in (["cp"], ["stop"]) for call in containers.calls()[before:])
-    assert close_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch boxed"
+    assert (
+        close_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
+        == "closed: dispatch boxed"
+    )
 
 
 def second_worktree(bench: DispatchBench) -> Path:
@@ -1825,7 +1847,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert str(refused.value) == "cannot resume empty; use a settled dispatch with a session on the same account, worker and worktree"
     assert containers.calls() == calls
     for id in ("review", "again", "empty"):
-        close_run(dispatch.home, id, fixture_caller(dispatch.home))
+        close_run(dispatch.home, id, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
     assert not dispatch.snapshots()
 
 
@@ -1931,7 +1953,10 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert len(list(containers.state.glob("*.container"))) == 1
     (containers.state / "fail-stop").unlink()
-    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).message == "collected: dispatch boxed"
+    assert (
+        collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).message
+        == "collected: dispatch boxed"
+    )
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
 
 
@@ -1948,7 +1973,14 @@ def test_strategy_writes_continue_during_result_transfer(dispatch: DispatchBench
             "backlog": {"item": {"title": "An idea", "origin": "owner", "reason": "later"}},
         }
         for group, fields in writes.items():
-            write_request(group, {"repo": str(dispatch.repo), "action": "add", "intent": "Track the work.", "tags": {}, **fields}, dispatch.home, fixture_caller(dispatch.home))
+            write_request(
+                group,
+                {"repo": str(dispatch.repo), "action": "add", "intent": "Track the work.", "tags": {}, **fields},
+                dispatch.home,
+                fixture_caller(dispatch.home),
+                guardian_store=GuardianStore(dispatch.home),
+                session_store=SessionStore(dispatch.home),
+            )
         assert not (dispatch.temp / "boxed.md").exists()
     finally:
         hold.unlink()
@@ -1991,14 +2023,20 @@ def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBen
     if pause == "stop":
         wait_for_guest_file(containers.state / "stop-completed")
     if pause == "absent":
-        result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home))
+        result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
         assert result.state == "unreachable"
         assert "the Contained run has no verified container" in result.message
         assert not (dispatch.temp / "boxed.md").exists()
         assert not spool.exists()
-        assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True).message == "abandoned: dispatch boxed; Docker cleanup done"
+        assert (
+            collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True, guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).message
+            == "abandoned: dispatch boxed; Docker cleanup done"
+        )
         return
-    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).message == "collected: dispatch boxed"
+    assert (
+        collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).message
+        == "collected: dispatch boxed"
+    )
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
     row = _journal.get(dispatch.home, "boxed")
     assert row is not None
@@ -2057,7 +2095,7 @@ def test_contained_engine_loss_preserves_result_and_recovery(dispatch: DispatchB
     offline = containers.state / "offline"
     offline.touch()
     try:
-        unreachable = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home))
+        unreachable = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
         assert unreachable.state == "unreachable"
         assert "engine is unavailable" in unreachable.message
         assert not (dispatch.temp / "boxed.md").exists()
@@ -2066,14 +2104,17 @@ def test_contained_engine_loss_preserves_result_and_recovery(dispatch: DispatchB
     replacement = containers.state / "engine-replaced"
     replacement.touch()
     try:
-        result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home))
+        result = collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
         assert result.state == "unreachable"
         assert "engine has changed" in result.message
         assert not any(call[3:4] == ["cp"] for call in containers.calls())
     finally:
         replacement.unlink()
         (containers.state / "fail-stop").unlink()
-    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).message == "collected: dispatch boxed"
+    assert (
+        collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).message
+        == "collected: dispatch boxed"
+    )
     assert sum(call[3:4] == ["cp"] for call in containers.calls()) == 1
 
 
@@ -2210,7 +2251,7 @@ def test_contained_runner_loss_during_up_keeps_the_cleanup_obligation(dispatch: 
         hold.unlink(missing_ok=True)
     wait_for_guest_file(containers.state / "up-created")
     eventually(lambda: list(_home.run_folder(dispatch.home).glob("*/up.json")), "contained startup receipt")
-    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True).state == "abandoned"
+    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True, guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).state == "abandoned"
 
     def reconciled() -> bool:
         _journal.reconcile(dispatch.home)
@@ -2269,11 +2310,17 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
             assert containers.calls() == calls
         assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 3
         if engine_gone:
-            assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True).state == "abandoned"
+            assert (
+                collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True, guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).state
+                == "abandoned"
+            )
         else:
             with pytest.raises(CollectError, match="has a result ready"):
-                collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True)
-            assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).message == "collected: dispatch boxed"
+                collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), abandon=True, guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+            assert (
+                collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).message
+                == "collected: dispatch boxed"
+            )
             assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 3
             assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
         _uv_tool.stop_running(dispatch.home, updating=True)

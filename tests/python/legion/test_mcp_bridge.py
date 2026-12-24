@@ -18,7 +18,7 @@ from legion.core._home import settings_path
 from legion.core._launch_record import launch_path
 from legion.mcp import server
 from legion.mcp.server import build
-from legion.services.sessions._session_store import sessions_folder
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status import _takeover
 from legion.services.strategy import backlog_list
 from mcp.server.fastmcp import FastMCP
@@ -374,7 +374,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     prefix = "## Now\nReview the page.\n## Evidence\n"
     preview = prefix + "é" * ((16384 - len(prefix.encode())) // 2)
     session_id = json.loads(launch_path(home, launch).read_bytes())["sessionId"]
-    handoff = sessions_folder(home) / session_id / "handoff.md"
+    handoff = SessionStore(home).sessions_folder() / session_id / "handoff.md"
     handoff.write_bytes((preview + "omitted").encode("utf-8"))
     local = {**ACCOUNTS[0], "command": str(home / "missing-fixture-agent")}
     accounts = [local, *({"id": f"codex-{number:02}", "tool": "codex", "worker": "ssh:worker-a"} for number in range(50))]

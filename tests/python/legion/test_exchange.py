@@ -11,21 +11,15 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
-from typing import IO
+from typing import IO, Any
 
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import fixture_caller, authorize
-from test_target_git import commit_result, git, stage
-from test_target_git import worktree as worktree_fixture
-
+from launch_fakes import authorize, fixture_caller
 from legion.core import _exchange_archive, _stop_event
 from legion.core._home import repository_notes_path
-from legion.core._pack import build_member_pack
-from legion.services.dispatch._target_git import capture
-from legion.services.repository import _repository as repository
+from legion.services.context._pack import build_member_pack
 from legion.services.dispatch import (
     _attachments,
     _exchange,
@@ -33,6 +27,12 @@ from legion.services.dispatch import (
     collect,
 )
 from legion.services.dispatch._local_run import LocalRun
+from legion.services.dispatch._target_git import capture
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.repository import _repository as repository
+from legion.services.sessions._session_store import SessionStore
+from test_target_git import commit_result, git, stage
+from test_target_git import worktree as worktree_fixture
 from waiting import eventually
 
 OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
@@ -82,7 +82,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
         original.chmod(stat.S_IREAD)
         report.chmod(stat.S_IREAD)
         result.chmod(stat.S_IREAD)
-        assert collect(tmp_path, id, fixture_caller(tmp_path)).message == f"collected: dispatch {id}"
+        assert collect(tmp_path, id, fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)).message == f"collected: dispatch {id}"
         assert (output / "report.md").read_bytes() == content
         assert not run.exists()
         if outside:

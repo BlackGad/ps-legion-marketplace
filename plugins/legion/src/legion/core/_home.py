@@ -226,21 +226,6 @@ def check_guardian_id(guardian: str) -> None:
         raise ValueError(f"Guardian id {guardian!r} must match ^{pattern}$")
 
 
-def guardians_folder(home: Path) -> Path:
-    folder = home / ".legion" / "guardians"
-    if not owner_path_safe(folder, home):
-        raise ValueError("guardians is a link; use a real folder")
-    return folder
-
-
-def guardian_profile(home: Path, guardian: str) -> Path:
-    check_guardian_id(guardian)
-    profile = guardians_folder(home) / guardian / "profile.md"
-    if not owner_path_safe(profile, home):
-        raise ValueError(f"{guardian}/profile.md is linked; use a real Guardian folder and profile")
-    return profile
-
-
 def update_cache_path(home: Path) -> Path:
     return home / ".legion" / "temp" / "update.json"
 

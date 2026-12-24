@@ -10,31 +10,31 @@ from legion.core import _launch_record
 from legion.core._atomic_write import FileChangedError
 from legion.core._home import find_repo_root, legion_home, resolve_directory
 from legion.core._launch_record import GuardianLaunch
-from legion.core._text import text_tag
 from legion.mcp._bridge import JsonObject
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import DEFAULT_PAGE_TOKENS, Page, PageBudget
 from legion.mcp._threading import finish_in_thread
 from legion.services.dispatch import attention, attention_reason
 from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions import _overseer_requests
-from legion.services.sessions._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
-from legion.services.sessions._session_store import SHORT_ID
+from legion.services.sessions._session_handoff import HANDOFF_FILE
+from legion.services.sessions._session_store import SHORT_ID, HandoffTagRequiredError, SessionStore
+from legion.services.stores import build_store_container
 
 
-def _save_session_handoff(home: Path, launch: GuardianLaunch, handoff: str, tags: dict[str, str]) -> str:
+def _save_session_handoff(launch: GuardianLaunch, handoff: str, tags: dict[str, str], *, session_store: SessionStore) -> str:
     arguments = {"handoff_session": launch.session_id}
     if launch.open_chat:
         arguments["session"] = "<call ID>"
     recovery = f"read {HANDOFF_FILE} first. Call `context({json.dumps(arguments)})`."
-    seen = tags.get(HANDOFF_FILE)
-    if seen is None:
-        raise ValueError(recovery)
     try:
-        save_handoff(home, launch.session_id, handoff, verify=lambda: read_handoff(home, launch.session_id).tags.get(HANDOFF_FILE) == seen)
+        written = session_store.save_handoff(launch.session_id, handoff, tags=tags)
+    except HandoffTagRequiredError:
+        raise ValueError(recovery) from None
     except FileChangedError:
         raise ValueError(f"changed since you read it:\n{HANDOFF_FILE}\n{recovery}") from None
-    return f"Handoff saved.\n{json.dumps({'tags': {HANDOFF_FILE: text_tag(handoff)}})}"
+    return f"Handoff saved.\n{json.dumps({'tags': written})}"
 
 
 def _client_tool(ctx: Context) -> str:
@@ -104,10 +104,14 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
         if start_requested and (title is not None or handoff is not None or (session and not short_id)):
             raise ValueError("Start a session, or use its call ID on its own to attach, rename or save a handoff.")
 
+        stores = build_store_container(owner_home)
+        guardian_store = stores.require(GuardianStore)
+        session_store = stores.require(SessionStore)
+
         def find_launch() -> GuardianLaunch | None:
-            launch = GuardianCaller(owner_home, os.environ).find(None if short_id else session)
+            launch = GuardianCaller(owner_home, os.environ, session_store=session_store).find(None if short_id else session)
             if launch is not None:
-                _overseer_requests.check_overseer_launch(owner_home, launch)
+                _overseer_requests.check_overseer_launch(launch, session_store=session_store)
             return launch
 
         launch = await finish_in_thread(find_launch)
@@ -118,15 +122,17 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
             if client_tool in ("unknown", "shell") and tool is not None:
                 client_tool = tool
             folder = Path(path) if path is not None else Path.cwd()
-            launch = await finish_in_thread(lambda: _overseer_requests.start_open_chat(owner_home, folder, client_tool, guardian=guardian, session=short_id, name=name, duty=duty))
+            launch = await finish_in_thread(
+                lambda: _overseer_requests.start_open_chat(folder, client_tool, guardian=guardian, session=short_id, name=name, duty=duty, guardian_store=guardian_store, session_store=session_store)
+            )
         if launch is None or not launch.call_id:
-            return await finish_in_thread(lambda: _overseer_requests.overseer_list(owner_home))
+            return await finish_in_thread(lambda: _overseer_requests.overseer_list(owner_home, guardian_store=guardian_store, session_store=session_store))
         if title is not None:
-            answer = await finish_in_thread(lambda: _overseer_requests.overseer_title(owner_home, launch, title))
+            answer = await finish_in_thread(lambda: _overseer_requests.overseer_title(launch, title, session_store=session_store))
         elif handoff is not None:
-            answer = await finish_in_thread(lambda: _save_session_handoff(owner_home, launch, handoff, tags or {}))
+            answer = await finish_in_thread(lambda: _save_session_handoff(launch, handoff, tags or {}, session_store=session_store))
         else:
-            base = await read_context(owner_home, launch, None, 1, None, max_tokens, attaching=True)
+            base = await read_context(owner_home, launch, None, 1, None, max_tokens, attaching=True, guardian_store=guardian_store, session_store=session_store)
             answer = _overseer_answer(launch, short_id, base, max_tokens)
         reason = await open_chat_reminder(owner_home, launch)
         return f"{answer}\n{reason}" if reason else answer

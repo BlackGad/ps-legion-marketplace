@@ -26,7 +26,8 @@ from legion.services.repository._repository import (
     repository_mode,
     require_launch,
 )
-from legion.services.sessions._session_handoff import HandoffState, read_handoff
+from legion.services.sessions._session_handoff import HandoffState
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status import (
     DispatchStatus,
     SettingsState,
@@ -131,7 +132,7 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def takeover_brief(folder: Path, home: Path | None, caller: GuardianLaunch | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
+def takeover_brief(folder: Path, home: Path | None, caller: GuardianLaunch | None, *, progress: Callable[[str], None] | None = None, session_store: SessionStore) -> TakeoverBrief:
     home = resolve_directory(legion_home(home))
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot read a takeover brief.")
@@ -155,7 +156,7 @@ def takeover_brief(folder: Path, home: Path | None, caller: GuardianLaunch | Non
     tags: dict[str, str] = {}
     handoff_warning = []
     if launch.session:
-        handoff = read_handoff(home, launch.session)
+        handoff = session_store.read_handoff(launch.session)
         data = handoff.text.encode("utf-8") if handoff.text is not None and handoff.state != "damaged" else None
         truncated = data is not None and len(data) > FILE_BYTES
         preview = data[:FILE_BYTES].decode("utf-8", errors="ignore") if data is not None else None

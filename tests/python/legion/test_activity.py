@@ -10,7 +10,29 @@ import pytest
 import test_dispatch
 from app_fakes import make_link
 from click.testing import CliRunner
-from launch_fakes import fixture_caller, authorize
+from launch_fakes import authorize, fixture_caller
+from legion.cli import main
+from legion.core._run import RunResult
+from legion.services.dispatch import DispatchError, _admit, close_dispatch
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.repository import _guard, _repository
+from legion.services.repository._repository import RepositoryError
+from legion.services.sessions._session_store import SessionStore
+from legion.services.status._remember import remember
+from legion.services.strategy import (
+    StrategyError,
+    Target,
+    _read,
+    _write,
+    backlog_list,
+    backlog_show,
+    goals_list,
+    goals_show,
+)
+from legion.services.strategy import _activity as activity
+from legion.services.strategy import (
+    activity as read_log,
+)
 from strategy_fixtures import (
     DOCS,
     GOAL,
@@ -33,23 +55,6 @@ from test_strategy_writes import (
     mcp_write,
     review_move,
 )
-
-from legion.cli import main
-from legion.core._run import RunResult
-from legion.services.dispatch import DispatchError, _admit, close_dispatch
-from legion.services.repository import _guard, _repository
-from legion.services.repository._repository import RepositoryError
-from legion.services.status._remember import remember
-from legion.services.strategy import (
-    StrategyError,
-    Target,
-    activity as read_log,
-    backlog_list,
-    backlog_show,
-    goals_list,
-    goals_show,
-)
-from legion.services.strategy import _activity as activity, _read, _write
 
 TAG = "hp5ydxf1da"
 LATER = "hp5ydxf1db"
@@ -137,7 +142,10 @@ def test_note_is_skipped_while_write_is_pending(local: Path) -> None:
     before = (local / LOG).read_bytes()
     assert add_note(local) is None
     assert (local / LOG).read_bytes() == before
-    assert activity.repair(local, local.parent, fixture_caller(local.parent)) == f"repaired: write {recorded['tag']} was already complete"
+    assert (
+        activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
+        == f"repaired: write {recorded['tag']} was already complete"
+    )
 
 
 @pytest.mark.parametrize("linked", [True, False])
@@ -204,9 +212,9 @@ def test_member_public_calls_append_nothing(orchestrated_repo: test_dispatch.Dis
     with pytest.raises(DispatchError, match="a member cannot dispatch another member"):
         bench.admit("run-1")
     with pytest.raises(DispatchError, match="a member cannot close a dispatch"):
-        close_dispatch(bench.home, "run-1", fixture_caller(bench.home))
+        close_dispatch(bench.home, "run-1", fixture_caller(bench.home), guardian_store=GuardianStore(bench.home), session_store=SessionStore(bench.home))
     with pytest.raises(RepositoryError, match="Legion members cannot save shared memory"):
-        remember(bench.repo, bench.home, "Use short summaries", "team", fixture_caller(bench.home))
+        remember(bench.repo, bench.home, "Use short summaries", "team", fixture_caller(bench.home), guardian_store=GuardianStore(bench.home), session_store=SessionStore(bench.home))
     assert (bench.repo / LOG).read_bytes() == before
 
 
@@ -370,7 +378,7 @@ def test_repair_retags_listed_files_and_keeps_other_tags(local: Path, monkeypatc
     (local / STATE / "a.md").write_bytes(b"reconciled")
     (local / STATE / "gone.md").unlink()
     authorize(local, monkeypatch, "b")  # Another Guardian than the interrupted writer repairs.
-    assert activity.repair(local, local.parent, fixture_caller(local.parent)) == "repaired: 2 files retagged"
+    assert activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent)) == "repaired: 2 files retagged"
     assert entries(local)[-1]["what"] == "repaired by hand"
     assert entries(local)[-1]["by"] == "guardian-b"
     assert files(local)["a.md"]["tag"] > before["a.md"]["tag"]
@@ -384,7 +392,10 @@ def test_repair_after_log_saved_only_clears_pending(local: Path) -> None:
     before = (local / LOG).read_bytes()
     tag = entries(local)[-1]["tag"]
     pend(local, tag=tag)
-    assert activity.repair(local, local.parent, fixture_caller(local.parent)) == f"repaired: write {tag} was already complete"
+    assert (
+        activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
+        == f"repaired: write {tag} was already complete"
+    )
     assert (local / LOG).read_bytes() == before
     assert store(local, HEAD) == {"last": tag, "pending": None}
 
@@ -392,18 +403,18 @@ def test_repair_after_log_saved_only_clears_pending(local: Path) -> None:
 def test_repair_with_temp_lost_during_pending_restarts_log(local: Path) -> None:
     (local / STATE / "b.md").write_bytes(b"b")
     pend(local)
-    activity.repair(local, local.parent, fixture_caller(local.parent))
+    activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
     assert entries(local)[0]["what"] == "log started"
     assert files(local)["b.md"]["tag"] > LATER
     assert store(local, HEAD)["pending"] is None
 
 
 def test_repair_without_pending_skips(local: Path) -> None:
-    assert activity.repair(local, local.parent, fixture_caller(local.parent)) == "skip: repair (already done)"
+    assert activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent)) == "skip: repair (already done)"
     assert not (local / HEAD).exists()
     scan(local)
     before = store(local, HEAD), store(local)
-    assert activity.repair(local, local.parent, fixture_caller(local.parent)) == "skip: repair (already done)"
+    assert activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent)) == "skip: repair (already done)"
     assert (store(local, HEAD), store(local)) == before
 
 
@@ -449,7 +460,7 @@ def test_repair_explains_which_evidence_to_restore_or_remove(local: Path) -> Non
     (local / HEAD).unlink()
     (local / LOG).write_bytes(b"{")
     with pytest.raises(StrategyError, match=r"restore head\.json.*remove.*activity\.json"):
-        activity.repair(local, local.parent, fixture_caller(local.parent))
+        activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
     assert not (local / HEAD).exists()
     assert (local / LOG).read_bytes() == b"{"
 
@@ -463,18 +474,18 @@ def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, mo
     monkeypatch.setattr(time, "time_ns", lambda: 0)
     with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
         write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
-    activity.repair(local, local.parent, fixture_caller(local.parent))
+    activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
     assert int(store(local, HEAD)["last"], 36) > 1797499801000000
 
 
 def test_repair_refuses_member_and_caller_without_a_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_ROLE", "member")
     with pytest.raises(StrategyError, match="Legion members cannot repair"):
-        activity.repair(local, local.parent, fixture_caller(local.parent))
+        activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
     monkeypatch.delenv("LEGION_ROLE")
     monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
     with pytest.raises(StrategyError, match="no Guardian launch for"):
-        activity.repair(local, local.parent, fixture_caller(local.parent))
+        activity.repair(local, local.parent, fixture_caller(local.parent), guardian_store=GuardianStore(local.parent), session_store=SessionStore(local.parent))
     assert not (local / HEAD).exists()
     assert not (local / LOG).exists()
 
@@ -499,7 +510,7 @@ def test_repair_refuses_linked_worktree(tmp_path: Path, monkeypatch: pytest.Monk
     linked = tmp_path / "linked"
     git(repo, "worktree", "add", "--quiet", str(linked))
     with pytest.raises(StrategyError, match="repair runs only in the main checkout"):
-        activity.repair(linked, tmp_path, fixture_caller(tmp_path))
+        activity.repair(linked, tmp_path, fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
     assert not (linked / LOG).exists()
     assert not (repo / HEAD).exists()
 
@@ -599,7 +610,7 @@ def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path, monkey
     with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
         write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path, caller=fixture_caller(tmp_path))
     with pytest.raises(StrategyError, match=r"commit or restore .*owner\.md first"):
-        activity.repair(repo, tmp_path, fixture_caller(tmp_path))
+        activity.repair(repo, tmp_path, fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
     assert not (repo / HEAD).exists()
 
 

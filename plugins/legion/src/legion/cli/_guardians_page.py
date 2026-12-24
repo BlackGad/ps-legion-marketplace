@@ -18,11 +18,12 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_row import GuardianRow
-from legion.services.guardians._guardian_store import create_guardian
+from legion.services.guardians._guardian_store import GuardianStore
 
 
 class GuardiansPage:
-    def __init__(self, home: Path, report: GuardiansReport, guardian: GuardianPage, new_session: NewSessionPage, *, color: bool) -> None:
+    def __init__(self, home: Path, report: GuardiansReport, guardian: GuardianPage, new_session: NewSessionPage, *, color: bool, guardian_store: GuardianStore) -> None:
+        self.guardian_store = guardian_store
         self.home = home
         self.report = report
         self.color = color
@@ -74,7 +75,7 @@ class GuardiansPage:
         def finish(choice: GuardianChoice, _first: bool) -> str:
             assert choice.identity is not None
             assert choice.profile is not None
-            create_guardian(self.home, choice.identity, choice.profile)
+            self.guardian_store.create_guardian(choice.identity, choice.profile)
             return choice.id
 
         return self.new_session.ask_identity(None, finish, first=False, heading="New Guardian")

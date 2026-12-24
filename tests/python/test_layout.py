@@ -3,7 +3,6 @@ from pathlib import Path
 
 from legion import cli
 
-
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "plugins/legion/src/legion"
 
@@ -25,7 +24,7 @@ def test_the_hidden_refresh_command_is_gone() -> None:
 def test_services_are_grouped_by_area() -> None:
     services = PACKAGE / "services"
     assert sorted(path.name for path in services.glob("*.py")) == ["__init__.py"]
-    for area in ("accounts", "installation", "lifecycle", "repository", "channels", "foundry", "limits", "status"):
+    for area in ("accounts", "installation", "lifecycle", "repository", "channels", "foundry", "limits", "status", "guardians", "sessions"):
         assert (services / area / "__init__.py").is_file()
 
 

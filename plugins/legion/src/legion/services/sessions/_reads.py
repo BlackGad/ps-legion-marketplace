@@ -1,22 +1,27 @@
+from __future__ import annotations
+
 import json
 import shutil
 import time
 from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, run_folder
-from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
-from legion.services.sessions._session_store import SHORT_ID, sessions_folder
+from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID, GuardianLaunch
+
+if TYPE_CHECKING:
+    from legion.services.sessions._session_store import SessionStore
 
 
 class Reads:
-    def __init__(self, home: Path, launch: GuardianLaunch) -> None:
+    def __init__(self, home: Path, launch: GuardianLaunch, *, session_store: SessionStore) -> None:
         if not SHORT_ID.fullmatch(launch.session_id):
             raise ValueError("Context needs a Legion session; reopen this Guardian through Legion.")
-        self.path = sessions_folder(home) / launch.session_id / "open.reads.d" if launch.open_chat else run_folder(home) / f"{launch.launch_id}.reads.d"
+        self.path = session_store.open_reads_path(launch.session_id) if launch.open_chat else run_folder(home) / f"{launch.launch_id}.reads.d"
         self.home = home
         self.launch = launch.launch_id
 

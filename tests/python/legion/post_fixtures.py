@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._home import guardian_profile
 from legion.core._launch_record import launch_path, publish_launch
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import PROJECT_FILE
 
 
@@ -13,7 +13,7 @@ def mailbox(home: Path, name: str, guardian: str = "keeper") -> Path:
     project = repo / PROJECT_FILE
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
-    profile = guardian_profile(home, guardian)
+    profile = GuardianStore(home).guardian_profile(guardian)
     profile.parent.mkdir(parents=True, exist_ok=True)
     profile.write_text("Fixture guardian", encoding="utf-8")
     return repo

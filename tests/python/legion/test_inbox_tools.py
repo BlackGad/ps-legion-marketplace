@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from launch_fakes import register_launch
-from legion.core._launch_record import read_guardian_launch, record_thread
+from legion.core._launch_record import read_guardian_launch
+from legion.hook._hook import record_thread
 from legion.mcp._bridge import JsonObject
 from legion.mcp.server import build, call
 from legion.services.channels import _inbox
+from legion.services.sessions._session_store import SessionStore
 
 
 @contextmanager
@@ -32,7 +34,7 @@ def test_inbox_tools_send_and_read_for_this_guardian(tmp_path: Path, monkeypatch
     guardian = "guardian-a"
     profile(tmp_path, guardian)
     body = "Hello\nfrom: someone else"
-    _inbox.send("guardian-c", "Guardian guardian-b", "For someone else", tmp_path)
+    _inbox.send("guardian-c", "Guardian guardian-b", "For someone else", tmp_path, session_store=SessionStore(tmp_path))
     with guardian_launch(tmp_path, "guardian-b", monkeypatch):
         sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "text": body, "guardian": guardian}))
     assert sent.ok, sent
@@ -94,7 +96,7 @@ def test_inbox_send_read_roundtrip_via_click(
 def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as clock:
         clock.setattr(_inbox.time, "time_ns", iter((1, 2, 3)).__next__)
-        ids = [_inbox.send("keeper", "Guardian sender", text, tmp_path) for text in ("x" * 2500, "next", "last")]
+        ids = [_inbox.send("keeper", "Guardian sender", text, tmp_path, session_store=SessionStore(tmp_path)) for text in ("x" * 2500, "next", "last")]
     folder = tmp_path / ".legion/inbox/keeper"
     with guardian_launch(tmp_path, "keeper", monkeypatch):
         first = asyncio.run(call(tmp_path, "inbox", lambda _: {"max_tokens": 1}))
@@ -159,7 +161,7 @@ def test_inbox_write_reports_nudge_failure_with_saved_receipt(tmp_path: Path, mo
     launch_id = register_launch(tmp_path, "codex", "codex-a", guardian=guardian, session=True)
     launch = read_guardian_launch(tmp_path, launch_id)
     assert launch is not None
-    record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
+    record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"}, session_store=SessionStore(tmp_path))
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
     assert sent.ok

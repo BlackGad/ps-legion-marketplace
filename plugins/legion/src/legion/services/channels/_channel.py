@@ -11,14 +11,13 @@ import psutil
 from legion.core import _settings_io, _stop_event
 from legion.core._home import (
     channel_folder,
-    guardian_profile,
     home_path,
     link_refusal,
     message_folder,
     owner_path_safe,
     settings_path,
 )
-from legion.core._launch_record import GuardianLaunch, session_activity_labels, session_launches
+from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._output import list_lines
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -31,6 +30,9 @@ from legion.core._settings_models import (
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
 from legion.services.channels._inbox import folder_has_pending
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.sessions._launch_session import session_activity_labels
+from legion.services.sessions._session_store import SessionStore
 
 
 class ChannelError(Exception):
@@ -58,16 +60,7 @@ def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
     return matches[0]
 
 
-def add(
-    home: Path,
-    channel_id: str,
-    kind: str,
-    target: str,
-    guardian: str,
-    *,
-    wait: bool = True,
-    verify: Callable[[], bool] | None = None,
-) -> str:
+def add(home: Path, channel_id: str, kind: str, target: str, guardian: str, *, wait: bool = True, verify: Callable[[], bool] | None = None, guardian_store: GuardianStore) -> str:
     if not re.fullmatch(NAME_PATTERN, channel_id):
         raise ChannelError(f"id '{channel_id}' must match ^{NAME_PATTERN}$")
     path = settings_path(home)
@@ -77,7 +70,7 @@ def add(
         settings = _settings_io.load(home)
         _descriptor(kind)
         try:
-            exists = guardian_profile(home, guardian).is_file()
+            exists = guardian_store.guardian_profile(guardian).is_file()
         except ValueError:
             exists = False
         if not exists:
@@ -92,7 +85,7 @@ def add(
         return f"added: channel {channel_id}"
 
 
-def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
+def remove(home: Path, channel_id: str, *, guardian: str | None = None, session_store: SessionStore) -> str:
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
@@ -103,7 +96,7 @@ def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
             return f"skip: channel remove {channel_id} (already done)"
         kept = [channel for channel in settings.channels if channel.id != channel_id]
         sessions = [row for row in session_launches(home) if row.channel == channel_id and row.guardian == binding.guardian]
-        labels = session_activity_labels(home, sessions)
+        labels = session_activity_labels(sessions, session_store=session_store)
         result = f"removed: channel {channel_id}"
         if labels:
             result += f" from {', '.join(labels)}."

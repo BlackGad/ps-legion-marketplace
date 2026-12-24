@@ -16,13 +16,14 @@ from launcher_fakes import (
     fake_cli,
     only_on_path,
 )
-
-from legion.services.accounts import _accounts
-from legion.services.accounts._launchers import LauncherError
 from legion.core import _settings_io
 from legion.core._home import settings_path
 from legion.core._settings_models import resolve_worker
+from legion.services.accounts import _accounts
+from legion.services.accounts._launchers import LauncherError
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.limits import _pool
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
 
 local = test_activity.local
@@ -40,7 +41,7 @@ def memory_authority(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_remember_logs_notes_entry(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = memory_authority(local, monkeypatch)
     text = "Use short summaries"
-    receipt = remember(local, home, text, "team", fixture_caller(home))
+    receipt = remember(local, home, text, "team", fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home))
     assert receipt.status == "saved"
     assert text in Path(receipt.path).read_text(encoding="utf-8")
     entry = test_activity.entries(local)[-1]
@@ -49,11 +50,11 @@ def test_remember_logs_notes_entry(local: Path, monkeypatch: pytest.MonkeyPatch)
 
 def test_skipped_remember_logs_nothing(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = memory_authority(local, monkeypatch)
-    assert remember(local, home, "Use short summaries", "team", fixture_caller(home)).status == "saved"
+    assert remember(local, home, "Use short summaries", "team", fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).status == "saved"
     before = test_activity.entries(local)
     assert before[-1]["what"] == "notes: saved to team"
     read_contexts(home, os.environ["LEGION_LAUNCH_ID"])
-    assert remember(local, home, "Use short summaries", "team", fixture_caller(home)).status == "skipped"
+    assert remember(local, home, "Use short summaries", "team", fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).status == "skipped"
     assert test_activity.entries(local) == before
 
 

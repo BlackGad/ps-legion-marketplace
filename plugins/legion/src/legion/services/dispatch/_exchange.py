@@ -43,10 +43,10 @@ from legion.core._exchange_archive import (
     RESULT_STDERR,
     RESULT_STDOUT,
 )
-from legion.core._pack import build_member_pack
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
+from legion.services.context._pack import build_member_pack
 from legion.services.dispatch import _attachments, _journal, _target_git
 from legion.services.dispatch._journal import DispatchError
 

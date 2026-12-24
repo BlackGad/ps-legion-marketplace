@@ -7,8 +7,9 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Annotated, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -21,14 +22,15 @@ from legion.core._home import (
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._run import RunResult
 from legion.core._strategy_models import (
+    TAG_REGEX,
     ActivityEntry,
     ActivityLog,
     BacklogList,
     GoalList,
     GoalShow,
-    TAG_REGEX,
     Tag,
 )
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _guard, _repository
 from legion.services.repository._repository import (
     RepositoryError,
@@ -36,6 +38,7 @@ from legion.services.repository._repository import (
     git,
     repository_mode,
 )
+from legion.services.sessions._session_store import SessionStore
 from legion.services.strategy import _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
@@ -355,10 +358,9 @@ LINKED_REFUSAL = {
 
 def _open(
     repo: Path,
-    home: Path | None,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
-    caller: GuardianLaunch | None = None,
+    author: Callable[[], str] | None = None,
 ) -> StrategySession:
     legion = repo / ".legion"
     state, temp = legion / "state", legion / "temp"
@@ -366,9 +368,9 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error(_repository.MISSING_REPOSITORY_SETUP)
-    author = _repository.require_guardian(repo, legion_home(home), caller).guardian if operation in ("write", "repair") else ""
+    name = author() if author else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
-    current.author = author
+    current.author = name
     if operation != "repair" and not current.interrupted:
         current.scan()
     if operation == "write" and current.interrupted:
@@ -376,12 +378,12 @@ def _open(
     return current
 
 
-def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
+def note(repo: Path, _home: Path, guard: Path, what: str, by: str) -> str | None:
     # The caller already holds the repository guard.
     try:
         if _guard.linked_worktree(repo):
             return None
-        current = _open(repo, home, guard, "note")
+        current = _open(repo, guard, "note")
         if current.interrupted:
             return None
         tag = current.next_tag()
@@ -402,6 +404,8 @@ def session(
     operation: Literal["write", "repair", "read", "activity"],
     resolved: bool = False,
     caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None = None,
+    guardian_store: GuardianStore | None = None,
+    session_store: SessionStore | None = None,
 ) -> Iterator[StrategySession]:
     if is_member(os.environ):
         raise StrategyError(f"Legion members cannot {MEMBER_REFUSAL[operation]}")
@@ -423,8 +427,13 @@ def session(
         if repository_mode(repo) == "none":
             raise refuse(_repository.MISSING_REPOSITORY_SETUP)
         launch = caller() if callable(caller) else caller
+        author = None
+        if operation in ("write", "repair"):
+            assert guardian_store is not None
+            assert session_store is not None
+            author = partial(_guardian_author, home, launch, repo, guardian_store, session_store)
         with _guard.guard(repo) as guard:
-            yield _open(repo, home, guard, operation, launch)
+            yield _open(repo, guard, operation, author)
     except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
@@ -433,8 +442,12 @@ def session(
         raise StrategyError(str(error)) from None
 
 
-def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:
-    with session(repo, home, operation="repair", caller=caller) as current:
+def _guardian_author(home: Path | None, launch: GuardianLaunch | None, repo: Path, guardian_store: GuardianStore, session_store: SessionStore) -> str:
+    return _repository.require_guardian(repo, legion_home(home), launch, guardian_store=guardian_store, session_store=session_store).guardian
+
+
+def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None, *, guardian_store: GuardianStore, session_store: SessionStore) -> str:
+    with session(repo, home, operation="repair", caller=caller, guardian_store=guardian_store, session_store=session_store) as current:
         # Both recoveries need the state folder reconciled with Git first: commit or restore what the write left.
         if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
             raise StrategyError(f"commit or restore {dirty} first")

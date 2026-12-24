@@ -17,13 +17,14 @@ from dispatch_fakes import reserve
 from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
-from legion.core._pack import build_place_pack
 from legion.core._place import find_place
 from legion.mcp.server import build
 from legion.services.channels import _channel
+from legion.services.context._pack import build_place_pack
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _guard
 from legion.services.repository._repository import RepositoryError
-from legion.services.sessions._session_store import sessions_folder
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
 from legion.services.status._takeover import takeover_brief
 from legion.services.strategy import backlog_list, goals_list
@@ -253,7 +254,7 @@ def test_context_write_revalidates_the_receipt_after_waiting(launched: tuple[Pat
 
     monkeypatch.setattr(_guard, "guard", guard_then_lose_the_receipt)
     with pytest.raises(RepositoryError, match="Guardian launch receipt changed"):
-        remember(repo, home, "Owner choice", "repo", fixture_caller(home))
+        remember(repo, home, "Owner choice", "repo", fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home))
     assert workflow.read_text(encoding="utf-8") == "fixture"
 
 
@@ -449,7 +450,7 @@ def handoff_path(home: Path) -> Path:
     launch = read_guardian_launch(home, os.environ["LEGION_LAUNCH_ID"])
     assert launch is not None
     assert launch.session_id
-    return sessions_folder(home) / launch.session_id / "handoff.md"
+    return SessionStore(home).sessions_folder() / launch.session_id / "handoff.md"
 
 
 def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> None:
@@ -466,7 +467,7 @@ def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> Non
     ):
         if data is not None:
             path.write_bytes(data)
-        brief = takeover_brief(repo, home, fixture_caller(home))
+        brief = takeover_brief(repo, home, fixture_caller(home), session_store=SessionStore(home))
         assert brief.files["handoff"].model_dump() == {"path": str(path), "state": state, "text": text, "truncated": False}
         assert ("handoff.md" in brief.tags) == (state != "damaged")
         if state == "missing":
@@ -481,7 +482,7 @@ def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> N
     outside = scripts.rename(repo.parent / "outside-scripts")
     make_link(scripts, outside)
 
-    entry = takeover_brief(repo, home, fixture_caller(home)).files["scripts"]
+    entry = takeover_brief(repo, home, fixture_caller(home), session_store=SessionStore(home)).files["scripts"]
     assert entry.state == "unreadable"
     assert entry.text is None
 
@@ -612,7 +613,7 @@ def test_takeover_lists_main_and_linked_worktree_runs_from_a_session_started_els
     assert reserve(home, "lane-run", repo=lane)
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=plain, guardian="keeper"))
 
-    brief = takeover_brief(lane, home, fixture_caller(home))
+    brief = takeover_brief(lane, home, fixture_caller(home), session_store=SessionStore(home))
 
     assert brief.repository.root == str(repo.resolve())
     assert brief.repository.mode == "Shared"
@@ -687,11 +688,11 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         removed = "removed: channel main"
         if guardian == "peer":
             removed += f" from session {handoff_path(home).parent.name} (active just now). Unread messages stay saved; add the channel again for keeper to read them."
-        assert _channel.remove(home, "main") == removed
+        assert _channel.remove(home, "main", session_store=SessionStore(home)) == removed
         brief = read_brief(capsys, "-p", "repo", str(repo))
         assert brief["launch"]["channel"] == ""
         assert brief["channel_pending"] is False
-        assert _channel.add(home, "main", "telegram", "123", guardian) == "added: channel main"
+        assert _channel.add(home, "main", "telegram", "123", guardian, guardian_store=GuardianStore(home)) == "added: channel main"
         launch_id = register_launch(home, "claude", "claude-a", repo=repo, guardian=guardian)
         publish_launch(launch_path(home, launch_id), "claude", "claude-a", guardian=guardian, repo=repo, channel="main", channel_kind="telegram")
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)

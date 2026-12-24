@@ -15,8 +15,8 @@ from launcher_fakes import recording_cli
 from legion.core import _validate
 from legion.core._home import REQUIRED_FILES
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_store import save_guardian
-from legion.services.sessions._session_store import create_session
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.sessions._session_store import SessionStore
 from waiting import eventually
 
 PROFILE = ".legion/guardians/first/profile.md"
@@ -242,7 +242,7 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
 ) -> None:
     home, repo, record = session
     assert run(added(home)) == 0
-    save_guardian(home, Guardian("first", "First Guardian", ["developer"]))
+    GuardianStore(home).save_guardian(Guardian("first", "First Guardian", ["developer"]))
     free = (home / FOLDER).with_name("free")
     free.mkdir(parents=True)
     (free / ".env").write_text("TELEGRAM_BOT_TOKEN=fixture-secret\n", encoding="utf-8")
@@ -385,7 +385,7 @@ def test_second_run_starts_claude_in_the_pairing_folder(
     home, repo, record = session
     prepared(repo)
     folder = configure(home)
-    stored = create_session(home, "first", "codex", "codex-a", repo)
+    stored = SessionStore(home).create_session("first", "codex", "codex-a", repo)
     path = home / SESSIONS / stored.id / "session.json"
     original = path.read_bytes()
     assert run(words(home, repo)) == 0

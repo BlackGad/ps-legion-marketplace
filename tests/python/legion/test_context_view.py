@@ -9,15 +9,16 @@ from threading import Barrier, Event
 import pytest
 from cli_runner import run
 from launch_fakes import fixture_caller, read_contexts, register_launch
-from legion.core._context import context_call, overseer_pack, required_reads
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
-from legion.core._pack import build_place_pack
 from legion.core._place import Place, find_place
-from legion.core._reads import Reads
+from legion.services.context._context import context_call, overseer_pack, required_reads
+from legion.services.context._pack import build_place_pack
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_store import create_guardian
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import RepositoryError
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import MemoryScope, remember
 from waiting import eventually
 
@@ -48,7 +49,7 @@ def test_place_context_only_uses_confirmed_imports(tmp_path: Path, monkeypatch: 
     launch = read_guardian_launch(home, register_launch(home, tool, repo=repo, session=True))
     assert launch is not None
 
-    answer = overseer_pack(home, launch, find_place(repo, home)).text
+    answer = overseer_pack(home, launch, find_place(repo, home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).text
     assert ("Open it directly" in answer) == pointer
     assert ("Use the repository checks." in answer) != pointer
 
@@ -81,9 +82,9 @@ def test_rules_read_failure_gives_a_fix(tmp_path: Path, monkeypatch: pytest.Monk
     launch = read_guardian_launch(home, register_launch(home, repo=repo, session=True))
     assert launch is not None
     place = find_place(repo, home)
-    assert expected in overseer_pack(home, launch, place).text
+    assert expected in overseer_pack(home, launch, place, guardian_store=GuardianStore(home), session_store=SessionStore(home)).text
     with pytest.raises(ValueError) as error:
-        required_reads(home, launch, [place])
+        required_reads(home, launch, [place], guardian_store=GuardianStore(home), session_store=SessionStore(home))
     assert str(error.value) == expected
 
 
@@ -96,7 +97,7 @@ def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
     start = Barrier(len(keys))
 
     def record(key: str) -> None:
-        reads = Reads(home, launch)
+        reads = Reads(home, launch, session_store=SessionStore(home))
         for _ in range(12):
             generation = reads.generation
             start.wait(timeout=10)
@@ -104,7 +105,7 @@ def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
 
     with ThreadPoolExecutor(max_workers=len(keys)) as pool:
         list(pool.map(record, keys))
-    reads = Reads(home, launch)
+    reads = Reads(home, launch, session_store=SessionStore(home))
     assert all(reads.current(key, key) for key in keys)
     generation = reads.generation
     reads.reset()
@@ -117,7 +118,7 @@ def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
 
 def test_parallel_note_saves_recheck_after_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path.resolve()
-    create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    GuardianStore(home).create_guardian(Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
     notes = settings_path(home).with_name("notes.md")
     notes.parent.mkdir()
     notes.write_text("Owner text.\n", encoding="utf-8")
@@ -148,8 +149,10 @@ def test_parallel_note_saves_recheck_after_replacement(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(Path, "replace", interleave)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(remember, home, home, "First note", "global", read_guardian_launch(home, launches[0]))
-        second = pool.submit(remember, home, home, "Second note", "global", read_guardian_launch(home, launches[1]))
+        guardian_store = GuardianStore(home)
+        session_store = SessionStore(home)
+        first = pool.submit(remember, home, home, "First note", "global", read_guardian_launch(home, launches[0]), guardian_store=guardian_store, session_store=session_store)
+        second = pool.submit(remember, home, home, "Second note", "global", read_guardian_launch(home, launches[1]), guardian_store=guardian_store, session_store=session_store)
         assert first.result().status == second.result().status == "saved"
     saved = notes.read_text(encoding="utf-8")
     assert saved.count("Owner text.") == saved.count("First note") == saved.count("Second note") == 1
@@ -158,7 +161,7 @@ def test_parallel_note_saves_recheck_after_replacement(tmp_path: Path, monkeypat
 @pytest.mark.integration
 def test_parallel_note_saves_merge_after_a_file_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
-    create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    GuardianStore(home).create_guardian(Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
     notes = settings_path(home).with_name("notes.md")
     notes.parent.mkdir()
     notes.touch()
@@ -168,16 +171,20 @@ def test_parallel_note_saves_merge_after_a_file_change(tmp_path: Path, monkeypat
 import os
 import sys
 from pathlib import Path
-from legion.core._context import overseer_pack
+from legion.services.context._context import overseer_pack
 from legion.core._launch_record import read_guardian_launch
-from legion.core._reads import Reads
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
 
 home, ready = map(Path, sys.argv[1:3])
 launch_id, note = sys.argv[3:]
 launch = read_guardian_launch(home, launch_id)
-reads = Reads(home, launch)
-reads.record("", overseer_pack(home, launch).read_tag, reads.generation)
+guardian_store = GuardianStore(home)
+session_store = SessionStore(home)
+reads = Reads(home, launch, session_store=session_store)
+reads.record("", overseer_pack(home, launch, guardian_store=guardian_store, session_store=session_store).read_tag, reads.generation)
 if note == "First note":
     sync = os.fsync
     def pause_at_first_write(fd):
@@ -186,7 +193,7 @@ if note == "First note":
         ready.touch()
         sys.stdin.read(1)
     os.fsync = pause_at_first_write
-print(remember(home, home, note, "global", launch).status)
+print(remember(home, home, note, "global", launch, guardian_store=guardian_store, session_store=session_store).status)
 """
     ready = tmp_path / "note-staged"
     command = [sys.executable, "-c", worker, str(home), str(ready)]
@@ -210,7 +217,7 @@ def test_notes_from_a_plain_folder_do_not_seal_it(tmp_path: Path, monkeypatch: p
     home = tmp_path / "home"
     plain = home / "plain"
     plain.mkdir(parents=True)
-    profile = create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    profile = GuardianStore(home).create_guardian(Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
     profile.with_name("notes.md").unlink()
     monkeypatch.setenv("PATH", str(plain))
     launch_id = register_launch(home, repo=plain, session=True)
@@ -219,12 +226,12 @@ def test_notes_from_a_plain_folder_do_not_seal_it(tmp_path: Path, monkeypatch: p
     notes.parent.mkdir(exist_ok=True)
     notes.touch()
     with pytest.raises(RepositoryError, match="Read current context"):
-        remember(plain, home, "Use short replies", scope, fixture_caller(home))
+        remember(plain, home, "Use short replies", scope, fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home))
     assert not (plain / ".legion").exists()
     read_contexts(home, launch_id)
-    assert remember(plain, home, "Use short replies", scope, fixture_caller(home)).status == "saved"
-    assert remember(plain, home, "Use plain words", scope, fixture_caller(home)).status == "saved"
-    assert remember(plain, home, "Use short replies", scope, fixture_caller(home)).status == "skipped"
+    assert remember(plain, home, "Use short replies", scope, fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).status == "saved"
+    assert remember(plain, home, "Use plain words", scope, fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).status == "saved"
+    assert remember(plain, home, "Use short replies", scope, fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).status == "skipped"
     assert not (plain / ".legion").exists()
 
 
@@ -232,7 +239,7 @@ def test_guardian_context_offers_setup_once_per_repository(tmp_path: Path) -> No
     launch = read_guardian_launch(tmp_path, register_launch(tmp_path, repo=tmp_path, session=True))
     assert launch is not None
 
-    answer = overseer_pack(tmp_path, launch).text
+    answer = overseer_pack(tmp_path, launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)).text
     assert answer.count("offer setup once per session for that repository") == 1
     assert "if the owner declines, continue without project memory" in answer
 
@@ -268,7 +275,7 @@ def test_context_places_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     second_place = find_place(second / "child", home)
     assert find_place(unsealed, home).main != home
     assert "There is no .legion here." in build_place_pack(home, Place(unsealed, unsealed)).text
-    assert required_reads(home, launch, [first_place, second_place]) == [context_call(second)]
+    assert required_reads(home, launch, [first_place, second_place], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == [context_call(second)]
 
 
 @pytest.mark.integration
@@ -363,8 +370,8 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     monkeypatch.setenv("LEGION_HOME", str(home))
     launch = register_launch(home, "codex", "codex-a", repo=repo, session=True)
     peer = register_launch(home, "claude", "claude-a", repo=repo, guardian="peer-guardian", session=True)
-    profile = create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "My profile")
-    create_guardian(home, Guardian("peer-guardian", "Stone", ["reviewer"]), "Peer profile")
+    profile = GuardianStore(home).create_guardian(Guardian("fixture-guardian", "River", ["developer"]), "My profile")
+    GuardianStore(home).create_guardian(Guardian("peer-guardian", "Stone", ["reviewer"]), "Peer profile")
     monkeypatch.setenv(LAUNCH_ID, launch)
     notes = settings_path(home).with_name("notes.md")
     notes.write_text("Owner example café.\n" * 150, encoding="utf-8")

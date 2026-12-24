@@ -10,21 +10,14 @@ from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     MEMBER,
-    GuardianLaunch,
     launch_path,
     publish_launch,
 )
 from legion.mcp import server
 from legion.mcp.server import build
 from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.sessions._session_handoff import read_handoff, save_handoff
-from legion.services.sessions._session_rename import rename_session
-from legion.services.sessions._session_store import (
-    create_session,
-    delete_session,
-    list_sessions,
-    read_session,
-)
+from legion.services.sessions._launch_session import open_chat_launch
+from legion.services.sessions._session_store import SessionStore
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, Implementation, TextContent
 
@@ -39,24 +32,24 @@ def attached(result: CallToolResult) -> str:
 
 
 def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> None:
-    opened = create_session(tmp_path, "river", "codex", "", tmp_path, open_chat=True)
+    opened = SessionStore(tmp_path).create_session("river", "codex", "", tmp_path, open_chat=True)
     launch_id = "a" * 32
-    record = create_session(tmp_path, "stone", "codex", "codex-a", tmp_path)
+    record = SessionStore(tmp_path).create_session("stone", "codex", "codex-a", tmp_path)
     path = launch_path(tmp_path, launch_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     publish_launch(path, "codex", "codex-a", guardian="stone", repo=tmp_path, channel="", session_id=record.id)
-    call_id = GuardianLaunch.from_open_chat(opened).call_id
+    call_id = open_chat_launch(opened).call_id
 
-    assert GuardianCaller(tmp_path, {}).find() is None
-    assert GuardianCaller(tmp_path, {}).find(call_id) == GuardianLaunch.from_open_chat(opened)
-    launched = GuardianCaller(tmp_path, {LAUNCH_ID: launch_id})
+    assert GuardianCaller(tmp_path, {}, session_store=SessionStore(tmp_path)).find() is None
+    assert GuardianCaller(tmp_path, {}, session_store=SessionStore(tmp_path)).find(call_id) == open_chat_launch(opened)
+    launched = GuardianCaller(tmp_path, {LAUNCH_ID: launch_id}, session_store=SessionStore(tmp_path))
     launch = launched.find()
     assert launch is not None
     assert launch.guardian == "stone"
     with pytest.raises(ValueError, match="This call ID is not for this launch"):
         launched.find(call_id)
     with pytest.raises(ValueError, match=MEMBER):
-        GuardianCaller(tmp_path, {LAUNCH_ID: launch_id, "LEGION_TASK": "task.md"}).find("wrong")
+        GuardianCaller(tmp_path, {LAUNCH_ID: launch_id, "LEGION_TASK": "task.md"}, session_store=SessionStore(tmp_path)).find("wrong")
 
 
 def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,15 +93,15 @@ def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monke
     call_id = anyio.run(exercise)
     for path in tmp_path.rglob("*.json"):
         assert call_id.encode() not in path.read_bytes()
-    (row,) = list_sessions(tmp_path, pytest.fail)
+    (row,) = SessionStore(tmp_path).list_sessions(pytest.fail)
     assert (row.folder, row.tool, row.account) == (tmp_path, "codex", "")
 
 
 def test_short_id_copies_title_and_handoff(tmp_path: Path) -> None:
     seed_guardian(tmp_path, "river", "Review the work.")
-    old = create_session(tmp_path, "river", "claude", "claude-a", tmp_path)
-    rename_session(tmp_path, old.id, "Review shop")
-    save_handoff(tmp_path, old.id, "## Now\nReview checkout.")
+    old = SessionStore(tmp_path).create_session("river", "claude", "claude-a", tmp_path)
+    SessionStore(tmp_path).rename_session(old.id, "Review shop")
+    SessionStore(tmp_path).save_handoff(old.id, "## Now\nReview checkout.", tags=SessionStore(tmp_path).read_handoff(old.id).tags)
     folder = tmp_path / "another-chat"
     folder.mkdir()
 
@@ -116,14 +109,14 @@ def test_short_id_copies_title_and_handoff(tmp_path: Path) -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as client:
             continued = await client.call_tool("overseer", {"session": old.id, "path": str(folder), "max_tokens": 0})
             river = attached(continued)
-            copied = read_session(tmp_path, river[:4])
+            copied = SessionStore(tmp_path).read_session(river[:4])
             assert f"copy of session {old.id}" in answer(continued)
             assert (copied.title, copied.copy_root, copied.folder) == ("Review shop", old.id, folder)
-            assert read_handoff(tmp_path, copied.id).text == read_handoff(tmp_path, old.id).text
+            assert SessionStore(tmp_path).read_handoff(copied.id).text == SessionStore(tmp_path).read_handoff(old.id).text
             overview = await client.call_tool("status", {"session": river, "max_tokens": 0})
             assert not overview.isError, answer(overview)
             assert (overview.structuredContent or {})["result"]["repository"]["handoff"] == "ok"
-            delete_session(tmp_path, copied.id)
+            SessionStore(tmp_path).delete_session(copied.id)
             for tool, selector in (("context", river), ("overseer", copied.id)):
                 removed = await client.call_tool(tool, {"session": selector})
                 assert removed.isError
@@ -185,7 +178,7 @@ def test_first_guardian_and_paging_reuse_the_same_session(tmp_path: Path, monkey
                 assert not continuation.isError
                 assert "Owner notes for the next page." in answer(continuation)
                 assert call_id not in answer(continuation)
-            assert len(list_sessions(tmp_path, pytest.fail)) == 1
+            assert len(SessionStore(tmp_path).list_sessions(pytest.fail)) == 1
             another = await client.call_tool("overseer", choice | {"name": "Stone"})
             assert another.isError
             assert "first Guardian already exists" in answer(another)

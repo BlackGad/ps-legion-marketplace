@@ -10,7 +10,6 @@ import pytest
 from launch_fakes import register_launch
 from legion.core import _plugin
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
-from legion.core._reads import Reads
 from legion.hook import _hook
 from legion.hook._hook import (
     FAILURE,
@@ -18,7 +17,8 @@ from legion.hook._hook import (
     mode_text,
     session_input,
 )
-from legion.services.sessions._session_store import read_thread, sessions_folder
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
 
 HOOK = Path(__file__).resolve().parents[3] / "plugins" / "legion" / "hooks" / "session_start.py"
 
@@ -66,14 +66,14 @@ def test_session_start_records_the_tool_conversation(tmp_path: Path, tool: str, 
     for source in sources:
         thread = f"{source}-thread"
         assert "start overseer" in mode_text(env, event | {id_field: thread, "source": source})
-        assert read_thread(home, receipt.session_id) == thread
+        assert SessionStore(home).read_thread(receipt.session_id) == thread
         if source == "startup":
             assert "start overseer" in mode_text(env, event | {id_field: thread, "source": "startup"})
             assert mode_text(env, event | {id_field: "nested-thread", "source": "startup"}) == ""
-            assert read_thread(home, receipt.session_id) == thread
+            assert SessionStore(home).read_thread(receipt.session_id) == thread
     bad_event = {"hook_event_name": "Stop", id_field: "ignored", "source": "unknown"}
     assert "start overseer" in mode_text(env, bad_event)
-    assert read_thread(home, receipt.session_id) == f"{sources[-1]}-thread"
+    assert SessionStore(home).read_thread(receipt.session_id) == f"{sources[-1]}-thread"
 
 
 def test_unwritable_thread_record_keeps_hook_guidance(tmp_path: Path) -> None:
@@ -81,7 +81,7 @@ def test_unwritable_thread_record_keeps_hook_guidance(tmp_path: Path) -> None:
     launch_id = register_launch(home, "codex", "codex-a", repo=tmp_path, session=True)
     receipt = read_guardian_launch(home, launch_id)
     assert receipt is not None
-    (sessions_folder(home) / receipt.session_id / "thread.json").mkdir()
+    (SessionStore(home).sessions_folder() / receipt.session_id / "thread.json").mkdir()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     assert "start overseer" in mode_text(env, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
 
@@ -91,7 +91,7 @@ def test_unwritable_reads_keep_hook_guidance(tmp_path: Path) -> None:
     launch_id = register_launch(home, "codex", "codex-a", repo=tmp_path, session=True)
     receipt = read_guardian_launch(home, launch_id)
     assert receipt is not None
-    Reads(home, receipt).path.touch()
+    Reads(home, receipt, session_store=SessionStore(home)).path.touch()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     assert "start overseer" in mode_text(env, {"hook_event_name": "SessionStart", "source": "compact"})
 

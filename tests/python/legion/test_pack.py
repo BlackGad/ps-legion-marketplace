@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 from legion.core._home import repository_notes_path
-from legion.core._pack import (
+from legion.core._place import Place
+from legion.services.context._pack import (
     ContextPack,
     build_base_pack,
     build_member_pack,
     build_place_pack,
 )
-from legion.core._place import Place
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_store import create_guardian
+from legion.services.guardians._guardian_store import GuardianStore
 
 if sys.platform == "win32":
     import _winapi
@@ -39,7 +39,7 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     (repo / "AGENTS.md").write_text("Read me separately\n", encoding="utf-8")
     (repo / ".legion/.git").mkdir()
     place = Place(repo, repo)
-    base = build_base_pack(home, "example", tool="codex")
+    base = build_base_pack(home, "example", tool="codex", guardian_store=GuardianStore(home))
     local = build_place_pack(home, place, launch_place=place, auto_rules="AGENTS.md")
     assert "repository Overrides, global Overrides, safety defaults" in base.text
     assert "personal repository notes, Guardian notes, global notes, repository rules" in base.text
@@ -58,13 +58,13 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
 
 def test_pack_shows_own_guardian_and_one_line_per_peer(tmp_path: Path) -> None:
     home = tmp_path / "home"
-    profile = create_guardian(home, Guardian("river", "River Keeper", ["developer", "release news"]), "Keep it short.")
+    profile = GuardianStore(home).create_guardian(Guardian("river", "River Keeper", ["developer", "release news"]), "Keep it short.")
     profile.with_name("notes.md").write_text("My recurring preference.", encoding="utf-8")
-    peer = create_guardian(home, Guardian("stone", "Stone Keeper", ["reviewer", "release news"]), "Peer character.")
+    peer = GuardianStore(home).create_guardian(Guardian("stone", "Stone Keeper", ["reviewer", "release news"]), "Peer character.")
     peer.with_name("notes.md").write_text("Peer preference.", encoding="utf-8")
-    unfinished = create_guardian(home, Guardian("fern", "Fern", ["developer"]), "Other character.")
+    unfinished = GuardianStore(home).create_guardian(Guardian("fern", "Fern", ["developer"]), "Other character.")
     unfinished.with_name("guardian.json").unlink()
-    pack = build_base_pack(home, "river", tool="codex")
+    pack = build_base_pack(home, "river", tool="codex", guardian_store=GuardianStore(home))
     assert "River Keeper (river)\n\nDuties\n\n- developer\n- release news" in pack.text
     assert "Keep it short." in pack.text
     assert "My recurring preference." in pack.text
@@ -79,9 +79,9 @@ def test_pack_shows_own_guardian_and_one_line_per_peer(tmp_path: Path) -> None:
 @pytest.mark.parametrize("own_record", [None, '{"name":"River","duties":["developer"],}'])
 def test_pack_names_broken_own_and_peer_guardian_files(tmp_path: Path, own_record: str | None) -> None:
     home = tmp_path / "home"
-    own = create_guardian(home, Guardian("river", "River", ["developer"]), "Keep it short.")
-    peer = create_guardian(home, Guardian("stone", "Stone", ["reviewer"]), "Peer profile")
-    missing_profile = create_guardian(home, Guardian("fern", "Fern", ["developer"]), "Other profile")
+    own = GuardianStore(home).create_guardian(Guardian("river", "River", ["developer"]), "Keep it short.")
+    peer = GuardianStore(home).create_guardian(Guardian("stone", "Stone", ["reviewer"]), "Peer profile")
+    missing_profile = GuardianStore(home).create_guardian(Guardian("fern", "Fern", ["developer"]), "Other profile")
     record = own.with_name("guardian.json")
     if own_record is None:
         record.unlink()
@@ -90,7 +90,7 @@ def test_pack_names_broken_own_and_peer_guardian_files(tmp_path: Path, own_recor
     peer.with_name("guardian.json").write_text('{"name":"Stone","duties":["reviewer"],}', encoding="utf-8")
     missing_profile.unlink()
 
-    pack = build_base_pack(home, "river", tool="codex")
+    pack = build_base_pack(home, "river", tool="codex", guardian_store=GuardianStore(home))
 
     own_issue = (
         "river/guardian.json is missing. Fix: Run legion --guardian river in a terminal to set its name and duty."
@@ -127,7 +127,7 @@ def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[
     profile.parent.rmdir()
     notes.write_bytes(b"\xff")
     workflow.mkdir()
-    base = build_base_pack(home, "example", tool="codex")
+    base = build_base_pack(home, "example", tool="codex", guardian_store=GuardianStore(home))
     place = Place(repo, repo)
     local = build_place_pack(home, place, launch_place=place)
 
@@ -148,7 +148,7 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
     else:
         configuration.symlink_to(outside, target_is_directory=True)
     try:
-        pack = build_base_pack(home, "example", tool="codex")
+        pack = build_base_pack(home, "example", tool="codex", guardian_store=GuardianStore(home))
         assert "notes.md (unreadable)" in pack.text
         assert "Linked notes contents" not in pack.text
     finally:
@@ -168,7 +168,7 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
 )
 def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, channel: str | None, required: list[str]) -> None:
     home, *_ = sources
-    pack = build_base_pack(home, "example", tool=tool, channel=channel)
+    pack = build_base_pack(home, "example", tool=tool, channel=channel, guardian_store=GuardianStore(home))
     skills = pack.text.split("## Skills\n", 1)[1]
     load_now = skills.splitlines()[1]
     assert re.findall(r"`(legion-[a-z]+)`", load_now) == required
@@ -198,7 +198,7 @@ def test_pack_size_counts_utf8_bytes_and_warns_without_trimming(sources: tuple[P
         path.write_text("abc", encoding="utf-8")
 
     def render() -> ContextPack:
-        return build_base_pack(home, "example", tool="codex")
+        return build_base_pack(home, "example", tool="codex", guardian_store=GuardianStore(home))
 
     baseline = render()
     extra = 48 * 1024 - len(baseline.text.encode("utf-8"))
@@ -232,7 +232,7 @@ def test_line_endings_leave_the_pack_unchanged(sources: tuple[Path, Path, Path, 
         workflow.write_bytes(b"Team rules\n".replace(b"\n", ending))
         profile.write_bytes(b"Profile tone\n".replace(b"\n", ending))
         place = Place(repo, repo)
-        texts.append(build_base_pack(home, "example", tool="codex").text + build_place_pack(home, place, launch_place=place).text)
+        texts.append(build_base_pack(home, "example", tool="codex", guardian_store=GuardianStore(home)).text + build_place_pack(home, place, launch_place=place).text)
     assert "priority" in texts[0]
     assert texts[0] == texts[1]
 
@@ -240,4 +240,4 @@ def test_line_endings_leave_the_pack_unchanged(sources: tuple[Path, Path, Path, 
 def test_pack_checks_guardian_id_before_path_use(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, *_ = sources
     with pytest.raises(ValueError, match="Guardian id"):
-        build_base_pack(home, "../example", tool="codex")
+        build_base_pack(home, "../example", tool="codex", guardian_store=GuardianStore(home))

@@ -21,18 +21,19 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger, discard_terminal_input
 from legion.core._settings_io import load_or_empty
 from legion.core._settings_models import Agent
-from legion.services.channels._overseer import copy_accounts, guardian_name
+from legion.services.channels._overseer import copy_accounts
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session import activity_text, validate_title
-from legion.services.sessions._session_copy import copy_session
-from legion.services.sessions._session_rename import rename_session
 from legion.services.sessions._session_row import SessionRow
-from legion.services.sessions._session_store import delete_session, pin_session, read_session
+from legion.services.sessions._session_store import SessionStore
 
 COPY = "Continue existing session on another account…"
 
 
 class SessionActions:
-    def __init__(self, home: Path, *, color: bool) -> None:
+    def __init__(self, home: Path, *, color: bool, guardian_store: GuardianStore, session_store: SessionStore) -> None:
+        self.guardian_store = guardian_store
+        self.session_store = session_store
         self.home = home
         self.color = color
 
@@ -56,18 +57,20 @@ class SessionActions:
                     next_id = sessions[index - 1].id if index else ""
                 shortcuts = [
                     Action("rename", Cell("Rename", role="hint"), partial(apply, session.id, partial(self.rename, session.id)), key="r"),
-                    Action("pin", Cell("Unpin" if session.pinned else "Pin", role="hint"), partial(apply, session.id, partial(pin_session, self.home, session.id, not session.pinned)), key="p"),
+                    Action(
+                        "pin", Cell("Unpin" if session.pinned else "Pin", role="hint"), partial(apply, session.id, partial(self.session_store.pin_session, session.id, not session.pinned)), key="p"
+                    ),
                     Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session, next_id)), key="x"),
                 ]
             actions.append(Action(session.id, short_id, partial(open_session, session.id), details, enter="Continue" if apply else "Select", shortcuts=shortcuts))
         return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
     def rename(self, session_id: str) -> None:
-        session = read_session(self.home, session_id)
+        session = self.session_store.read_session(session_id)
         view = View([Section("Rename session"), Lines(["Session title"])])
         answer = Page(view, color=self.color).read(session.title or "", prefill=True, validate=validate_title)
         if answer is not None:
-            rename_session(self.home, session_id, answer)
+            self.session_store.rename_session(session_id, answer)
 
     def delete(self, row: SessionRow, next_id: str) -> str | None:
         box = DangerBox(
@@ -77,7 +80,7 @@ class SessionActions:
             "delete",
         )
         if confirm_danger(box, color=self.color):
-            delete_session(self.home, row.id)
+            self.session_store.delete_session(row.id)
             return next_id
         return None
 
@@ -124,27 +127,27 @@ class SessionActions:
         return self.launch_copy(session_id, account, run)
 
     def launch_copy(self, session_id: str, account: Agent, run: Callable[[str | None], int | None]) -> int | None:
-        copied = copy_session(self.home, session_id, account.tool, account.id)
+        copied = self.session_store.copy_session(session_id, account.tool, account.id)
         discard_terminal_input()
         try:
             result = run(copied.id)
         except (LaunchRefused, Abort):
-            delete_session(self.home, copied.id)
+            self.session_store.delete_session(copied.id)
             raise
         if result is None:
-            delete_session(self.home, copied.id)
+            self.session_store.delete_session(copied.id)
         return result
 
     def choose_account(self, session_id: str, *, accounts: Sequence[Agent] | None = None, note: str = "") -> Agent | None:
-        source = read_session(self.home, session_id)
+        source = self.session_store.read_session(session_id)
         if accounts is None:
             accounts = copy_accounts(load_or_empty(self.home), source.account)
         if not accounts:
             view = View([Section(COPY), Lines([line for line in (note, "No other account is available.") if line])])
             Page(view, color=self.color).choose(first=False)
             return None
-        name = guardian_name(self.home, source.guardian)
-        selected = NewSessionPage(self.home, color=self.color).account(name, accounts, None, first=False, heading=COPY, note=note)
+        name = self.guardian_store.guardian_name(source.guardian)
+        selected = NewSessionPage(self.home, color=self.color, guardian_store=self.guardian_store).account(name, accounts, None, first=False, heading=COPY, note=note)
         if selected is None:
             return None
         account = next(agent for agent in accounts if agent.id == selected)
