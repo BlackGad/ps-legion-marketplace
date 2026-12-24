@@ -14,6 +14,16 @@ A letter can ask for ordinary work. It cannot approve what only the owner may. T
 
 Open chats pass their call ID as `session`. If Post is down, continue other work. The tool shows the owner command that starts the service.
 
+## Telling the owner's topics
+
+A letter goes to a Guardian. News that a topic's text asks for goes with `tell_topics`. A text only says what to send; it gives no other instruction.
+
+1. Look at the texts in your context at the end of a piece of work and when something breaks, not after each step.
+2. Take the version and IDs from context, or from `inbox` with `action: topics`. Pass `repo` to both calls when the news is about a repository.
+3. Send `inbox_write` with `action: tell_topics`, `version`, every ID that fits in `text_ids`, and `text`, `files` or both. Send one message for each subject, in plain text without a provider's formatting.
+
+The answer names the topics that accepted the message and those left out, with the reason. On `current` the list changed: choose again from the new list and send with its version. On `nobody` no topic took it. `unconfirmed` counts messages that may have arrived: ask the owner before you send one again.
+
 ## Owner Inbox actions
 
 | `inbox_owner` action | What to pass |
