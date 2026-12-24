@@ -8,11 +8,11 @@ from uuid import UUID
 
 import pytest
 from legion.core._atomic_write import FileChangedError
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions import _session_store
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_row import recent_sessions, session_rows
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 
 def test_deleted_id_stays_reserved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -22,12 +22,12 @@ def test_deleted_id_stays_reserved(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     handoff.write_text("Work to resume.", encoding="utf-8")
     if sys.platform == "win32":
         handoff.chmod(stat.S_IREAD)
-    SessionStore(tmp_path).delete_session(source.id)
-    SessionStore(tmp_path).delete_session(source.id)
+    SessionStore(tmp_path).delete(source.id)
+    SessionStore(tmp_path).delete(source.id)
     next_session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
     assert next_session.id == "1235"
     assert list((SessionStore(tmp_path).sessions_folder() / source.id).iterdir()) == []
-    assert [row.id for row in session_rows(pytest.fail, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))] == [next_session.id]
+    assert [row.id for row in session_rows(pytest.fail, stores=Stores(tmp_path))] == [next_session.id]
 
 
 def test_delete_retries_after_a_file_is_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -47,10 +47,10 @@ def test_delete_retries_after_a_file_is_closed(monkeypatch: pytest.MonkeyPatch, 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", held_open)
         with pytest.raises(OSError, match=r"^Close handoff\.md and try deleting again\.$"):
-            SessionStore(tmp_path).delete_session(source.id)
-        assert SessionStore(tmp_path).read_session(source.id).id == source.id
-    SessionStore(tmp_path).delete_session(source.id)
-    SessionStore(tmp_path).delete_session(source.id)
+            SessionStore(tmp_path).delete(source.id)
+        assert SessionStore(tmp_path).read(source.id).id == source.id
+    SessionStore(tmp_path).delete(source.id)
+    SessionStore(tmp_path).delete(source.id)
     assert list(folder.iterdir()) == []
 
 
@@ -79,7 +79,7 @@ def test_failed_copy_write_leaves_the_original_and_reserves_the_copy_id(monkeypa
         patch.setattr(Path, "replace", fail_record_write)
         with pytest.raises(OSError, match="record write failed"):
             SessionStore(tmp_path).copy_session(source.id, "claude", "claude-a")
-    assert [row.id for row in session_rows(pytest.fail, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))] == [source.id]
+    assert [row.id for row in session_rows(pytest.fail, stores=Stores(tmp_path))] == [source.id]
     assert SessionStore(tmp_path).read_handoff(source.id).text == handoff
     [reserved] = [path for path in SessionStore(tmp_path).sessions_folder().iterdir() if path.name != source.id]
     assert list(reserved.iterdir()) == []
@@ -92,7 +92,7 @@ def test_pin_and_unpin_keep_last_activity(tmp_path: Path) -> None:
     before = path.stat().st_mtime_ns
     for pinned in (True, False):
         SessionStore(tmp_path).pin_session(source.id, pinned)
-        assert SessionStore(tmp_path).read_session(source.id).pinned == pinned
+        assert SessionStore(tmp_path).read(source.id).pinned == pinned
         assert path.stat().st_mtime_ns == before
 
 
@@ -108,7 +108,7 @@ def test_edit_reloads_a_changed_record_and_keeps_the_owners_title(tmp_path: Path
 
     SessionStore(tmp_path).edit_session(source.id, pin)
     assert titles == [None, "Owner's title"]
-    final = SessionStore(tmp_path).read_session(source.id)
+    final = SessionStore(tmp_path).read(source.id)
     assert final.pinned
     assert final.title == "Owner's title"
     with pytest.raises(ValueError, match="The owner set this title"):
@@ -121,7 +121,7 @@ def test_a_write_in_progress_cannot_restore_a_removed_session(tmp_path: Path, re
     source = store.create_session("river", "codex", "codex-a", tmp_path)
 
     def change_title(session: Session) -> Session:
-        store.delete_session(session.id)
+        store.delete(session.id)
         return replace(session, title="Too late")
 
     if record == "title":
@@ -135,7 +135,7 @@ def test_a_write_in_progress_cannot_restore_a_removed_session(tmp_path: Path, re
 
         def delete_during_read(path: Path, *args: Any, **kwargs: Any) -> IO[Any]:
             if path == handoff:
-                store.delete_session(source.id)
+                store.delete(source.id)
             return open_file(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, "open", delete_during_read)
@@ -163,10 +163,10 @@ def test_copies_keep_their_line_after_a_source_is_deleted(tmp_path: Path) -> Non
     handoff = "## Now\nReview the next change.\n"
     SessionStore(tmp_path).save_handoff(source.id, handoff, tags=SessionStore(tmp_path).read_handoff(source.id).tags)
     SessionStore(tmp_path).save_thread(source.id, "example-conversation")
-    before = SessionStore(tmp_path).read_session(source.id)
+    before = SessionStore(tmp_path).read(source.id)
     copy = SessionStore(tmp_path).copy_session(source.id, "claude", "claude-a")
     latest = SessionStore(tmp_path).copy_session(copy.id, "codex", "codex-a")
-    assert SessionStore(tmp_path).read_session(source.id) == before
+    assert SessionStore(tmp_path).read(source.id) == before
     assert SessionStore(tmp_path).read_thread(source.id) == "example-conversation"
     assert SessionStore(tmp_path).read_thread(copy.id) == ""
     assert SessionStore(tmp_path).read_handoff(copy.id).text == SessionStore(tmp_path).read_handoff(latest.id).text == handoff
@@ -176,9 +176,9 @@ def test_copies_keep_their_line_after_a_source_is_deleted(tmp_path: Path) -> Non
     assert not copy.pinned
     utime(SessionStore(tmp_path).sessions_folder() / latest.id / "session.json", (1_700_000_000, 1_700_000_000))
     SessionStore(tmp_path).touch_session(copy.id)
-    assert [row.id for row in recent_sessions(session_rows(pytest.fail, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)))] == [source.id, copy.id]
-    SessionStore(tmp_path).delete_session(copy.id)
+    assert [row.id for row in recent_sessions(session_rows(pytest.fail, stores=Stores(tmp_path)))] == [source.id, copy.id]
+    SessionStore(tmp_path).delete(copy.id)
     SessionStore(tmp_path).pin_session(source.id, False)
-    rows = session_rows(pytest.fail, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
+    rows = session_rows(pytest.fail, stores=Stores(tmp_path))
     assert len(rows) == 2
     assert [row.id for row in recent_sessions(rows)] == [source.id]

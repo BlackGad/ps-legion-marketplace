@@ -23,11 +23,11 @@ class Mailbox(BaseModel):
             raise ValueError("Post needs an absolute repository address")
         return self.model_copy(update={"repository": resolve_directory(self.repository)})
 
-    def known(self, *, guardian_store: GuardianStore) -> Self:
+    def known(self, *, guardians: GuardianStore) -> Self:
         try:
             destination = self.resolved()
             project = destination.repository / PROJECT_FILE
-            if guardian_store.guardian_profile(destination.guardian).is_file() and owner_path_safe(project, destination.repository) and not project_issues(project):
+            if guardians.guardian_profile(destination.guardian).is_file() and owner_path_safe(project, destination.repository) and not project_issues(project):
                 return destination
         except (OSError, ValueError, RecursionError):
             pass

@@ -7,8 +7,7 @@ from typing import Any, Optional
 import pytest
 from legion.core._home import legion_home, selected_home
 from legion.core._launch_record import GuardianLaunch
-from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import Target, backlog_list
 from legion.services.strategy._write import write_request
 from legion.services.strategy._write_inputs import Group
@@ -130,4 +129,4 @@ def write_strategy(
     scope = target.model_dump(by_alias=True, exclude_unset=True) if target else None
     sent = {"repo": str(repo), "action": action, "item": item, "why": why, "target": scope, "intent": intent, "tags": tags}
     owner_home = legion_home(selected_home(home))
-    return write_request(group, {name: value for name, value in sent.items() if value is not None}, home, caller, guardian_store=GuardianStore(owner_home), session_store=SessionStore(owner_home))
+    return write_request(group, {name: value for name, value in sent.items() if value is not None}, Stores(owner_home), caller)

@@ -70,11 +70,11 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
         from legion.services.sessions._reads import Reads
         from legion.services.sessions._session_store import SessionStore
 
-        session_store = SessionStore(home)
-        if not record_thread(home, launch, event, session_store=session_store):
+        sessions = SessionStore(home)
+        if not record_thread(sessions, launch, event):
             return ""
         with suppress(OSError, ValueError):
-            Reads(home, launch, session_store=session_store).reset()
+            Reads(sessions, launch).reset()
     return (
         f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. Follow any recovery call in the answer. "
         "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
@@ -82,7 +82,7 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
 
 
 # Return false for a different chat inheriting the launch.
-def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object], *, session_store: SessionStore) -> bool:
+def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping[str, object]) -> bool:
     with suppress(OSError, ValueError, RecursionError):
         if not launch.session_id or not (rule := hook_rule(launch.tool, "threadEvidence")):
             return True
@@ -96,9 +96,9 @@ def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object
         # A client started from the Guardian's shell can inherit its launch ID.
         if event.get("source") in ("startup", None) and launch.thread:
             return False
-        session_store.save_thread(launch.session_id, thread)
+        sessions.save_thread(launch.session_id, thread)
         publish_launch(
-            launch_path(home, launch.launch_id),
+            launch_path(sessions.home, launch.launch_id),
             launch.tool,
             launch.account,
             guardian=launch.guardian,

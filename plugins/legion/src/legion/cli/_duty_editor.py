@@ -1,5 +1,4 @@
 from dataclasses import replace
-from pathlib import Path
 
 from legion.console import DangerBox
 from legion.console._page import confirm_danger
@@ -16,14 +15,13 @@ def _same_row(opened: list[str], index: int, current: list[str]) -> bool:
 
 
 class DutyEditor:
-    def __init__(self, home: Path, guardian: str, *, color: bool, guardian_store: GuardianStore) -> None:
-        self.guardian_store = guardian_store
-        self.home = home
+    def __init__(self, guardians: GuardianStore, guardian: str, *, color: bool) -> None:
+        self.guardians = guardians
         self.guardian = guardian
         self.color = color
 
     def edit(self, displayed: list[str], index: int | None = None) -> str | None:
-        guardian = self.guardian_store.read_guardian(self.guardian)
+        guardian = self.guardians.read_guardian(self.guardian)
         if guardian is None:
             raise ValueError(f"{self.guardian}/guardian.json is missing.")
         opened = guardian.duties
@@ -65,7 +63,7 @@ class DutyEditor:
                 selected = f"duty-{position}"
                 return replace(current, duties=duties)
 
-            self.guardian_store.edit_guardian(self.guardian, update)
+            self.guardians.edit_guardian(self.guardian, update)
 
         page = TextPage(f"{guardian.name} · Duty", "What this Guardian does.", original, limit=DUTY_LIMIT, color=self.color)
         return selected if page.edit(save=save) is not None else None
@@ -84,5 +82,5 @@ class DutyEditor:
             del duties[index]
             return replace(current, duties=duties)
 
-        updated = self.guardian_store.edit_guardian(self.guardian, remove)
+        updated = self.guardians.edit_guardian(self.guardian, remove)
         return f"duty-{min(index, len(updated.duties) - 1)}"

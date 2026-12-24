@@ -26,9 +26,9 @@ from legion.services.dispatch import (
     _runner,
     collect,
 )
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from mcp.shared.memory import create_connected_server_and_client_session
 from ssh_fake import SYSTEM, Workers
 
@@ -133,7 +133,7 @@ class Bench:
         assert self.row()["state"] == state
 
     def collect(self, *, abandon: bool = False) -> CollectResult:
-        return collect(self.home, ID, fixture_caller(self.home), abandon=abandon, guardian_store=GuardianStore(self.home), session_store=SessionStore(self.home))
+        return collect(Stores(self.home), ID, fixture_caller(self.home), abandon=abandon)
 
 
 @pytest.fixture
@@ -414,7 +414,7 @@ def test_collect_refuses_other_repository_before_any_ssh(bench: Bench, monkeypat
     bench.claim("lost")
     for abandon in (False, True):
         with pytest.raises(RepositoryError, match="Read current context"):
-            collect(bench.home, ID, fixture_caller(bench.home), abandon=abandon, guardian_store=GuardianStore(bench.home), session_store=SessionStore(bench.home))
+            collect(Stores(bench.home), ID, fixture_caller(bench.home), abandon=abandon)
     assert bench.workers.calls() == []
     assert not list(bench.output.iterdir())
 
@@ -432,7 +432,7 @@ def test_collect_leaves_an_active_runner_in_charge(bench: Bench) -> None:
 def test_the_runner_can_collect_and_only_keeps_uuid_sessions(bench: Bench, session: str) -> None:
     bench.claim("running")
     bench.seal(session=session)
-    assert _runner.collect_result(bench.home, ID, _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM), runner_pid=os.getpid(), session_store=SessionStore(bench.home)) == f"collected: dispatch {ID}"
+    assert _runner.collect_result(SessionStore(bench.home), ID, _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM), runner_pid=os.getpid()) == f"collected: dispatch {ID}"
     assert bench.row()["session_id"] == (SESSION if session == SESSION else None)
     assert bench.verbs() == ["result", "discard"]
 

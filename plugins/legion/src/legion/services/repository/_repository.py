@@ -9,7 +9,6 @@ from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
     REQUIRED_FILES,
-    resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch
 from legion.core._place import find_place
@@ -24,10 +23,10 @@ from legion.core._text import (
     imports_rules,
 )
 from legion.services.context._context import read_prompt, required_reads
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._session_removed import SessionRemovedError
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
 REV_PARSE_SECONDS = 5
@@ -186,28 +185,27 @@ def require_launch(launch: GuardianLaunch | None, place: Path | None = None) -> 
     return launch
 
 
-def recheck_launch(home: Path, launch: GuardianLaunch, place: Path | None, *, session_store: SessionStore) -> GuardianLaunch:
+def recheck_launch(sessions: SessionStore, launch: GuardianLaunch, place: Path | None) -> GuardianLaunch:
     try:
         if launch.open_chat:
-            if session_store.session_removed(launch.session_id):
+            if sessions.session_removed(launch.session_id):
                 raise SessionRemovedError(launch.session_id)
             return launch
-        current = current_guardian_launch(home, launch, session_store=session_store)
+        current = current_guardian_launch(sessions, launch)
     except ValueError as error:
         raise RepositoryError(str(error)) from None
     return require_launch(current, place)
 
 
-def require_guardian(repo: Path | None, home: Path, caller: GuardianLaunch | None, *, guardian_store: GuardianStore, session_store: SessionStore) -> GuardianLaunch:
-    home = resolve_directory(home)
-    launch = recheck_launch(home, require_launch(caller, repo), repo, session_store=session_store)
-    require_context(repo, home, launch, guardian_store=guardian_store, session_store=session_store)
+def require_guardian(repo: Path | None, stores: Stores, caller: GuardianLaunch | None) -> GuardianLaunch:
+    launch = recheck_launch(stores.sessions, require_launch(caller, repo), repo)
+    require_context(repo, stores, launch)
     return launch
 
 
-def require_context(repo: Path | None, home: Path, launch: GuardianLaunch, *, guardian_store: GuardianStore, session_store: SessionStore) -> None:
+def require_context(repo: Path | None, stores: Stores, launch: GuardianLaunch) -> None:
     try:
-        calls = required_reads(home, launch, [find_place(repo, home)] if repo is not None else [], guardian_store=guardian_store, session_store=session_store)
+        calls = required_reads(stores, launch, [find_place(repo, stores.home)] if repo is not None else [])
     except ValueError as error:
         raise RepositoryError(str(error)) from None
     if calls:

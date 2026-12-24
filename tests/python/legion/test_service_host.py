@@ -22,8 +22,7 @@ from legion.host._host_client import HostClient
 from legion.host._post_door import PostDoor
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
-from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from pydantic import SecretStr
 
 
@@ -58,7 +57,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         with (
             ThreadPoolExecutor(max_workers=1) as workers,
             TestClient(
-                make_app(publication, lambda: shutdowns.append(True), PostDoor(tmp_path, None, workers, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))),
+                make_app(publication, lambda: shutdowns.append(True), PostDoor(Stores(tmp_path), None, workers)),
                 base_url="http://127.0.0.1:9090",
             ) as client,
         ):
@@ -178,7 +177,7 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
     with ThreadPoolExecutor(max_workers=1) as workers:
-        app = make_app(state, lambda: None, PostDoor(tmp_path, None, workers, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)))
+        app = make_app(state, lambda: None, PostDoor(Stores(tmp_path), None, workers))
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False

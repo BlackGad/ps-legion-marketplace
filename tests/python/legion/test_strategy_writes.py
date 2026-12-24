@@ -17,9 +17,8 @@ from legion.core._launch_record import launch_path
 from legion.core._run import RunResult, run_command
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _repository
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
     Target,
@@ -136,7 +135,7 @@ def owner_of(repo: Path, mode: Mode) -> Path:
 
 
 def initialize_activity(repo: Path) -> None:
-    with session(repo, repo.parent, operation="read"):
+    with session(repo, operation="read"):
         pass
 
 
@@ -1134,10 +1133,10 @@ def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: M
     hook.unlink()
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     with pytest.raises(StrategyError, match=r"commit or restore .* first"):
-        repair(repo, repo.parent, fixture_caller(repo.parent), guardian_store=GuardianStore(repo.parent), session_store=SessionStore(repo.parent))
+        repair(repo, Stores(repo.parent), fixture_caller(repo.parent))
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     git(owner, "commit", "--quiet", "-m", "Reconcile the interrupted write")
-    assert repair(repo, repo.parent, fixture_caller(repo.parent), guardian_store=GuardianStore(repo.parent), session_store=SessionStore(repo.parent)).startswith("repaired:")
+    assert repair(repo, Stores(repo.parent), fixture_caller(repo.parent)).startswith("repaired:")
     mcp_write(repo, "backlog_write", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     assert subject(owner) == 'backlog: add "Retried"'
 
@@ -1905,7 +1904,7 @@ def test_write_and_repair_without_a_guardian_launch_change_nothing(shared_repo: 
     with pytest.raises(StrategyError, match=message):
         write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent, caller=fixture_caller(shared_repo.parent))
     with pytest.raises(StrategyError, match=message):
-        repair(shared_repo, shared_repo.parent, fixture_caller(shared_repo.parent), guardian_store=GuardianStore(shared_repo.parent), session_store=SessionStore(shared_repo.parent))
+        repair(shared_repo, Stores(shared_repo.parent), fixture_caller(shared_repo.parent))
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")) == before
     assert not (shared_repo / ".legion/temp/activity.json").exists()
 

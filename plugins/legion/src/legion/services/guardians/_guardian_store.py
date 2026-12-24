@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -7,6 +9,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from legion.core import _settings_io
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
@@ -22,7 +25,9 @@ from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_text import GuardianText, GuardianTextField
 from legion.services.guardians._overseer_error import OverseerError
-from legion.services.sessions._session_store import SessionStore
+
+if TYPE_CHECKING:
+    from legion.services.stores import Stores
 
 GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
 GUARDIAN_FOLDER_FIX = "Use a readable .legion/guardians folder without links"
@@ -262,32 +267,6 @@ class GuardianStore:
         settings = _settings_io.load_or_empty(self.home, references=False)
         return [channel.id for channel in settings.channels if channel.guardian == guardian]
 
-    def delete_guardian(self, guardian: str, sessions: SessionStore, *, remove_channel: Callable[[str], str]) -> str:
-        check_guardian_id(guardian)
-        folder = self.guardians_folder() / guardian
-        if not owner_path_safe(folder, self.home) or (folder.exists() and not folder.is_dir()):
-            raise ValueError(f"Guardian {guardian} needs a regular folder without links.")
-        if not folder.is_dir():
-            return f"skip: Guardian {guardian} (already done)"
-        links = self.guardian_channel_links(guardian)
-        for link in links:
-            remove_channel(link)
-
-        owned = [session for session in sessions.list_sessions(lambda _: None) if session.guardian == guardian]
-        for session in owned:
-            sessions.delete_session(session.id)
-
-        if not owner_path_safe(folder, self.home):
-            raise ValueError(f"{guardian} needs a regular folder without links.")
-        try:
-            # Keep the profile until the rest is gone so a repeat can find the Guardian.
-            removed = clear_folder(folder, last="profile.md")
-        except FolderEntryBusyError as error:
-            raise ValueError(str(error)) from None
-        if not links and not owned and not removed:
-            return f"skip: Guardian {guardian} (already done)"
-        return f"deleted: Guardian {guardian}"
-
     @property
     def _root(self) -> Path:
         return self.home / ".legion" / "guardians"
@@ -354,3 +333,30 @@ class GuardianStore:
         except (OSError, ValueError):
             pass
         return guardian
+
+
+def delete_guardian(stores: Stores, guardian: str, *, remove_channel: Callable[[str], str]) -> str:
+    check_guardian_id(guardian)
+    folder = stores.guardians.guardians_folder() / guardian
+    if not owner_path_safe(folder, stores.home) or (folder.exists() and not folder.is_dir()):
+        raise ValueError(f"Guardian {guardian} needs a regular folder without links.")
+    if not folder.is_dir():
+        return f"skip: Guardian {guardian} (already done)"
+    links = stores.guardians.guardian_channel_links(guardian)
+    for link in links:
+        remove_channel(link)
+
+    owned = [session for session in stores.sessions.list_sessions(lambda _: None) if session.guardian == guardian]
+    for session in owned:
+        stores.sessions.delete(session.id)
+
+    if not owner_path_safe(folder, stores.home):
+        raise ValueError(f"{guardian} needs a regular folder without links.")
+    try:
+        # Keep the profile until the rest is gone so a repeat can find the Guardian.
+        removed = clear_folder(folder, last="profile.md")
+    except FolderEntryBusyError as error:
+        raise ValueError(str(error)) from None
+    if not links and not owned and not removed:
+        return f"skip: Guardian {guardian} (already done)"
+    return f"deleted: Guardian {guardian}"

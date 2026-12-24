@@ -40,16 +40,16 @@ def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> Non
     publish_launch(path, "codex", "codex-a", guardian="stone", repo=tmp_path, channel="", session_id=record.id)
     call_id = open_chat_launch(opened).call_id
 
-    assert GuardianCaller(tmp_path, {}, session_store=SessionStore(tmp_path)).find() is None
-    assert GuardianCaller(tmp_path, {}, session_store=SessionStore(tmp_path)).find(call_id) == open_chat_launch(opened)
-    launched = GuardianCaller(tmp_path, {LAUNCH_ID: launch_id}, session_store=SessionStore(tmp_path))
+    assert GuardianCaller(SessionStore(tmp_path), {}).find() is None
+    assert GuardianCaller(SessionStore(tmp_path), {}).find(call_id) == open_chat_launch(opened)
+    launched = GuardianCaller(SessionStore(tmp_path), {LAUNCH_ID: launch_id})
     launch = launched.find()
     assert launch is not None
     assert launch.guardian == "stone"
     with pytest.raises(ValueError, match="This call ID is not for this launch"):
         launched.find(call_id)
     with pytest.raises(ValueError, match=MEMBER):
-        GuardianCaller(tmp_path, {LAUNCH_ID: launch_id, "LEGION_TASK": "task.md"}, session_store=SessionStore(tmp_path)).find("wrong")
+        GuardianCaller(SessionStore(tmp_path), {LAUNCH_ID: launch_id, "LEGION_TASK": "task.md"}).find("wrong")
 
 
 def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,14 +109,14 @@ def test_short_id_copies_title_and_handoff(tmp_path: Path) -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as client:
             continued = await client.call_tool("overseer", {"session": old.id, "path": str(folder), "max_tokens": 0})
             river = attached(continued)
-            copied = SessionStore(tmp_path).read_session(river[:4])
+            copied = SessionStore(tmp_path).read(river[:4])
             assert f"copy of session {old.id}" in answer(continued)
             assert (copied.title, copied.copy_root, copied.folder) == ("Review shop", old.id, folder)
             assert SessionStore(tmp_path).read_handoff(copied.id).text == SessionStore(tmp_path).read_handoff(old.id).text
             overview = await client.call_tool("status", {"session": river, "max_tokens": 0})
             assert not overview.isError, answer(overview)
             assert (overview.structuredContent or {})["result"]["repository"]["handoff"] == "ok"
-            SessionStore(tmp_path).delete_session(copied.id)
+            SessionStore(tmp_path).delete(copied.id)
             for tool, selector in (("context", river), ("overseer", copied.id)):
                 removed = await client.call_tool(tool, {"session": selector})
                 assert removed.isError

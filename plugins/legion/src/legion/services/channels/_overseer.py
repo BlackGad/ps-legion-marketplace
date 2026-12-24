@@ -53,6 +53,7 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._overseer_error import OverseerError
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 LAUNCH_OPTIONS = "legion --guardian <id> --account <id>"
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
@@ -327,43 +328,43 @@ def _refresh_telegram_menu(channel: str | None, home: Path) -> None:
         click.echo(f"warning: Telegram menu for channel {channel}: {reason}", err=True)
 
 
-def _announce_context_size(home: Path, context: GuardianLaunch, *, guardian_store: GuardianStore, session_store: SessionStore) -> None:
+def _announce_context_size(stores: Stores, context: GuardianLaunch) -> None:
     try:
-        warning = overseer_pack(home, context, guardian_store=guardian_store, session_store=session_store).size_warning
+        warning = overseer_pack(stores, context).size_warning
     except Exception:
         return  # The size preview must not prevent a session from starting.
     if warning:
         click.echo(warning, err=True)
 
 
-def _admit_session(repo: Path, launch: Launch, guardian: str, agent: Agent, unstarted: ExitStack, *, session_store: SessionStore) -> None:
+def _admit_session(repo: Path, launch: Launch, guardian: str, agent: Agent, unstarted: ExitStack, *, sessions: SessionStore) -> None:
     if launch.pairing is not None:
         return
     if not launch.session_id:
-        session = session_store.create_session(guardian, agent.tool, agent.id, repo)
+        session = sessions.create_session(guardian, agent.tool, agent.id, repo)
         launch.session_id = session.id
-        unstarted.callback(_discard_unstarted_session, launch, session.last_activity, session_store=session_store)
+        unstarted.callback(_discard_unstarted_session, launch, session.last_activity, sessions=sessions)
         if launch.thread:
-            session_store.save_thread(launch.session_id, launch.thread)
+            sessions.save_thread(launch.session_id, launch.thread)
         return
-    session = session_store.read_session(launch.session_id)
+    session = sessions.read(launch.session_id)
     same_folder = _home.same_path(session.folder, _home.resolve_directory(repo))
     if session.guardian != guardian or session.tool != agent.tool or session.account != agent.id or not same_folder:
         raise OverseerError(f"session {session.id} changed during launch; run legion again")
-    session_store.touch_session(session.id)
+    sessions.touch_session(session.id)
     if launch.new_conversation and launch.thread:
         try:
-            session_store.save_thread(session.id, launch.thread)
+            sessions.save_thread(session.id, launch.thread)
         except (OSError, ValueError) as error:
             click.echo(f"Could not record the new conversation for session {session.id}. {error}", err=True)
 
 
-def _discard_unstarted_session(launch: Launch, created_activity: datetime, *, session_store: SessionStore) -> None:
-    if session_store.session_removed(launch.session_id):
+def _discard_unstarted_session(launch: Launch, created_activity: datetime, *, sessions: SessionStore) -> None:
+    if sessions.session_removed(launch.session_id):
         return
-    session = session_store.read_session(launch.session_id)
+    session = sessions.read(launch.session_id)
     if session.last_activity == created_activity:
-        session_store.remove_unstarted_session(session.id)
+        sessions.remove_unstarted_session(session.id)
 
 
 def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None:
@@ -378,28 +379,28 @@ def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None
 
 
 @contextmanager
-def _launch_identity(launch: Launch, *, guardian_store: GuardianStore) -> Iterator[None]:
+def _launch_identity(launch: Launch, *, guardians: GuardianStore) -> Iterator[None]:
     guardian = launch.guardian
-    existing = guardian_store.read_identity(guardian, profile=launch.profile)
+    existing = guardians.read_identity(guardian, profile=launch.profile)
     identity = launch.identity
     if existing is None and identity is None:
-        raise guardian_store.missing_identity(guardian)
+        raise guardians.missing_identity(guardian)
     yield
     if existing is None and identity is not None:
         if launch.profile is None:
-            guardian_store.save_guardian(identity)
+            guardians.save_guardian(identity)
         else:
-            guardian_store.create_guardian(identity, launch.profile)
+            guardians.create_guardian(identity, launch.profile)
 
 
-def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None, guardian_store: GuardianStore, session_store: SessionStore) -> int:
+def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None, stores: Stores) -> int:
     guardian = launch.guardian
     home = Path(launch.home)
     resumed = bool(launch.session_id)
     warnings: list[str] = []
     with ExitStack() as registration, ExitStack() as unstarted:
         needs_token = None
-        with _launch_identity(launch, guardian_store=guardian_store):
+        with _launch_identity(launch, guardians=stores.guardians):
             settings = _settings_io.load(home)
             try:
                 agent = _channel.require_agent(settings, launch.account)
@@ -420,8 +421,8 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
             kind, token = needs_token
             _create_pairing_folder(kind, token, pairing_command)
             return 0
-        _admit_session(repo, launch, guardian, agent, unstarted, session_store=session_store)
-        guardian_store.check_choice(guardian, None)
+        _admit_session(repo, launch, guardian, agent, unstarted, sessions=stores.sessions)
+        stores.guardians.check_choice(guardian, None)
         _stop_event.discard_crashed_launches(home)
         registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
         channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
@@ -431,8 +432,8 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
         _announce_session(launch, connection, resumed=resumed)
         context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing, launch.session_id)
         if launch.session_id:
-            registration.callback(Reads(home, context, session_store=session_store).discard)
-        _announce_context_size(home, context, guardian_store=guardian_store, session_store=session_store)
+            registration.callback(Reads(stores.sessions, context).discard)
+        _announce_context_size(stores, context)
         with ExitStack() as receivers:
 
             def prepare_session(environment: dict[str, str]) -> None:
@@ -508,9 +509,10 @@ def check_pairing_account(settings: PersonalisationSettings, kind: str, account:
         raise OverseerError(f"pairing requires a {tool_label(required)} subscription account")
 
 
-def pairing_channels(settings: PersonalisationSettings, kind: str, home: Path, *, guardian_store: GuardianStore) -> dict[str, str | None]:
+def pairing_channels(settings: PersonalisationSettings, kind: str, guardians: GuardianStore) -> dict[str, str | None]:
+    home = guardians.home
     _, state = _pairing_descriptor(kind)
-    channels: dict[str, str | None] = {row.id: guardian_store.guardian_name(row.guardian) for row in settings.channels if row.kind == kind}
+    channels: dict[str, str | None] = {row.id: guardians.guardian_name(row.guardian) for row in settings.channels if row.kind == kind}
     bound = {row.id for row in settings.channels}
     folder = _home.channel_folder(state.folder, "", home)
     if _home.owner_path_safe(folder, home) and folder.is_dir():
@@ -559,7 +561,7 @@ def launch_folder(path: Path) -> Path:
 
 def prepare_launch(
     repo: Path,
-    home: Path,
+    stores: Stores,
     settings: PersonalisationSettings,
     choice: GuardianChoice,
     *,
@@ -570,11 +572,10 @@ def prepare_launch(
     arguments: tuple[str, ...],
     no_channel: bool,
     pairing: tuple[str, str] | None = None,
-    guardian_store: GuardianStore,
-    session_store: SessionStore,
 ) -> Launch:
+    home = stores.home
     guardian = choice.id
-    guardian_store.choose(choice)
+    stores.guardians.choose(choice)
     if pairing is not None:
         pairing_kind, pair = pairing
         _check_pairing_rows(settings, pairing_kind, pair, guardian)
@@ -588,7 +589,7 @@ def prepare_launch(
         except OverseerError as error:
             if error.accounts:
                 eligible = {(agent.id, agent.tool) for agent in error.accounts}
-                for session in session_store.list_sessions(lambda _warning: None):
+                for session in stores.sessions.list_sessions(lambda _warning: None):
                     if session.guardian == guardian and (session.account, session.tool) in eligible and _home.same_path(session.folder, repo):
                         error.last = session.account
                         break
@@ -599,21 +600,20 @@ def prepare_launch(
 
 
 def continue_session(
-    home: Path,
+    stores: Stores,
     session_id: str,
     *,
     after_start: Callable[[], None] | None = None,
     channels: tuple[str, ...] = (),
     no_channel: bool = False,
     arguments: tuple[str, ...] = (),
-    guardian_store: GuardianStore,
-    session_store: SessionStore,
 ) -> int:
+    home = stores.home
     session_id = session_id.lower()
     if not SHORT_ID.fullmatch(session_id):
         raise OverseerError("Use the four-character short ID shown in the session list.")
     try:
-        session = session_store.read_session(session_id)
+        session = stores.sessions.read(session_id)
     except ValueError:
         raise OverseerError(f"Session {session_id} is missing or unreadable, so check the short ID in the session list.") from None
     try:
@@ -631,18 +631,18 @@ def continue_session(
             message,
             accounts=copy_accounts(settings, session.account),
         )
-    if not guardian_store.guardian_profile(session.guardian).is_file():
+    if not stores.guardians.guardian_profile(session.guardian).is_file():
         raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
-    guardian_store.require_identity(session.guardian)
+    stores.guardians.require_identity(session.guardian)
     thread = ""
     with suppress(ValueError):
-        thread = session_store.read_thread(session_id)
+        thread = stores.sessions.read_thread(session_id)
     planned, words = _session_plan(agent, thread, home)
     resume = bool(thread and planned == thread and words)
     launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
     launch.thread = planned
     launch.new_conversation = not resume
-    return start_launch(repo, launch, after_start=after_start, guardian_store=guardian_store, session_store=session_store)
+    return start_launch(repo, launch, after_start=after_start, stores=stores)
 
 
 def _launch_with_channels(

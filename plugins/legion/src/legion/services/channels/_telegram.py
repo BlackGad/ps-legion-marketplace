@@ -339,7 +339,8 @@ def menu(channel: str, home: Path) -> str:
     return "set: telegram menu" if changed else "skip: telegram menu (already done)"
 
 
-def finish_pairing(channel: str, home: Path, guardian: str, *, guardian_store: GuardianStore) -> str:
+def finish_pairing(channel: str, guardians: GuardianStore, guardian: str) -> str:
+    home = guardians.home
     for binding in _settings_io.load(home).channels:
         if binding.id == channel or (binding.kind == "telegram" and binding.guardian == guardian):
             return f"skip: channel {binding.id} (already done)"
@@ -363,7 +364,7 @@ def finish_pairing(channel: str, home: Path, guardian: str, *, guardian_store: G
         return True
 
     try:
-        _channel.add(home, channel, "telegram", str(chat_ids[0]), guardian, wait=False, verify=check_access, guardian_store=guardian_store)
+        _channel.add(guardians, channel, "telegram", str(chat_ids[0]), guardian, wait=False, verify=check_access)
     except TelegramError as error:
         return str(error)
     except (_channel.ChannelError, _settings_io.SettingsError, Timeout):

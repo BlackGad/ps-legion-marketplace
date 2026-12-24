@@ -8,7 +8,6 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from legion.core._home import (
-    legion_home,
     owner_path_safe,
     resolve_directory,
     same_path,
@@ -132,8 +131,8 @@ def _strategy(repo: Path) -> BriefStrategy:
     )
 
 
-def takeover_brief(folder: Path, home: Path | None, caller: GuardianLaunch | None, *, progress: Callable[[str], None] | None = None, session_store: SessionStore) -> TakeoverBrief:
-    home = resolve_directory(legion_home(home))
+def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
+    home = resolve_directory(sessions.home)
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot read a takeover brief.")
     place = find_place(folder, home)
@@ -156,7 +155,7 @@ def takeover_brief(folder: Path, home: Path | None, caller: GuardianLaunch | Non
     tags: dict[str, str] = {}
     handoff_warning = []
     if launch.session:
-        handoff = session_store.read_handoff(launch.session)
+        handoff = sessions.read_handoff(launch.session)
         data = handoff.text.encode("utf-8") if handoff.text is not None and handoff.state != "damaged" else None
         truncated = data is not None and len(data) > FILE_BYTES
         preview = data[:FILE_BYTES].decode("utf-8", errors="ignore") if data is not None else None

@@ -1,6 +1,5 @@
 from collections.abc import Iterable
 from contextlib import suppress
-from pathlib import Path
 
 from legion.core._home import resolve_directory
 from legion.core._launch_record import (
@@ -25,26 +24,26 @@ def open_chat_launch(session: Session) -> GuardianLaunch:
     )
 
 
-def current_guardian_launch(home: Path, launch: GuardianLaunch, *, session_store: SessionStore) -> GuardianLaunch | None:
+def current_guardian_launch(sessions: SessionStore, launch: GuardianLaunch) -> GuardianLaunch | None:
     # Recheck a known receipt at a write boundary without identifying the caller again.
     if launch.open_chat:
-        if session_store.session_removed(launch.session_id):
+        if sessions.session_removed(launch.session_id):
             raise SessionRemovedError(launch.session_id)
         try:
-            record = session_store.read_session(launch.session_id)
+            record = sessions.read(launch.session_id)
         except ValueError:
             return None
         return open_chat_launch(record) if record.open_launch_id == launch.launch_id else None
-    current = read_guardian_launch(home, launch.launch_id)
-    if current and current.session_id and session_store.session_removed(current.session_id):
+    current = read_guardian_launch(sessions.home, launch.launch_id)
+    if current and current.session_id and sessions.session_removed(current.session_id):
         raise SessionRemovedError(current.session_id)
     return current
 
 
-def session_activity_labels(launches: Iterable[GuardianLaunch], *, session_store: SessionStore) -> list[str]:
+def session_activity_labels(launches: Iterable[GuardianLaunch], *, sessions: SessionStore) -> list[str]:
     labels = []
     for identifier in sorted({launch.session_id for launch in launches}):
         with suppress(ValueError):
-            at = session_store.read_session(identifier).last_activity
+            at = sessions.read(identifier).last_activity
             labels.append(f"session {identifier} ({activity_text(at)})")
     return labels

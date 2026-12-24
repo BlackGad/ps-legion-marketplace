@@ -76,7 +76,7 @@ def test_channel_tool_reports_a_deleted_session(home: Path, monkeypatch: pytest.
     session = SessionStore(home).create_session("keeper", "claude", "claude1", home)
     publish_launch(launch_path(home, identifier), "claude", "claude1", guardian="keeper", repo=home, channel="", session_id=session.id)
     monkeypatch.setenv(LAUNCH_ID, identifier)
-    SessionStore(home).delete_session(session.id)
+    SessionStore(home).delete(session.id)
     assert run(["--home", str(home), "mcp", "channel"]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert answer["error"]["message"] == f"Session {session.id} was removed."
@@ -168,7 +168,7 @@ def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path, active: boo
         session = SessionStore(home).create_session("keeper", "claude", "claude1", home)
         publish_launch(launch_path(home, "a" * 32), session.tool, session.account, guardian=session.guardian, repo=home, channel="stale", session_id=session.id)
         expected += f" from session {session.id} (active just now)."
-    assert _channel.remove(home, "stale", session_store=SessionStore(home)) == expected
+    assert _channel.remove(SessionStore(home), "stale") == expected
     assert saved_channels(home) == [data["channels"][1]]
 
 

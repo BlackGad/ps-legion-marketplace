@@ -29,10 +29,9 @@ from legion.services.dispatch import (
     container_environments,
 )
 from legion.services.dispatch._exchange import CollectError, settlement_lock, stream_destinations
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import RepositoryError
-from legion.services.sessions._session_store import SessionStore
 from legion.services.status import StatusReport, status
+from legion.services.stores import Stores
 from test_accounts import memory_authority
 from test_dispatch_failures import TOKEN, _seal
 
@@ -211,7 +210,7 @@ def test_manual_and_late_collect_log_recorded_state(local: Path, pending_collect
         assert _journal.finish(pending_collect, "run-1", os.getpid(), "stopped", exit_code=None)
     _seal(pending_collect, b"", code, has_report=True)
 
-    result = collect(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect))
+    result = collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect))
     assert result.state == "settled"
     assert result.message.startswith("collected: dispatch run-1")
     entry = test_activity.entries(local)[-1]
@@ -241,8 +240,8 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
     with monkeypatch.context() as filesystem:
         filesystem.setattr(shutil, "rmtree", deny_discard)
         with pytest.raises(CollectError, match="fixture denied discard"):
-            collect(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect))
-    assert collect(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect)).model_dump() == {
+            collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect))
+    assert collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).model_dump() == {
         "state": "settled",
         "message": "skip: dispatch run-1 (already collected)",
     }
@@ -252,17 +251,11 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
     with monkeypatch.context() as caller:
         caller.delenv("LEGION_LAUNCH_ID")
         with pytest.raises(RepositoryError, match="no Guardian launch for"):
-            close_dispatch(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect))
+            close_dispatch(Stores(pending_collect), "run-1", fixture_caller(pending_collect))
     assert test_activity.store(local) == activity_before_close
     assert _journal.get(pending_collect, "run-1") == row_before_close
-    assert (
-        close_dispatch(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect)).splitlines()[0]
-        == "closed: dispatch run-1"
-    )
-    assert (
-        close_dispatch(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect)).splitlines()[0]
-        == "skip: dispatch run-1 (already closed)"
-    )
+    assert close_dispatch(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).splitlines()[0] == "closed: dispatch run-1"
+    assert close_dispatch(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).splitlines()[0] == "skip: dispatch run-1 (already closed)"
     assert [(entry["what"], entry["by"]) for entry in test_activity.entries(local)[len(before) :]] == [
         ("dispatch: collected run-1 done", "guardian-b"),
         ("dispatch: closed run-1", "guardian-b"),
@@ -294,10 +287,7 @@ def test_sealed_abandon_refusal_logs_nothing(local: Path, pending_collect: Path,
         "message": "dispatch run-1 has a result ready; run legion mcp dispatch -p action collect -p id run-1",
     }
     assert test_activity.entries(local) == before
-    assert (
-        collect(pending_collect, "run-1", fixture_caller(pending_collect), guardian_store=GuardianStore(pending_collect), session_store=SessionStore(pending_collect)).message
-        == "collected: dispatch run-1"
-    )
+    assert collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).message == "collected: dispatch run-1"
     assert [entry["what"] for entry in test_activity.entries(local)[len(before) :]] == ["dispatch: collected run-1 done"]
 
 
@@ -318,7 +308,7 @@ def test_busy_log_does_not_fail_collect(local: Path, pending_collect: Path, monk
 @pytest.mark.integration
 def test_cli_status_json_is_model_dump(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
-    expected = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).model_dump(mode="json")
+    expected = status(repo, Stores(home)).model_dump(mode="json")
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "data": expected, "warnings": [], "error": None}
 
@@ -588,7 +578,7 @@ def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Pat
 def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     received: list[Path | None] = []
-    report = status(tmp_path, tmp_path / "owner", guardian_store=GuardianStore(tmp_path / "owner"), session_store=SessionStore(tmp_path / "owner"))
+    report = status(tmp_path, Stores(tmp_path / "owner"))
 
     def status_report(_repo: Path, home: Path | None, **_options: object) -> StatusReport:
         received.append(home)

@@ -14,6 +14,7 @@ from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status import status
+from legion.services.stores import Stores
 from rich import console as rich_console
 
 pytest_plugins = ["status_parity"]
@@ -50,7 +51,7 @@ def test_account_list_prints_one_aligned_row_per_account(parity_home: tuple[Path
 
 def test_account_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
-    expected = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).model_dump(mode="json")["accounts"]
+    expected = status(repo, Stores(home)).model_dump(mode="json")["accounts"]
     assert run(["--home", str(home), "account", "list", "--json", "--width", "9", "--no-color"]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["data"] == expected
@@ -102,7 +103,7 @@ def test_channel_list_prints_kind_guardian_and_supported_tools(parity_home: tupl
 def test_channel_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     add_guardian(home)
-    expected = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).model_dump(mode="json")["channels"]
+    expected = status(repo, Stores(home)).model_dump(mode="json")["channels"]
     assert expected
     assert run(["--home", str(home), "channel", "list", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"] == expected
@@ -135,7 +136,7 @@ def test_empty_json_list_is_an_empty_array(tmp_path: Path, capsys: pytest.Captur
 
 def test_settings_problems_are_counted_and_point_to_status(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
-    count = len(status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).problems)
+    count = len(status(repo, Stores(home)).problems)
     assert count > 0
     assert run(["--home", str(home), "channel", "list"]) == 0
     output = capsys.readouterr()
@@ -302,7 +303,7 @@ def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_p
     title = "Shop: fix [payment] €"
     assert run([*root, "rename", "A1", title]) == 0
     assert capsys.readouterr().out == "Renamed session a100.\n"
-    session = SessionStore(tmp_path).read_session("a100")
+    session = SessionStore(tmp_path).read("a100")
     assert session.title == title
     assert session.title_by_owner is True
     assert session.last_activity > now
@@ -358,14 +359,14 @@ def test_session_rename_reports_an_unreadable_exact_match(tmp_path: Path, capsys
 def test_session_rename_accepts_joiners_and_titles_up_to_60_characters(tmp_path: Path, title: str) -> None:
     write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
     assert run(["--home", str(tmp_path), "session", "rename", "a100", title]) == 0
-    assert SessionStore(tmp_path).read_session("a100").title == title
+    assert SessionStore(tmp_path).read("a100").title == title
 
 
 def test_session_rename_explains_the_title_length_limit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
     assert run(["--home", str(tmp_path), "session", "rename", "a100", "x" * 61]) == 1
     assert "at most 60 characters" in capsys.readouterr().err
-    assert SessionStore(tmp_path).read_session("a100").title is None
+    assert SessionStore(tmp_path).read("a100").title is None
 
 
 @pytest.mark.parametrize(("name", "duty"), [("Ri\x9bver", "Build the shop"), ("River", "Build\x1b the shop")])

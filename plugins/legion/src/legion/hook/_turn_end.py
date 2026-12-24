@@ -33,8 +33,8 @@ from legion.services.sessions._reads import Reads
 
 if TYPE_CHECKING:
     from legion.core._place import Place
-    from legion.services.guardians._guardian_store import GuardianStore
     from legion.services.sessions._session_store import SessionStore
+    from legion.services.stores import Stores
 
 BUDGET_SECONDS = 3.0
 
@@ -58,31 +58,29 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         if not rule or event.get(rule[0]) != rule[1]:
             return "{}"
 
-        from legion.services.guardians._guardian_store import GuardianStore
-        from legion.services.sessions._session_store import SessionStore
+        from legion.services.stores import Stores
 
-        answer = _decide(event, home, environment, deadline, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        answer = _decide(event, Stores(home), environment, deadline, launch)
     except Exception:
         answer = {}
     return json.dumps(answer, separators=(",", ":"))
 
 
-def _decide(
-    event: Mapping[str, object], home: Path, environment: Mapping[str, str], deadline: float, launch: GuardianLaunch, *, guardian_store: GuardianStore, session_store: SessionStore
-) -> dict[str, str]:
+def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[str, str], deadline: float, launch: GuardianLaunch) -> dict[str, str]:
+    home = stores.home
     from legion.core._place import find_place
     from legion.services.channels import _channel
     from legion.services.channels._telegram import finish_pairing
     from legion.services.dispatch import attention, attention_reason
     from legion.services.installation._update import stale_skills
 
-    session_store.touch_session(launch.session_id)
+    stores.sessions.touch_session(launch.session_id)
     pairing = environment.get(PAIRING, "")
     if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
         cwd = event.get("cwd")
         repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
         if same_path(find_repo_root(launch.repo), repo):
-            result = finish_pairing(pairing, home, launch.guardian, guardian_store=guardian_store)
+            result = finish_pairing(pairing, stores.guardians, launch.guardian)
             return {"systemMessage": result} if result else {}
     if time.monotonic() >= deadline:
         return {}
@@ -95,10 +93,8 @@ def _decide(
     context_messages = ""
     try:
         launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
-        places = _session_places(home, launch, launch_place, session_store=session_store)
-        if (context_messages := _context_reason(home, launch, places, launch_place, guardian_store=guardian_store, session_store=session_store)) and (
-            versions := stale_skills(launch.tool, environment)
-        ):
+        places = _session_places(stores.sessions, launch, launch_place)
+        if (context_messages := _context_reason(stores, launch, places, launch_place)) and (versions := stale_skills(launch.tool, environment)):
             loaded, installed = versions
             context_messages += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
     except (OSError, RuntimeError, ValueError):
@@ -108,32 +104,33 @@ def _decide(
     return {"decision": "block", "reason": "\n".join(reasons)} if reasons else {}
 
 
-def _session_places(home: Path, launch: GuardianLaunch, launch_place: Place | None, *, session_store: SessionStore) -> list[Place]:
+def _session_places(sessions: SessionStore, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:
     from legion.core._place import find_place
 
     places = {launch_place.key: launch_place} if launch_place else {}
     if launch.session_id:
         with suppress(OSError, RuntimeError, ValueError):
-            for path in Reads(home, launch, session_store=session_store).places():
+            for path in Reads(sessions, launch).places():
                 if path.is_dir() and (launch_place is None or not same_path(path, launch_place.worktree)):
-                    place = find_place(path, home)
+                    place = find_place(path, sessions.home)
                     places[place.key] = place
     return list(places.values())
 
 
-def _context_reason(home: Path, launch: GuardianLaunch, places: list[Place], launch_place: Place | None, *, guardian_store: GuardianStore, session_store: SessionStore) -> str:
+def _context_reason(stores: Stores, launch: GuardianLaunch, places: list[Place], launch_place: Place | None) -> str:
+    home = stores.home
     from legion.core._settings_io import SettingsError, load_or_empty
     from legion.core._settings_models import DEFAULT_REREAD_HOURS
     from legion.services.context._context import read_prompt, required_reads
 
-    if not launch.session_id or session_store.session_removed(launch.session_id):
+    if not launch.session_id or stores.sessions.session_removed(launch.session_id):
         return ""
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
             hours = load_or_empty(home, references=False).reread_hours
     problems: list[str] = []
-    calls = required_reads(home, launch, places, hours=hours, launch_place=launch_place, problems=problems, guardian_store=guardian_store, session_store=session_store)
+    calls = required_reads(stores, launch, places, hours=hours, launch_place=launch_place, problems=problems)
     if calls:
         problems.insert(0, read_prompt(calls))
     return "\n".join(problems)

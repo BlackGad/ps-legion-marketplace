@@ -24,6 +24,7 @@ from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 if TYPE_CHECKING:
     from legion.services.channels._overseer import Launch
@@ -73,9 +74,9 @@ def read_contexts(home: Path, launch_id: str) -> None:
     launch = read_guardian_launch(home, launch_id)
     assert launch is not None
     place = find_place(launch.repo, home)
-    reads = Reads(home, launch, session_store=SessionStore(home))
-    reads.record("", overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag, reads.generation)
-    reads.record(place.key, overseer_pack(home, launch, place, guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag, reads.generation)
+    reads = Reads(SessionStore(home), launch)
+    reads.record("", overseer_pack(Stores(home), launch).read_tag, reads.generation)
+    reads.record(place.key, overseer_pack(Stores(home), launch, place).read_tag, reads.generation)
 
 
 # A member cannot run `legion run`; Legion starts a member through this function, so member tests call it the same way.
@@ -94,12 +95,11 @@ def start_prepared(repo: Path, launch: Launch) -> subprocess.Popen[str]:
         "import json, sys\n"
         "from pathlib import Path\n"
         "from legion.services.channels import _overseer\n"
-        "from legion.services.guardians._guardian_store import GuardianStore\n"
-        "from legion.services.sessions._session_store import SessionStore\n"
+        "from legion.services.stores import Stores\n"
         "values = json.loads(sys.argv[2])\n"
         "if values['identity'] is not None: values['identity'] = _overseer.Guardian(**values['identity'])\n"
         "home = Path(values['home'])\n"
-        "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values), guardian_store=GuardianStore(home), session_store=SessionStore(home))\n"
+        "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values), stores=Stores(home))\n"
         "except (_overseer.OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"
         "sys.exit(code)\n"
     )

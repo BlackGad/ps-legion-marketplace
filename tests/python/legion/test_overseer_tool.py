@@ -26,13 +26,14 @@ from legion.mcp.server import build
 from legion.services.channels._channel import remove as remove_channel
 from legion.services.context._context import overseer_pack, required_reads
 from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.guardians._guardian_store import GuardianStore, delete_guardian
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions import _session_store
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session import activity_text
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
+from legion.services.stores import Stores
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
 from strategy_fixtures import track_scaffold
@@ -50,7 +51,8 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     identifier = "a" * 32
     publish_launch(launch_path(home, identifier), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
     monkeypatch.setenv(LAUNCH_ID, identifier)
-    GuardianStore(home).delete_guardian("river", SessionStore(home), remove_channel=partial(remove_channel, home, guardian="river", session_store=SessionStore(home)))
+    stores = Stores(home)
+    delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
     removed = f"Session {session.id} was removed."
 
     async def exercise(expected: str) -> None:
@@ -76,12 +78,10 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     with pytest.raises(RepositoryError, match="Guardian river has no profile"):
         remember(
             tmp_path,
-            home,
+            Stores(home),
             "Keep reviewing the work.",
             "guardian",
-            GuardianCaller(home, {LAUNCH_ID: identifier}, session_store=SessionStore(home)).find(),
-            guardian_store=GuardianStore(home),
-            session_store=SessionStore(home),
+            GuardianCaller(SessionStore(home), {LAUNCH_ID: identifier}).find(),
         )
     assert list(GuardianStore(home).guardian_notes("river").parent.iterdir()) == []
 
@@ -111,7 +111,7 @@ def test_call_succeeds_when_the_session_date_cannot_be_updated(tmp_path: Path, m
         raise PermissionError("session date is busy")
 
     monkeypatch.setattr(_session_store, "utime", deny_touch)
-    assert GuardianCaller(tmp_path, {LAUNCH_ID: identifier}, session_store=SessionStore(tmp_path)).find(launch.call_id) == launch
+    assert GuardianCaller(SessionStore(tmp_path), {LAUNCH_ID: identifier}).find(launch.call_id) == launch
 
 
 def test_guardian_rename_rechecks_an_owner_title_before_replacing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,7 +126,7 @@ def test_guardian_rename_rechecks_an_owner_title_before_replacing(tmp_path: Path
     monkeypatch.setattr(os, "fsync", owner_renames)
     with pytest.raises(ValueError, match="The owner set this title"):
         SessionStore(tmp_path).rename_session(session.id, "Guardian title", by_owner=False)
-    saved = SessionStore(tmp_path).read_session(session.id)
+    saved = SessionStore(tmp_path).read(session.id)
     assert saved.title == "Owner title"
     assert saved.title_by_owner
 
@@ -141,7 +141,7 @@ def test_rename_retries_a_busy_replace(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(Path, "replace", busy_once)
     SessionStore(tmp_path).rename_session(session.id, "Owner title")
-    assert SessionStore(tmp_path).read_session(session.id).title == "Owner title"
+    assert SessionStore(tmp_path).read(session.id).title == "Owner title"
 
 
 def test_two_sessions_can_call_and_refresh_activity_together(tmp_path: Path) -> None:
@@ -160,7 +160,7 @@ def test_two_sessions_can_call_and_refresh_activity_together(tmp_path: Path) -> 
 
     def call(launch: GuardianLaunch) -> GuardianLaunch | None:
         barrier.wait(timeout=5)
-        return GuardianCaller(tmp_path, {LAUNCH_ID: launch.launch_id}, session_store=SessionStore(tmp_path)).find(launch.call_id)
+        return GuardianCaller(SessionStore(tmp_path), {LAUNCH_ID: launch.launch_id}).find(launch.call_id)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         assert list(executor.map(call, launches)) == launches
@@ -218,7 +218,7 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert call_id not in answer(await client.call_tool("context"))
             current_launch = read_guardian_launch(home, current)
             assert current_launch is not None
-            assert Reads(home, current_launch, session_store=SessionStore(home)).path.is_dir()
+            assert Reads(SessionStore(home), current_launch).path.is_dir()
 
             same = await client.call_tool("overseer", {"session": call_id})
             assert not same.isError
@@ -252,13 +252,13 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             renamed = await client.call_tool("overseer", {"session": call_id, "title": "Review"})
             assert not renamed.isError
             assert "Review" in answer(renamed)
-            assert SessionStore(home).read_session(own.id).title == "Review"
-            assert SessionStore(home).read_session(other.id).title is None
+            assert SessionStore(home).read(own.id).title == "Review"
+            assert SessionStore(home).read(other.id).title is None
             SessionStore(home).rename_session(own.id, "Owner’s title")
             protected = await client.call_tool("overseer", {"session": call_id, "title": "Another title"})
             assert protected.isError
             assert "owner" in answer(protected)
-            assert SessionStore(home).read_session(own.id).title == "Owner’s title"
+            assert SessionStore(home).read(own.id).title == "Owner’s title"
 
             monkeypatch.delenv("LEGION_LAUNCH_ID")
             empty_outside = await client.call_tool("overseer", {"session": ""})
@@ -299,7 +299,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             attached = await client.call_tool("overseer")
             assert not attached.isError
             assert '{"tags": {"handoff.md": "none"}}' in answer(attached)
-            assert required_reads(home, launch, [], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
+            assert required_reads(Stores(home), launch, []) == []
             part = "## Now\nChecking receipts.\n\n## Evidence\n" + "One row of evidence.\n" * 110
             saved = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": {"handoff.md": "none"}, "max_tokens": 1})
             assert not saved.isError
@@ -317,7 +317,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             assert f'read handoff.md first. Call `context({{"handoff_session": "{own.id}"}})`.' in answer(stale)
             assert own_handoff.read_bytes() == part.encode("utf-8")
             assert not (await client.call_tool("context", {"path": str(tmp_path)})).isError
-            assert required_reads(home, launch, [place], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
+            assert required_reads(Stores(home), launch, [place]) == []
 
             for invalid, reason in (
                 ("", "Begin the handoff"),
@@ -350,7 +350,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             heading = f"Handoff of session {peer.id}, for information. It is not work for this session.\n\n"
             SessionStore(home).save_handoff(peer.id, "## Now\nNew peer work.", tags=SessionStore(home).read_handoff(peer.id).tags)
             assert own_handoff.read_bytes() == part.encode("utf-8")
-            assert required_reads(home, launch, [place], guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
+            assert required_reads(Stores(home), launch, [place]) == []
             continued = await client.call_tool("context", {**args, "page": 2, "tag": first["tag"]})
             second = (continued.structuredContent or {})["result"]
             assert first["text"] + second["text"] == heading + part
@@ -397,7 +397,7 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
     assert launch is not None
     handoff = SessionStore(home).sessions_folder() / own.id / "handoff.md"
     handoff.write_bytes(b"")
-    base = overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+    base = overseer_pack(Stores(home), launch)
     assert "This session's handoff is empty." in base.text
     lines = [line.strip() for line in base.text.splitlines() if line.startswith("    ") and " · Review " in line]
     assert [line.split()[0] for line in lines] == [peer.id for peer in reversed(peers[1:])]
@@ -406,7 +406,7 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
     assert "Full evidence" not in base.text
     handoff.write_bytes(b"\xff")
     (SessionStore(home).sessions_folder() / peers[-1].id / "handoff.md").write_bytes(b"\xff")
-    damaged = overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+    damaged = overseer_pack(Stores(home), launch)
     assert f"Session {own.id} has a damaged handoff at {handoff}" in damaged.text
     assert "Restore a regular UTF-8 file" in damaged.text
     assert f"{peers[-1].id} · Review 5 · active just now · Damaged handoff. That session can repair it." in damaged.text
@@ -414,7 +414,7 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
     assert not damaged.unreadable
     exact = "## Now\n" + "é" * 508 + "\n"
     SessionStore(home).save_handoff(own.id, exact + "## Evidence\nFull own evidence.", tags=SessionStore(home).read_handoff(own.id).tags)
-    repaired = overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+    repaired = overseer_pack(Stores(home), launch)
     assert "é" * 508 in repaired.text
     assert "Full own evidence." not in repaired.text
     assert repaired.read_tag == base.read_tag
@@ -520,7 +520,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
     repair = f"`{note}` is not UTF-8. Save it as UTF-8."
     launch = read_guardian_launch(home, identifier)
     assert launch is not None
-    reads = Reads(home, launch, session_store=SessionStore(home))
+    reads = Reads(SessionStore(home), launch)
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
@@ -548,7 +548,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
             assert repair in answer(dispatch)
             note.write_text("Keep owner notes.", encoding="utf-8")
             assert not (await client.call_tool("context")).isError
-            assert reads.current("", overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag)
+            assert reads.current("", overseer_pack(Stores(home), launch).read_tag)
 
     anyio.run(exercise)
 
@@ -565,7 +565,7 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
     GuardianStore(home).guardian_notes("river").write_text("Owner note.\n" * 4300, encoding="utf-8")
     launch = read_guardian_launch(home, identifier)
     assert launch is not None
-    reads = Reads(home, launch, session_store=SessionStore(home))
+    reads = Reads(SessionStore(home), launch)
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
@@ -596,7 +596,7 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
                 else:
                     assert "Legion context is " in answer(result)
                     break
-            assert reads.current("", overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag)
+            assert reads.current("", overseer_pack(Stores(home), launch).read_tag)
             assert "Earlier peer work." in text
             assert "Later peer work." not in text
             assert "A new optional Guardian." not in text

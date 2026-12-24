@@ -23,9 +23,9 @@ from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
 from legion.hook._turn_end import turn_end
 from legion.services.context._context import context_call
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._guard import guard
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import StrategyError
 from legion.services.strategy._activity import session
 
@@ -117,7 +117,7 @@ def test_dismiss_clears_pending_only_when_confirmed(repo: Path, answer: str, mon
     if answer == "y\n":
         set_up("private")
         monkeypatch.setattr(time, "time_ns", lambda: 0)
-        with session(repo, repo.parent, operation="read"):
+        with session(repo, operation="read"):
             pass
         assert json.loads(path.read_bytes())["last"] > last
 
@@ -143,7 +143,7 @@ def test_failed_removal_keeps_the_interrupted_write(repo: Path, monkeypatch: pyt
     home = repo.parent
     with (
         pytest.raises(StrategyError, match="an earlier write was interrupted"),
-        session(repo, home, operation="write", caller=fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)),
+        session(repo, Stores(home), operation="write", caller=fixture_caller(home)),
     ):
         pass
 
@@ -158,7 +158,7 @@ def test_repeat_skips(repo: Path, removed_session: bool, monkeypatch: pytest.Mon
         launch_id = register_launch(home, repo=repo, session=True)
         launch = read_guardian_launch(home, launch_id)
         assert launch is not None
-        SessionStore(home).delete_session(launch.session_id)
+        SessionStore(home).delete(launch.session_id)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     result = legion("dismiss", "--yes")
     assert (result.exit_code, result.output) == (0, SKIP)

@@ -58,13 +58,12 @@ from legion.services.dispatch import (
     collect as collect_run,
 )
 from legion.services.dispatch._admit import fingerprint
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import (
     configured_accounts,
     limit_reached_line,
 )
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import goals_list
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
@@ -167,7 +166,7 @@ class DispatchBench:
         return result["structuredContent"]["result"]
 
     def admit(self, id: str, **options: Any) -> Receipt:
-        return start(self.home, Request(**self.arguments(id, **options)), fixture_caller(self.home), guardian_store=GuardianStore(self.home), session_store=SessionStore(self.home))
+        return start(Stores(self.home), Request(**self.arguments(id, **options)), fixture_caller(self.home))
 
     def member_records(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in (self.temp / "starts").read_text(encoding="utf-8").splitlines()]
@@ -544,9 +543,7 @@ def test_dispatch_service_keeps_successful_receipt_when_attention_fails(dispatch
         return connect(*args, **kwargs)
 
     monkeypatch.setattr(sqlite3, "connect", busy_reader)
-    receipt = start(
-        dispatch.home, Request.model_validate(dispatch.arguments("first")), fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)
-    )
+    receipt = start(Stores(dispatch.home), Request.model_validate(dispatch.arguments("first")), fixture_caller(dispatch.home))
     assert receipt.id == "first"
     assert not receipt.skip
     assert receipt.attention["wait"] == ()
@@ -881,12 +878,8 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     request = Request(**dispatch.arguments("same"))
     with ThreadPoolExecutor(max_workers=2) as executor:
         with FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
-            guardian_store = GuardianStore(dispatch.home)
-            session_store = SessionStore(dispatch.home)
-            starts = [
-                executor.submit(start, dispatch.home, request, fixture_caller(dispatch.home), copy_progress=messages.append, guardian_store=guardian_store, session_store=session_store)
-                for _ in range(2)
-            ]
+            stores = Stores(dispatch.home)
+            starts = [executor.submit(start, stores, request, fixture_caller(dispatch.home), copy_progress=messages.append) for _ in range(2)]
             eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=10)
             assert all(not pending.done() for pending in starts)
         results = [pending.result() for pending in starts]
@@ -1033,10 +1026,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
         assert binary.name not in output
         assert str(tmp_path / "binary.dat") not in output
         assert "private attachment sentinel" not in output
-    assert (
-        close_run(dispatch.home, "first", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-        == "closed: dispatch first"
-    )
+    assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
 
 
@@ -1138,7 +1128,7 @@ def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch
         dispatch.wait_for_start()
         (snapshot,) = dispatch.snapshots()
         with pytest.raises(DispatchError, match="dispatch same is still running"):
-            close_run(dispatch.home, "same", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+            close_run(Stores(dispatch.home), "same", fixture_caller(dispatch.home))
         assert snapshot.is_dir()
     finally:
         hold.unlink()
@@ -1148,14 +1138,8 @@ def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch
     assert dispatch.admit("same", attachments=[second, first]).skip
     with pytest.raises(DispatchError, match="exists with other inputs"):
         dispatch.admit("same", attachments=[first])
-    assert (
-        close_run(dispatch.home, "same", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-        == "closed: dispatch same"
-    )
-    assert (
-        close_run(dispatch.home, "same", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-        == "skip: dispatch same (already closed)"
-    )
+    assert close_run(Stores(dispatch.home), "same", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch same"
+    assert close_run(Stores(dispatch.home), "same", fixture_caller(dispatch.home)).splitlines()[0] == "skip: dispatch same (already closed)"
     assert dispatch.admit("same", attachments=[first, second]).skip
     assert not dispatch.snapshots()
     assert len(dispatch.member_records()) == 1
@@ -1189,10 +1173,7 @@ def test_resume_has_only_the_new_attachment_snapshot(dispatch: DispatchBench, tm
     assert dispatch.admit("third", brief=third_brief, resume="second", attachments=[]).skip
     assert len(dispatch.snapshots()) == 2
     for id in ("first", "second", "third"):
-        assert (
-            close_run(dispatch.home, id, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-            == f"closed: dispatch {id}"
-        )
+        assert close_run(Stores(dispatch.home), id, fixture_caller(dispatch.home)).splitlines()[0] == f"closed: dispatch {id}"
     assert not dispatch.snapshots()
 
 
@@ -1219,7 +1200,7 @@ def test_attachment_size_warning_is_above_the_threshold(
     assert dispatch.member_records()[-1]["inbox_files"] == {"movie.dat": [b"abc".hex(), False], "sound.dat": [b"de".hex(), False]}
     assert dispatch.admit("over", attachments=[second, first]).warning == warning
     for id in ("boundary", "over"):
-        close_run(dispatch.home, id, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        close_run(Stores(dispatch.home), id, fixture_caller(dispatch.home))
 
 
 def attachment_symlink(link: Path, target: Path, *, directory: bool = False) -> None:
@@ -1357,10 +1338,7 @@ def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBenc
     (snapshot,) = dispatch.snapshots()
     assert (snapshot / "inbox/input.txt").is_file()
     assert dispatch.admit("failed", attachments=[source]).skip
-    assert (
-        close_run(dispatch.home, "failed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-        == "closed: dispatch failed"
-    )
+    assert close_run(Stores(dispatch.home), "failed", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch failed"
     assert not snapshot.exists()
 
 
@@ -1373,11 +1351,11 @@ def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBe
     source = tmp_path / "input.txt"
     source.write_bytes(b"attachment")
     try:
-        start(alias, Request(**dispatch.arguments("aliased", attachments=[source])), fixture_caller(alias), guardian_store=GuardianStore(alias), session_store=SessionStore(alias))
+        start(Stores(alias), Request(**dispatch.arguments("aliased", attachments=[source])), fixture_caller(alias))
         assert dispatch.wait("aliased").returncode == 0
         (snapshot,) = dispatch.snapshots()
         assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
-        assert close_run(alias, "aliased", fixture_caller(alias), guardian_store=GuardianStore(alias), session_store=SessionStore(alias)).splitlines()[0] == "closed: dispatch aliased"
+        assert close_run(Stores(alias), "aliased", fixture_caller(alias)).splitlines()[0] == "closed: dispatch aliased"
         assert not snapshot.exists()
     finally:
         if sys.platform == "win32":
@@ -1432,13 +1410,10 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
     can_close = component == "absent" or (component == "hardlink" and os.name != "nt")
     try:
         if can_close:
-            assert (
-                close_run(dispatch.home, "first", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-                == "closed: dispatch first"
-            )
+            assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
         else:
             with pytest.raises(DispatchError, match=r"Remove the leftover files in the run's attachment folder, then close again\.$"):
-                close_run(dispatch.home, "first", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+                close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home))
         assert target.read_bytes() == b"unrelated"
         assert not target.stat().st_mode & stat.S_IWRITE
         if component == "subfolder":
@@ -1460,10 +1435,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             leaf.unlink()
         target.chmod(0o600)
     if not can_close:
-        assert (
-            close_run(dispatch.home, "first", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).splitlines()[0]
-            == "closed: dispatch first"
-        )
+        assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
     assert not snapshot.exists()
 
 
@@ -1870,37 +1842,35 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
     before = git(repo, "worktree", "list", "--porcelain")
     with pytest.raises(DispatchError, match="must be inside"):
         start(
-            dispatch.home,
+            Stores(dispatch.home),
             request.model_copy(update={"report": dispatch.temp / "outside.md"}),
             fixture_caller(dispatch.home),
-            guardian_store=GuardianStore(dispatch.home),
-            session_store=SessionStore(dispatch.home),
         )
     assert git(repo, "worktree", "list", "--porcelain") == before
     report.touch()
     with pytest.raises(DispatchError, match="output exists"):
-        start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     report.unlink()
     (temp / "extra.md").touch()
     brief.write_text("Read `.legion/temp/extra.md`.", encoding="utf-8")
     with pytest.raises(DispatchError, match=r"The member cannot see \.legion/temp/extra\.md"):
-        start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
-    receipt = start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+    receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     worktrees = git(repo, "worktree", "list", "--porcelain")
     (checkout,) = temp.glob("review-*")
     assert f"HEAD {old_commit}\ndetached" in worktrees
     assert git(checkout, "rev-parse", "HEAD") == old_commit
-    assert start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).skip
+    assert start(Stores(dispatch.home), request, fixture_caller(dispatch.home)).skip
     assert git(repo, "worktree", "list", "--porcelain") == worktrees
     assert dispatch.wait(receipt.id).returncode == 0
     scratch = checkout / ".legion/temp/keep.txt"
     if changed:
         scratch.parent.mkdir(parents=True)
         scratch.write_text("keep", encoding="utf-8")
-    closed = close_run(dispatch.home, receipt.id, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+    closed = close_run(Stores(dispatch.home), receipt.id, fixture_caller(dispatch.home))
     assert closed.startswith("closed: dispatch automatic")
     if changed:
         assert str(checkout) in closed
@@ -1909,9 +1879,7 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
         assert not checkout.exists()
         assert git(repo, "worktree", "list", "--porcelain") == before
         git(repo, "worktree", "add", "--quiet", "--detach", str(checkout), old_commit)
-        assert close_run(dispatch.home, receipt.id, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).startswith(
-            "skip: dispatch automatic"
-        )
+        assert close_run(Stores(dispatch.home), receipt.id, fixture_caller(dispatch.home)).startswith("skip: dispatch automatic")
         assert checkout.is_dir()
     assert report.read_text(encoding="utf-8") == "member report"
     assert brief.read_text(encoding="utf-8") == BRIEF_TEXT
@@ -1936,7 +1904,7 @@ def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispat
     del inputs["worktree"]
     before = git(repo, "worktree", "list", "--porcelain")
     with pytest.raises(DispatchError, match=reason):
-        start(dispatch.home, Request.model_validate(inputs), fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), Request.model_validate(inputs), fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert not list(temp.glob("review-*"))
     assert not git(repo, "status", "--porcelain")
@@ -1955,7 +1923,7 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     before = git(repo, "worktree", "list", "--porcelain")
     shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
     with pytest.raises(DispatchError, match=r"^This folder has no usable \.legion setup\. In a Git repository, legion repository setup creates it\.$"):
-        start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert _journal.get(dispatch.home, "automatic") is None
     assert not (repo / ".legion").exists()
@@ -1980,7 +1948,7 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
 def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
     # The supervisor outlives the runner and seals the result when the member ends.
     def collect() -> str:
-        result = collect_run(dispatch.home, id, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        result = collect_run(Stores(dispatch.home), id, fixture_caller(dispatch.home))
         if result.state == "active":
             return ""
         assert result.state == "settled", result.message
@@ -2211,7 +2179,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
-    receipt = start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+    receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert receipt.guest_check_pending
     assert not receipt.skip
     assert receipt.fallback == str(request.report) + ".last.md"
@@ -2237,8 +2205,8 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     with monkeypatch.context() as caller:
         caller.delenv("LEGION_LAUNCH_ID")
         with pytest.raises(DispatchError, match="no Guardian launch for"):
-            start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
-    assert start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).skip
+            start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
+    assert start(Stores(dispatch.home), request, fixture_caller(dispatch.home)).skip
     assert remote_dispatch.calls() == calls
 
 
@@ -2288,7 +2256,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
     with pytest.raises(DispatchError, match=re.escape(reason)):
-        start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert [argv[argv.index("--") + 4] for argv in remote_dispatch.remote_calls()] == verbs
     assert _journal.get(dispatch.home, "remote") is None
 
@@ -2313,7 +2281,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         stop_path(dispatch.home).touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))
     with pytest.raises(DispatchError, match=reason):
-        start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert _journal.get(dispatch.home, "remote") is None
     assert remote_dispatch.calls() == []
 
@@ -2382,7 +2350,7 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
         (dispatch.worktree / "untracked").touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
     with pytest.raises(DispatchError) as refused:
-        start(dispatch.home, request, fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home))
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert reason in str(refused.value)
     assert "synthetic-secret" not in str(refused.value)
     assert _journal.get(dispatch.home, "remote") is None

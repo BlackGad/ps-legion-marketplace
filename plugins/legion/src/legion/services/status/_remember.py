@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._home import (
     is_under,
-    legion_home,
     link_refusal,
     owner_path_safe,
     repository_notes_path,
@@ -44,6 +43,7 @@ from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._takeover import WORKFLOW
+from legion.services.stores import Stores
 from legion.services.strategy import _activity
 
 MemoryScope = Literal["repo", "guardian", "global", "team", "knowledge"]
@@ -63,7 +63,8 @@ class _Destination:
     may_create: bool = False
 
 
-def _destination(repo: Path, home: Path, guardian: str, scope: MemoryScope, *, guardian_store: GuardianStore) -> _Destination:
+def _destination(repo: Path, guardians: GuardianStore, guardian: str, scope: MemoryScope) -> _Destination:
+    home = guardians.home
     if scope in ("repo", "team"):
         mode = repository_mode(repo)
         if mode == "none" and not (repo / ".legion").is_dir():
@@ -80,7 +81,7 @@ def _destination(repo: Path, home: Path, guardian: str, scope: MemoryScope, *, g
         return _Destination(notes, home, "Working preferences and lessons")
     if scope == "guardian":
         try:
-            notes = guardian_store.guardian_notes(guardian)
+            notes = guardians.guardian_notes(guardian)
         except ValueError as error:
             raise RepositoryError(str(error)) from None
         return _Destination(notes, home, None, may_create=True)
@@ -140,7 +141,7 @@ def _read_destination(path: Path, root: Path, *, may_create: bool) -> bytes | No
 
 
 def _keep_read_current(
-    home: Path,
+    stores: Stores,
     receipt: GuardianLaunch,
     place: Place | None,
     reads: Reads,
@@ -149,15 +150,12 @@ def _keep_read_current(
     path: Path,
     original: str | None,
     updated: str,
-    *,
-    guardian_store: GuardianStore,
-    session_store: SessionStore,
 ) -> None:
     if previous is None or previous.unreadable:
         return
     # The note is already saved. If the read changed meanwhile, leave the next check to ask for it.
     with suppress(OSError, ValueError):
-        current = overseer_pack(home, receipt, place, guardian_store=guardian_store, session_store=session_store)
+        current = overseer_pack(stores, receipt, place)
         if current.matches_note_save(previous, path, original, updated):
             reads.record(place.key if place else "", current.read_tag, generation, previous_tag=previous.read_tag)
 
@@ -169,40 +167,38 @@ def _check_note(text: str, scope: MemoryScope, override: bool) -> None:
         raise RepositoryError("Overrides can only be saved to personal notes (repo or global).")
 
 
-def _same_launch(home: Path, receipt: GuardianLaunch, *, session_store: SessionStore) -> bool:
+def _same_launch(sessions: SessionStore, receipt: GuardianLaunch) -> bool:
     with suppress(ValueError):
-        return current_guardian_launch(home, receipt, session_store=session_store) == receipt
+        return current_guardian_launch(sessions, receipt) == receipt
     return False
 
 
 def remember(
     folder: Path,
-    home: Path | None,
+    stores: Stores,
     text: str,
     scope: MemoryScope,
     caller: GuardianLaunch | None,
     *,
     override: bool = False,
     warn: Callable[[str], None] | None = None,
-    guardian_store: GuardianStore,
-    session_store: SessionStore,
 ) -> MemoryReceipt:
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot save shared memory.")
-    home = resolve_directory(legion_home(home))
+    home = stores.home
     receipt = require_launch(caller, folder)
     place = find_place(folder, home)
     repo = place.worktree if scope == "team" else place.main
     _check_note(text, scope, override)
 
-    destination = _destination(repo, home, receipt.guardian, scope, guardian_store=guardian_store)
+    destination = _destination(repo, stores.guardians, receipt.guardian, scope)
     path, root = destination.path, destination.root
     heading = OVERRIDES_HEADING if override else destination.heading
 
     def authorized() -> bool:
-        if scope == "guardian" and not guardian_store.guardian_profile(receipt.guardian).is_file():
+        if scope == "guardian" and not stores.guardians.guardian_profile(receipt.guardian).is_file():
             raise RepositoryError(f"Guardian {receipt.guardian} has no profile.")
-        return _same_launch(home, receipt, session_store=session_store)
+        return _same_launch(stores.sessions, receipt)
 
     try:
         repository_guard = _guard.guard(repo) if place.sealed else nullcontext()
@@ -210,10 +206,10 @@ def remember(
             if not authorized():
                 raise RepositoryError("The Guardian launch receipt changed while waiting to save shared memory.")
             note_place = place if scope in ("repo", "team") else None
-            require_context(note_place.worktree if note_place else None, home, receipt, guardian_store=guardian_store, session_store=session_store)
-            reads = Reads(home, receipt, session_store=session_store)
+            require_context(note_place.worktree if note_place else None, stores, receipt)
+            reads = Reads(stores.sessions, receipt)
             generation = reads.generation
-            previous = overseer_pack(home, receipt, note_place, guardian_store=guardian_store, session_store=session_store) if scope != "knowledge" else None
+            previous = overseer_pack(stores, receipt, note_place) if scope != "knowledge" else None
 
             def read_note() -> bytes | None:
                 return _read_destination(path, root, may_create=destination.may_create)
@@ -242,7 +238,7 @@ def remember(
                 last_updated = updated
             else:
                 raise RepositoryError("The Guardian launch receipt changed while saving shared memory.")
-            _keep_read_current(home, receipt, note_place, reads, generation, previous, path, last_source, last_updated, guardian_store=guardian_store, session_store=session_store)
+            _keep_read_current(stores, receipt, note_place, reads, generation, previous, path, last_source, last_updated)
             if guard is not None:
                 warning = _activity.note(repo, home, guard, f"notes: saved to {scope}", receipt.guardian)
                 if warning and warn is not None:

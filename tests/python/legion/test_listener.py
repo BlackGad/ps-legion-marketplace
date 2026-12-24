@@ -96,7 +96,7 @@ def test_listener_rechecks_the_launch_after_a_poll(tmp_path: Path, bot_folder: P
             assert calls == ["getUpdates"]
             assert claim.read_text(encoding="utf-8") == str(os.getpid())
             if loss == "row-removed":
-                assert _channel.remove(tmp_path, "main", session_store=SessionStore(tmp_path)) == "removed: channel main"
+                assert _channel.remove(SessionStore(tmp_path), "main") == "removed: channel main"
             else:
                 child.kill()
                 child.wait(timeout=5)

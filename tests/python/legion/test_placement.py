@@ -18,8 +18,7 @@ from legion.services.dispatch import (
     _security,
     start,
 )
-from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from settings_fakes import settings_for
 
 
@@ -84,6 +83,6 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
         }
     )
     with pytest.raises(DispatchError, match="exists with other inputs"):
-        start(home, request, fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        start(Stores(home), request, fixture_caller(home))
     with pytest.raises(DispatchError, match="same account, worker and worktree"):
-        start(home, request.model_copy(update={"id": "next", "resume": "earlier"}), fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        start(Stores(home), request.model_copy(update={"id": "next", "resume": "earlier"}), fixture_caller(home))

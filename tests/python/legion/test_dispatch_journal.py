@@ -137,7 +137,7 @@ def test_task_key_in_other_repository_is_not_refused(tmp_path: Path) -> None:
 
 def test_unstarted_dispatch_without_a_worker_releases_its_reservation(tmp_path: Path) -> None:
     assert reserve(tmp_path, launch={"run_token": "a" * 32, "remote": "pending"})
-    assert run_dispatch(tmp_path, "task-1", session_store=SessionStore(tmp_path)) == 1
+    assert run_dispatch(SessionStore(tmp_path), "task-1") == 1
     assert (row := _journal.get(tmp_path, "task-1")) is not None
     assert row["state"] == "failed"
     assert _journal.worktree_conflict(tmp_path, "wt") is None

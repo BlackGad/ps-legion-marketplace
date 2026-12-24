@@ -101,9 +101,9 @@ class SessionStore:
 
                     atomic_write_bytes(self._record_path(session_id, HANDOFF_FILE), handoff, keep_mode=False)
                 self._write_session(session, verify=None)
-                return self.read_session(session_id)
+                return self.read(session_id)
             except (OSError, ValueError):
-                self.delete_session(session_id)
+                self.delete(session_id)
                 raise
         raise ValueError("no short session IDs available")
 
@@ -152,7 +152,7 @@ class SessionStore:
             return record.parent.is_dir() and not record.exists()
         return False
 
-    def delete_session(self, session_id: str) -> None:
+    def delete(self, session_id: str) -> None:
         from legion.core._clear_folder import clear_folder
 
         record = self._record_path(session_id, "session.json")
@@ -172,7 +172,7 @@ class SessionStore:
             with suppress(OSError, ValueError):
                 utime(self._record_path(session_id, "session.json"), None)
 
-    def read_session(self, session_id: str) -> Session:
+    def read(self, session_id: str) -> Session:
         return self._read_session_snapshot(session_id).session
 
     def _read_session_snapshot(self, session_id: str) -> SessionSnapshot:
@@ -230,7 +230,7 @@ class SessionStore:
                     if not owner_path_safe(path, self.home):
                         raise OSError
                     record.lstat()
-                    sessions.append(self.read_session(path.name))
+                    sessions.append(self.read(path.name))
                 except (FileNotFoundError, NotADirectoryError):
                     continue
                 except (OSError, ValueError):
@@ -268,7 +268,7 @@ class SessionStore:
             handoff = None
         except (OSError, ValueError):
             raise ValueError(f"Could not read {HANDOFF_FILE} for session {session_id}.") from None
-        source = self.read_session(session_id)
+        source = self.read(session_id)
         return self.create_session(source.guardian, tool, account, folder or source.folder, source=source, handoff=handoff, open_chat=open_chat)
 
     def rename_session(self, prefix: str, title: str, *, list_command: str = "legion session list", by_owner: bool = True) -> Session | None:

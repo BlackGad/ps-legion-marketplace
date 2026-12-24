@@ -28,9 +28,8 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._local_run import LocalRun
 from legion.services.dispatch._target_git import capture
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _repository as repository
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from test_target_git import commit_result, git, stage
 from test_target_git import worktree as worktree_fixture
 from waiting import eventually
@@ -82,7 +81,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
         original.chmod(stat.S_IREAD)
         report.chmod(stat.S_IREAD)
         result.chmod(stat.S_IREAD)
-        assert collect(tmp_path, id, fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)).message == f"collected: dispatch {id}"
+        assert collect(Stores(tmp_path), id, fixture_caller(tmp_path)).message == f"collected: dispatch {id}"
         assert (output / "report.md").read_bytes() == content
         assert not run.exists()
         if outside:

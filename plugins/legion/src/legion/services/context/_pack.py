@@ -244,8 +244,9 @@ def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack
 
 
 def build_base_pack(
-    home: Path, guardian: str, *, tool: str | None, channel: str | None = None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "", guardian_store: GuardianStore
+    guardians: GuardianStore, guardian: str, *, tool: str | None, channel: str | None = None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = ""
 ) -> ContextPack:
+    home = guardians.home
     if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
         raise ValueError("Context pack requires a valid channel kind")
     if tool is not None:
@@ -253,11 +254,11 @@ def build_base_pack(
     check_guardian_id(guardian)
 
     global_notes = _Notes.parse(_read(settings_path(home).with_name("notes.md"), home, "global notes.md"))
-    files = guardian_store.files(guardian)
+    files = guardians.files(guardian)
     profile = _read(files.profile, home, "profile.md")
     guardian_notes = _read(files.notes, home, "Guardian notes.md")
     try:
-        listing = guardian_store.list_guardians()
+        listing = guardians.list_guardians()
     except (OSError, ValueError) as error:
         listing = GuardianListing({}, {guardian: finding(str(error), GUARDIAN_FOLDER_FIX)})
     issue = listing.problems.get(guardian)

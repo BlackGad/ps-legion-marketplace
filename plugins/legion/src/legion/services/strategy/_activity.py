@@ -16,7 +16,6 @@ from pydantic import BaseModel, Field, ValidationError
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
     is_reparse,
-    legion_home,
     resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch, is_member
@@ -30,7 +29,6 @@ from legion.core._strategy_models import (
     GoalShow,
     Tag,
 )
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _guard, _repository
 from legion.services.repository._repository import (
     RepositoryError,
@@ -38,7 +36,7 @@ from legion.services.repository._repository import (
     git,
     repository_mode,
 )
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
@@ -399,13 +397,11 @@ def note(repo: Path, _home: Path, guard: Path, what: str, by: str) -> str | None
 @contextmanager
 def session(
     repo: Path,
-    home: Path | None,
+    stores: Stores | None = None,
     *,
     operation: Literal["write", "repair", "read", "activity"],
     resolved: bool = False,
     caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None = None,
-    guardian_store: GuardianStore | None = None,
-    session_store: SessionStore | None = None,
 ) -> Iterator[StrategySession]:
     if is_member(os.environ):
         raise StrategyError(f"Legion members cannot {MEMBER_REFUSAL[operation]}")
@@ -429,9 +425,8 @@ def session(
         launch = caller() if callable(caller) else caller
         author = None
         if operation in ("write", "repair"):
-            assert guardian_store is not None
-            assert session_store is not None
-            author = partial(_guardian_author, home, launch, repo, guardian_store, session_store)
+            assert stores is not None
+            author = partial(_guardian_author, stores, launch, repo)
         with _guard.guard(repo) as guard:
             yield _open(repo, guard, operation, author)
     except _guard.GuardBusyError:
@@ -442,12 +437,12 @@ def session(
         raise StrategyError(str(error)) from None
 
 
-def _guardian_author(home: Path | None, launch: GuardianLaunch | None, repo: Path, guardian_store: GuardianStore, session_store: SessionStore) -> str:
-    return _repository.require_guardian(repo, legion_home(home), launch, guardian_store=guardian_store, session_store=session_store).guardian
+def _guardian_author(stores: Stores, launch: GuardianLaunch | None, repo: Path) -> str:
+    return _repository.require_guardian(repo, stores, launch).guardian
 
 
-def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None, *, guardian_store: GuardianStore, session_store: SessionStore) -> str:
-    with session(repo, home, operation="repair", caller=caller, guardian_store=guardian_store, session_store=session_store) as current:
+def repair(repo: Path, stores: Stores, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:
+    with session(repo, stores, operation="repair", caller=caller) as current:
         # Both recoveries need the state folder reconciled with Git first: commit or restore what the write left.
         if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
             raise StrategyError(f"commit or restore {dirty} first")
@@ -492,7 +487,7 @@ def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], Guardia
 def _read_session(repo: Path, *, resolved: bool = False) -> Iterator[StrategySession | None]:
     # Linked worktrees and unorchestrated folders read without a guard or tags.
     try:
-        with session(repo, None, operation="read", resolved=resolved) as current:
+        with session(repo, operation="read", resolved=resolved) as current:
             yield current
     except UntrackedError:
         yield None
@@ -584,5 +579,5 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | N
 
 
 def activity(repo: Path, since: str) -> ActivityLog:
-    with session(repo, None, operation="activity") as current:
+    with session(repo, operation="activity") as current:
         return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

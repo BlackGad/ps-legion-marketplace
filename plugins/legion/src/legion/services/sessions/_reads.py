@@ -18,10 +18,11 @@ if TYPE_CHECKING:
 
 
 class Reads:
-    def __init__(self, home: Path, launch: GuardianLaunch, *, session_store: SessionStore) -> None:
+    def __init__(self, sessions: SessionStore, launch: GuardianLaunch) -> None:
+        home = sessions.home
         if not SHORT_ID.fullmatch(launch.session_id):
             raise ValueError("Context needs a Legion session; reopen this Guardian through Legion.")
-        self.path = session_store.open_reads_path(launch.session_id) if launch.open_chat else run_folder(home) / f"{launch.launch_id}.reads.d"
+        self.path = sessions.open_reads_path(launch.session_id) if launch.open_chat else run_folder(home) / f"{launch.launch_id}.reads.d"
         self.home = home
         self.launch = launch.launch_id
 

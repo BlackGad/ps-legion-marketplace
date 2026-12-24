@@ -33,7 +33,7 @@ from legion.services.accounts._launch import run_account
 from legion.services.channels._overseer import Launch, start_launch
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from settings_fakes import save_settings
 from waiting import eventually
 
@@ -62,7 +62,7 @@ def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.Captu
     launch = guardian_launch(tmp_path, "claude-a", ["-c", "pass"])
     profile = GuardianStore(tmp_path).guardian_profile(launch.guardian)
     profile.write_text("x" * (49 * 1024), encoding="utf-8")
-    assert start_launch(tmp_path, launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+    assert start_launch(tmp_path, launch, stores=Stores(tmp_path)) == 0
     output = capsys.readouterr().err
     assert "Legion context is " in output
     assert "Your parts: profile.md 49 KiB." in output
@@ -501,7 +501,7 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
         return child
 
     monkeypatch.setattr(subprocess, "Popen", start)
-    assert start_launch(tmp_path, launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+    assert start_launch(tmp_path, launch, stores=Stores(tmp_path)) == 0
 
 
 def test_help_lists_run_but_not_foundry(capsys: pytest.CaptureFixture[str]) -> None:
@@ -571,7 +571,7 @@ words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.j
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
     launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
-    assert start_launch(tmp_path, launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+    assert start_launch(tmp_path, launch, stores=Stores(tmp_path)) == 0
     context_line, result_line = capfd.readouterr().out.splitlines()
     context = json.loads(context_line)["data"]
     assert "Guardian launch: claude/codex-a." in context

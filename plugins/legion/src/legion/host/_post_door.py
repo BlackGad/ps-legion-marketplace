@@ -7,7 +7,6 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from functools import partial
-from pathlib import Path
 from typing import Self
 from uuid import uuid4
 
@@ -20,7 +19,6 @@ from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
 from legion.host._post_form import PostForm
 from legion.host._post_submission import PostSubmission
 from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
     Envelope,
     Letter,
@@ -31,24 +29,22 @@ from legion.services.post import (
 )
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._session_removed import SessionRemovedError
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
 _CHUNK_BYTES = 64 * 1024
 
 
 class PostDoor:
-    def __init__(self, home: Path, post: Post | None, workers: Executor, *, guardian_store: GuardianStore, session_store: SessionStore) -> None:
-        self.guardian_store = guardian_store
-        self.session_store = session_store
-        self.home = home
+    def __init__(self, stores: Stores, post: Post | None, workers: Executor) -> None:
+        self.stores = stores
         self.post = post
         self.workers = workers
         self.uploads = asyncio.Semaphore(2)
 
     @classmethod
     @contextmanager
-    def open(cls, home: Path, open_post: Callable[[], AbstractContextManager[Post]], *, guardian_store: GuardianStore, session_store: SessionStore) -> Iterator[Self]:
+    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]]) -> Iterator[Self]:
         with ExitStack() as resources:
             try:
                 post = resources.enter_context(open_post())
@@ -56,7 +52,7 @@ class PostDoor:
                 post = None
                 logging.getLogger("legion.host").info("Post storage is unavailable")
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
-            yield cls(home, post, workers, guardian_store=guardian_store, session_store=session_store)
+            yield cls(stores, post, workers)
 
     @property
     def available(self) -> bool:
@@ -85,7 +81,7 @@ class PostDoor:
 
     def _verify(self, identifier: str) -> GuardianLaunch:
         try:
-            launch = GuardianCaller(self.home, os.environ, session_store=self.session_store).find(launch_id=identifier)
+            launch = GuardianCaller(self.stores.sessions, os.environ).find(launch_id=identifier)
         except SessionRemovedError as error:
             raise HTTPException(403, str(error)) from None
         except (OSError, ValueError, RecursionError):
@@ -140,9 +136,9 @@ class PostDoor:
                 streams = [PartStream(part_id=name, chunks=iter(lambda upload=upload: upload.file.read(_CHUNK_BYTES), b"")) for name, upload in uploads if isinstance(upload, UploadFile)]
             except (ValidationError, ValueError):
                 raise PostError("Invalid Post metadata or part ID") from None
-            destination = submission.destination.known(guardian_store=self.guardian_store)
+            destination = submission.destination.known(guardians=self.stores.guardians)
             try:
-                current = current_guardian_launch(self.home, launch, session_store=self.session_store)
+                current = current_guardian_launch(self.stores.sessions, launch)
             except SessionRemovedError as error:
                 raise HTTPException(403, str(error)) from None
             if current is None or current.pairing is not None:

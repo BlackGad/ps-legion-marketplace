@@ -18,18 +18,14 @@ from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
-from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.guardians._register import register_guardians
 from legion.services.post import Post, register_post
-from legion.services.sessions._register import register_sessions
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 
 def build_container(home: Path) -> DI:
     container = DI()
     container.register(ServiceFolder).factory(ServiceFolder, home)
-    register_guardians(container, home)
-    register_sessions(container, home)
+    container.register(Stores).factory(Stores, home)
 
     @contextmanager
     def open_post() -> Iterator[Post]:
@@ -38,13 +34,7 @@ def build_container(home: Path) -> DI:
             yield resources.require(Post)
 
     def runner() -> ServerRunner:
-        open_door = partial(
-            PostDoor.open,
-            home,
-            open_post,
-            guardian_store=container.require(GuardianStore),
-            session_store=container.require(SessionStore),
-        )
+        open_door = partial(PostDoor.open, container.require(Stores), open_post)
         return ServerRunner(open_door=open_door)
 
     container.register(Runner).factory(runner)

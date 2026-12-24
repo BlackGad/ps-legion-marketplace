@@ -90,7 +90,7 @@ def test_send_publishes_complete_message_by_rename(inbox_home: Path, monkeypatch
 
     monkeypatch.setattr(Path, "replace", observe_publish)
     monkeypatch.setattr(_inbox.time, "time_ns", MagicMock(side_effect=[1795376745812289200, 1795376745812289201]))
-    ids = [_inbox.send(RECIPIENT, "repo-a", "hello\nworld", inbox_home.parent, session_store=SessionStore(inbox_home.parent)) for _ in range(2)]
+    ids = [_inbox.send(RECIPIENT, "repo-a", "hello\nworld", SessionStore(inbox_home.parent)) for _ in range(2)]
     assert [f"{identifier}.json" for identifier in ids] == publications
     assert publications == sorted(publications)
     assert len(set(publications)) == 2
@@ -145,7 +145,7 @@ def test_store_refuses_a_duplicate_before_and_after_read(tmp_path: Path) -> None
 
 
 def test_message_file_round_trips_through_the_model(inbox_home: Path) -> None:
-    identifier = _inbox.send(RECIPIENT, "repo-a", "Привіт 👋", inbox_home.parent, session_store=SessionStore(inbox_home.parent))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "Привіт 👋", SessionStore(inbox_home.parent))
     folder = inbox_path(inbox_home)
     file = folder / "new" / f"{identifier}.json"
     data = json.loads(file.read_bytes())
@@ -276,7 +276,7 @@ def test_message_waits_for_sleeping_recipient(inbox_home: Path, repo: Path, fake
     home = inbox_home.parent
     register_launch(home, "codex", "codex-a", repo=repo)
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append, session_store=SessionStore(home))
+    identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", SessionStore(home), warn=warnings.append)
     assert not warnings
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert not fake_wrapper.exists()
@@ -288,7 +288,7 @@ def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path,
     warnings: list[str] = []
     receipt = read_guardian_launch(home, live)
     assert receipt is not None
-    identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append, session_store=SessionStore(home))
+    identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", SessionStore(home), warn=warnings.append)
     assert not warnings
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert not fake_wrapper.exists()
@@ -329,7 +329,7 @@ def test_send_nudges_live_account_once(inbox_home: Path, repo: Path, fake_wrappe
     monkeypatch.setattr(_inbox, "run_command", spy)
     without_pwsh(tmp_path, monkeypatch)
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo-a", "private body", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "private body", SessionStore(repo.parent), warn=warnings.append)
     assert json.loads(fake_wrapper.read_text(encoding="utf-8-sig")) == [
         "queue",
         "--thread",
@@ -369,7 +369,7 @@ def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, 
     start_recipient(SPECIAL_THREAD)
     without_pwsh(tmp_path, monkeypatch)
     warnings: list[str] = []
-    _inbox.send(RECIPIENT, SPECIAL_SENDER, "private body", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, SPECIAL_SENDER, "private body", SessionStore(repo.parent), warn=warnings.append)
     assert not warnings
     assert nudged(fake_wrapper) == ["queue", "--thread", SPECIAL_THREAD, "--message", message(SPECIAL_SENDER)]
 
@@ -380,7 +380,7 @@ def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, 
 def test_nudge_with_text_cmd_could_change_is_declined_on_windows(inbox_home: Path, repo: Path, fake_wrapper: Path, character: str, start_recipient: Callable[..., None]) -> None:
     start_recipient("fixture-thread")
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, f"repo {character} end", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, f"repo {character} end", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert not fake_wrapper.exists()
@@ -393,7 +393,7 @@ def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(in
     assert inbox_home.is_dir()
     start_recipient(QUIET_THREAD)
     warnings: list[str] = []
-    _inbox.send(RECIPIENT, QUIET_SENDER, "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, QUIET_SENDER, "hello", SessionStore(repo.parent), warn=warnings.append)
     assert not warnings
     assert nudged(fake_wrapper) == ["queue", "--thread", QUIET_THREAD, "--message", message(QUIET_SENDER)]
 
@@ -404,7 +404,7 @@ def test_send_without_eligible_thread_does_not_nudge(inbox_home: Path, repo: Pat
     if tool:
         start_recipient(session, tool=tool)
     warnings: list[str] = []
-    _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert not fake_wrapper.exists()
     assert not warnings
 
@@ -423,13 +423,13 @@ def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(
     start_recipient("fixture-thread")
     monkeypatch.setenv("LEGION_TEST_SENTINEL", "fixture-expanded")
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo %LEGION_TEST_SENTINEL% end", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, "repo %LEGION_TEST_SENTINEL% end", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert not fake_wrapper.exists()
     # Plain text has nothing for another pass to change, so the same chain still gets the nudge.
     warnings.clear()
-    _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert not warnings
     assert json.loads(fake_wrapper.read_text(encoding="utf-8-sig"))[2] == "fixture-thread"
 
@@ -439,7 +439,7 @@ def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path
     start_recipient("fixture-thread")
     monkeypatch.setenv("LEGION_TEST_QUEUE_EXIT", "1")
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert fake_wrapper.is_file()
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
@@ -468,7 +468,7 @@ def test_send_tries_the_next_window_and_session_after_failed_wakes(inbox_home: P
 
     monkeypatch.setattr(_inbox, "run_command", wake)
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", home, warn=warnings.append, session_store=SessionStore(home))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(home), warn=warnings.append)
     assert attempts == ["crashed", "other-window", "older"]
     assert warnings == ([] if can_wake else ["message saved; Codex nudge failed."])
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
@@ -483,7 +483,7 @@ def test_repository_post_nudges_without_telegram(inbox_home: Path, monkeypatch: 
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     command = MagicMock(return_value=RunResult(exit_code=0, output="", error="", timed_out=False))
     monkeypatch.setattr(_inbox, "run_command", command)
-    _inbox.send(RECIPIENT, "repo-a", "private body", inbox_home.parent, session_store=SessionStore(inbox_home.parent))
+    _inbox.send(RECIPIENT, "repo-a", "private body", SessionStore(inbox_home.parent))
     command.assert_called_once_with(str(fake_command(inbox_home.parent)), ["queue", "--thread", "fixture-thread", "--message", message("repo-a")], timeout=ANY, env=ANY)
 
 
@@ -493,7 +493,7 @@ def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Pat
     timed_out = MagicMock(return_value=RunResult(exit_code=-1, output="", error="", timed_out=True))
     monkeypatch.setattr(_inbox, "run_command", timed_out)
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     timed_out.assert_called_once_with(str(fake_command(inbox_home.parent)), ["queue", "--thread", "fixture-thread", "--message", message("repo-a")], timeout=ANY, env=ANY)
     assert warnings == ["message saved; Codex nudge failed."]
     saved = inbox_path(inbox_home) / "new" / f"{identifier}.json"
@@ -521,7 +521,7 @@ def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Pat
 
     monkeypatch.setattr(subprocess, "Popen", record)
     warnings: list[str] = []
-    _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert not warnings
     assert len(started) == 1
     arguments = [str(fake_command(tmp_path)), "queue", "--thread", "fixture-thread", "--message", message("repo-a")]
@@ -533,7 +533,7 @@ def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Pat
 def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path, start_recipient: Callable[..., None]) -> None:
     start_recipient("fixture-thread")
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
 
@@ -542,7 +542,7 @@ def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Pa
 def test_a_launch_account_that_is_not_configured_is_not_run(repo: Path, fake_wrapper: Path, account: str, start_recipient: Callable[..., None]) -> None:
     start_recipient("fixture-thread", account=account)
     warnings: list[str] = []
-    _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert not fake_wrapper.exists()
 
@@ -590,7 +590,7 @@ def test_a_foundry_nudge_never_starts_an_az_login(inbox_home: Path, repo: Path, 
     timeouts = expired_foundry_account(tmp_path, monkeypatch)
     start_recipient("fixture-thread")
     warnings: list[str] = []
-    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert len(timeouts) == 1
@@ -607,6 +607,6 @@ def test_the_token_check_gets_only_the_time_left(repo: Path, tmp_path: Path, mon
     readings = [100.0, 100.0 + spent]
     monkeypatch.setattr(_inbox, "time", SimpleNamespace(monotonic=lambda: readings.pop(0) if len(readings) > 1 else readings[0], time_ns=time.time_ns))
     warnings: list[str] = []
-    _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append, session_store=SessionStore(repo.parent))
+    _inbox.send(RECIPIENT, "repo-a", "hello", SessionStore(repo.parent), warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert timeouts == expected

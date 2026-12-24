@@ -36,6 +36,7 @@ from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -74,7 +75,7 @@ def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: 
     assert len(warnings) == 12
 
     with terminal(monkeypatch, "\x1b[A\r", columns=100, rows=24) as screen:
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: 0) == 0
     output = screen.getvalue()
     for label in ("Sessions", session.id, "Legion views", "Exit"):
         assert label in output
@@ -140,7 +141,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
 
     publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
     with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
@@ -149,7 +150,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
 @pytest.mark.parametrize("missing_account", [False, True])
 def test_failed_copy_returns_to_the_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, refused: bool, missing_account: bool) -> None:
     source = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    saved = SessionStore(tmp_path).read_session(source.id)
+    saved = SessionStore(tmp_path).read(source.id)
     account = {"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")}
     settings = settings_path(tmp_path)
     settings.parent.mkdir(parents=True)
@@ -171,10 +172,10 @@ def test_failed_copy_returns_to_the_source(monkeypatch: pytest.MonkeyPatch, tmp_
 
     keys = "\x1b[B\r\r\r" if missing_account else "\x1b[B\x1b[B\r\r\x1b\r\r\r"
     with terminal(monkeypatch, keys, rows=30) as screen:
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert len(launches) == (3 if missing_account else 2)
     assert launches[-1] == source.id
-    assert SessionStore(tmp_path).read_session(source.id) == saved
+    assert SessionStore(tmp_path).read(source.id) == saved
     assert launches[-2] is not None
     assert list((SessionStore(tmp_path).sessions_folder() / launches[-2]).iterdir()) == []
     if refused:
@@ -191,7 +192,7 @@ def test_interrupted_copy_leaves_only_the_source(monkeypatch: pytest.MonkeyPatch
         raise Abort
 
     with terminal(monkeypatch, "\x1b[B\r\r", rows=30), pytest.raises(Abort):
-        start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
+        start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch)
     assert [session.id for session in SessionStore(tmp_path).list_sessions(pytest.fail)] == [source.id]
 
 
@@ -217,7 +218,7 @@ def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_pa
         return 0
 
     with terminal(monkeypatch, "\x1b[B\x1b[Bxyes\r\r", rows=30):
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert list((SessionStore(tmp_path).sessions_folder() / deleted.id).iterdir()) == []
 
 
@@ -233,10 +234,10 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
         return 0
 
     with terminal(monkeypatch, "prx\x1b[B\x1b[B" + keys + "\r", rows=24, columns=100) as screen:
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert "[P] Unpin" in screen.getvalue()
     assert selected == [first.id]
-    assert SessionStore(tmp_path).read_session(first.id).pinned == pinned
+    assert SessionStore(tmp_path).read(first.id).pinned == pinned
 
 
 @pytest.mark.parametrize(("keys", "expected"), [("r\x1b", "Old title"), ("r updated\r", "Old title updated")])
@@ -244,13 +245,10 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="Old title"))
     with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
-        assert (
-            start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch"), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
-            == 0
-        )
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
     assert "Rename session" in screen.getvalue()
     assert "Old title" in screen.getvalue()
-    assert SessionStore(tmp_path).read_session(entry.id).title == expected
+    assert SessionStore(tmp_path).read(entry.id).title == expected
 
 
 @pytest.mark.parametrize("answer", ["\x1b", "no\r", "YES\r", " yes\r", "yes\r"])
@@ -262,14 +260,11 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     launch_id = "1" * 32
     publish_launch(launch_path(tmp_path, launch_id), entry.tool, entry.account, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id)
     environment = {LAUNCH_ID: launch_id}
-    assert GuardianCaller(tmp_path, environment, session_store=SessionStore(tmp_path)).find() is not None
+    assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None
 
     exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
     with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
-        assert (
-            start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch"), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
-            == 0
-        )
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
     assert read_guardian_launch(tmp_path, launch_id) is not None
@@ -277,11 +272,11 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     if answer == "yes\r":
         assert list(folder.iterdir()) == []
         with pytest.raises(ValueError, match=f"Session {entry.id} was removed"):
-            GuardianCaller(tmp_path, environment, session_store=SessionStore(tmp_path)).find()
+            GuardianCaller(SessionStore(tmp_path), environment).find()
         SessionStore(tmp_path).save_thread(entry.id, "another-conversation")
         assert list(folder.iterdir()) == []
     else:
-        assert SessionStore(tmp_path).read_session(entry.id).id == entry.id
+        assert SessionStore(tmp_path).read(entry.id).id == entry.id
         assert SessionStore(tmp_path).read_handoff(entry.id).state == "ok"
 
 
@@ -312,9 +307,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     GuardianStore(home).create_guardian(Guardian("river", "River", ["Review changes"]), "# River")
-    report = status.status(tmp_path, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).model_copy(
-        update={"problems": [{"problem": "Worker needs an update", "fix": "Deploy the worker"}]}
-    )
+    report = status.status(tmp_path, Stores(home)).model_copy(update={"problems": [{"problem": "Worker needs an update", "fix": "Deploy the worker"}]})
     started = Event()
     release = Event()
     reading = Lock()
@@ -351,7 +344,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
                 pipe.send_text("\x1b[A\x1b[A\r\x03")
 
         checking = driver.submit(check)
-        assert start_page(tmp_path, home, "legion", no_color=True, launch=lambda _: 0, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+        assert start_page(tmp_path, Stores(home), "legion", no_color=True, launch=lambda _: 0) == 0
         checking.result()
 
 
@@ -370,7 +363,7 @@ def test_unreadable_status_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, 
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_count)
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: 0) == 0
         checking.result()
 
 
@@ -392,7 +385,7 @@ def test_failed_preview_keeps_the_start_page_usable(monkeypatch: pytest.MonkeyPa
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_failure)
-        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)) == 0
+        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _: 0) == 0
         checking.result()
 
     assert "Legion views" in screen.getvalue()
@@ -480,7 +473,7 @@ def test_status_command_and_page_show_the_same_warning_before_the_report(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     warning = "The activity record could not be read."
-    report = status.status(tmp_path, tmp_path, guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)).model_copy(update={"warnings": [warning]})
+    report = status.status(tmp_path, Stores(tmp_path)).model_copy(update={"warnings": [warning]})
     monkeypatch.setattr(status, "status", lambda *_, **_options: report)
     words = ["--home", str(tmp_path)]
     assert run([*words, "status"]) == 0

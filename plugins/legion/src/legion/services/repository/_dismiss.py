@@ -214,17 +214,19 @@ def _unfinished_dispatches(home: Path, repo: Path) -> dict[str, str]:
         raise RepositoryError(str(error)) from None
 
 
-def _readers(repo: Path, home: Path, caller: str, *, session_store: SessionStore) -> Iterator[GuardianLaunch]:
+def _readers(repo: Path, sessions: SessionStore, caller: str) -> Iterator[GuardianLaunch]:
+    home = sessions.home
     for launch in session_launches(home):
         if launch.session_id == caller:
             continue
         with suppress(OSError, RuntimeError, ValueError):
-            reads = Reads(home, launch, session_store=session_store)
+            reads = Reads(sessions, launch)
             if any(same_path(find_place(path, home).main, repo) for path in reads.places() if path.is_dir()):
                 yield launch
 
 
-def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None = None, session_store: SessionStore) -> int:
+def dismiss(repo: Path, sessions: SessionStore, yes: bool, *, caller: GuardianLaunch | None = None) -> int:
+    home = sessions.home
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
     repo = code_root(repo)
@@ -232,7 +234,7 @@ def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None 
     if not _still_orchestrated(legion):
         return 0
     session_id = caller.session_id if caller else ""
-    readers = session_activity_labels(_readers(find_place(repo, home).main, home, session_id, session_store=session_store), session_store=session_store)
+    readers = session_activity_labels(_readers(find_place(repo, home).main, sessions, session_id), sessions=sessions)
     if readers:
         click.echo(f"Sessions that read this place: {', '.join(readers)}.")
     unfinished = _unfinished_dispatches(home, repo)

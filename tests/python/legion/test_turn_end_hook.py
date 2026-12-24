@@ -39,6 +39,7 @@ from legion.services.context._context import (
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 LAUNCH = "a" * 32
@@ -138,7 +139,7 @@ def read_current(home: Path) -> None:
 def launch_reads(home: Path) -> Reads:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    return Reads(home, launch, session_store=SessionStore(home))
+    return Reads(SessionStore(home), launch)
 
 
 def initial_prompt(repo: Path) -> str:
@@ -436,7 +437,7 @@ def test_deleted_session_can_end_its_turn_without_rereading_context(reader: tupl
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
     assert stop(home, repo)["decision"] == "block"
-    SessionStore(home).delete_session(launch.session_id)
+    SessionStore(home).delete(launch.session_id)
     assert stop(home, repo) == {}
     assert stop(home, repo) == {}
 
@@ -481,15 +482,15 @@ def test_start_event_clears_this_launchs_reads(tmp_path: Path, tool: str, source
     _, peer = make_repo(tmp_path / "second", receipt=False)
     places = [find_place(repo, home), find_place(peer, home)]
     read_current(home)
-    reads = Reads(home, launch, session_store=SessionStore(home))
-    reads.record(places[1].key, overseer_pack(home, launch, places[1], guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag, reads.generation)
-    assert required_reads(home, launch, places, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == []
+    reads = Reads(SessionStore(home), launch)
+    reads.record(places[1].key, overseer_pack(Stores(home), launch, places[1]).read_tag, reads.generation)
+    assert required_reads(Stores(home), launch, places) == []
 
     event = {"source": source, "hook_event_name": "SessionStart", "session_id": "thread-a", "sessionId": "thread-a"}
     env = {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}
     notice = mode_text(env, event)
 
-    assert required_reads(home, launch, places, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == [context_call(), context_call(repo), context_call(peer)]
+    assert required_reads(Stores(home), launch, places) == [context_call(), context_call(repo), context_call(peer)]
     assert "start overseer" in notice
     assert "If the tool is missing or still fails, tell the owner and do not act as a Guardian." in notice
 
@@ -531,8 +532,8 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
     assert bridge("context", "-p", "path", str(repo))["ok"]
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    reads = Reads(home, launch, session_store=SessionStore(home))
-    tag = overseer_pack(home, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)).read_tag
+    reads = Reads(SessionStore(home), launch)
+    tag = overseer_pack(Stores(home), launch).read_tag
     assert stop(home, repo) == {"decision": "block", "reason": read_prompt([context_call()])}
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
     assert first["pages"] > 1

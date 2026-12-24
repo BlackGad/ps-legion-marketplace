@@ -9,7 +9,7 @@ from pydantic import (
     Field,
 )
 
-from legion.core._home import legion_home, owner_path_safe, settings_path
+from legion.core._home import owner_path_safe, settings_path
 from legion.core._launch_record import GuardianLaunch
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._settings_models import (
@@ -48,6 +48,7 @@ from legion.services.repository._repository import (
 from legion.services.sessions._session_handoff import HandoffState
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._status_session import StatusSession
+from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
     StrategySummary,
@@ -256,9 +257,9 @@ def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSet
         return None
 
 
-def _guardian_profiles(problems: list[Problem], *, guardian_store: GuardianStore) -> list[str]:
+def _guardian_profiles(problems: list[Problem], *, guardians: GuardianStore) -> list[str]:
     try:
-        listing = guardian_store.list_guardians()
+        listing = guardians.list_guardians()
     except (OSError, ValueError) as error:
         problems.append(finding(" ".join(str(error).split()), GUARDIAN_FOLDER_FIX))
         return []
@@ -267,18 +268,18 @@ def _guardian_profiles(problems: list[Problem], *, guardian_store: GuardianStore
 
 
 def _channel_status(
-    settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, show_rows: bool, guardian_store: GuardianStore
+    settings: PersonalisationSettings | None, guardian_ids: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, show_rows: bool, guardians: GuardianStore
 ) -> list[ChannelStatus]:
     if settings is None:
         return []
     support = {kind.id: list(kind.tools) for kind in kinds or []}
     channels = []
     for index, channel in enumerate(settings.channels):
-        known = channel.guardian in guardians
+        known = channel.guardian in guardian_ids
         if not known:
             # Keep bindings to a known Guardian whose profile needs repair.
             with suppress(OSError, ValueError):
-                known = guardian_store.guardian_profile(channel.guardian).parent.is_dir()
+                known = guardians.guardian_profile(channel.guardian).parent.is_dir()
             owner = "no usable Guardian profile"
             fix = f"Set guardian to the ID of an existing Guardian, or run legion channel remove --id {channel.id}"
             if known:
@@ -324,17 +325,17 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     return accounts, missing_wiki
 
 
-def repository_handoff(session_id: str, warnings: list[str], *, session_store: SessionStore) -> HandoffState | None:
+def repository_handoff(session_id: str, warnings: list[str], *, sessions: SessionStore) -> HandoffState | None:
     if not session_id:
         return None
-    part = session_store.read_handoff(session_id)
+    part = sessions.read_handoff(session_id)
     if part.state in {"damaged", "unreadable"}:
         warnings.append(part.message)
     return part.state
 
 
-def status(repo: Path, home: Optional[Path] = None, *, caller: GuardianLaunch | None = None, check_uv: bool = True, guardian_store: GuardianStore, session_store: SessionStore) -> StatusReport:
-    home = legion_home(home)
+def status(repo: Path, stores: Stores, *, caller: GuardianLaunch | None = None, check_uv: bool = True) -> StatusReport:
+    home = stores.home
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
             repo = code_root(repo)
@@ -373,13 +374,13 @@ def status(repo: Path, home: Optional[Path] = None, *, caller: GuardianLaunch | 
     if uv is not None and version is not None and (notice := _uv_tool.path_notice(uv, version)):
         warnings.append(notice)
     repository = repository_status(repo)
-    guardians = _guardian_profiles(problems, guardian_store=guardian_store)
-    channels = _channel_status(parsed_settings, guardians, problems, kinds, show_rows=settings is not None, guardian_store=guardian_store)
+    guardians = _guardian_profiles(problems, guardians=stores.guardians)
+    channels = _channel_status(parsed_settings, guardians, problems, kinds, show_rows=settings is not None, guardians=stores.guardians)
     if repository.mode != "none":
         repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings)})
     session_id = caller.session_id if caller else ""
-    sessions = session_store.list_sessions(warnings.append) if guardians else []
-    repository = repository.model_copy(update={"handoff": repository_handoff(session_id, warnings, session_store=session_store)})
+    sessions = stores.sessions.list_sessions(warnings.append) if guardians else []
+    repository = repository.model_copy(update={"handoff": repository_handoff(session_id, warnings, sessions=stores.sessions)})
     activity: dict[str, list[StatusSession]] = {guardian: [] for guardian in guardians}
     visible = [session for session in sessions if session.guardian in activity]
     preview = visible[:5]

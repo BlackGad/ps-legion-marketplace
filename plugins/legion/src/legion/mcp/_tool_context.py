@@ -1,29 +1,27 @@
+from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 
 from mcp.server.fastmcp import Context, FastMCP
-from ps.di import DI
 from pydantic import Field, PrivateAttr
 
-from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch
-from legion.services.stores import build_store_container
+from legion.services.stores import Stores
 
 
 class ToolContext(Context):
     launch: GuardianLaunch | None = None
     lookup_error: str | None = None
     warnings: list[str] = Field(default_factory=list)
-    _stores: DI | None = PrivateAttr(default=None)
-    _store_home: Path | None = PrivateAttr(default=None)
+    _selected_home: Callable[[], Path] = PrivateAttr()
 
-    def __init__(self, server: FastMCP) -> None:
+    def __init__(self, server: FastMCP, selected_home: Callable[[], Path]) -> None:
         super().__init__(request_context=server.get_context().request_context, fastmcp=server)
+        self._selected_home = selected_home
 
-    def stores(self, home: Path) -> DI:
-        if self._stores is None or self._store_home is None or not same_path(self._store_home, home):
-            self._stores = build_store_container(home)
-            self._store_home = home
-        return self._stores
+    @cached_property
+    def stores(self) -> Stores:
+        return Stores(self._selected_home())
 
     @property
     def caller(self) -> GuardianLaunch | None:

@@ -57,11 +57,12 @@ from legion.services.dispatch import _admit, _journal
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_choice import GuardianChoice
-from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.guardians._guardian_store import GuardianStore, delete_guardian
 from legion.services.repository import _repository
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status import status
+from legion.services.stores import Stores
 from legion.services.strategy import StrategyError, backlog_list
 from pydantic import JsonValue
 from settings_fakes import save_settings
@@ -279,7 +280,7 @@ def test_prepared_admission_refuses_when_the_row_changed_after_build(repo: Path,
     settings.channels[0] = settings.channels[0].model_copy(update={"guardian": "other"} if change == "owner" else {"kind": "fixture-renamed"})
     save_settings(home, settings)
     with pytest.raises(_overseer.OverseerError, match="channel settings changed since this launch was prepared"):
-        original_start(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        original_start(repo, launch, stores=Stores(home))
     assert not recording_account.exists()
     assert not GuardianStore(home).guardian_profile("fixture").exists()
     assert not list(_home.run_folder(home).glob("*.pid"))
@@ -701,7 +702,7 @@ def test_two_live_guardians_share_repository_operations(
     root = str(_home.resolve_directory(repo))
     with running_guardian(repo, home, peer, waiting_account):
         with running_guardian(repo, home, first, waiting_account):
-            assert {row.id: [session.repository for session in row.sessions] for row in status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardians} == {
+            assert {row.id: [session.repository for session in row.sessions] for row in status(repo, Stores(home)).guardians} == {
                 "fixture": [root],
                 "second": [root],
             }
@@ -740,12 +741,12 @@ def test_two_live_guardians_share_repository_operations(
             assert (message["from"], message["text"]) == ("Guardian fixture", "for the peer")
             with pytest.raises(StrategyError, match="changed since you read it"):
                 write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home, caller=fixture_caller(home))
-            assert _admit.close_dispatch(home, "prior-run", fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).splitlines()[0] == "closed: dispatch prior-run"
-        assert {row.id: [session.repository for session in row.sessions] for row in status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardians} == {
+            assert _admit.close_dispatch(Stores(home), "prior-run", fixture_caller(home)).splitlines()[0] == "closed: dispatch prior-run"
+        assert {row.id: [session.repository for session in row.sessions] for row in status(repo, Stores(home)).guardians} == {
             "fixture": [root],
             "second": [root],
         }
-        assert _repository.require_guardian(repo, home, fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardian == "second"
+        assert _repository.require_guardian(repo, Stores(home), fixture_caller(home)).guardian == "second"
 
 
 @pytest.fixture
@@ -778,13 +779,12 @@ def live_codex(repo: Path, home: Path, recording_account: Path) -> Iterator[tupl
         "import json, sys\n"
         "from pathlib import Path\n"
         "from legion.services.channels import _overseer, _receivers, _telegram\n"
-        "from legion.services.guardians._guardian_store import GuardianStore\n"
-        "from legion.services.sessions._session_store import SessionStore\n"
+        "from legion.services.stores import Stores\n"
         "_telegram.call_bot = lambda _token, method, *_args: [] if method == 'getMyCommands' else True\n"
         "_receivers.start_listener = lambda *_args: None\n"
         "launch = _overseer.Launch(**json.loads(sys.argv[2]))\n"
         "home = Path(launch.home)\n"
-        "raise SystemExit(_overseer.start_launch(Path(sys.argv[1]), launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)))\n"
+        "raise SystemExit(_overseer.start_launch(Path(sys.argv[1]), launch, stores=Stores(home)))\n"
     )
     with subprocess.Popen([sys.executable, "-c", launcher, str(repo), launch_payload(launch)], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as running:
         try:
@@ -854,11 +854,7 @@ def test_running_session_reopens_the_same_conversation_without_its_channel(
                 assert run(["--home", str(home), "mcp", "context", "-p", "path", str(repo)]) == 0
                 capsys.readouterr()
             assert SessionStore(home).read_thread(first.session_id) == THREAD
-            assert (
-                required_reads(home, first, [place], guardian_store=GuardianStore(home), session_store=SessionStore(home))
-                == required_reads(home, second, [place], guardian_store=GuardianStore(home), session_store=SessionStore(home))
-                == []
-            )
+            assert required_reads(Stores(home), first, [place]) == required_reads(Stores(home), second, [place]) == []
             changed = "22222222-2222-2222-2222-222222222222"
             event = {"hook_event_name": "SessionStart", "source": "clear", "session_id": changed}
             assert first.call_id in mode_text({"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: first.launch_id}, event)
@@ -866,7 +862,7 @@ def test_running_session_reopens_the_same_conversation_without_its_channel(
             assert SessionStore(home).read_thread(first.session_id) == changed
             receiver.unlink()
             assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
-            _inbox.send("fixture", "repo-a", "hello", home, session_store=SessionStore(home))
+            _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
             assert [json.loads(line)[2] for line in live_codex[1].read_text(encoding="utf-8").splitlines()] == [changed, changed]
             assert len(SessionStore(home).list_sessions(pytest.fail)) == 1
         finally:
@@ -887,7 +883,7 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     launch, queued = live_codex
     alias = repo / ".." / repo.name
 
-    report = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+    report = status(repo, Stores(home))
     [guardian] = report.guardians
     assert [channel.id for channel in report.channels] == ["main"]
     listener = deliver_owner_messages(alias, home, launch.launch_id, 1, 2)
@@ -895,7 +891,7 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
     assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
     assert not _inbox.has_pending("fixture", home)
-    _inbox.send("fixture", "repo-a", "hello", home, session_store=SessionStore(home))
+    _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
     [_, guardian_pointer] = queued.read_text(encoding="utf-8").splitlines()
     nudge = json.loads(guardian_pointer)
 
@@ -938,7 +934,7 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
 
         receiver.unlink()
         assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
-        _inbox.send("fixture", "repo-a", "message before the newest has a thread", home, session_store=SessionStore(home))
+        _inbox.send("fixture", "repo-a", "message before the newest has a thread", SessionStore(home))
         mode_text({"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: receipt.launch_id}, {"hook_event_name": "SessionStart", "session_id": "newest-thread"})
         assert deliver_owner_messages(repo, home, first.launch_id, 2) == _receivers.STOPPED
         assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
@@ -961,10 +957,10 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
         assert any(line[:3] == ["main", "telegram", "fixture"] for line in lines)
         earlier = datetime.now(UTC).timestamp() - 60
         os.utime(SessionStore(home).sessions_folder() / receipt.session_id / "session.json", (earlier, earlier))
-        _inbox.send("fixture", "repo-a", "message for older launch with newer activity", home, session_store=SessionStore(home))
+        _inbox.send("fixture", "repo-a", "message for older launch with newer activity", SessionStore(home))
         assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[:3] == ["queue", "--thread", THREAD]
-        GuardianCaller(home, {}, session_store=SessionStore(home)).find(launch_id=receipt.launch_id)
-        _inbox.send("fixture", "repo-a", "message for the newest", home, session_store=SessionStore(home))
+        GuardianCaller(SessionStore(home), {}).find(launch_id=receipt.launch_id)
+        _inbox.send("fixture", "repo-a", "message for the newest", SessionStore(home))
         pointer = queued.read_text(encoding="utf-8").splitlines()[-1]
         assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]
         return 0
@@ -974,17 +970,17 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
     assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "codex-a", "--channel", "main"]) == 1
     assert f"{receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in capsys.readouterr().err
     assert run(["--home", str(home), "--guardian", "fixture", "--account", "codex-a"]) == 0
-    assert [channel.id for channel in status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).channels] == ["main"]
-    _inbox.send("fixture", "repo-a", "message after closing", home, session_store=SessionStore(home))
+    assert [channel.id for channel in status(repo, Stores(home)).channels] == ["main"]
+    _inbox.send("fixture", "repo-a", "message after closing", SessionStore(home))
     assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
-    assert _channel.remove(home, "main", session_store=SessionStore(home)) == (
+    assert _channel.remove(SessionStore(home), "main") == (
         f"removed: channel main from session {original.session_id} (active just now). Unread messages stay saved; add the channel again for fixture to read them."
     )
-    assert not status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).channels
+    assert not status(repo, Stores(home)).channels
 
     # The removed binding's listener has stopped, while the old tool is still registered.
     seed_guardian(home, "another", "# Another Guardian\n")
-    assert _channel.add(home, "main", "telegram", "123", "another", guardian_store=GuardianStore(home)) == "added: channel main"
+    assert _channel.add(GuardianStore(home), "main", "telegram", "123", "another") == "added: channel main"
 
     def connected(_agent: Agent, _arguments: list[str], _home_dir: Path, **options: Any) -> int:
         assert options["channels"] == {"telegram": receiver.parent}
@@ -993,7 +989,7 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
 
     monkeypatch.setattr(_overseer, "run_account", connected)
     next_launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="another", channels={"telegram": "main"}, required_channels=["main"])
-    assert _overseer.start_launch(repo, next_launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+    assert _overseer.start_launch(repo, next_launch, stores=Stores(home)) == 0
 
 
 @pytest.mark.integration
@@ -1004,7 +1000,7 @@ def test_channel_and_inbox_work_after_dismiss(repo: Path, home: Path, live_codex
     capsys.readouterr()
 
     assert deliver_owner_messages(repo, home, launch.launch_id, 1) == _receivers.STOPPED
-    _inbox.send("fixture", "repo-a", "A Guardian letter after dismiss", home, session_store=SessionStore(home))
+    _inbox.send("fixture", "repo-a", "A Guardian letter after dismiss", SessionStore(home))
     monkeypatch.setenv(_launch_record.LAUNCH_ID, launch.launch_id)
     for tool, text in (("channel", "hello"), ("inbox", "A Guardian letter after dismiss")):
         assert run(["--home", str(home), "mcp", tool]) == 0
@@ -1022,7 +1018,7 @@ def test_guardian_letter_skips_a_newer_session_without_wake_support(repo: Path, 
         assert receipt is not None
         mode_text({"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: receipt.launch_id}, {"hook_event_name": "SessionStart", "session_id": "newer-claude-thread"})
         assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
-        _inbox.send("fixture", "repo-a", "hello", home, session_store=SessionStore(home))
+        _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", console_only)
@@ -1048,7 +1044,7 @@ def test_listener_rejects_wrong_repo_and_stale_receipt(repo: Path, home: Path, l
     assert _listener.run("main", other, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
     receipt.write_text(json.dumps(published | {"launchId": "a" * 32}), encoding="utf-8")
     assert _listener.run("main", repo, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
-    _inbox.send("fixture", "repo-a", "hello", home, session_store=SessionStore(home))
+    _inbox.send("fixture", "repo-a", "hello", SessionStore(home))
     assert not queued.exists()
 
 
@@ -1059,17 +1055,17 @@ def test_one_guardian_runs_in_two_repositories_and_closes_independently(repo: Pa
     first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
     second = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
     with running_guardian(repo, home, first, waiting_account):
-        [guardian] = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardians
+        [guardian] = status(repo, Stores(home)).guardians
         [original] = guardian.sessions
         with running_guardian(other, home, second, waiting_account):
-            [guardian] = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardians
+            [guardian] = status(repo, Stores(home)).guardians
             newer, older = guardian.sessions
             assert older == original
             assert newer.repository == str(_home.resolve_directory(other))
             assert newer.id != original.id
-        [guardian] = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardians
+        [guardian] = status(repo, Stores(home)).guardians
         assert guardian.sessions == [newer, original]
-    [guardian] = status(repo, home, guardian_store=GuardianStore(home), session_store=SessionStore(home)).guardians
+    [guardian] = status(repo, Stores(home)).guardians
     assert guardian.sessions == [newer, original]
 
 
@@ -1115,8 +1111,7 @@ import sys
 from pathlib import Path
 from legion.core._launch_record import LAUNCH_ID
 from legion.services.channels import _listener, _overseer, _receivers, _telegram
-from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 repo = Path(sys.argv[1])
 launch = _overseer.Launch(**json.loads(sys.argv[2]))
@@ -1137,7 +1132,7 @@ def account(*args, **options):
 _telegram.call_bot = lambda _token, method, *_args: [] if method == "getMyCommands" else True
 _receivers.start_listener = lambda *args: None
 _overseer.run_account = account
-raise SystemExit(_overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)))
+raise SystemExit(_overseer.start_launch(repo, launch, stores=Stores(home)))
 """
     launches = [_overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="fixture", channels={"telegram": "main"}) for _ in range(2)]
     commands = [[sys.executable, "-c", worker, str(repo), launch_payload(launch)] for launch in launches]
@@ -1173,15 +1168,13 @@ def test_start_drops_unstarted_session_when_guardian_is_deleted(repo: Path, home
     def delete_while_staging(fd: int) -> None:
         sync(fd)
         monkeypatch.setattr(os, "fsync", sync)
-        assert (
-            GuardianStore(home).delete_guardian("fixture", SessionStore(home), remove_channel=partial(remove_channel, home, guardian="fixture", session_store=SessionStore(home)))
-            == "deleted: Guardian fixture"
-        )
+        stores = Stores(home)
+        assert delete_guardian(stores, "fixture", remove_channel=partial(remove_channel, stores.sessions, guardian="fixture")) == "deleted: Guardian fixture"
 
     monkeypatch.setattr(os, "fsync", delete_while_staging)
     calls = fake_account(monkeypatch, 0)
     with pytest.raises(_overseer.OverseerError, match="Guardian fixture does not exist"):
-        _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        _overseer.start_launch(repo, launch, stores=Stores(home))
     assert not calls
     assert not SessionStore(home).list_sessions(pytest.fail)
     assert not _launch_record.launch_path(home, launch.launch_id).exists()
@@ -1196,12 +1189,12 @@ def test_start_can_see_a_new_guardian_after_its_details_are_ready(repo: Path, ho
         sync(fd)
         monkeypatch.setattr(os, "fsync", sync)
         with pytest.raises(_overseer.OverseerError, match="Guardian new does not exist"):
-            _overseer.start_launch(repo, peer, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+            _overseer.start_launch(repo, peer, stores=Stores(home))
 
     monkeypatch.setattr(os, "fsync", start_while_staging)
     calls = fake_account(monkeypatch, 0)
-    assert _overseer.start_launch(repo, creator, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
-    assert _overseer.start_launch(repo, peer, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+    assert _overseer.start_launch(repo, creator, stores=Stores(home)) == 0
+    assert _overseer.start_launch(repo, peer, stores=Stores(home)) == 0
     assert len(calls) == 2
 
 
@@ -1215,7 +1208,7 @@ def test_start_discards_a_crashed_launch_note(repo: Path, home: Path) -> None:
     note = _launch_record.launch_path(home, identifier)
     _launch_record.publish_launch(note, "copilot", "copilot-a", guardian="fixture", repo=repo, channel="")
     launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture")
-    assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+    assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
     assert not note.exists()
 
 
@@ -1332,7 +1325,7 @@ def test_launch_and_continue_with_an_invalid_project_file(home: Path, repo: Path
 def test_account_eligibility(home: Path, repo: Path, tool: str, channels: tuple[str, ...], expected: str) -> None:
     launch = _overseer.prepare_launch(
         repo,
-        home,
+        Stores(home),
         _settings_io.load(home),
         GuardianChoice("fixture", "explicit"),
         account=None,
@@ -1340,8 +1333,6 @@ def test_account_eligibility(home: Path, repo: Path, tool: str, channels: tuple[
         channels=channels,
         arguments=(),
         no_channel=False,
-        guardian_store=GuardianStore(home),
-        session_store=SessionStore(home),
     )
     assert launch.account == expected
 
@@ -1472,7 +1463,7 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
             assert run(["--home", str(home), "--repo", str(repo), "--pair", "main"]) == 0
         assert saved_launch(repo, home) == previous
     else:
-        assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+        assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
     output = capsys.readouterr()
     start_line = "starting overseer: claude-a, channel main"
     result_line = f"launched claude-a (claude) in {repo}, channel main"
@@ -1483,7 +1474,7 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         assert output.err.splitlines() == [start_line, f"session {launch.session_id}", "checking: telegram menu"]
         events.clear()
 
-        assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+        assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
         output = capsys.readouterr()
         assert events == ["getMyCommands", "getMyCommands", "started account"]
         assert output.out.splitlines() == ["skip: telegram menu (already done)", result_line]
@@ -1601,7 +1592,7 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
         monkeypatch.setattr(psutil, "Process", ObservedProcess)
         monkeypatch.setattr(_overseer, "run_account", child)
         try:
-            assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+            assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
             assert "telegram: receiver for channel" not in capsys.readouterr().err
         finally:
             if receiver.poll() is None:
@@ -1680,7 +1671,7 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
     def post(_token, method, fields, files, **_options):
         if method == "getMyCommands":
             if scenario == "removed":
-                _channel.remove(home, "main", session_store=SessionStore(home))
+                _channel.remove(SessionStore(home), "main")
             if scenario == "changed":
                 settings = _settings_io.load(home)
                 settings.channels[0] = settings.channels[0].model_copy(update={"target": "456"})
@@ -2218,7 +2209,7 @@ def test_same_terminal_inherits_console_and_cleans_environment(repo: Path, home:
     before = dict(os.environ)
     cwd = Path.cwd()
     accounts = fake_account(monkeypatch, 7)
-    assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 7
+    assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 7
     [(_account, _arguments, child_home, child_cwd, environment, channels)] = accounts
     assert not any(name in environment for name in markers)
     assert environment["CLAUDE_CODE_FIXTURE"] == "x"
@@ -2240,11 +2231,11 @@ def test_only_a_tool_that_never_started_loses_its_new_session(home: Path, repo: 
     monkeypatch.setattr(_overseer, "run_account", account)
     launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="fixture", thread=THREAD)
     if started:
-        assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 9
+        assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 9
         assert [item.id for item in SessionStore(home).list_sessions(pytest.fail)] == [launch.session_id]
     else:
         with pytest.raises(OSError, match="fixture could not start"):
-            _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+            _overseer.start_launch(repo, launch, stores=Stores(home))
         assert SessionStore(home).list_sessions(pytest.fail) == []
         assert not (SessionStore(home).sessions_folder() / launch.session_id).exists()
 
@@ -2255,14 +2246,14 @@ def test_failed_first_start_keeps_a_session_used_by_another_launch(home: Path, r
 
     def account(*_args: object, launch_id: str, after_start: Callable[[], None], **_options: object) -> int:
         if launch_id == first.launch_id:
-            assert _overseer.continue_session(home, first.session_id, no_channel=True, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+            assert _overseer.continue_session(Stores(home), first.session_id, no_channel=True) == 0
             raise OSError("fixture could not start the first tool")
         after_start()
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", account)
     with pytest.raises(OSError, match="fixture could not start the first tool"):
-        _overseer.start_launch(repo, first, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        _overseer.start_launch(repo, first, stores=Stores(home))
     assert saved_launch(repo, home).id == first.session_id
     assert SessionStore(home).read_thread(first.session_id) == THREAD
 
@@ -2280,7 +2271,7 @@ def test_continuation_refuses_a_replaced_repository(home: Path, repo: Path) -> N
         repo.symlink_to(destination, target_is_directory=True)
 
     with pytest.raises(_overseer.OverseerError, match="restore its original folder"):
-        _overseer.continue_session(home, session.id, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        _overseer.continue_session(Stores(home), session.id)
 
 
 def test_continuation_refusal_explains_a_missing_guardian(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2316,7 +2307,7 @@ def test_same_terminal_keeps_real_terminal_type(repo: Path, home: Path, monkeypa
     monkeypatch.setenv("TERM", "tmux-256color")
     launch = _overseer.Launch(account="copilot-a", home=str(home), guardian="fixture", arguments=["x"])
     accounts = fake_account(monkeypatch, 0)
-    assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+    assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
     [(_account, _arguments, _home_folder, _cwd, environment, _channels)] = accounts
     assert environment["TERM"] == "tmux-256color"
 
@@ -2355,7 +2346,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", account)
-    assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+    assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
     assert calls == [agent.id]
     assert dict(os.environ) == before
     with monkeypatch.context() as shell:
@@ -2397,9 +2388,9 @@ def test_listener_surrounds_child_even_on_failure(repo: Path, home: Path, monkey
     monkeypatch.setattr(_overseer, "run_account", child)
     if fails:
         with pytest.raises(OSError, match="fixture failed"):
-            _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home))
+            _overseer.start_launch(repo, launch, stores=Stores(home))
     else:
-        assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 5
+        assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 5
     assert events == ["start", "session", "stop"]
     assert _stop_event.running(home) == []
 
@@ -2574,7 +2565,7 @@ def test_overseer_launch_has_no_wrapper_path(home: Path, repo: Path, monkeypatch
     settings = _settings_io.load(home)
     launch = _overseer._launch(settings, settings.agents[1], (), (), home, repo=repo, guardian="fixture")
     calls = fake_account(monkeypatch, code=0)
-    assert _overseer.start_launch(repo, launch, guardian_store=GuardianStore(home), session_store=SessionStore(home)) == 0
+    assert _overseer.start_launch(repo, launch, stores=Stores(home)) == 0
     assert calls[0][:4] == ("codex-a", ["start overseer"], home, repo)
 
 
@@ -2675,17 +2666,10 @@ def test_explicit_pairing_tool_without_the_role_is_refused(home: Path, repo: Pat
 def test_prepared_launch_checks_the_role_and_starts_the_admitted_account(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[object] = []
     monkeypatch.setattr(_overseer, "run_account", lambda account, *_args, **_kwargs: started.append(account) or 0)
-    assert (
-        _overseer.start_launch(
-            repo, _overseer.Launch(account="claude-a", tool="claude", home=str(home), guardian="fixture", arguments=[]), guardian_store=GuardianStore(home), session_store=SessionStore(home)
-        )
-        == 0
-    )
+    assert _overseer.start_launch(repo, _overseer.Launch(account="claude-a", tool="claude", home=str(home), guardian="fixture", arguments=[]), stores=Stores(home)) == 0
     assert isinstance(started[0], Agent)
     calls = fake_account(monkeypatch, 0)
     member_only(monkeypatch, "codex")
     with pytest.raises(_overseer.OverseerError, match="Tool codex cannot oversee this repository"):
-        _overseer.start_launch(
-            repo, _overseer.Launch(account="codex-a", tool="codex", home=str(home), guardian="fixture", arguments=[]), guardian_store=GuardianStore(home), session_store=SessionStore(home)
-        )
+        _overseer.start_launch(repo, _overseer.Launch(account="codex-a", tool="codex", home=str(home), guardian="fixture", arguments=[]), stores=Stores(home))
     assert calls == []

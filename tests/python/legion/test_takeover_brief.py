@@ -27,6 +27,7 @@ from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
 from legion.services.status._takeover import takeover_brief
+from legion.services.stores import Stores
 from legion.services.strategy import backlog_list, goals_list
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
@@ -254,7 +255,7 @@ def test_context_write_revalidates_the_receipt_after_waiting(launched: tuple[Pat
 
     monkeypatch.setattr(_guard, "guard", guard_then_lose_the_receipt)
     with pytest.raises(RepositoryError, match="Guardian launch receipt changed"):
-        remember(repo, home, "Owner choice", "repo", fixture_caller(home), guardian_store=GuardianStore(home), session_store=SessionStore(home))
+        remember(repo, Stores(home), "Owner choice", "repo", fixture_caller(home))
     assert workflow.read_text(encoding="utf-8") == "fixture"
 
 
@@ -467,7 +468,7 @@ def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> Non
     ):
         if data is not None:
             path.write_bytes(data)
-        brief = takeover_brief(repo, home, fixture_caller(home), session_store=SessionStore(home))
+        brief = takeover_brief(repo, SessionStore(home), fixture_caller(home))
         assert brief.files["handoff"].model_dump() == {"path": str(path), "state": state, "text": text, "truncated": False}
         assert ("handoff.md" in brief.tags) == (state != "damaged")
         if state == "missing":
@@ -482,7 +483,7 @@ def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> N
     outside = scripts.rename(repo.parent / "outside-scripts")
     make_link(scripts, outside)
 
-    entry = takeover_brief(repo, home, fixture_caller(home), session_store=SessionStore(home)).files["scripts"]
+    entry = takeover_brief(repo, SessionStore(home), fixture_caller(home)).files["scripts"]
     assert entry.state == "unreadable"
     assert entry.text is None
 
@@ -613,7 +614,7 @@ def test_takeover_lists_main_and_linked_worktree_runs_from_a_session_started_els
     assert reserve(home, "lane-run", repo=lane)
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=plain, guardian="keeper"))
 
-    brief = takeover_brief(lane, home, fixture_caller(home), session_store=SessionStore(home))
+    brief = takeover_brief(lane, SessionStore(home), fixture_caller(home))
 
     assert brief.repository.root == str(repo.resolve())
     assert brief.repository.mode == "Shared"
@@ -688,11 +689,11 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         removed = "removed: channel main"
         if guardian == "peer":
             removed += f" from session {handoff_path(home).parent.name} (active just now). Unread messages stay saved; add the channel again for keeper to read them."
-        assert _channel.remove(home, "main", session_store=SessionStore(home)) == removed
+        assert _channel.remove(SessionStore(home), "main") == removed
         brief = read_brief(capsys, "-p", "repo", str(repo))
         assert brief["launch"]["channel"] == ""
         assert brief["channel_pending"] is False
-        assert _channel.add(home, "main", "telegram", "123", guardian, guardian_store=GuardianStore(home)) == "added: channel main"
+        assert _channel.add(GuardianStore(home), "main", "telegram", "123", guardian) == "added: channel main"
         launch_id = register_launch(home, "claude", "claude-a", repo=repo, guardian=guardian)
         publish_launch(launch_path(home, launch_id), "claude", "claude-a", guardian=guardian, repo=repo, channel="main", channel_kind="telegram")
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)

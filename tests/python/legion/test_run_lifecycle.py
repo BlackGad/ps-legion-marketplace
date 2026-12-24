@@ -32,10 +32,10 @@ from legion.services.dispatch import (
     start,
 )
 from legion.services.dispatch._exchange import CollectError
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _guard
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status import dispatch_status
+from legion.services.stores import Stores
 from test_contained import CONTAINED_WAIT, configure_guest
 from test_contained import containers as containers_fixture
 from test_dispatch import (
@@ -130,7 +130,7 @@ class Placement:
         return Waited(result.exit_code, result.output)
 
     def collect(self, *, abandon: bool = False) -> CollectResult:
-        return collect(self.home, ID, fixture_caller(self.home), abandon=abandon, guardian_store=GuardianStore(self.home), session_store=SessionStore(self.home))
+        return collect(Stores(self.home), ID, fixture_caller(self.home), abandon=abandon)
 
     def collect_when_sealed(self) -> str:
         def collect() -> str:
@@ -154,7 +154,7 @@ class Placement:
         assert _journal.reserved_outputs(self.home) == set()
         assert _journal.unsettled(self.home) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
-        close_result, limits = close_dispatch(self.home, ID, fixture_caller(self.home), guardian_store=GuardianStore(self.home), session_store=SessionStore(self.home)).splitlines()
+        close_result, limits = close_dispatch(Stores(self.home), ID, fixture_caller(self.home)).splitlines()
         assert close_result == f"closed: dispatch {ID}"
         assert limits.strip()
         if os.name == "nt":
@@ -178,7 +178,7 @@ class Placement:
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is not None
         assert _journal.reserved_outputs(self.home)
         with pytest.raises(DispatchError, match=f"legion mcp dispatch -p action collect -p id {ID}"):
-            close_dispatch(self.home, ID, fixture_caller(self.home), guardian_store=GuardianStore(self.home), session_store=SessionStore(self.home))
+            close_dispatch(Stores(self.home), ID, fixture_caller(self.home))
 
 
 class Standard(Placement):
@@ -256,7 +256,7 @@ class Ssh(Placement):
             worktree=self.worktree,
             attachments=[attachment],
         )
-        self.launcher_pid = start(self.home, request, fixture_caller(self.home), guardian_store=GuardianStore(self.home), session_store=SessionStore(self.home)).runner_pid
+        self.launcher_pid = start(Stores(self.home), request, fixture_caller(self.home)).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for(self.run_folder() / "progress.log", "member output")
@@ -428,7 +428,7 @@ def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: 
         (placement.temp / flag).touch()
     admit_without_running(dispatch, ID, mode="build", report=str(placement.report))
     with ThreadPoolExecutor() as executor:
-        runner = executor.submit(run_dispatch, placement.home, ID, session_store=SessionStore(placement.home))
+        runner = executor.submit(run_dispatch, SessionStore(placement.home), ID)
         try:
             placement.member_running()
             run_folder = placement.run_folder()

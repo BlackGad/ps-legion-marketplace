@@ -10,9 +10,10 @@ from legion.core._atomic_write import FileChangedError
 from legion.core._home import settings_path
 from legion.services.channels._channel import remove as remove_channel
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.guardians._guardian_store import GuardianStore, delete_guardian
 from legion.services.guardians._guardian_text import GuardianTextField
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 
 def test_edit_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:
@@ -83,29 +84,26 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     assert GuardianStore(tmp_path).guardian_channel_links("river") == ["river-bot"]
     valid = settings.read_bytes()
     settings.write_text("bad settings", encoding="utf-8")
+    stores = Stores(tmp_path)
     with pytest.raises(_settings_io.SettingsError):
-        GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
+        delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
     assert GuardianStore(tmp_path).list_guardians().guardians["river"] == guardian
     with pytest.raises(ValueError, match="already exists"):
         GuardianStore(tmp_path).create_guardian(guardian, "Replacement")
     settings.write_bytes(valid)
     if sys.platform == "win32":
         handoff.chmod(stat.S_IREAD)
-    assert (
-        GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
-        == "deleted: Guardian river"
-    )
-    assert (
-        GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
-        == "skip: Guardian river (already done)"
-    )
+    stores = Stores(tmp_path)
+    assert delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river")) == "deleted: Guardian river"
+    stores = Stores(tmp_path)
+    assert delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river")) == "skip: Guardian river (already done)"
     assert list(profile.parent.iterdir()) == []
     assert GuardianStore(tmp_path).list_guardians().problems == {}
     assert GuardianStore(tmp_path).new_guardian_id("River") == "river-2"
     assert list((SessionStore(tmp_path).sessions_folder() / own.id).iterdir()) == []
     with pytest.raises(ValueError, match="missing or unreadable"):
-        SessionStore(tmp_path).read_session(own.id)
-    assert SessionStore(tmp_path).read_session(peer.id).guardian == "stone"
+        SessionStore(tmp_path).read(own.id)
+    assert SessionStore(tmp_path).read(peer.id).guardian == "stone"
     assert [link.id for link in _settings_io.load(tmp_path).channels] == ["stone-bot"]
     SessionStore(tmp_path).save_thread(own.id, "late-conversation")
     with pytest.raises(FileChangedError):
@@ -121,10 +119,8 @@ def test_delete_guardian_leaves_an_unreadable_peer_session_alone(tmp_path: Path)
     broken = SessionStore(tmp_path).sessions_folder() / peer.id / "session.json"
     broken.write_bytes(b"bad record")
 
-    assert (
-        GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
-        == "deleted: Guardian river"
-    )
+    stores = Stores(tmp_path)
+    assert delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river")) == "deleted: Guardian river"
     assert list(profile.parent.iterdir()) == []
     assert list((SessionStore(tmp_path).sessions_folder() / own.id).iterdir()) == []
     assert broken.read_bytes() == b"bad record"
@@ -132,14 +128,13 @@ def test_delete_guardian_leaves_an_unreadable_peer_session_alone(tmp_path: Path)
 
 def test_delete_guardian_clears_files_written_after_deletion(tmp_path: Path) -> None:
     profile = GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Developer"]), "Character")
-    GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
+    stores = Stores(tmp_path)
+    delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
     profile.parent.mkdir(exist_ok=True)
     profile.with_name("notes.md").write_bytes(b"late notes")
 
-    assert (
-        GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
-        == "deleted: Guardian river"
-    )
+    stores = Stores(tmp_path)
+    assert delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river")) == "deleted: Guardian river"
     assert list(profile.parent.iterdir()) == []
     assert GuardianStore(tmp_path).list_guardians().problems == {}
 
@@ -149,13 +144,12 @@ def test_delete_guardian_names_the_open_file_and_keeps_the_profile(tmp_path: Pat
     guardian = Guardian("river", "River", ["Developer"])
     profile = GuardianStore(tmp_path).create_guardian(guardian, "Character")
     with profile.with_name("notes.md").open("rb"):
+        stores = Stores(tmp_path)
         with pytest.raises(ValueError, match=r"^Close notes\.md and try deleting again\.$"):
-            GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
+            delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river"))
         assert "river" in GuardianStore(tmp_path).list_guardians().guardians
-    assert (
-        GuardianStore(tmp_path).delete_guardian("river", SessionStore(tmp_path), remove_channel=partial(remove_channel, tmp_path, guardian="river", session_store=SessionStore(tmp_path)))
-        == "deleted: Guardian river"
-    )
+    stores = Stores(tmp_path)
+    assert delete_guardian(stores, "river", remove_channel=partial(remove_channel, stores.sessions, guardian="river")) == "deleted: Guardian river"
     assert list(profile.parent.iterdir()) == []
 
 

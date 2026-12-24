@@ -11,8 +11,8 @@ from legion.core import _home
 from legion.services.dispatch import _journal, collect, wait
 from legion.services.dispatch._local_run import LocalRun
 from legion.services.dispatch._runner import collect_result
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 TOKEN = "a" * 32
 SESSION = "13131313-1313-1313-1313-131313131313"
@@ -41,9 +41,9 @@ def test_runner_keeps_safe_failure_reasons(tmp_path: Path, monkeypatch: pytest.M
     assert _journal.claim(tmp_path, "task-1", process.pid, process.create_time())
     _seal(tmp_path, stderr, code, has_report=has_report)
 
-    first = collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid, session_store=SessionStore(tmp_path))
+    first = collect_result(SessionStore(tmp_path), "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
     waited = wait(tmp_path, "task-1", timeout=0)
-    repeat = collect(tmp_path, "task-1", fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path))
+    repeat = collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path))
     assert repeat.state == "settled"
     repeated = repeat.message
     assert waited.code == int(code != 0)
@@ -69,14 +69,11 @@ def test_late_collection_keeps_the_model_failure(tmp_path: Path, monkeypatch: py
     assert wait(tmp_path, "task-1", timeout=0).code == 4
     _seal(tmp_path, COPILOT_ERROR, 1, has_report=False)
 
-    assert (
-        collect(tmp_path, "task-1", fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)).message
-        == f"collected: dispatch task-1: collected later. {MODEL_REASON}"
-    )
+    assert collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message == f"collected: dispatch task-1: collected later. {MODEL_REASON}"
     waited = wait(tmp_path, "task-1", timeout=0)
     assert waited.code == 1
     assert MODEL_REASON in waited.lines[0]
-    assert MODEL_REASON in collect(tmp_path, "task-1", fixture_caller(tmp_path), guardian_store=GuardianStore(tmp_path), session_store=SessionStore(tmp_path)).message
+    assert MODEL_REASON in collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message
 
 
 @pytest.mark.parametrize(
@@ -96,7 +93,7 @@ def test_copilot_settlement_retains_the_admitted_session_only_on_success(tmp_pat
     assert _journal.claim(tmp_path, "task-1", process.pid, process.create_time())
     _seal(tmp_path, b"diagnostic\n", code, has_report=True, session=session, hit=hit)
 
-    collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid, stop_requested=lambda: stop, session_store=SessionStore(tmp_path))
+    collect_result(SessionStore(tmp_path), "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid, stop_requested=lambda: stop)
 
     waited = wait(tmp_path, "task-1", timeout=0)
     assert waited.code == wait_code

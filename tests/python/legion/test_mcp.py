@@ -25,12 +25,12 @@ from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp import _paging, server
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.installation import _uv_tool
 from legion.services.repository import _guard, _repository
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status import status
+from legion.services.stores import Stores
 from legion.services.strategy import backlog_list, goals_list
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -502,7 +502,7 @@ def test_status_bounds_its_child_commands(shared_repo: Path, monkeypatch: pytest
 
     monkeypatch.setattr(module, "run_command", run)
     monkeypatch.setattr(_uv_tool, "find_uv", lambda: sys.executable)
-    status(shared_repo, shared_repo.parent, guardian_store=GuardianStore(shared_repo.parent), session_store=SessionStore(shared_repo.parent))
+    status(shared_repo, Stores(shared_repo.parent))
     assert limits
     assert all(limits)
 

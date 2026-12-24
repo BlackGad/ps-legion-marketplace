@@ -91,7 +91,7 @@ def test_unwritable_reads_keep_hook_guidance(tmp_path: Path) -> None:
     launch_id = register_launch(home, "codex", "codex-a", repo=tmp_path, session=True)
     receipt = read_guardian_launch(home, launch_id)
     assert receipt is not None
-    Reads(home, receipt, session_store=SessionStore(home)).path.touch()
+    Reads(SessionStore(home), receipt).path.touch()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     assert "start overseer" in mode_text(env, {"hook_event_name": "SessionStart", "source": "compact"})
 

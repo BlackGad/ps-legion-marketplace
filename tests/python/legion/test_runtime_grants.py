@@ -26,8 +26,7 @@ from legion.services.dispatch.container_environments import (
     encode_runtime_grants,
     runtime_grant_payload,
 )
-from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from test_contained import (
     CONTAINED_WAIT,
     GUEST_TOKEN,
@@ -242,7 +241,7 @@ def test_detached_runtime_grants_cleanup_after_runner_loss(
     finally:
         hold.unlink(missing_ok=True)
     monkeypatch.delenv(name)
-    assert collect(dispatch.home, "boxed", fixture_caller(dispatch.home), guardian_store=GuardianStore(dispatch.home), session_store=SessionStore(dispatch.home)).model_dump() == {
+    assert collect(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home)).model_dump() == {
         "state": "settled",
         "message": "collected: dispatch boxed",
     }

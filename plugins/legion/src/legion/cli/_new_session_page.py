@@ -27,7 +27,7 @@ from legion.services.guardians._guardian import Guardian, validate_duty, validat
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.lifecycle._lifecycle import first_run
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 
 def _view(prompt: str, *notes: str, heading: str = "New session") -> View:
@@ -35,15 +35,14 @@ def _view(prompt: str, *notes: str, heading: str = "New session") -> View:
 
 
 class NewSessionPage:
-    def __init__(self, home: Path, *, color: bool, guardian_store: GuardianStore) -> None:
-        self.guardian_store = guardian_store
-        self.home = home
+    def __init__(self, guardians: GuardianStore, *, color: bool) -> None:
+        self.guardians = guardians
         self.color = color
 
     def guardian(self, explicit: GuardianChoice | None, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
         if explicit is not None:
             return self._existing(explicit, finish, first=first)
-        listing = self.guardian_store.list_guardians()
+        listing = self.guardians.list_guardians()
         problems = [_validate.problem_line(problem) for key, problem in listing.problems.items() if key not in listing.guardians]
         if not listing.guardians:
             return self.ask_identity(None, finish, first=first, problems=problems)
@@ -95,7 +94,7 @@ class NewSessionPage:
         Page(_view(message), color=self.color).choose(first=first)
 
     def _existing(self, choice: GuardianChoice, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
-        if self.guardian_store.read_identity(choice.id) is not None:
+        if self.guardians.read_identity(choice.id) is not None:
             return finish(choice, first)
         return self.ask_identity(choice, finish, first=first)
 
@@ -109,7 +108,7 @@ class NewSessionPage:
         heading: str = "New session",
     ) -> R | None:
         guardian = choice.id if choice else ""
-        values = [self.guardian_store.guardian_name(guardian) if choice else "Guardian", "developer"]
+        values = [self.guardians.guardian_name(guardian) if choice else "Guardian", "developer"]
         if choice is None:
             values.append("")
         step = 0
@@ -142,14 +141,14 @@ class NewSessionPage:
             else:
                 values[step] = answer
                 if step == 0 and choice is None:
-                    guardian = self.guardian_store.new_guardian_id(answer)
+                    guardian = self.guardians.new_guardian_id(answer)
                 step += 1
         return None
 
 
 def launch(
     repo: Path,
-    home: Path,
+    stores: Stores,
     *,
     owner_command: str,
     no_color: bool,
@@ -163,13 +162,12 @@ def launch(
     kind: str | None,
     first: bool = True,
     after_start: Callable[[], None] | None = None,
-    guardian_store: GuardianStore,
-    session_store: SessionStore,
 ) -> int | None:
+    home = stores.home
     interactive_input = sys.stdin.isatty()
     terminal = interactive_input and sys.stdout.isatty()
     fully_specified = bool(guardian and account)
-    pages = NewSessionPage(home, color=color_enabled(sys.stdout, no_color=no_color), guardian_store=guardian_store)
+    pages = NewSessionPage(stores.guardians, color=color_enabled(sys.stdout, no_color=no_color))
     missing_options = f"Without a terminal, run {owner_command} --guardian <id> --account <id> or {owner_command} --session <short id>"
     _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
     if not terminal and pair is None and not fully_specified:
@@ -194,13 +192,13 @@ def launch(
         if choice.selection == "first" and pairing is None and not (channels or no_channel):
             kinds = _overseer.pairing_options(settings, choice.id, account, tool)
             if kinds:
-                pairing = ask_pairing(settings, home, choice.id, kinds, guardian_store=guardian_store)
+                pairing = ask_pairing(settings, stores.guardians, choice.id, kinds)
                 console_only = pairing is None and not any(row.guardian == choice.id for row in settings.channels)
 
         def build(picked: str | None) -> _overseer.Launch:
             return _overseer.prepare_launch(
                 repo,
-                home,
+                stores,
                 settings,
                 choice,
                 account=account,
@@ -210,11 +208,9 @@ def launch(
                 arguments=arguments,
                 no_channel=console_only,
                 pairing=pairing,
-                guardian_store=guardian_store,
-                session_store=session_store,
             )
 
-        return _with_account(pages, choice, build, terminal=terminal, first=first, guardian_store=guardian_store)
+        return _with_account(pages, choice, build, terminal=terminal, first=first, guardians=stores.guardians)
 
     explicit = GuardianChoice(guardian, "explicit") if guardian is not None else None
     if explicit is None and not terminal:
@@ -224,32 +220,31 @@ def launch(
         return None
     if terminal and not fully_specified:
         discard_terminal_input()
-    return _start(repo, home, ready, pair=pair, after_start=after_start, guardian_store=guardian_store, session_store=session_store)
+    return _start(repo, stores, ready, pair=pair, after_start=after_start)
 
 
-def _with_account(
-    pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool, guardian_store: GuardianStore
-) -> _overseer.Launch | None:
+def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool, guardians: GuardianStore) -> _overseer.Launch | None:
     try:
         return build(None)
     except _overseer.OverseerError as error:
         if not terminal or not error.accounts:
             raise
-        name = choice.identity.name if choice.identity is not None else guardian_store.guardian_name(choice.id)
+        name = choice.identity.name if choice.identity is not None else guardians.guardian_name(choice.id)
         selected = pages.account(name, error.accounts, error.last, first=first)
     return build(selected) if selected is not None else None
 
 
-def _start(repo: Path, home: Path, ready: _overseer.Launch, *, pair: str | None, after_start: Callable[[], None] | None, guardian_store: GuardianStore, session_store: SessionStore) -> int:
+def _start(repo: Path, stores: Stores, ready: _overseer.Launch, *, pair: str | None, after_start: Callable[[], None] | None) -> int:
+    home = stores.home
     if pair is None:
         first_run(home)
     if ready.pairing is None:
-        return _overseer.start_launch(repo, ready, after_start=after_start, guardian_store=guardian_store, session_store=session_store)
+        return _overseer.start_launch(repo, ready, after_start=after_start, stores=stores)
     pairing_command = "this again"
     if pair is None:
         pairing_kind, channel = ready.pairing
         pairing_command = f"legion --pair {channel} --kind {pairing_kind}"
-    code = _overseer.start_launch(repo, ready, pairing_command=pairing_command, after_start=after_start, guardian_store=guardian_store, session_store=session_store)
+    code = _overseer.start_launch(repo, ready, pairing_command=pairing_command, after_start=after_start, stores=stores)
     if code and not _stop_event.stop_raised(home):
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     return code

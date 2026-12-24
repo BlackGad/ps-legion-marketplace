@@ -324,8 +324,8 @@ def test_channel_load_and_replace_hold_the_writer_lock(tmp_path: Path) -> None:
         patch.setattr(_settings_io, "FileLock", checked_lock)
         patch.setattr(_settings_io._validate, "read_text", checked_read)
         patch.setattr(_settings_io, "save_locked", checked_save)
-        _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper", guardian_store=GuardianStore(tmp_path))
-        _channel.add(tmp_path, "channel-1", "telegram", "1", "other", guardian_store=GuardianStore(tmp_path))
+        _channel.add(GuardianStore(tmp_path), "channel-0", "telegram", "1", "keeper")
+        _channel.add(GuardianStore(tmp_path), "channel-1", "telegram", "1", "other")
     assert {channel.id for channel in _settings_io.load(tmp_path).channels} == {"channel-0", "channel-1"}
 
 
@@ -340,7 +340,7 @@ def test_channel_add_refuses_an_existing_writer_lock_immediately(tmp_path: Path,
 
         monkeypatch.setattr(_settings_io, "FileLock", immediate)
         with pytest.raises(SettingsError, match="settings are busy"):
-            _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper", guardian_store=GuardianStore(tmp_path))
+            _channel.add(GuardianStore(tmp_path), "channel-0", "telegram", "1", "keeper")
 
 
 def test_writer_refuses_lock_setup_permission_failure_in_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

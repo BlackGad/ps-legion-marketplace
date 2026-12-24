@@ -32,9 +32,8 @@ from legion.console._page import Page
 from legion.core._output import error_line
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_row import recent_sessions
-from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 RECENT = 5
 
@@ -76,7 +75,7 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
         existing.add_done_callback(lambda _done: invalidate())
 
 
-def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None], guardian_store: GuardianStore, session_store: SessionStore) -> int:
+def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
     previews: dict[str, Cell] = {}
@@ -84,7 +83,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     actions = PageActions()
     show_all = False
     code = None
-    session_actions = SessionActions(home, color=color, guardian_store=guardian_store, session_store=session_store)
+    session_actions = SessionActions(stores, color=color)
 
     def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
         nonlocal code
@@ -106,16 +105,15 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     def report_action(name: str, report: Report) -> Action[str | None]:
         return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
 
-    guardians = GuardiansReport(home, command, guardian_store=guardian_store, session_store=session_store)
+    guardians = GuardiansReport(stores, command)
     guardians_page = GuardiansPage(
-        home,
+        stores.guardians,
         guardians,
-        GuardianPage(home, color=color, guardian_store=guardian_store, session_store=session_store),
-        NewSessionPage(home, color=color, guardian_store=guardian_store),
+        GuardianPage(stores, color=color),
+        NewSessionPage(stores.guardians, color=color),
         color=color,
-        guardian_store=guardian_store,
     )
-    status = StatusReport(repo, home, command, guardian_store=guardian_store, session_store=session_store)
+    status = StatusReport(repo, stores, command)
 
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
@@ -125,12 +123,12 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     reports = ActionGroup(
         [
             Action("Guardians", Cell("Guardians", role="hint"), partial(actions.run, "Guardians", guardians_page.show), enter="Open"),
-            report_action("Limits", LimitsReport(home, command=command)),
+            report_action("Limits", LimitsReport(stores.home, command=command)),
             report_action("Status", status),
         ],
         "Legion views",
     )
-    sessions = SessionsReport(home, command, guardian_store=guardian_store, session_store=session_store)
+    sessions = SessionsReport(stores, command)
     while code is None:
         reading = sessions.read()
         available = reading.data if show_all else recent_sessions(reading.data)
@@ -160,7 +158,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
 def launch_selected(
     selected: str | None,
     repo: Path,
-    home: Path,
+    stores: Stores,
     *,
     owner_command: str,
     no_color: bool,
@@ -173,8 +171,6 @@ def launch_selected(
     pair: str | None,
     kind: str | None,
     interactive_page: bool,
-    guardian_store: GuardianStore,
-    session_store: SessionStore,
 ) -> int | None:
     from legion.cli._new_session_page import launch
     from legion.services.accounts._accounts import AccountError
@@ -192,13 +188,11 @@ def launch_selected(
     try:
         if selected is not None:
             _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-            return _overseer.continue_session(
-                home, selected, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments, guardian_store=guardian_store, session_store=session_store
-            )
+            return _overseer.continue_session(stores, selected, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments)
 
         return launch(
             repo,
-            home,
+            stores,
             owner_command=owner_command,
             no_color=no_color,
             account=account,
@@ -211,8 +205,6 @@ def launch_selected(
             kind=kind,
             first=not interactive_page,
             after_start=mark_started,
-            guardian_store=guardian_store,
-            session_store=session_store,
         )
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")
