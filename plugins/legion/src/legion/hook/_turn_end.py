@@ -57,9 +57,8 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     # A missing or non-boolean guard allows, so only an explicit first stop can block.
     if event.get("stop_hook_active") is not False or event.get("agent_id"):
         return {}
-    # Launch markers come first: a session Legion did not launch never makes the hook read repository files.
     launch_id = environment.get(LAUNCH_ID, "")
-    launch = read_guardian_launch(home, launch_id)
+    launch = read_guardian_launch(home, launch_id) if launch_id else None
     if launch is None or stop_raised(home):
         return {}
     rule = hook_rule(launch.tool, "turnEnd")

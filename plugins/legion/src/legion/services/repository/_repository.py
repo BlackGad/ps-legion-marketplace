@@ -13,15 +13,14 @@ from legion.core._home import (
     resolve_directory,
 )
 from legion.core._launch_record import (
-    LAUNCH_ID,
     GuardianLaunch,
     is_member,
-    read_guardian_launch,
+    resolve_guardian_call,
 )
 from legion.core._place import find_place
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._session_store import session_removed, touch_session
+from legion.core._session_removed import SessionRemovedError
 from legion.core._settings_models import ToolDescriptor
 from legion.core._text import (
     OVERRIDES_HEADING,
@@ -183,15 +182,13 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
 
 
 def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | None = None) -> GuardianLaunch:
-    identifier = os.environ.get(LAUNCH_ID, "") if launch_id is None else launch_id
-    launch = None if is_member(os.environ) else read_guardian_launch(home, identifier)
+    try:
+        launch = None if is_member(os.environ) else resolve_guardian_call(home, os.environ, launch_id=launch_id)
+    except ValueError as error:
+        raise RepositoryError(str(error), removed_session=isinstance(error, SessionRemovedError)) from None
     if launch is None:
-        if repo is not None:
-            raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
-        raise RepositoryError("no Guardian launch; open a Guardian through Legion")
-    if launch.session_id and session_removed(home, launch.session_id):
-        raise RepositoryError(f"Session {launch.session_id} was removed.", removed_session=True)
-    touch_session(home, launch.session_id)
+        message = f"no Guardian launch for {repo}" if repo is not None else "no Guardian launch"
+        raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.")
     return launch
 
 

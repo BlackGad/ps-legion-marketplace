@@ -116,8 +116,8 @@ def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: p
         ("inbox_write", {"guardian": "unknown"}, True, "failed", "unknown Guardian unknown"),
         ("inbox_write", {"guardian": "../outside"}, True, "failed", "unknown Guardian ../outside"),
         ("inbox_write", {"repo": "missing"}, True, "usage", "inbox_write takes a guardian address"),
-        ("inbox_write", {"guardian": "keeper"}, False, "failed", "no Guardian launch; open a Guardian through Legion"),
-        ("inbox", {}, False, "failed", "no Guardian launch; open a Guardian through Legion"),
+        ("inbox_write", {"guardian": "keeper"}, False, "failed", "no Guardian launch. Pass your call ID"),
+        ("inbox", {}, False, "failed", "no Guardian launch. Pass your call ID"),
         ("inbox_write", {"guardian": "keeper", "text": ""}, True, "usage", "should be non-empty"),
         ("inbox_write", {"guardian": "keeper", "sender": "someone else"}, True, "usage", "Additional properties are not allowed"),
         ("inbox", {"repo": "."}, True, "usage", "Additional properties are not allowed"),
@@ -172,12 +172,12 @@ def test_inbox_schema_has_no_sender(tmp_path: Path) -> None:
     write = tools["inbox_write"]
     assert write.annotations is not None
     assert write.annotations.openWorldHint
-    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian"}
+    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian", "session"}
     assert "guardian" in write.inputSchema["required"]
     read = tools["inbox"]
     assert read.annotations is not None
     assert read.annotations.readOnlyHint
-    assert set(read.inputSchema["properties"]) == {"max_tokens"}
+    assert set(read.inputSchema["properties"]) == {"max_tokens", "session"}
     for name in ("context", "context_write", "inbox", "inbox_write"):
         assert tools[name].inputSchema["additionalProperties"] is False
 

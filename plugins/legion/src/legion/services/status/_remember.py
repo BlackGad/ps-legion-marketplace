@@ -26,7 +26,12 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._knowledge_index import knowledge_hub
-from legion.core._launch_record import GuardianLaunch, is_member, read_guardian_launch
+from legion.core._launch_record import (
+    GuardianLaunch,
+    is_member,
+    read_guardian_launch,
+    resolve_guardian_call,
+)
 from legion.core._pack import KNOWLEDGE_CANDIDATES, ContextPack
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
@@ -158,6 +163,14 @@ def _check_note(text: str, scope: MemoryScope, override: bool) -> None:
         raise RepositoryError("Overrides can only be saved to personal notes (repo or global).")
 
 
+def _same_launch(home: Path, receipt: GuardianLaunch) -> bool:
+    if not receipt.open_chat:
+        return read_guardian_launch(home, receipt.launch_id) == receipt
+    with suppress(ValueError):
+        return resolve_guardian_call(home, os.environ, receipt.call_id) == receipt
+    return False
+
+
 def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, warn: Callable[[str], None] | None = None) -> MemoryReceipt:
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot save shared memory.")
@@ -174,7 +187,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
     def authorized() -> bool:
         if scope == "guardian" and not guardian_profile(home, receipt.guardian).is_file():
             raise RepositoryError(f"Guardian {receipt.guardian} has no profile.")
-        return read_guardian_launch(home, receipt.launch_id) == receipt
+        return _same_launch(home, receipt)
 
     try:
         if lock is not None and not owner_path_safe(lock, root):

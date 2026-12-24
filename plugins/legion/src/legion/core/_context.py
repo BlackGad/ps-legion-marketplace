@@ -31,7 +31,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     others = [session for session in list_sessions(home, lambda _: None) if session.guardian == launch.guardian and session.id != launch.session_id][:5]
     if not others:
         return "\n".join([*lines, "None."])
-    lines.extend(['For information about their work. To read one in full, call `context({"session":"<short ID>"})`.', ""])
+    lines.extend(['For information about their work. To read one in full, call `context({"handoff_session":"<short ID>"})`.', ""])
     for session in others:
         part = read_handoff(home, session.id)
         if part.state == "damaged":
@@ -47,7 +47,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
 
 def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None, show_extras: bool = True) -> ContextPack:
     if place is not None:
-        hooks = tool_hooks(launch.tool)
+        hooks = {} if launch.open_chat else tool_hooks(launch.tool)
         rules = hooks.get("rulesFile", "")
         if launch_place is None and rules and launch.repo.is_dir():
             launch_place = find_place(launch.repo, home)
@@ -58,21 +58,31 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         knowledge = f"Knowledge hub index: {hub / '_index.md'}"
         if notice := baseline_notice(hub):
             knowledge += f"\n{notice}"
-    channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
-    session = f"Guardian launch: {launch.tool}/{launch.account}.\nYou are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
+    session = f"Guardian launch: {launch.tool}/{launch.account or 'account unknown'}.\nYou are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}"
+    if not launch.open_chat:
+        channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
+        session += f"\n{channel}"
+    reread = "After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work."
+    if launch.open_chat:
+        reread += " Pass your call ID as session. Keep it, with your short ID, in any summary of this chat."
     return build_base_pack(
         home,
         launch.guardian,
-        tool=launch.tool,
+        tool=None if launch.tool in ("shell", "unknown") else launch.tool,
         channel=launch.channel_kind or None,
         session=session,
         handoff=_handoff_summary(home, launch) if show_extras else "",
         knowledge=knowledge,
-        reread="After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work.",
+        reread=reread,
     )
 
 
-def context_call(path: Path | None = None) -> str:
+def context_call(path: Path | None = None, *, open_chat: bool = False) -> str:
+    if open_chat:
+        arguments = {"session": "<call ID>"}
+        if path is not None:
+            arguments["path"] = str(path)
+        return f"`context({json.dumps(arguments, ensure_ascii=False)})`"
     if path is None:
         return "`context({})` or `legion mcp context`"
     return f"""`context({json.dumps({"path": str(path)}, ensure_ascii=False)})` or `legion mcp context -p path "{path}"`"""
@@ -97,4 +107,4 @@ def required_reads(home: Path, launch: GuardianLaunch, places: list[Place], *, h
         problems.extend(unreadable)
 
     missing = reads.missing({key: pack.read_tag for key, pack in packs.items() if not pack.unreadable}, hours)
-    return [context_call(places_by_key[key].worktree if key else None) for key in packs if key in missing]
+    return [context_call(places_by_key[key].worktree if key else None, open_chat=launch.open_chat) for key in packs if key in missing]

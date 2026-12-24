@@ -42,3 +42,4 @@ class Session:
     title_by_owner: bool = False
     pinned: bool = False
     copy_root: str | None = None
+    open_launch_id: str = ""

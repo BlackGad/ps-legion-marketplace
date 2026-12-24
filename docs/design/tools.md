@@ -822,8 +822,7 @@ input is one JSON object:
 | `agent_id` (string) | Fixed | When present and nonempty, skips. |
 | `cwd` (path) | Fixed, optional | The repository. |
 
-The launch comes from `LEGION_LAUNCH_ID` in the hook's environment, not
-from the payload. The reply is `{}`, `{"decision": "block", "reason": ...}`
+The hook uses `LEGION_LAUNCH_ID` from its environment to find a Legion launch. The reply is `{}`, `{"decision": "block", "reason": ...}`
 naming runs to wait for or collect, a context reread or stale skills, or
 `{"systemMessage": ...}` for pairing. A tool
 whose stop event or reply uses other fixed keys gets no reminders. Not

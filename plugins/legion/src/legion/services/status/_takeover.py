@@ -183,7 +183,7 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         tags=tags,
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
-        inbox_pending=has_pending(receipt.guardian, home),
+        inbox_pending=not receipt.open_chat and has_pending(receipt.guardian, home),
         channel_pending=_queue.has_pending(home, receipt.guardian, channel),
         warnings=dispatch_warnings + handoff_warning,
     )

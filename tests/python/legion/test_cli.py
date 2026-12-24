@@ -178,7 +178,10 @@ def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pyte
         "ok": False,
         "data": None,
         "warnings": [],
-        "error": {"code": "failed", "message": f"open this repository through Legion: no Guardian launch for {local}"},
+        "error": {
+            "code": "failed",
+            "message": f"no Guardian launch for {local}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.",
+        },
     }
 
 

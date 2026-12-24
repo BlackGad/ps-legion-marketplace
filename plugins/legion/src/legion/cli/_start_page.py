@@ -212,5 +212,5 @@ def launch_selected(
             accounts = error.accounts if selected is not None and isinstance(error, _overseer.OverseerError) else None
             raise LaunchRefused(message, accounts=accounts) from None
         if selected is not None and isinstance(error, _overseer.OverseerError) and error.accounts is not None:
-            message = message.removesuffix(".") + ", so restore it before continuing."
+            message += " Run `legion`, pick the session and choose an account. It continues from a copy of the handoff."
         raise ClickException(message) from None

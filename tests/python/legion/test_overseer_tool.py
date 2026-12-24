@@ -40,6 +40,7 @@ from legion.services.sessions._overseer_requests import overseer_launch
 from legion.services.status._remember import remember
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
+from strategy_fixtures import track_scaffold
 
 
 def answer(result: CallToolResult) -> str:
@@ -48,6 +49,7 @@ def answer(result: CallToolResult) -> str:
 
 def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
+    track_scaffold(tmp_path)
     seed_guardian(home, "river", "Review the work.")
     session = create_session(home, "river", "codex", "account-a", tmp_path)
     identifier = "a" * 32
@@ -58,6 +60,11 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
 
     async def exercise(expected: str) -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
+            assert not (await client.call_tool("status", {"repo": str(tmp_path)})).isError
+            assert not (await client.call_tool("goals", {"action": "list", "repo": str(tmp_path)})).isError
+            progress = await client.call_tool("dispatch", {"action": "progress", "id": "missing-run"})
+            assert progress.isError
+            assert "missing-run" in answer(progress)
             assert expected in answer(await client.call_tool("context"))
             result = await client.call_tool("overseer")
             assert result.isError
@@ -190,7 +197,7 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert "Run `legion`" in answer(outside)
 
             monkeypatch.setenv("LEGION_LAUNCH_ID", current)
-            attached = await client.call_tool("overseer")
+            attached = await client.call_tool("overseer", {"path": str(folder)})
             assert not attached.isError
             start = answer(attached).splitlines()[0]
             call_id = start.split("`")[1]
@@ -253,7 +260,7 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             empty_outside = await client.call_tool("overseer", {"session": ""})
             assert not empty_outside.isError
             assert "Recent sessions" in answer(empty_outside)
-            for requested in (own.id, call_id):
+            for requested in (call_id, "bad-id"):
                 denied = await client.call_tool("overseer", {"session": requested})
                 assert denied.isError
                 assert call_id not in answer(denied)
@@ -303,7 +310,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             assert "read handoff.md first" in answer(missing_tag)
             stale = await client.call_tool("overseer", {"session": launch.call_id, "handoff": "## Now\nOther work.", "tags": {"handoff.md": "none"}})
             assert stale.isError
-            assert f'read handoff.md first. Call `context({{"session": "{own.id}"}})`.' in answer(stale)
+            assert f'read handoff.md first. Call `context({{"handoff_session": "{own.id}"}})`.' in answer(stale)
             assert own_handoff.read_bytes() == part.encode("utf-8")
             assert not (await client.call_tool("context", {"path": str(tmp_path)})).isError
             assert required_reads(home, launch, [place]) == []
@@ -325,14 +332,14 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
                 assert denied.isError
             assert not (sessions_folder(home) / peer.id / "handoff.md").exists()
             assert own_handoff.read_bytes() == part.encode("utf-8")
-            assert (await client.call_tool("context", {"session": elsewhere.id})).isError
-            assert (await client.call_tool("context", {"session": own.id, "path": str(tmp_path)})).isError
+            assert (await client.call_tool("context", {"handoff_session": elsewhere.id})).isError
+            assert (await client.call_tool("context", {"handoff_session": own.id, "path": str(tmp_path)})).isError
             invalid_id = await client.call_tool("context", {"session": [launch.call_id]})
             assert invalid_id.isError
             assert launch.call_id not in answer(invalid_id)
 
             save_handoff(home, peer.id, part)
-            args = {"session": peer.id, "max_tokens": 1}
+            args = {"handoff_session": peer.id, "max_tokens": 1}
             opened = await client.call_tool("context", args)
             first = (opened.structuredContent or {})["result"]
             assert first["pages"] == 2
@@ -344,7 +351,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             second = (continued.structuredContent or {})["result"]
             assert first["text"] + second["text"] == heading + part
             assert second["next"] == ""
-            reread = await client.call_tool("context", {"session": own.id, "max_tokens": 0})
+            reread = await client.call_tool("context", {"handoff_session": own.id, "max_tokens": 0})
             tags_line, text = answer(reread).split("\n\n", 1)
             assert text == part
             assert json.loads(tags_line)["tags"] == saved_tags
@@ -354,7 +361,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             assert own_handoff.read_bytes() == joined.encode("utf-8")
             for damaged in (b"## Now\n\xff", b"## Draft\nKeep this.", b"## Now\n\n## Evidence\n" + b"x" * (1024 * 1024 + 1)):
                 own_handoff.write_bytes(damaged)
-                full = await client.call_tool("context", {"session": own.id, "max_tokens": 0})
+                full = await client.call_tool("context", {"handoff_session": own.id, "max_tokens": 0})
                 tags_line, repair, text = answer(full).split("\n\n", 2)
                 assert "damaged handoff" in repair
                 assert text == damaged[: 1024 * 1024 + 1].decode("utf-8", errors="replace")

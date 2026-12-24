@@ -252,7 +252,7 @@ During first setup, text status ends with the next step for adding an account, s
 - "Add an Azure Foundry agent."
 - "What was learned elsewhere?"
 
-Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and saves choices that apply to this Guardian across repositories in its `notes.md`. A session opened outside Legion has no Guardian and follows the notes.
+Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and saves choices that apply to this Guardian across repositories in its `notes.md`. A chat opened outside Legion can start a Guardian on request.
 
 A Guardian has a permanent folder ID, a display name and one or more duties. A duty is one line of free text, up to 120 characters. Guardians can share a duty. The terminal asks for a name and duty when they are missing. Press Enter to accept the suggested name or duty. A start without a terminal reports the Guardian ID and the command to finish setup. If a Guardian's record is unreadable, selecting that Guardian names the file and gives the fix. Status names the same file and keeps the Guardian's channel binding visible when its profile is usable.
 
@@ -367,7 +367,9 @@ Use `--account` or `--tool` to select an account for a new session. Use `--chann
 
 The tool opens in the current terminal after printing any launch notices. If you have no accounts, the command to add one stays in the terminal after the New session page closes.
 
-The launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian can give its session a title until you set one. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
+In an app with Legion's local MCP server, say “start overseer” to see recent sessions and Guardians. Name a Guardian for a new session here, or choose a short session ID to continue. Choosing a short ID starts a copy here with the same title and handoff. When there are no Guardians, give a name and one duty. An open chat has no channel and a waiting letter cannot wake it. Legion cannot remind it at the end of a turn. Wait for each run you start and collect it. Guardian tool replies can remind you when you call them again.
+
+A console launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian can give its session a title until you set one. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
 
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers session continuation, account selection and how the Guardian’s channel connects.
 
@@ -554,7 +556,7 @@ A session you start yourself is never a legion member.
 
 ### Take over a repository
 
-1. Start a Guardian session with `legion` from any folder. The model calls `overseer` for the base and `context` for what this place adds. If the call ID is for a different launch, the model calls `overseer({})` to attach. If the tool is missing or still fails, the model reports it and stops Guardian work. Put `--home <home>` before `mcp` for an alternate launch home. Read the takeover brief once and repeat the reads after compaction.
+1. Start a Guardian session with `legion` from any folder, or ask to start one in an open chat. `legion mcp overseer -p guardian <id>` starts a named Guardian from the shell. In an open chat, keep the call ID and short ID in any chat summary. Pass the call ID as `session` to the tools, including each context page. If you lose the call ID, use the short ID in `overseer` to continue from a copy of the handoff. The model calls `overseer` for the base and `context` for what this place adds. If the call ID is for a different launch, the model calls `overseer({})` to attach. If the tool is missing or still fails, the model reports it and stops Guardian work. Put `--home <home>` before `mcp` for an alternate launch home. Read the takeover brief once and repeat the reads after compaction.
 2. The takeover brief uses the Guardian receipt and reads the selected place. Context and writes verify the calling Guardian session. If the base names an unreadable file, repair it as directed and read the base again before writes or dispatch. If a write names required context reads, make those calls, finish their pages and retry once.
 3. Nothing takes over automatically. You can reopen the current conversation from the start page or by short session ID. [Takeover checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#takeover-checks)
 

@@ -596,7 +596,7 @@ def test_takeover_brief_refuses_callers_without_a_guardian_launch(launched: tupl
     if case in ("role", "task"):
         assert_failed_answer(capsys, "The Legion bridge refuses member sessions", code="refused")
     else:
-        assert_failed_answer(capsys, f"open this repository through Legion: no Guardian launch for {repo}")
+        assert_failed_answer(capsys, f"no Guardian launch for {repo}")
 
 
 @pytest.mark.integration
