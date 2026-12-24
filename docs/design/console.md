@@ -119,7 +119,7 @@ The session list shows the last part of each folder path. When the full columns 
 
 Start and All sessions show the first read warning above the list. If there are more, a single summary gives their count and the session list command for the selected home. That command shows every warning.
 
-**Built** on the worker row in Status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
+**Built** on the worker row in Status. A worker with an older release or a missing operating-system record gets `legion remote deploy <worker>` as the fix. Status reads the version written by deploy without connecting. It compares plain major.minor.patch versions. A missing version shows Unknown.
 
 ## JSON
 

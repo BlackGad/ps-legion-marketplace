@@ -118,7 +118,7 @@ With knowledge enabled, update reports a planning failure for each host account 
 
 ### Status issues
 
-The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Plugin versions and SSH worker systems are read locally. A worker version is null when it has not been recorded.
+The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
 
 An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
 
@@ -133,7 +133,7 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `post.unavailable` | The service is running and reports Post unavailable. |
 | `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. |
 | `account.signed_out` | The account is missing its sign-in file and Legion knows the account needs sign-in. |
-| `worker.needs_deploy` | The recorded SSH setup predates the operating-system record and needs deployment. |
+| `worker.needs_deploy` | The SSH worker has no recorded operating system, or its recorded release is older than the installed release. |
 
 
 ## MCP tools

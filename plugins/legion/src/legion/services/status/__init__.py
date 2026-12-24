@@ -31,7 +31,7 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
 
     legion = legion_status(home, settings, tools, checks, read_service, settings_known=configuration is not None and not configuration.problems)
     accounts = account_status(home, settings, tools, checks) if settings else []
-    workers = worker_status(settings, checks) if settings else []
+    workers = worker_status(settings, legion.version, checks) if settings else []
     return StatusReport(
         legion=legion,
         accounts=accounts,

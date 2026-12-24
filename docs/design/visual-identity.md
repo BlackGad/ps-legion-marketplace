@@ -209,12 +209,12 @@ Accounts ───────────────────────�
 ❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
   ● codex-a         this computer   0.55.0   Ready
   ● codex-box       container       Unknown  Ready
-  ● claude-remote   build-box       Unknown  Unknown
+  ● claude-remote   build-box       0.54.0   Unknown
 
 Workers ───────────────────────────────────────────────────────────────
   Worker            System          Legion   State
-  build-box         Unknown         Unknown  Older setup  Update
-  mac-box           macOS           Unknown  Ready
+  build-box         Linux           0.54.0   Older version  Update
+  mac-box           macOS           Unknown  Unknown
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
@@ -223,7 +223,7 @@ Workers ────────────────────────
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
 - A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
-- Ready and Running are green. Signed out and Older setup are yellow. Errors are red.
+- Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop only at items with a problem and at Back. A long page scrolls with them.

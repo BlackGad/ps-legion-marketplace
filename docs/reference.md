@@ -230,6 +230,8 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
+Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
+
 Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
 
 Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)

@@ -95,9 +95,12 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
     for worker in report.workers:
         issue = _row_issue(report.issues, worker.id, IssueCode.WORKER_NEEDS_DEPLOY, f"Worker {worker.id}")
         system = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}.get(worker.system or "", "Unknown")
-        state = Cell("Ready", role="done") if worker.system else Cell("Unknown")
-        if issue:
-            state = Cell("Older setup", role="low") if issue.code == IssueCode.WORKER_NEEDS_DEPLOY else _problem_state(issue)
+        if issue and issue.code == IssueCode.WORKER_NEEDS_DEPLOY:
+            state = Cell("Older version" if worker.system else "Older setup", role="low")
+        elif issue:
+            state = _problem_state(issue)
+        else:
+            state = Cell("Ready", role="done") if worker.system and worker.legion_version else Cell("Unknown")
         workers.append(StatusRow([Cell(worker.id, word_limit=True), Cell(system), Cell(worker.legion_version or "Unknown"), state], issue))
     legion = report.legion
     service = Cell({"unavailable": "Not available here", "stopped": "Not running"}.get(legion.service.state, legion.service.state.title()))

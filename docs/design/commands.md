@@ -421,8 +421,8 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 ### Status shows problems
 
 Status reports the health of Legion, its accounts and SSH workers. It checks
-the home settings and Guardian records. Recorded worker settings identify older
-worker setups without an SSH connection. Status reads local sign-in file
+the home settings and Guardian records. It compares recorded worker releases with
+the installed release without an SSH connection. Status reads local sign-in file
 presence when the tool supports it. Unknown sign-in state is informational.
 
 `legion status --json` and the MCP overview give the same report. Read

@@ -18,10 +18,12 @@ from legion.services.status._models import AccountStatus, IssueCode
 
 def account_status(home: Path, settings: PersonalisationSettings, tools: list[ToolDescriptor], checks: Checks) -> list[AccountStatus]:
     descriptors = {tool.id: tool for tool in tools}
+    versions = {worker.id: worker.version for worker in settings.workers or []}
     accounts = []
     for agent in settings.agents:
         kind = placement(agent)
-        fallback = AccountStatus(id=agent.id, tool=agent.tool, placement=kind, worker=ssh_alias(agent) if kind == "ssh" else None)
+        worker = ssh_alias(agent) if kind == "ssh" else None
+        fallback = AccountStatus(id=agent.id, tool=agent.tool, placement=kind, worker=worker, legion_version=versions.get(worker) if worker else None)
         account = checks.read(f"Account {agent.id}", partial(_read_account, home, settings, agent, descriptors.get(agent.tool), fallback)) or fallback
         if account.login_file_present is False:
             checks.repair(IssueCode.ACCOUNT_SIGNED_OUT, agent.id, f"{agent.id} is signed out", f"account signin {agent.id}", needs_person=True)

@@ -59,10 +59,12 @@ def test_codex_without_a_login_file_has_unknown_signin(tmp_path: Path) -> None:
     assert not any(issue["code"] == "account.signed_out" for issue in data["issues"])
 
 
-def write_configuration(home: Path, *, worker_os: str | None = None, tool: str = "codex") -> None:
+def write_configuration(home: Path, *, worker_os: str | None = None, worker_version: str | None = None, tool: str = "codex") -> None:
     worker = {"id": "build-box", "identity": "a" * 32}
     if worker_os is not None:
         worker["os"] = worker_os
+    if worker_version is not None:
+        worker["version"] = worker_version
     settings = home / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(
@@ -80,6 +82,38 @@ def write_configuration(home: Path, *, worker_os: str | None = None, tool: str =
         ),
         encoding="utf-8",
     )
+
+
+@pytest.mark.parametrize(
+    ("host_version", "worker_version", "state"),
+    [
+        ("0.55.0", None, "Unknown"),
+        ("0.55.0", "0.54.0", "Older version"),
+        ("0.10.0", "0.9.0", "Older version"),
+        ("0.55.0", "0.55.0", "Ready"),
+        ("0.55.0", "0.56.0", "Ready"),
+        ("0.55.0", "0.54.0+main", "Ready"),
+        ("0.55.0.dev1", "0.54.0", "Ready"),
+    ],
+)
+def test_status_uses_recorded_versions_and_compares_releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host_version: str, worker_version: str | None, state: str) -> None:
+    write_configuration(tmp_path, worker_os="linux", worker_version=worker_version)
+    monkeypatch.setattr("legion.services.status._legion.version", lambda _package: host_version)
+    report = StatusReport(Stores(tmp_path)).read().data
+    [worker] = report.workers
+    remote = next(account for account in report.accounts if account.id == "claude-remote")
+    assert worker.legion_version == remote.legion_version == worker_version
+    assert remote.login_file_present is None
+    if state == "Older version":
+        [issue] = report.issues
+        assert issue.code == "worker.needs_deploy"
+        assert issue.fix is not None
+        assert issue.fix.command == f"legion --home '{tmp_path}' remote deploy build-box"
+    else:
+        assert report.issues == []
+    text = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--width", "240"])
+    assert text.exit_code == 0, text.output
+    assert any("build-box" in line and "Linux" in line and line.rstrip().endswith(state) for line in text.output.splitlines())
 
 
 def running(_host: HostClient) -> Health:
@@ -311,7 +345,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
     with terminal(monkeypatch, "\x1b", columns=columns, rows=32) as screen:
         page.show()
     output = screen.getvalue()
-    for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older setup", "Update", "Show details"):
+    for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
         assert word in output
     assert "fixture failure" not in output
     if columns >= 80:
@@ -323,7 +357,7 @@ def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pyte
     with terminal(monkeypatch, "\x1b", columns=100, rows=32, color=True) as screen:
         page.show()
     output = screen.getvalue()
-    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Update failed", "240;100;116")]:
+    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 
 
@@ -335,7 +369,7 @@ def test_status_page_opens_manual_details(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 def status_with_three_problems(home: Path, monkeypatch: pytest.MonkeyPatch, *, color: bool) -> StatusPage:
-    write_configuration(home, tool="claude")
+    write_configuration(home, worker_os="linux", worker_version="0.1.0", tool="claude")
     settings = home / ".legion/configuration/personalisation.json"
     data = json.loads(settings.read_bytes())
     data["agents"].append({"id": "codex-b", "tool": "codex", "configDir": "~/.legion/agents/codex-b"})
