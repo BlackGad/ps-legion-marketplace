@@ -146,14 +146,19 @@ def create_guardian(home: Path, guardian: Guardian, text: str) -> Path:
         profile.parent.mkdir(parents=True)
     except FileExistsError:
         raise ValueError(f"{guardian.id} already exists") from None
-    profile.write_text(text, encoding="utf-8", newline="\n")
-    save_guardian(home, guardian)
+    _save_guardian_details(home, guardian)
+    # The launcher's profile check sees the Guardian only after its details are ready.
+    atomic_write_bytes(profile, text.encode("utf-8"), keep_mode=False)
     return profile
 
 
 def save_guardian(home: Path, guardian: Guardian) -> None:
     if not guardian_profile(home, guardian.id).is_file():
         raise ValueError(f"Guardian {guardian.id} does not exist")
+    _save_guardian_details(home, guardian)
+
+
+def _save_guardian_details(home: Path, guardian: Guardian) -> None:
     record = _record(home, guardian.id)
     notes = guardian_notes(home, guardian.id)
     if not owner_path_safe(notes, home) or (notes.exists() and not notes.is_file()):

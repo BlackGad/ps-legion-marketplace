@@ -232,53 +232,6 @@ def test_remove_allows_a_console_only_session_of_the_same_guardian(home: Path, c
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("edit", ["add", "remove"])
-def test_edits_take_the_guardians_lock_before_the_settings_writer(home: Path, edit: str) -> None:
-    if edit == "remove":
-        assert legion(home, *add_words()) == 0
-    lock_ready, edit_ready = home / "lock-ready", home / "edit-ready"
-    holder = """
-import sys
-from pathlib import Path
-from filelock import FileLock
-
-with FileLock(Path(sys.argv[1])):
-    Path(sys.argv[2]).touch()
-    sys.stdin.read(1)
-"""
-    lock = home / ".legion/run/guardians.lock"
-    with subprocess.Popen([sys.executable, "-c", holder, str(lock), str(lock_ready)], stdin=subprocess.PIPE, text=True) as owner:
-        try:
-            wait_for_file(lock_ready, owner)
-            entry = """
-import sys
-from pathlib import Path
-from legion.cli import main
-
-Path(sys.argv[1]).touch()
-main(sys.argv[2:], prog_name="legion")
-"""
-            words = add_words() if edit == "add" else REMOVE
-            command = [sys.executable, "-c", entry, str(edit_ready), "--home", str(home), "channel", *words]
-            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as editor:
-                try:
-                    wait_for_file(edit_ready, editor)
-                    with pytest.raises(subprocess.TimeoutExpired):
-                        editor.wait(timeout=1)
-                    rename = [sys.executable, "-m", "legion.cli", "--home", str(home), "account", "rename", "copilot1", "renamed"]
-                    subprocess.run(rename, capture_output=True, text=True, check=True, timeout=10)
-                finally:
-                    owner.communicate(input="x", timeout=10)
-                    output, errors = editor.communicate(timeout=15)
-                expected = "added" if edit == "add" else "removed"
-                assert (editor.returncode, output, errors) == (0, f"{expected}: channel my-telegram\n", "")
-        finally:
-            if owner.poll() is None:
-                owner.communicate(input="x", timeout=10)
-    assert bool(saved_channels(home)) == (edit == "add")
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("winner", ["remove", "admission"])
 def test_remove_can_follow_admission(home: Path, monkeypatch: pytest.MonkeyPatch, winner: str) -> None:
     assert GIT

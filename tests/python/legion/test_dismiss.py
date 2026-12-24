@@ -12,14 +12,12 @@ import test_repository
 from cli_runner import run
 from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
-from filelock import FileLock
 from launch_fakes import (
     authorize,
     read_contexts,
     register_launch,
 )
 from legion.cli import main
-from legion.core import _home
 from legion.core._context import context_call
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
@@ -371,7 +369,7 @@ def test_dismiss_checks_for_new_dispatches_and_lanes_at_confirmation(repo: Path,
 
     class ConfirmWithPeer(io.StringIO):
         def readline(self, size: int = -1, /) -> str:
-            with FileLock(_home.guardians_lock(home), timeout=0), guard(repo, timeout=0):
+            with guard(repo, timeout=0):
                 if late == "session":
                     register_launch(home, "codex", "codex-a", repo=repo, guardian="late-peer", session=True)
                 elif late == "dispatch":

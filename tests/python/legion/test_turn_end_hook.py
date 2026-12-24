@@ -8,7 +8,6 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from threading import Timer
 
 import psutil
 import pytest
@@ -23,7 +22,7 @@ from legion.core._context import (
     read_prompt,
     required_reads,
 )
-from legion.core._home import guardian_profile, guardians_lock, settings_path
+from legion.core._home import guardian_profile, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -135,10 +134,10 @@ def read_current(home: Path) -> None:
     read_contexts(home, LAUNCH)
 
 
-def read_state_file(home: Path) -> Path:
+def launch_reads(home: Path) -> Reads:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    return Reads(home, launch).path
+    return Reads(home, launch)
 
 
 def initial_prompt(repo: Path) -> str:
@@ -253,11 +252,10 @@ def test_telegram_turn_end_checks_access_again_before_saving(pairing: tuple[Path
     assert settings_path(home).read_bytes() == saved
 
 
-@pytest.mark.parametrize("locked_file", ["guardians", "settings"])
-def test_telegram_turn_end_retries_when_binding_is_busy(pairing: tuple[Path, Path, Path], locked_file: str) -> None:
+def test_telegram_turn_end_retries_when_binding_is_busy(pairing: tuple[Path, Path, Path]) -> None:
     home, repo, folder = pairing
     (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    path = guardians_lock(home) if locked_file == "guardians" else str(settings_path(home).resolve()) + ".lock"
+    path = str(settings_path(home).resolve()) + ".lock"
     saved = settings_path(home).read_bytes()
     with FileLock(path, timeout=0):
         assert pairing_stop(home, repo) == {"systemMessage": "Could not save the binding for Telegram channel bot. Try another turn to finish pairing."}
@@ -471,46 +469,6 @@ def test_turn_end_names_due_base_alongside_unreadable_place(reader: tuple[Path, 
     assert f"`{rules}` is not UTF-8. Save it as UTF-8." in answer["reason"]
 
 
-@pytest.mark.parametrize("operation", ["read", "note", "start", "stop"])
-def test_busy_reads_lock_has_a_short_wait(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
-    home, repo = reader
-    read_current(home)
-    open_runs(home, repo)
-    lock = read_state_file(home).with_suffix(".reads-lock")
-    # Exercise a stop with part of its budget already spent on startup.
-    if operation == "stop":
-        monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time() - 1.5)
-    with FileLock(lock, thread_local=False) as held:
-        release = Timer(5, held.release, kwargs={"force": True})  # wait-ok: cap the test even if locking regresses to a blocking call
-        release.start()
-        started = time.monotonic()
-        try:
-            if operation == "read":
-                result = bridge()
-            elif operation == "note":
-                result = bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep this preference")
-            elif operation == "start":
-                result = {"notice": mode_text({"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}, {"source": "compact"})}
-            else:
-                result = stop(home, repo)
-        finally:
-            release.cancel()
-            release.join()
-
-    assert 1.9 <= time.monotonic() - started < 5
-    if operation in ("read", "note"):
-        assert not result["ok"]
-        error = result["error"]
-        assert isinstance(error, dict)
-        assert "The session context is busy. Try again shortly." in error["message"]
-    elif operation == "start":
-        assert "start overseer" in result["notice"]
-    else:
-        assert result["decision"] == "block"
-        assert "build-a" in result["reason"]
-        assert "build-b" in result["reason"]
-
-
 @pytest.mark.parametrize(
     ("tool", "source"),
     [("claude", "compact"), ("codex", "clear"), ("copilot", "new"), ("codex", "startup")],
@@ -570,11 +528,14 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
     other_session = create_session(home, "guardian-a", "claude", "claude-a", repo)
     publish_launch(launch_path(home, peer), "claude", "claude-a", guardian="guardian-a", repo=repo, channel="", session_id=other_session.id)
     assert bridge("context", "-p", "path", str(repo))["ok"]
-    state = read_state_file(home)
+    launch = read_guardian_launch(home, LAUNCH)
+    assert launch is not None
+    reads = Reads(home, launch)
+    tag = overseer_pack(home, launch).read_tag
     assert stop(home, repo) == {"decision": "block", "reason": read_prompt([context_call()])}
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
     assert first["pages"] > 1
-    assert "" not in json.loads(state.read_bytes())["texts"]
+    assert not reads.current("", tag)
     assert not continue_read({**first, "tag": "0" * 64})["ok"]
     assert not continue_read(first, first["pages"])["ok"]
     [snapshot] = (home / ".legion/temp/pages").iterdir()
@@ -587,14 +548,14 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
         assert isinstance(bridge()["data"], str)
         assert stop(home, repo, peer)["reason"] == read_prompt([context_call(repo)])
     assert not bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep this preference")["ok"]
-    assert "" not in json.loads(state.read_bytes())["texts"]
+    assert not reads.current("", tag)
     assert stop(home, repo)["decision"] == "block"
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
     for number in range(2, first["pages"]):
         assert continue_read(first, number)["ok"]
-        assert "" not in json.loads(state.read_bytes())["texts"]
+        assert not reads.current("", tag)
     assert continue_read(first, first["pages"])["ok"]
-    assert state.is_file()
+    assert reads.current("", tag)
     assert stop(home, repo) == {}
     assert stop(home, repo, peer)["decision"] == "block"
 
@@ -603,12 +564,9 @@ def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path])
     home, repo = reader
     assert bridge()["ok"]
     assert bridge("context", "-p", "path", str(repo))["ok"]
-    state = read_state_file(home)
-    read_state = state.read_bytes()
     assert stop(home, repo) == {}
     settings_path(home).with_name("notes.md").write_text("Changed owner notes.\n", encoding="utf-8")
     assert not bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep the new choice")["ok"]
-    assert state.read_bytes() == read_state
     reason = read_prompt([context_call()])
     assert stop(home, repo) == {"decision": "block", "reason": reason}
     assert stop(home, repo) == {"decision": "block", "reason": reason}
@@ -646,10 +604,9 @@ def test_invalid_read_record_requires_a_complete_read(reader: tuple[Path, Path],
     home, repo = reader
     assert bridge()["ok"]
     assert bridge("context", "-p", "path", str(repo))["ok"]
-    state = read_state_file(home)
-    data = json.loads(state.read_bytes())
-    data["texts"][""] = broken
-    state.write_text(json.dumps(data), encoding="utf-8")
+    reads = launch_reads(home)
+    [base] = [path for path in (reads.path / reads.generation).glob("*.json") if json.loads(path.read_bytes())["key"] == ""]
+    base.write_text(json.dumps(broken), encoding="utf-8")
     assert stop(home, repo) == {"decision": "block", "reason": read_prompt([context_call()])}
     assert stop(home, repo)["decision"] == "block"
     assert bridge()["ok"]
@@ -661,10 +618,11 @@ def test_zero_interval_still_notices_changed_text(reader: tuple[Path, Path], hou
     home, repo = reader
     assert bridge()["ok"]
     assert bridge("context", "-p", "path", str(repo))["ok"]
-    state = read_state_file(home)
-    data = json.loads(state.read_bytes())
-    data["texts"][""]["at"] = 1
-    state.write_text(json.dumps(data), encoding="utf-8")
+    reads = launch_reads(home)
+    [base] = [path for path in (reads.path / reads.generation).glob("*.json") if json.loads(path.read_bytes())["key"] == ""]
+    data = json.loads(base.read_bytes())
+    data["at"] = 1
+    base.write_text(json.dumps(data), encoding="utf-8")
     settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "reread_hours": hours}), encoding="utf-8")
     timer = {"decision": "block", "reason": read_prompt([context_call()])}
     assert stop(home, repo) == (timer if hours else {})

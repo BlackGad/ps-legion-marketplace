@@ -682,7 +682,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
         home = _home.legion_home(context.meta["session_home"])
         caller = GuardianCaller(home, os.environ).find()
         context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller, launched=LAUNCH_ID in os.environ))
-    except (RepositoryError, ValueError, OSError, _home.LinkedGuardiansLockError) as error:
+    except (RepositoryError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 

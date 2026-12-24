@@ -7,13 +7,11 @@ from contextlib import suppress
 from pathlib import Path
 
 import psutil
-from filelock import FileLock
 
 from legion.core import _settings_io, _stop_event
 from legion.core._home import (
     channel_folder,
     guardian_profile,
-    guardians_lock,
     home_path,
     link_refusal,
     message_folder,
@@ -75,7 +73,7 @@ def add(
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
-    with FileLock(guardians_lock(home), timeout=-1 if wait else 0), _settings_io.writer(home, wait=wait):
+    with _settings_io.writer(home, wait=wait):
         settings = _settings_io.load(home)
         _descriptor(kind)
         try:
@@ -98,7 +96,7 @@ def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
-    with FileLock(guardians_lock(home)), _settings_io.writer(home):
+    with _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         binding = next((channel for channel in settings.channels if channel.id == channel_id), None)
         if binding is None or (guardian is not None and binding.guardian != guardian):
