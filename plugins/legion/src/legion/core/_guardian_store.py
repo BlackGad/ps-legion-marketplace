@@ -145,7 +145,7 @@ def create_guardian(home: Path, guardian: Guardian, text: str) -> Path:
     try:
         profile.parent.mkdir(parents=True)
     except FileExistsError:
-        raise ValueError(f"{guardian.id} already exists") from None
+        raise ValueError(f"{guardian.id} already exists; run legion again") from None
     _save_guardian_details(home, guardian)
     # The launcher's profile check sees the Guardian only after its details are ready.
     atomic_write_bytes(profile, text.encode("utf-8"), keep_mode=False)

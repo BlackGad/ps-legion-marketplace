@@ -200,14 +200,16 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
             def unchanged(original: bytes | None) -> bool:
                 return authorized() and read_note() == original
 
-            while True:
-                if not authorized():
-                    raise RepositoryError("The Guardian launch receipt changed while saving shared memory.")
+            last_source: str | None = None
+            last_updated: str | None = None
+            while authorized():
                 original = retry_busy(read_note, lambda error: error)
                 source = (original or b"").decode("utf-8-sig")
                 updated = _with_memory(source, heading, text.strip())
                 if updated is None:
-                    return MemoryReceipt(status="skipped", scope=scope, path=str(path))
+                    if last_updated is None:
+                        return MemoryReceipt(status="skipped", scope=scope, path=str(path))
+                    break
 
                 encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
                 saved = updated.encode(encoding)
@@ -215,8 +217,11 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
                     retry_busy(partial(atomic_write_bytes, path, saved, verify=partial(unchanged, original)), lambda error: error)
                 except FileChangedError:
                     continue
-                break
-            _keep_read_current(home, receipt, note_place, reads, generation, previous, path, source if original is not None else None, updated)
+                last_source = source if original is not None else None
+                last_updated = updated
+            else:
+                raise RepositoryError("The Guardian launch receipt changed while saving shared memory.")
+            _keep_read_current(home, receipt, note_place, reads, generation, previous, path, last_source, last_updated)
             if guard is not None:
                 warning = _activity.note(repo, home, guard, f"notes: saved to {scope}", receipt.guardian)
                 if warning and warn is not None:

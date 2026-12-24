@@ -96,11 +96,9 @@ class Reads:
             timestamp = item.get("at") if item.get("key") == key and item.get("tag") == tag else None
             if not (isinstance(timestamp, (int, float)) and not isinstance(timestamp, bool) and 0 <= timestamp <= now and (hours == 0 or now - timestamp < hours * 3600)):
                 missing.add(key)
-        return missing if self.generation == generation else set(expected)
+        return missing
 
     def record(self, key: str, tag: str, generation: str, *, previous_tag: str | None = None) -> None:
-        if not LAUNCH_ID_PATTERN.fullmatch(generation):
-            raise ValueError("Invalid session reads generation.")
         path = self._entry(generation, key)
         self._check_path(path)
         previous = self._read(path) if previous_tag is not None else None
@@ -112,12 +110,5 @@ class Reads:
         def save() -> None:
             atomic_write_bytes(path, data, keep_mode=False, verify=None if previous is None else lambda: self._read(path) == previous)
 
-        try:
-            with suppress(FileChangedError):
-                retry_busy(save, lambda error: error)
-        except FileNotFoundError:
-            if self.generation == generation:
-                raise
-        finally:
-            if self.generation != generation:
-                self._discard_generation(path.parent)
+        with suppress(FileChangedError, FileNotFoundError):
+            retry_busy(save, lambda error: error)

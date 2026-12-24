@@ -1080,7 +1080,7 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(repo: Path, tmp
             loser, winner = (first, second) if first.poll() is not None else (second, first)
             output, errors = loser.communicate(timeout=1)
             assert (loser.returncode, output) == (1, "")
-            assert errors.strip() in ("shared already exists", "shared already exists; run legion again")
+            assert errors.strip() == "shared already exists; run legion again"
         finally:
             release.touch()
             first.communicate(timeout=20)

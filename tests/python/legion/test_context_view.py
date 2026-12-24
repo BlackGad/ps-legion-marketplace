@@ -4,7 +4,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from cli_runner import run
@@ -111,7 +111,48 @@ def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
     reads.record("", "", generation)
     assert not any(reads.current(key, key) for key in keys)
     assert reads.places() == []
+    reads.reset()
     assert not (reads.path / generation).exists()
+
+
+def test_parallel_note_saves_recheck_after_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path.resolve()
+    create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    notes = settings_path(home).with_name("notes.md")
+    notes.parent.mkdir()
+    notes.write_text("Owner text.\n", encoding="utf-8")
+    launches = [register_launch(home, repo=home, session=True) for _ in range(2)]
+    for launch in launches:
+        read_contexts(home, launch)
+
+    second_verified = Event()
+    first_replaced = Event()
+    second_replaced = Event()
+    replace = Path.replace
+
+    def interleave(path: Path, target: Path) -> Path:
+        if target != notes or second_replaced.is_set():
+            return replace(path, target)
+        # Both writers have passed their compare before either replaces the file.
+        if "First note" in path.read_text(encoding="utf-8"):
+            assert second_verified.wait(timeout=10)
+            result = replace(path, target)
+            first_replaced.set()
+            assert second_replaced.wait(timeout=10)
+            return result
+        second_verified.set()
+        assert first_replaced.wait(timeout=10)
+        result = replace(path, target)
+        second_replaced.set()
+        return result
+
+    monkeypatch.setattr(Path, "replace", interleave)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(remember, home, home, "First note", "global", read_guardian_launch(home, launches[0]))
+        second = pool.submit(remember, home, home, "Second note", "global", read_guardian_launch(home, launches[1]))
+        assert first.result().status == second.result().status == "saved"
+    saved = notes.read_text(encoding="utf-8")
+    assert saved.count("Owner text.") == saved.count("First note") == saved.count("Second note") == 1
 
 
 @pytest.mark.integration

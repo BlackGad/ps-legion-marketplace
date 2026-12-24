@@ -422,12 +422,9 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
 
 
 def _discard_unstarted_session(home: Path, launch: Launch, created_activity: datetime) -> None:
-    try:
-        session = read_session(home, launch.session_id)
-    except ValueError:
-        if session_removed(home, launch.session_id):
-            return
-        raise
+    if session_removed(home, launch.session_id):
+        return
+    session = read_session(home, launch.session_id)
     if session.last_activity == created_activity:
         remove_unstarted_session(home, session.id)
 
