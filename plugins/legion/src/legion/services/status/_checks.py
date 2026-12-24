@@ -6,7 +6,8 @@ from legion.services.status._models import Fix, Issue, IssueCode
 
 
 class Checks:
-    def __init__(self) -> None:
+    def __init__(self, command: str = "legion") -> None:
+        self.command = command
         self.issues: list[Issue] = []
 
     def read[T](self, item: str, read: Callable[[], T]) -> T | None:
@@ -25,3 +26,6 @@ class Checks:
 
     def manual(self, code: IssueCode, item: str, problem: str, instruction: str) -> None:
         self.issues.append(Issue(code=code, item=item, message=f"{problem.rstrip('.')}. {instruction.rstrip('.')}.", fix=Fix(command=None, needs_person=True)))
+
+    def repair(self, code: IssueCode, item: str, message: str, words: str, *, needs_person: bool = False) -> None:
+        self.issues.append(Issue(code=code, item=item, message=message, fix=Fix(command=f"{self.command} {words}", needs_person=needs_person)))

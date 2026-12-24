@@ -11,11 +11,10 @@ from cli_runner import run
 from legion.core._generated import owner_shell_literal
 from legion.core._output import error_line
 from legion.host._host_client import read_service
-from legion.services.status import _settings
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status import status
+from legion.services.status import _settings, status
 from legion.services.stores import Stores
 from rich import console as rich_console
 

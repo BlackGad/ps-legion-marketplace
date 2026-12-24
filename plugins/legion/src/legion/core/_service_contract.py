@@ -1,8 +1,7 @@
 import os
 from pathlib import Path
 
-from legion.core._generated import owner_shell_literal
-from legion.core._home import hint_needs_home
+from legion.core._generated import legion_hint
 
 SHUTDOWN_SECONDS = 3
 SERVICE_COMMANDS = ("status", "register", "stop", "unregister")
@@ -21,5 +20,4 @@ def login_fenced() -> bool:
 
 
 def register_hint(home: Path) -> str:
-    option = f" --home {owner_shell_literal(str(home))}" if hint_needs_home(home) else ""
-    return f"legion{option} service register"
+    return f"{legion_hint(home)} service register"

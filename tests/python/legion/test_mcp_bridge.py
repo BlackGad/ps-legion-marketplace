@@ -19,8 +19,8 @@ from legion.core._launch_record import launch_path
 from legion.mcp import _dispatch_tool, server
 from legion.mcp.server import build
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status import _takeover
 from legion.services.strategy import backlog_list
+from legion.services.takeover import brief as takeover
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
@@ -416,7 +416,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
         pytest.fail("a status continuation ran a probe")
 
     monkeypatch.setattr(anyio, "open_process", unexpected_probe)
-    monkeypatch.setattr(_takeover, "limit_summary", unexpected_probe)
+    monkeypatch.setattr(takeover, "limit_summary", unexpected_probe)
     paged_words = [*words, "-p", "max_tokens", "1"]
     unknown_tag = "0" * 64
 

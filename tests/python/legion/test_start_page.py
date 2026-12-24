@@ -29,15 +29,14 @@ from legion.core._launch_record import (
 )
 from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent
-from legion.host._host_client import read_service
 from legion.services import limits, status
-from legion.services.status._models import StatusReport
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
 from legion.services.sessions._session_store import SessionStore
+from legion.services.status._models import ServiceReading, ServiceStatus, StatusReport
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -303,13 +302,13 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     GuardianStore(home).create_guardian(Guardian("river", "River", ["Review changes"]), "# River")
-    report = status.status(Stores(home), read_service)
+    report = status.status(Stores(home), stopped_service)
     started = Event()
     release = Event()
     reading = Lock()
     overlaps = []
 
-    def read(_stores: Stores, _read_service: object) -> StatusReport:
+    def read(_stores: Stores, _read_service: object, **_options: str) -> StatusReport:
         if not reading.acquire(blocking=False):
             overlaps.append("status")
             return report
@@ -344,6 +343,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
 
 
 def test_stopped_service_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", stopped_service)
     with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -463,12 +463,14 @@ def test_status_command_and_page_show_the_same_issue(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    warning = "Legion service is not running"
+    monkeypatch.setattr("legion.host._host_client.read_service", stopped_service)
     words = ["--home", str(tmp_path)]
     assert run([*words, "status"]) == 0
     output = capsys.readouterr()
     assert output.err == ""
-    assert warning in output.out
+    assert "Legion service is not running" in output.out
+    assert "service register" in output.out
+    warning = "Not running"
 
     with terminal(monkeypatch, None, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -487,3 +489,7 @@ def test_status_command_and_page_show_the_same_issue(
         driving = driver.submit(visit)
         assert run(words) == 0
         driving.result()
+
+
+def stopped_service(_home: Path) -> ServiceReading:
+    return ServiceReading(service=ServiceStatus(state="stopped"), message="Legion service is not running")

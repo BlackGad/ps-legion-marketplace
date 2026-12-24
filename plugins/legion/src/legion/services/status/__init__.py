@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from legion.core._generated import legion_hint
 from legion.core._home import settings_path
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
@@ -11,9 +12,9 @@ from legion.services.status._workers import worker_status
 from legion.services.stores import Stores
 
 
-def status(stores: Stores, read_service: Callable[[Path], ServiceReading]) -> StatusReport:
+def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, command: str | None = None) -> StatusReport:
     home = stores.home
-    checks = Checks()
+    checks = Checks(command or legion_hint(home))
     configuration = checks.read("Settings", lambda: settings_status(home))
     settings = configuration.settings if configuration else None
     tools = configuration.tools if configuration else []

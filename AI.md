@@ -54,7 +54,7 @@ Read `ok` first. On success, `data` holds the result and `error` is null. On fai
 
 | Command | `data` in the JSON answer |
 | --- | --- |
-| `legion status [--json]` | Returns `legion`, `accounts`, `workers` and `issues`. `legion` has the installed version, service state and start time, Post availability, knowledge and the Legion folder. Each issue has `code`, `item`, `message` and `fix`. Exit 0 means the report was built. See [Status issues](#status-issues). |
+| `legion status [--json]` | Returns `legion`, `accounts`, `workers` and `issues`. `legion` has the installed version, service state, start time and running version, Post availability, knowledge and the Legion folder. Each issue has `code`, `item`, `message` and `fix`. Exit 0 means the report was built. See [Status issues](#status-issues). |
 | `legion mcp status -p view takeover [-p repo <path>]` | Takeover brief with operational state and local account limits. Requires a Guardian launch receipt. Limit-check progress goes to stderr. See [Takeover brief](#takeover-brief). |
 | `legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` | One metadata check per selected account, over SSH for remote accounts. Bare text selects all configured accounts and displays a quota table grouped by subscription with local reset times and a read-time legend. Shared accounts start on the reset row and share the quota values. A block without a reading shows `unknown`. The default table uses colour in terminals that support it unless `NO_COLOR` or `--no-color` is set. `--width` sets the table width. Reset countdowns stay with their quota window in tight and stacked output. Very narrow output stacks aligned fields and shows account messages on their own lines. `--details` shows all windows with resets rounded to the nearest minute in UTC. JSON reads require explicit IDs when accounts exist and return an array of snapshots with `account`, `tool`, `running`, `pool` and `plan`. JSON preserves exact ISO reset timestamps and ignores drawing options. A bare read with no accounts returns an empty array in JSON or a hint in text. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
@@ -120,16 +120,16 @@ With knowledge enabled, update reports a planning failure for each host account 
 
 The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Plugin versions and SSH worker systems are read locally. A worker version is null when it has not been recorded.
 
-An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
+An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
 
 | Code | Meaning |
 | --- | --- |
-| `check.failed` | The named check could not determine health. Enter checks again. |
+| `check.failed` | The named check could not determine health. Enter shows the reason, then Status checks again. |
 | `settings.invalid` | The personalisation file could not be read or a field failed validation. |
 | `descriptors.invalid` | Legion could not load its bundled tool or channel descriptors. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
-| `version.handover_failed` | The command replacement log records a failure. |
-| `service.stopped` | The Legion service is stopped. |
+| `version.handover_failed` | The command replacement log records a failure after its last successful update. |
+| `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
 | `post.unavailable` | The service is running and reports Post unavailable. |
 | `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. |
 | `account.signed_out` | The account is missing its sign-in file and Legion knows the account needs sign-in. |

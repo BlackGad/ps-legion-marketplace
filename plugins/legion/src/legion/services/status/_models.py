@@ -55,8 +55,9 @@ class WorkerStatus(BaseModel, frozen=True):
 
 
 class ServiceStatus(BaseModel, frozen=True):
-    state: Literal["running", "stopped", "unknown"] = "unknown"
+    state: Literal["running", "stopped", "unavailable", "unknown"] = "unknown"
     started_at: datetime | None = None
+    version: str | None = None
 
 
 class ServiceReading(BaseModel, frozen=True):

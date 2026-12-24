@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field, replace
-from functools import partial
 from pathlib import Path
 
 from legion.cli._name_cells import account_cell, account_tools
@@ -11,8 +10,10 @@ from legion.console import (
     Section,
     View,
 )
+from legion.core._home import resolve_directory, same_path
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_setup_guidance
+from legion.services.sessions._session import activity_text
 from legion.services.status._models import Issue, IssueCode, StatusReport
 
 
@@ -38,11 +39,14 @@ def status_title(report: StatusReport) -> str:
 def issue_action(issue: Issue) -> str:
     if issue.fix is None:
         return "Check again"
+    if issue.fix.command is None:
+        return "Show details"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
         IssueCode.WORKER_NEEDS_DEPLOY: "Update",
-        IssueCode.SERVICE_STOPPED: "Repair",
-    }.get(issue.code, "Repair" if issue.fix.command else "Show details")
+        IssueCode.SERVICE_STOPPED: "Start",
+        IssueCode.KNOWLEDGE_UNAVAILABLE: "Install",
+    }[issue.code]
 
 
 def _problem_row(row: StatusRow) -> bool:
@@ -53,19 +57,36 @@ def _row_issue(issues: list[Issue], item: str, code: IssueCode, failed: str) -> 
     return next((issue for issue in issues if (issue.item == item and issue.code == code) or (issue.item == failed and issue.code == IssueCode.CHECK_FAILED)), None)
 
 
+def _problem_state(issue: Issue) -> Cell:
+    state = {
+        IssueCode.SETTINGS_INVALID: "Damaged",
+        IssueCode.DESCRIPTORS_INVALID: "Damaged",
+        IssueCode.GUARDIAN_INVALID: "Damaged",
+        IssueCode.HANDOVER_FAILED: "Update failed",
+        IssueCode.SERVICE_STOPPED: "Not running",
+        IssueCode.POST_UNAVAILABLE: "Unavailable",
+        IssueCode.KNOWLEDGE_UNAVAILABLE: "Unavailable",
+        IssueCode.CHECK_FAILED: "Check failed",
+    }[issue.code]
+    return Cell(state, role="danger")
+
+
 def status_groups(report: StatusReport) -> list[StatusGroup]:
     tools = account_tools(account.tool for account in report.accounts)
     accounts = []
     for account in report.accounts:
         issue = _row_issue(report.issues, account.id, IssueCode.ACCOUNT_SIGNED_OUT, f"Account {account.id}")
-        state = {True: "Ready", False: "Signed out", None: "Unknown"}[account.login_file_present]
+        state = {True: Cell("Ready", role="done"), False: Cell("Signed out", role="low"), None: Cell("Unknown")}[account.login_file_present]
+        if issue and issue.code == IssueCode.CHECK_FAILED:
+            state = _problem_state(issue)
+        label = account_cell(account.id, account.tool, tools.get(account.tool))
         accounts.append(
             StatusRow(
                 [
-                    account_cell(account.id, account.tool, tools.get(account.tool)),
+                    Cell(parts=[replace(label, parts=[], hide_when_tight=True), *label.parts], word_limit=True),
                     Cell({"local": "this computer", "container": "container", "ssh": account.worker or "SSH"}[account.placement]),
                     Cell(account.legion_version or "Unknown"),
-                    Cell(state),
+                    state,
                 ],
                 issue,
             )
@@ -74,50 +95,55 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
     for worker in report.workers:
         issue = _row_issue(report.issues, worker.id, IssueCode.WORKER_NEEDS_DEPLOY, f"Worker {worker.id}")
         system = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}.get(worker.system or "", "Unknown")
-        state = "Older setup" if issue and issue.code == IssueCode.WORKER_NEEDS_DEPLOY else "Ready" if worker.system else "Unknown"
-        workers.append(StatusRow([Cell(worker.id), Cell(system), Cell(worker.legion_version or "Unknown"), Cell(state)], issue))
+        state = Cell("Ready", role="done") if worker.system else Cell("Unknown")
+        if issue:
+            state = Cell("Older setup", role="low") if issue.code == IssueCode.WORKER_NEEDS_DEPLOY else _problem_state(issue)
+        workers.append(StatusRow([Cell(worker.id, word_limit=True), Cell(system), Cell(worker.legion_version or "Unknown"), state], issue))
     legion = report.legion
-    service = legion.service.state.title()
+    service = Cell({"unavailable": "Not available here", "stopped": "Not running"}.get(legion.service.state, legion.service.state.title()))
+    if legion.service.state == "running":
+        version = legion.service.version
+        label = f"Running ({version})" if version and version != legion.version else "Running"
+        service = Cell(label, role="done")
     if legion.service.started_at is not None:
-        service += f"  since {legion.service.started_at.astimezone():%Y-%m-%d %H:%M}"
+        service = replace(service, parts=[Cell(f"  since {activity_text(legion.service.started_at, clock=True)}", role="muted", hide_when_tight=True)])
+    folder = Path(legion.folder)
+    folder_label = "~/.legion" if same_path(folder.parent, resolve_directory(Path.home())) else legion.folder
     facts = {
-        "Version": legion.version or "Unknown",
+        "Version": Cell(legion.version or "Unknown"),
         "Service": service,
-        "Post": legion.post,
-        "Knowledge": legion.knowledge.state,
-        "Folder": f"~/{Path(legion.folder).name}",
+        "Post": Cell(legion.post, role="done" if legion.post == "Ready" else None),
+        "Knowledge": Cell(legion.knowledge.state),
+        "Folder": Cell(folder_label, word_limit=True),
     }
     attached = [row.issue for row in [*accounts, *workers] if row.issue]
     findings = [issue for issue in report.issues if issue not in attached]
-    system_rows = [StatusRow([Cell(issue.item), Cell(issue.message, role="danger")], issue) for issue in findings]
-    system_rows.extend(StatusRow([Cell(name), Cell(value)]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
+    system_rows = [StatusRow([Cell(issue.item), _problem_state(issue)], issue) for issue in findings]
+    system_rows.extend(StatusRow([Cell(name), replace(value, word_limit=True)]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
+    blocked = any(issue.item == "Settings" for issue in report.issues)
+    hidden = "Not shown until the settings are fixed."
     return [
-        StatusGroup("Legion", system_rows),
-        StatusGroup("Accounts", sorted(accounts, key=_problem_row), ["Account", "Runs on", "Plugin", "State"], "No accounts yet."),
-        StatusGroup("Workers", sorted(workers, key=_problem_row), ["Worker", "System", "Legion", "State"], "No workers yet."),
+        StatusGroup("Legion", system_rows, ["Item", "State"]),
+        StatusGroup("Accounts", sorted(accounts, key=_problem_row), ["Account", "Runs on", "Plugin", "State"], hidden if blocked else "No accounts yet."),
+        StatusGroup("Workers", sorted(workers, key=_problem_row), ["Worker", "System", "Legion", "State"], hidden if blocked else "No workers yet."),
     ]
 
 
-def _text_cells(row: StatusRow, *, command: str) -> list[Cell]:
+def _text_cells(row: StatusRow) -> list[Cell]:
     if row.issue is None:
-        return row.cells
+        return [replace(cell, word_limit=False) for cell in row.cells]
     issue = row.issue
-    detail = ""
-    if issue.fix and issue.fix.command:
-        detail = command + issue.fix.command.removeprefix("legion")
-    elif issue.code == IssueCode.CHECK_FAILED and len(row.cells) > 2:
-        detail = issue.message
-    if not detail:
-        return row.cells
     label, *cells = row.cells
-    return [replace(label, below=[Cell(detail, role="hint")]), *cells]
+    if len(cells) == 1:
+        cells = [Cell(issue.message, role="danger")]
+    detail = issue.fix.command if issue.fix else issue.message if len(cells) > 1 else None
+    return [replace(label, below=[Cell(detail, role="hint")]) if detail else label, *cells]
 
 
 def status_view(report: StatusReport, *, legion: str) -> View:
     pieces: list[Piece] = [Section(status_title(report))]
     for group in status_groups(report):
-        columns = group.columns or ["Item", "State"]
-        pieces.extend([Section(group.title), ListPiece(columns, list(map(partial(_text_cells, command=legion), group.rows)), group.empty)])
+        pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row) for row in group.rows], group.empty)])
     if report.show_setup:
         pieces.extend(_setup(report, legion))
     return View(pieces)

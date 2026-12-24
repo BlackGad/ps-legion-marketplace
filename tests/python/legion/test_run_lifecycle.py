@@ -34,8 +34,8 @@ from legion.services.dispatch import (
 from legion.services.dispatch._exchange import CollectError
 from legion.services.repository import _guard
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status._dispatches import dispatch_status
 from legion.services.stores import Stores
+from legion.services.takeover.dispatches import dispatch_status
 from test_contained import CONTAINED_WAIT, configure_guest
 from test_contained import containers as containers_fixture
 from test_dispatch import (

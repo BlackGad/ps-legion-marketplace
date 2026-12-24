@@ -26,16 +26,16 @@ from legion.services.repository._repository import (
 )
 from legion.services.sessions._session_handoff import HandoffState
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status._dispatches import (
+from legion.services.status._models import SettingsState
+from legion.services.status._settings import read_settings_state
+from legion.services.strategy import StrategySummary, _activity
+from legion.services.takeover.dispatches import (
     DispatchStatus,
     RecentDispatchStatus,
     dispatch_status,
     recent_dispatch_status,
 )
-from legion.services.status._models import SettingsState
-from legion.services.status._repository import repository_tag, project_file_problems
-from legion.services.status._settings import read_settings_state
-from legion.services.strategy import StrategySummary, _activity
+from legion.services.takeover.repository import project_file_problems, repository_tag
 
 FILE_BYTES = 16 * 1024
 MAX_ITEMS = 50

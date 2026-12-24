@@ -33,11 +33,11 @@ class StatusPage:
                 for index, row in enumerate(group.rows):
                     label, *cells = row.cells
                     issue = row.issue
-                    if issue and issue.code == IssueCode.CHECK_FAILED and group.columns:
-                        cells[-1] = Cell(issue.message, role="danger")
                     identity = f"{group.title}:{issue.item}:{issue.code}:{issue.message}" if issue else f"{group.title}:{index}"
                     enter = issue_action(issue) if issue else ""
-                    rows.append(Action(identity, label, partial(self._apply, identity, issue) if issue else None, [*cells, Cell(enter, role="hint")], enter=enter))
+                    # Keep action text clear of the terminal's last column when space is tight.
+                    hint = Cell(f"{enter} " if enter else "", role="hint")
+                    rows.append(Action(identity, label, partial(self._apply, identity, issue, report.legion.version) if issue else None, [*cells, hint], enter=enter))
                 columns = [*group.columns, ""] if group.columns else []
                 groups.append(ActionGroup(rows, group.title, columns=columns, empty=group.empty, compact_columns=[0, len(columns) - 2, len(columns) - 1] if columns else []))
             if report.show_setup and not report.accounts:
@@ -48,16 +48,21 @@ class StatusPage:
                 return
             selected = action() or ""
 
-    def _apply(self, identity: str, issue: Issue) -> str:
-        if issue.fix is None:
-            return identity
-        if issue.fix.command is None:
-            Page(View([Section(issue.item), Lines([issue.message])]), color=self.color).choose(first=False)
+    def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
+        if issue.fix is None or issue.fix.command is None:
+            Page(View([Section(issue.item), Lines([Cell(issue.message, role="danger")])]), color=self.color).choose(first=False)
             return identity
         click.echo(issue.message)
-        if issue.code == IssueCode.ACCOUNT_SIGNED_OUT and not click.confirm(f"Open interactive sign-in for {issue.item}?"):
+        question = None
+        if issue.code == IssueCode.ACCOUNT_SIGNED_OUT:
+            question = f"Open interactive sign-in for {issue.item}?"
+        elif issue.code == IssueCode.SERVICE_STOPPED:
+            name = f"Legion {version}" if version else "this copy of Legion"
+            question = f"Register {name} to start now and at login?"
+        try:
+            if question and not click.confirm(question):
+                return identity
+        except click.Abort:
             return identity
-        if issue.code == IssueCode.SERVICE_STOPPED and not click.confirm("Register the Legion service to start now and at login?"):
-            return identity
-        self.run(issue.fix.command.split()[1:])
+        self.run(issue.fix.command.removeprefix(self.report.command + " ").split())
         return identity

@@ -371,7 +371,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     assert "sign-in needed" not in out
     assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith("\nIf you haven't signed in yet, run:\n\n  legion account signin codex-personal\n\n" + guardian_step)
     data = json.loads(invoke("status", "--json").output)["data"]
-    assert data["accounts"][0]["login_file_present"] is False
+    assert data["accounts"][0]["login_file_present"] is None
     assert "local_login_file_present" not in data["accounts"][0]
     assert "can_lead" not in data["accounts"][0]
 

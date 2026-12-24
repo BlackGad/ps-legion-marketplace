@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
 from launch_fakes import seed_guardian
@@ -21,9 +22,9 @@ from legion.services.installation import _tool_install
 from legion.services.lifecycle import _targets
 from legion.services.repository import _guard, _repository
 from legion.services.status import status
-from legion.services.status._dispatches import dispatch_status, recent_dispatch_status
-from legion.services.status._repository import project_file_problems
 from legion.services.stores import Stores
+from legion.services.takeover.dispatches import dispatch_status, recent_dispatch_status
+from legion.services.takeover.repository import project_file_problems
 
 pytest_plugins = ["status_parity"]
 
@@ -51,7 +52,7 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
             "code": "worker.needs_deploy",
             "item": "build-box",
             "message": "Worker build-box was set up by an older Legion and needs an update.",
-            "fix": {"command": "legion remote deploy build-box", "needs_person": False},
+            "fix": {"command": f"legion --home '{home}' remote deploy build-box", "needs_person": False},
         }
     ]
     assert sorted(rows) == ["claude-a", "claude-remote", "codex-a", "copilot-box"]
@@ -117,10 +118,10 @@ def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkey
     if local_login is not None:
         container = home / ".legion/agents/claude-box"
         local = home / ".legion/agents/local-a"
-        agents.extend([{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(container)}, {"id": "local-a", "tool": "codex", "configDir": str(local)}])
+        agents.extend([{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(container)}, {"id": "local-a", "tool": "claude", "configDir": str(local)}])
         write(container / ".credentials.json", "")
     if local_login:
-        write(home / ".legion/agents/local-a/auth.json", "")
+        write(home / ".legion/agents/local-a/.credentials.json", "")
     write(home / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "workers": [{"id": "build-box", "identity": "5b1e" * 8}], "agents": agents, "channels": []}))
     report = status(Stores(home), read_service)
     assert len(report.accounts) == len(agents)
@@ -416,7 +417,9 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     expected = {"invalid": "invalid JSON", "extra": "unexpected setting", "unreadable": "cannot be read"}[broken]
     assert "personalisation.json" in output.out
     assert expected in output.out
-    assert "2 problems" in output.out
+    assert "1 problem" in output.out
+    assert output.out.count("Not shown until the settings are fixed.") == 2
+    assert "No accounts yet" not in output.out
     assert output.err == ""
     assert stamp.read_text(encoding="utf-8") == "0.0.1\n"
     assert "private-sentinel" not in output.out + output.err
@@ -429,6 +432,93 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
 
 def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
     return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in home.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize(
+    ("case", "code", "problem", "instruction"),
+    [
+        ("missing", "guardian.invalid", "keeper/guardian.json is missing", "legion --guardian keeper"),
+        ("damaged", "guardian.invalid", "keeper/guardian.json is unreadable", "Restore a regular guardian.json"),
+        ("bad-id", "guardian.invalid", "Uppercase", "with a lowercase ID"),
+        ("linked-root", "check.failed", "Guardians check failed", "use a real folder"),
+    ],
+)
+def test_status_reports_guardian_record_problems(tmp_path: Path, case: str, code: str, problem: str, instruction: str) -> None:
+    root = tmp_path / ".legion/guardians"
+    if case == "linked-root":
+        root.parent.mkdir()
+        outside = tmp_path / "other"
+        outside.mkdir()
+        make_link(root, outside)
+    else:
+        folder = root / ("Uppercase" if case == "bad-id" else "keeper")
+        write(folder / "profile.md", "# Keeper\n")
+        if case == "damaged":
+            write(folder / "guardian.json", "{")
+    [issue] = status(Stores(tmp_path), read_service).issues
+    assert issue.code == code
+    assert issue.item == "Guardians"
+    assert problem in issue.message
+    assert instruction in issue.message
+    if code == "guardian.invalid":
+        assert issue.fix is not None
+        assert issue.fix.needs_person
+        assert issue.fix.command is None
+
+
+def test_status_rejects_duplicate_workers_and_channels_for_one_guardian(tmp_path: Path) -> None:
+    settings(tmp_path)
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    data = json.loads(path.read_bytes())
+    worker = {"id": "build-box", "os": "linux", "identity": "a" * 32}
+    data["workers"] = [worker, {**worker, "identity": "b" * 32}]
+    data["channels"].append({"id": "another-telegram", "kind": "telegram", "target": "456", "guardian": "keeper"})
+    write(path, json.dumps(data))
+    report = status(Stores(tmp_path), read_service)
+    assert report.accounts == report.workers == []
+    messages = [issue.message for issue in report.issues if issue.code == "settings.invalid"]
+    assert any("duplicate worker" in message for message in messages)
+    assert any("Guardian keeper already owns a channel of this kind" in message for message in messages)
+
+
+@pytest.mark.parametrize("descriptor", ["tool", "channel"])
+def test_damaged_descriptor_keeps_the_status_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, descriptor: str) -> None:
+    settings(tmp_path)
+    plugin = tmp_path / "plugin"
+    shutil.copytree(REPO / "plugins/legion/skills", plugin / "skills")
+    shutil.copyfile(REPO / "plugins/legion/tools.json", plugin / "tools.json")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    folder = "legion-claude" if descriptor == "tool" else "legion-telegram"
+    write(plugin / "skills" / folder / f"{descriptor}.json", "{")
+    report = status(Stores(tmp_path), read_service)
+    assert [row.id for row in report.accounts] == ["claude-a", "codex-a"]
+    assert report.legion.version
+    [issue] = [issue for issue in report.issues if issue.code == "descriptors.invalid"]
+    assert "bundled descriptors could not be read" in issue.message
+
+
+def test_account_list_notes_failed_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    settings(tmp_path)
+
+    def unreadable(_folder: Path, _tool: ToolDescriptor) -> str:
+        raise OSError("fixture read failed")
+
+    monkeypatch.setattr("legion.services.status._accounts.installed_version", unreadable)
+    assert run(["--home", str(tmp_path), "account", "list"]) == 0
+    result = capsys.readouterr()
+    assert "claude-a" in result.out
+    assert "codex-a" in result.out
+    assert "2 problems found. Run legion status to see them." in result.err
+
+
+def test_status_ignores_replacement_failures_before_a_success(tmp_path: Path) -> None:
+    log = tmp_path / ".legion/temp/uv-tool.log"
+    failed = "legion handover failed: fixture failure\n"
+    write(log, f"{failed}Legion updated.\n")
+    assert status(Stores(tmp_path), read_service).issues == []
+    write(log, f"{failed}Legion updated.\n{failed}")
+    [issue] = status(Stores(tmp_path), read_service).issues
+    assert issue.code == "version.handover_failed"
 
 
 def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

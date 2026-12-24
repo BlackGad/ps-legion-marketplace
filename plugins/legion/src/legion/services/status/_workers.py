@@ -3,8 +3,6 @@ from functools import partial
 from legion.core._settings_models import PersonalisationSettings, Worker
 from legion.services.status._checks import Checks
 from legion.services.status._models import (
-    Fix,
-    Issue,
     IssueCode,
     WorkerStatus,
 )
@@ -19,6 +17,6 @@ def _read_worker(worker: Worker, checks: Checks) -> WorkerStatus:
     try:
         system = require_system(worker.id, worker.os)
     except WorkerNeedsDeployError as error:
-        checks.issues.append(Issue(code=IssueCode.WORKER_NEEDS_DEPLOY, item=worker.id, message=error.problem, fix=Fix(command=error.fix, needs_person=False)))
+        checks.repair(IssueCode.WORKER_NEEDS_DEPLOY, worker.id, error.problem, error.fix.removeprefix("legion "))
         system = None
     return WorkerStatus(id=worker.id, system=system)

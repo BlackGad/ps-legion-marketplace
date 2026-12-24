@@ -19,8 +19,8 @@ from legion.mcp._tool_context import ToolContext, chat_folder, page_launch
 from legion.services.repository._repository import require_launch
 from legion.services.status import status as read_status
 from legion.services.status._models import StatusReport
-from legion.services.status._takeover import TakeoverBrief
-from legion.services.status._takeover import takeover_brief as read_takeover_brief
+from legion.services.takeover.brief import TakeoverBrief
+from legion.services.takeover.brief import takeover_brief as read_takeover_brief
 
 
 def add_status_tool(server: FastMCP) -> None:

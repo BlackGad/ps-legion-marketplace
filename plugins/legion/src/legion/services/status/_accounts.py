@@ -10,15 +10,10 @@ from legion.core._settings_models import (
     ssh_alias,
 )
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
-from legion.services.installation._tool_install import current_platform
+from legion.services.installation import _tool_install
 from legion.services.lifecycle._targets import account_folder, installed_version
 from legion.services.status._checks import Checks
-from legion.services.status._models import (
-    AccountStatus,
-    Fix,
-    Issue,
-    IssueCode,
-)
+from legion.services.status._models import AccountStatus, IssueCode
 
 
 def account_status(home: Path, settings: PersonalisationSettings, tools: list[ToolDescriptor], checks: Checks) -> list[AccountStatus]:
@@ -29,7 +24,7 @@ def account_status(home: Path, settings: PersonalisationSettings, tools: list[To
         fallback = AccountStatus(id=agent.id, tool=agent.tool, placement=kind, worker=ssh_alias(agent) if kind == "ssh" else None)
         account = checks.read(f"Account {agent.id}", partial(_read_account, home, settings, agent, descriptors.get(agent.tool), fallback)) or fallback
         if account.login_file_present is False:
-            checks.issues.append(Issue(code=IssueCode.ACCOUNT_SIGNED_OUT, item=agent.id, message=f"{agent.id} is signed out", fix=Fix(command=f"legion account signin {agent.id}", needs_person=True)))
+            checks.repair(IssueCode.ACCOUNT_SIGNED_OUT, agent.id, f"{agent.id} is signed out", f"account signin {agent.id}", needs_person=True)
         accounts.append(account)
     return accounts
 
@@ -46,6 +41,6 @@ def _read_account(home: Path, settings: PersonalisationSettings, agent: Agent, t
         return row.model_copy(update={"config_dir": agent.config_dir, "login_file_present": login})
     folder = account_folder(home, agent)
     login = login_file_present(folder, filename) if filename and agent.provider is None else None
-    if login is False and tool.local_login_file_only_on and current_platform() not in tool.local_login_file_only_on:
+    if login is False and _tool_install.current_platform() not in tool.local_login_file_only_on:
         login = None
     return row.model_copy(update={"config_dir": agent.config_dir, "legion_version": installed_version(folder, tool), "login_file_present": login, "can_lead": tool.can_lead("local")})

@@ -198,7 +198,7 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
-- **After a version change.** Launch or text status finishes safe work and names what needs `legion install` or a repair, once. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
+- **After a version change.** Launch finishes safe work and names what needs `legion install` or a repair. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
 - **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.`
 - **Version record.** Install updates `<home>/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
 
@@ -208,7 +208,7 @@ Install gets the command from the plugin copy using `uv tool install` and the pl
 
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
-If Legion is installed and unavailable on PATH, status gives the same instructions as install. Open a new terminal and add the named uv tool folder to PATH if Legion is still unavailable. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`.
+If Legion is installed and unavailable on PATH, install prints the PATH instructions. Open a new terminal and add the named uv tool folder to PATH if Legion is still unavailable. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 
@@ -226,11 +226,11 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 ### Read status before making changes
 
-Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status and press Enter on an issue to follow its fix or check again. Legion asks before changing anything. Text prints the command under the affected item and gives first-account guidance in a fresh home.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status and press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. If login start is unavailable, the service shows **Not available here**. Text prints the command under the affected item and gives first-account guidance in a fresh home.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
-Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. The takeover brief has the project, open and recently closed runs, and the calling Guardian's handoff.
+Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
 
 Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
@@ -881,7 +881,7 @@ Each strategy item is a JSON file. Goals, milestones and backlog items have edit
 Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. Status shows **Knowledge** as `off` after you turn it off. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in lists the pending llm-wiki removals by account and reports accounts whose removal is already done. If a removal fails, knowledge stays on. Fix or remove the account named in the failure, then run `legion install --no-knowledge` again. Disabling keeps the hub, notes and pointer. Turning knowledge off before any opt-in preserves manual installs.
 
 - **Version control.** For a new hub or an existing non-repository, install runs `git init`, ignores `.sessions/` in `.gitignore` and makes the first commit. An existing repository is preserved. A repeat prints `skip: knowledge hub (already done)`.
-- **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. Status identifies hubs outside Git.
+- **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. JSON status identifies hubs outside Git.
 - **Repair during update.** Update can finish the first commit and restore a missing llm-wiki pointer. It preserves a pointer to another hub. A failed Git step reports the operation, exit code and retry hint.
 
 ### Import the shipped checkpoint

@@ -41,7 +41,7 @@ def account_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.cli.reports._roster import RosterReport
     from legion.services.status._accounts import account_status
     from legion.services.status._checks import Checks
-    from legion.services.status._models import AccountStatus
+    from legion.services.status._models import AccountStatus, IssueCode
     from legion.services.status._settings import settings_status
 
     select_home(context, as_json=as_json)
@@ -53,6 +53,7 @@ def account_list(context: click.Context, as_json: bool, no_color: bool, width: i
         checks = Checks()
         rows = account_status(home, configuration.settings, configuration.tools, checks) if configuration.settings else []
         count = len(configuration.problems) + int(not configuration.descriptors_ready)
+        count += sum(issue.code == IssueCode.CHECK_FAILED for issue in checks.issues)
         note = f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else ""
         return Reading(rows, note=note)
 

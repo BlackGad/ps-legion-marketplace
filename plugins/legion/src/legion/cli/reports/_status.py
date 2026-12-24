@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from legion.cli.reports._report import Reading
+from legion.core._generated import legion_hint
 from legion.services.stores import Stores
 
 if TYPE_CHECKING:
@@ -11,15 +12,15 @@ if TYPE_CHECKING:
 
 
 class StatusReport:
-    def __init__(self, stores: Stores, command: str = "legion") -> None:
+    def __init__(self, stores: Stores, command: str | None = None) -> None:
         self.stores = stores
-        self.command = command
+        self.command = command or legion_hint(stores.home)
 
     def read(self) -> Reading[StatusData]:
         from legion.host._host_client import read_service
         from legion.services.status import status
 
-        return Reading(status(self.stores, read_service))
+        return Reading(status(self.stores, read_service, command=self.command))
 
     def view(self, reading: Reading[StatusData]) -> View:
         from legion.cli._status_view import status_view

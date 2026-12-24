@@ -429,7 +429,7 @@ presence when the tool supports it. Unknown sign-in state is informational.
 `data.issues` for each problem and fix. Status exits 0 when it builds the
 report. The Status page places fixes beside the affected row. Text prints
 the fix command below the row. A fresh home gets first-account guidance.
-Guidance uses the selected `--home` when an explicit home is needed.
+Fix commands and guidance include `--home` when needed to target the selected home.
 
 The takeover brief reads repository and project facts, dispatches and
 the current handoff. The lists for sessions, Guardians, channels,

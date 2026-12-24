@@ -1,9 +1,8 @@
 from pathlib import Path
 
+from pydantic import BaseModel
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
-
-from pydantic import BaseModel
 
 
 class DispatchStatus(BaseModel, frozen=True):
