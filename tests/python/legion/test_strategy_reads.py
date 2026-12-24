@@ -43,7 +43,8 @@ def tree(root: Path) -> dict[str, bytes]:
 
 
 @pytest.mark.parametrize("tool", ["goals", "backlog"])
-def test_strategy_commands_give_one_setup_line_for_a_plain_folder(repo: Path, capsys: pytest.CaptureFixture[str], tool: str) -> None:
+def test_strategy_commands_give_one_setup_line_for_a_plain_folder(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(repo.parent))
     code, out, err = command(capsys, tool, "list")
     assert code == 1
     assert out == ""
