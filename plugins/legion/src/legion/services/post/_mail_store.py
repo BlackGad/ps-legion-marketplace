@@ -19,6 +19,7 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
+from legion.services.post._post import MailView
 from legion.services.post._upload import Upload
 
 
@@ -114,18 +115,38 @@ class MailStore:
                     with suppress(OSError):
                         self._files.discard(letter_id)
                 raise
-            if upload.letter_id != letter_id:
+            upload.accepted = upload.letter_id == letter_id
+            if not upload.accepted:
                 with suppress(OSError):
                     self._files.discard(letter_id)
         except OSError as error:
             raise storage_error(error) from None
 
-    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100) -> list[Envelope]:
+    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise PostError("Post needs a valid cursor and a page size from 1 to 100")
         self._cleanup()
-        rows = self._index.waiting(reader.session, json.dumps(reader.mailboxes), after, limit)
-        return [envelope(current) for row in rows if (current := self._current(row)) is not None and current["state"] != "done" and self._visible(reader, current)]
+        result: list[Envelope] = []
+        mailboxes = json.dumps(reader.mailboxes)
+        while len(result) < limit:
+            rows = self._index.waiting(reader, mailboxes, after, limit, view)
+            for row in rows:
+                after = row["sequence"]
+                current = self._current(row)
+                if current is None or current["state"] == "done":
+                    continue
+                if view == "waiting" and current["state"] != "new":
+                    continue
+                if view in ("taken", "others") and current["state"] != "taken":
+                    continue
+                if not self._visible(reader, current, release=view in ("others", "own_mail")):
+                    continue
+                result.append(envelope(current))
+                if len(result) == limit:
+                    break
+            if len(rows) < limit:
+                break
+        return result
 
     def _current(self, row: sqlite3.Row) -> sqlite3.Row | None:
         try:
@@ -151,6 +172,9 @@ class MailStore:
         if row is None or not self._visible(reader, row, release=release):
             raise _missing()
         return row
+
+    def head(self, reader: Reader, letter_id: str) -> Envelope:
+        return envelope(self._addressed(reader, letter_id, self._cleanup()))
 
     def fetch(self, reader: Reader, letter_id: str) -> Letter:
         row = self._addressed(reader, letter_id, self._cleanup())

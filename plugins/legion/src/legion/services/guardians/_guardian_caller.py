@@ -36,10 +36,13 @@ class GuardianCaller:
             self._touch(launch)
         return launch
 
-    def service_call(self, call_id: str) -> GuardianLaunch:
-        launch = self._session_call(call_id, session_launches(self.sessions.home))
-        self._touch(launch)
-        return launch
+    def service_call(self, call_id: str, launch_id: str | None = None) -> GuardianLaunch:
+        launch = read_guardian_launch(self.sessions.home, launch_id) if launch_id else None
+        if launch is not None and CALL_ID_PATTERN.fullmatch(call_id) and compare_digest(call_id, launch.call_id):
+            if self.sessions.session_removed(launch.session_id):
+                raise SessionRemovedError(launch.session_id)
+            return launch
+        return self._session_call(call_id, () if launch_id else session_launches(self.sessions.home))
 
     def _touch(self, launch: GuardianLaunch) -> None:
         if launch.session_id:

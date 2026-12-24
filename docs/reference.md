@@ -413,7 +413,7 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 
 ##### Wait, settle and close
 
-1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check the inbox between waits. A connected Codex Guardian also checks its channel.
+1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check for letters between waits. A connected Codex Guardian also checks its channel.
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. Any Guardian session with current context for the run's repository can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
 3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session for the run's repository. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
@@ -568,7 +568,7 @@ Read the base and place context in full at takeover, including after a resume an
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, and the caller's handoff. The base includes owner and Guardian notes, the Guardian's name, duties and profile, the session's “Now” and short summaries of its Guardian's five latest other sessions. The place answer includes its notes and rules.
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
-- **Messages.** If the brief reports pending messages, call `inbox` from the Guardian session or run `legion mcp inbox` in its shell. Use `inbox_write` to send as that Guardian. Sending saves the message first, then tries eligible windows from the most recently active session onward. The first successful wake ends the attempts. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
+- **Letters.** Guardians use `inbox` to read letters and `inbox_write` to send, answer and manage work. The context shows waiting and taken letters. A letter for a repository becomes visible after the session reads its place context. [Letter tools](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 

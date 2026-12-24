@@ -7,6 +7,7 @@ from legion.services.post._envelope import Envelope
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
+from legion.services.post._post import MailView
 
 
 _VERSION = 4
@@ -115,12 +116,16 @@ class MailIndex:
         with self.connection() as db:
             return db.execute(_REPEAT, [source, message_id, cutoff]).fetchone()
 
-    def waiting(self, session: str, mailboxes: str, after: int, limit: int) -> list[sqlite3.Row]:
+    def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > ?
-                   AND (taken_session = ? OR destination_key IN (SELECT value FROM json_each(?))) ORDER BY sequence LIMIT ?""",
-                [after, session, mailboxes, limit],
+                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (
+                       (:view IN ('all', 'own_mail') AND taken_session = :session)
+                    OR (:view IN ('all', 'waiting', 'own_mail') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
+                    OR (:view = 'taken' AND taken_session = :session)
+                    OR (:view IN ('others', 'own_mail') AND taken_guardian = :guardian AND taken_session <> :session)
+                ) ORDER BY sequence LIMIT :limit""",
+                {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit},
             ).fetchall()
 
     def letter_ids(self) -> set[str]:

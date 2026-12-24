@@ -13,7 +13,7 @@ from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.core._stop_event import registered
 from legion.mcp import server
-from legion.services.channels import _inbox, _listener, _telegram
+from legion.services.channels import _listener, _queue_files, _telegram
 from legion.services.sessions._session_store import SessionStore
 from mcp.shared.memory import create_connected_server_and_client_session
 from test_listener import (
@@ -50,7 +50,7 @@ def test_listener_saves_owner_message_and_channel_reads_it(tmp_path: Path, monke
 
 @pytest.mark.usefixtures("bot_folder")
 def test_offset_advances_only_after_the_batch_is_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write = _inbox.atomic_write_bytes
+    write = _queue_files.atomic_write_bytes
     attempts: list[str] = []
     sleeps: list[float] = []
 
@@ -60,7 +60,7 @@ def test_offset_advances_only_after_the_batch_is_saved(tmp_path: Path, monkeypat
             raise OSError("fixture write failed")
         write(path, data, keep_mode=keep_mode)
 
-    monkeypatch.setattr(_inbox, "atomic_write_bytes", fail_write)
+    monkeypatch.setattr(_queue_files, "atomic_write_bytes", fail_write)
     batch = [update(4), update(5)]
     script = Script([update(3)], batch, batch, batch, KeyboardInterrupt())
     # Fail after saving part of the second batch, then redeliver that batch.

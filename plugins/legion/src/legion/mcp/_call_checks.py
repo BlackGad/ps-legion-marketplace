@@ -34,6 +34,20 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "collect": ({"id"}, {"abandon"}),
         "close": ({"id"}, set()),
     },
+    "inbox": {
+        "waiting": (set(), {"after", "limit"}),
+        "taken": (set(), {"after", "limit"}),
+        "others": (set(), {"after", "limit"}),
+        "read": ({"letter_id"}, set()),
+        "save": ({"letter_id", "part_id", "path"}, set()),
+    },
+    "inbox_write": {
+        "send": (set(), {"guardian", "repo", "text", "files", "message_id"}),
+        "answer": ({"letter_id"}, {"text", "files", "message_id"}),
+        "take": ({"letter_id"}, set()),
+        "done": ({"letter_id"}, {"note"}),
+        "put_back": ({"letter_id", "taken_at"}, set()),
+    },
     "channel_write": {
         "send": (set(), {"text", "format", "reply_to", "files"}),
         "react": ({"message", "emoji"}, set()),
@@ -41,7 +55,8 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
 }
 
 
-_CHAT_MAIL_TOOLS = {"channel", "channel_write", "inbox", "inbox_write"}
+_CHAT_MAIL_TOOLS = {"channel", "channel_write"}
+_POST_TOOLS = {"inbox", "inbox_write"}
 
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
@@ -49,8 +64,6 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return MEMBER
     tool = request.params.name
     arguments = request.params.arguments or {}
-    if tool == "inbox_write" and "repo" in arguments:
-        return "Input validation error: inbox_write takes a guardian address. Send with guardian set to the recipient's ID."
     if (session := arguments.get("session")) is not None and not isinstance(session, str):
         return "Input validation error: pass session as text."
     if isinstance(session, str) and CALL_ID_PATTERN.fullmatch(session) and session in json.dumps({key: value for key, value in arguments.items() if key != "session"}):
@@ -61,13 +74,15 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return overseer_input_error(arguments)
     if tool not in _ACTION_ARGUMENTS:
         return None
-    action = arguments.get("action")
+    action = arguments.get("action", "waiting" if tool == "inbox" else None)
     if isinstance(action, str) and action in _ACTION_ARGUMENTS[tool]:
         # Check supplied keys before FastMCP fills defaults. The generated schema checks types and the action enum.
         required, optional = _ACTION_ARGUMENTS[tool][action]
         if missing := sorted(key for key in required if arguments.get(key) is None):
             return f"Input validation error: {tool} {action} requires {', '.join(missing)}"
         if unexpected := sorted(arguments.keys() - required - optional - {"action", "session"}):
+            if tool in _POST_TOOLS:
+                return f"Input validation error: {tool} {action} has an unexpected argument."
             return f"Input validation error: {tool} {action} does not accept {', '.join(unexpected)}"
         if (tool, action) == ("channel_write", "send") and not (arguments.get("text") or arguments.get("files")):
             return "Input validation error: channel_write send needs text or files"
@@ -106,9 +121,19 @@ def check_tool_calls(server: FastMCP, home: Path | None) -> None:
             result = await forward(request, {"arguments": arguments}, ctx, validate=False)
         else:
             result = await forward(request, arguments, ctx, validate=True)
+        if tool in _POST_TOOLS:
+            hide_validation_values(result)
         return await _finish_call(result, owner_home, launch, ctx.warnings)
 
     replace_tool_calls(server, checked_call)
+
+
+def hide_validation_values(result: ServerResult) -> None:
+    if not isinstance(result.root, CallToolResult) or not result.root.isError:
+        return
+    for part in result.root.content:
+        if isinstance(part, TextContent) and part.text.startswith(("Input validation error:", "Output validation error:")):
+            part.text = "Input validation error: Check the letter tool arguments and try again."
 
 
 async def _finish_call(result: ServerResult, owner_home: Path | None, launch: GuardianLaunch | None, warnings: list[str]) -> ServerResult:

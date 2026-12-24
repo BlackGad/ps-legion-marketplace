@@ -13,20 +13,26 @@ from contextlib import (
     suppress,
 )
 from functools import partial
-from typing import Self
+from pathlib import Path
+from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
+from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from legion.core._launch_record import GuardianLaunch
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
+from legion.host._post_notices import PostNotices, Wake
+from legion.host._post_summary import mail_summary
 from legion.host._post_submission import PostSubmission
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
     Letter,
+    Mailbox,
+    MailView,
     Post,
     PostError,
     Reader,
@@ -36,6 +42,7 @@ from legion.services.post._manifest import METADATA_LIMIT
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
 
@@ -55,15 +62,16 @@ async def read_metadata(request: Request) -> bytearray:
 
 
 class PostDoor:
-    def __init__(self, stores: Stores, post: Post | None, workers: Executor) -> None:
+    def __init__(self, stores: Stores, post: Post | None, workers: Executor, wake: Wake = nudge) -> None:
         self.stores = stores
         self.post = post
         self.workers = workers
+        self.notices = PostNotices(stores.sessions, wake)
         self.caller = GuardianCaller(stores.sessions, os.environ)
 
     @classmethod
     @contextmanager
-    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]]) -> Iterator[Self]:
+    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, wake: Wake = nudge) -> Iterator[Self]:
         with ExitStack() as resources:
             try:
                 post = resources.enter_context(open_post())
@@ -71,7 +79,7 @@ class PostDoor:
                 post = None
                 logging.getLogger("legion.host").info("Post storage is unavailable")
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
-            yield cls(stores, post, workers)
+            yield cls(stores, post, workers, wake)
 
     @property
     def available(self) -> bool:
@@ -79,6 +87,7 @@ class PostDoor:
 
     def mount(self, app: FastAPI) -> None:
         app.add_exception_handler(PostError, self.refused)
+        app.add_api_route("/post/summary", self.summary, methods=["POST"])
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
         app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
@@ -108,7 +117,7 @@ class PostDoor:
         if len(values) != 1:
             raise HTTPException(403, "Post needs a verified Guardian session")
         try:
-            launch = self.caller.service_call(values[0])
+            launch = self.caller.service_call(values[0], request.headers.get("Legion-Launch-Id"))
             if self.registered(launch):
                 return launch
         except SessionRemovedError as error:
@@ -144,9 +153,9 @@ class PostDoor:
             pass
         raise HTTPException(403, "Post needs a verified Guardian session")
 
-    def reader(self, launch: GuardianLaunch) -> Reader:
+    def reader(self, launch: GuardianLaunch, *, include_repositories: bool = True) -> Reader:
         try:
-            repositories = Reads(self.stores.sessions, launch).repositories()
+            repositories = Reads(self.stores.sessions, launch).repositories() if include_repositories else frozenset()
         except (OSError, ValueError, RecursionError):
             raise PostError("Post could not read the session's repositories", code="unavailable") from None
         return Reader(launch.guardian, launch.session_id, launch.conversation_id, repositories)
@@ -156,16 +165,41 @@ class PostDoor:
             raise PostError("Post storage is unavailable", code="unavailable")
         return self.post
 
-    async def submit(self, request: Request) -> dict[str, str]:
+    async def submit(self, request: Request) -> JSONResponse:
         launch = await self.work(partial(self.verify, request))
         post = self.require_post()
+        destination: Mailbox | None = None
+        reply_session: str | None = None
 
         def begin(submission: PostSubmission) -> AbstractContextManager[Upload]:
+            nonlocal destination, reply_session
             destination = submission.destination.known(self.stores.guardians)
-            return post.upload(self.reader(launch), destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
+            reader = self.reader(launch)
+            if submission.reply_to is not None:
+                with suppress(PostError):
+                    reply_session = post.head(reader, submission.reply_to).source_session
+            return post.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
         form = PostForm(request, begin)
-        return {"letter_id": await form.parse(self.work, partial(self.recheck, launch))}
+        letter_id = await form.parse(self.work, partial(self.recheck, launch))
+        assert form.upload is not None
+        assert destination is not None
+        notice = BackgroundTask(self.notices.tell, destination, reply_session) if form.upload.accepted else None
+        return JSONResponse({"letter_id": letter_id}, background=notice)
+
+    async def summary(self, request: Request) -> str:
+        body = await read_metadata(request)
+        try:
+            value = json.loads(body)
+            repository = Path(value) if value is not None else None
+        except (ValueError, TypeError, RecursionError):
+            raise PostError("Post needs a repository path") from None
+
+        def read() -> str:
+            reader = self.reader(self.verify(request), include_repositories=repository is not None)
+            return mail_summary(self.require_post(), self.stores.sessions, reader, repository)
+
+        return await self.work(read)
 
     def read_as(self, request: Request) -> Reader:
         return self.reader(self.verify(request))
@@ -176,7 +210,10 @@ class PostDoor:
             after, limit = request.query_params.get("after", "0"), request.query_params.get("limit", "100")
             if not re.fullmatch(r"[0-9]{1,19}", after) or not re.fullmatch(r"[0-9]{1,3}", limit):
                 raise PostError("Post needs a valid cursor and a page size from 1 to 100")
-            return self.require_post().waiting(reader, after=int(after), limit=int(limit))
+            view = request.query_params.get("view", "all")
+            if view not in {"all", "waiting", "taken", "others"}:
+                raise PostError("Choose waiting, taken or others")
+            return self.require_post().waiting(reader, after=int(after), limit=int(limit), view=cast(MailView, view))
 
         return await self.work(read)
 

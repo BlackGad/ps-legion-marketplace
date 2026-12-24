@@ -23,11 +23,10 @@ from legion.core._launch_record import GuardianLaunch, is_member, read_guardian_
 from legion.core._settings_models import Channel
 from legion.services.channels import (
     _channel,
-    _inbox,
     _receivers,
     _telegram,
 )
-from legion.services.channels._queue import ChannelFile, ChannelMessage
+from legion.services.channels._queue_files import ChannelFile, ChannelMessage, store
 from legion.services.channels._telegram import (
     Attachment,
     Message,
@@ -38,6 +37,7 @@ from legion.services.channels._telegram import (
     parse_updates,
     read_token,
 )
+from legion.services.sessions._wake import nudge
 
 MAX_BACKOFF = 60
 
@@ -134,14 +134,14 @@ def _poll(
                     except ValueError:
                         allowed = set()
                     for name, message in _owner_messages(updates, allowed, row.target, token, queue, root):
-                        stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
+                        stored |= store(queue, name, message.model_dump_json().encode("utf-8"))
                 except (OSError, Timeout):
                     pass
                 else:
                     if updates:
                         offset = max(item.update_id for item in updates) + 1
                     if stored:
-                        _inbox.nudge(launch, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
+                        nudge(launch, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
                         stored = False
                     backoff = 1
                     continue

@@ -38,7 +38,7 @@ The opened session follows the [takeover steps](takeover.md) and confirms on a c
 
 ## Read owner messages
 
-Use the reference for your CLI in the connected channel skill. It tells you whether messages arrive directly or need a read, and when to read them. At takeover, follow that reference when the brief reports unread owner messages. At the end of a foreground wait cycle, use the adapter to check a queued channel even if its pointer did not arrive. Peer messages go through the [Guardian inbox](inbox.md).
+Use the reference for your CLI in the connected channel skill. It tells you whether messages arrive directly or need a read, and when to read them. At takeover, follow that reference when the brief reports unread owner messages. At the end of a foreground wait cycle, use the adapter to check a queued channel even if its pointer did not arrive. Peer messages go through [Post](inbox.md).
 
 ## Owner questions
 

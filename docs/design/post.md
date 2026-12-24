@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes and private HTTP operations for verified Guardian sessions. The other parts carry a **Not built** mark. The current sessions use [channels and the Guardian inbox](channels.md) until they are connected to Post.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, and notices on new letters. Owner messages still use [channels](channels.md).
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -248,7 +248,7 @@ A channel from a skill gives the time when the provider says the message was wri
 
 ### Which session gets the notice
 
-**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. For a Guardian letter, Legion tries the most recently active recipient session with a launch note, a supported tool and a known conversation ID. It tries the next window or session when a wake fails. The Post routing rules below are **not built**.
+**Built** for Guardian and repository letters. Telegram notices use the launch that received the channel message.
 
 **Built.** Post records the sending session with each Guardian letter.
 
@@ -256,8 +256,8 @@ A channel from a skill gives the time when the provider says the message was wri
 
 | Letter | Session to notify |
 | --- | --- |
-| A reply from the owner or a Guardian | The one that sent the message it answers |
-| Another message in a talk topic | The one of this Guardian that wrote last in that topic |
+| A reply from the owner (not built) or a Guardian | The one that sent the message it answers |
+| Another message in a talk topic (not built) | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
@@ -267,7 +267,7 @@ If Post no longer keeps the message being answered, first check whether it belon
 
 ## The life of a letter
 
-**Built.** Guardian and repository mailboxes, taking, putting back, finishing and keeping finished letters for three days. Session tools, notices, context lines and owner administration are **not built**.
+**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. Owner administration is **not built**.
 
 ```mermaid
 stateDiagram-v2
@@ -293,7 +293,7 @@ A Guardian sees letters sent to it wherever its sessions work. A repository lett
 
 A session takes a letter with one conditional write. The first session gets it. Another is told who has it. The same session gets it again with the original conversation and time, even if it has reopened in a different conversation. The session can list, read, download and reply to its taken letters after its context resets. A session can take several letters.
 
-**Not built.** The Guardian compares repository letters with **What comes in** and its duties and takes the ones it can handle. A Guardian can add a line that says what a letter for a repository is about. If a Guardian takes work outside its duties, it [asks the owner](guardians.md#finding-the-right-guardian).
+The Guardian checks its duties before taking a repository letter. **Not built.** What comes in and adding a line about a repository letter.
 
 ### Finishing it
 
@@ -302,7 +302,7 @@ A session takes a letter with one conditional write. The first session gets it. 
 - When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
-**Not built.** The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
+The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. **Not built.** A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
 
 - If another conversation of the session is still active, leave the letter to it.
 - After a pause, look whether the session still has the letter before replying or finishing.
