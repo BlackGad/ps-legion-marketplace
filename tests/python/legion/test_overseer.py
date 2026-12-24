@@ -1636,7 +1636,9 @@ def test_intentional_stop_sends_no_receiver_failure_warning(
 def test_continuation_refuses_an_unavailable_account(home: Path, repo: Path, launched: list, capsys: pytest.CaptureFixture[str]) -> None:
     session = create_session(home, "fixture", "codex", "removed", repo)
     assert run(["--home", str(home), "--session", session.id]) == 1
-    assert capsys.readouterr().err == f"Error: Account removed for session {session.id} is unavailable, so restore it before continuing.\n"
+    assert (
+        capsys.readouterr().err == f"Error: Account removed for session {session.id} is unavailable. Run `legion`, pick the session and choose an account. It continues from a copy of the handoff.\n"
+    )
     assert list_sessions(home, pytest.fail) == [session]
     assert not launched
 

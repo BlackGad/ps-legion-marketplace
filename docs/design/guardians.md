@@ -158,7 +158,6 @@ The tool's own list of chats can show another title. Where a tool accepts a name
 Check these in each real app before relying on them:
 
 - It loads Legion's MCP tools and instructions.
-- It sends the ID of the chat with each call. Without it, a reopened chat can attach with the same call ID if it still has it. Choosing a short ID starts a copy.
 - It shares its conversations with the same tool in the terminal. If so, moving between them can keep the whole conversation.
 
 ## How the context is built

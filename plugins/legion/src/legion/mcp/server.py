@@ -517,7 +517,10 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
             if launch and owner_home is not None and (reason := await open_chat_reminder(owner_home, launch)):
                 result.root.content.append(TextContent(type="text", text=reason))
                 if result.root.structuredContent is not None:
-                    warnings.append(reason)  # The shell uses the structured answer instead of its text.
+                    # Some tools show the model only the structured answer. The shell shows warnings.
+                    if not result.root.isError:
+                        result.root.structuredContent["attention"] = reason
+                    warnings.append(reason)
             if warnings and not result.root.isError:
                 meta = result.root.meta or {}
                 result.root.meta = {**meta, "warnings": [*meta.get("warnings", []), *warnings]}

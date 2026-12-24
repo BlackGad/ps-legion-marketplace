@@ -704,11 +704,7 @@ def continue_session(
     settings = _settings_io.load_or_empty(home)
     agent = next((item for item in settings.agents if item.id == session.account and item.tool == session.tool), None)
     if agent is None or not _leads(settings, agent):
-        message = (
-            f"Account {session.account} for session {session_id} is unavailable, so restore it before continuing."
-            if session.account
-            else f"The account for session {session_id} is unknown. Run `legion`, pick the session and choose an account. It continues from a copy of the handoff."
-        )
+        message = f"Account {session.account} for session {session_id} is unavailable." if session.account else f"The account for session {session_id} is unknown."
         raise OverseerError(
             message,
             accounts=copy_accounts(settings, session.account),
