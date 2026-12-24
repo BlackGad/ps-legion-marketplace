@@ -63,6 +63,9 @@ def test_a_missing_stock_cli_names_the_command_that_repairs_the_caller_case(home
     monkeypatch.setattr(_launchers.Path, "home", lambda: home)
     with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion install$"):
         _launchers.target(agent("codex-a", home / "a"), codex(), home)
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path / "other"))
+    with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion --home .+ install$"):
+        _launchers.target(agent("codex-a", home / "a"), codex(), home)
 
 
 def test_target_is_the_stock_command_without_a_command(home: Path, stock: Path) -> None:

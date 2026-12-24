@@ -131,11 +131,11 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
     command = context.invoked_subcommand
     if _is_member() and command not in _MEMBER_COMMANDS:
         _refuse_member(context)
+    context.meta["explicit_home"] = home
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
     if command in {"mcp", "status", "limits", "guardian", "session", "goals", "backlog", "update", "container", "channel", "account", "service"}:
-        context.obj = home
         return
-    _select_home(context, home)
+    _select_home(context)
     if command is None:
         _report_overseer(context, Path.cwd(), show_start=True)
 
@@ -149,7 +149,8 @@ def service(context: click.Context, command: str) -> None:
     except ModuleNotFoundError:
         raise click.ClickException("The Legion service is unavailable in this installation.") from None
 
-    result = execute(command, _resolve_home(context.obj))
+    _select_home(context)
+    result = execute(command, context.meta["session_home"])
     click.echo(result.message)
     context.exit(result.code)
 
@@ -169,17 +170,16 @@ def _refuse_member(context: click.Context) -> None:
     raise click.ClickException(message)
 
 
-def _select_home(context: click.Context, home: Path | None, *, as_json: bool = False) -> None:
+def _select_home(context: click.Context, *, as_json: bool = False) -> None:
     try:
-        selected_home = _resolve_home(home)
+        selected_home = _resolve_home(context.meta["explicit_home"])
     except click.ClickException as error:
         if not as_json:
             raise
         from legion.cli._answer import exit_with_error
 
         exit_with_error(context, error.format_message())
-    context.obj = selected_home if home is not None else None
-    context.meta["session_home"] = selected_home
+    context.meta["session_home"] = _home.legion_home(selected_home)
 
 
 def _resolve_home(home: Path | None) -> Path | None:
@@ -201,7 +201,10 @@ def _resolve_home(home: Path | None) -> Path | None:
 def _owner_command(context: click.Context) -> str:
     from legion.core._generated import owner_shell_literal
 
-    return f"legion --home {owner_shell_literal(str(context.obj))}" if context.obj is not None else "legion"
+    home = context.meta["session_home"]
+    if _home.hint_needs_home(home, explicit=context.meta["explicit_home"] is not None):
+        return f"legion --home {owner_shell_literal(str(home))}"
+    return "legion"
 
 
 def _report_overseer(
@@ -219,7 +222,7 @@ def _report_overseer(
     kind: str | None = None,
     show_start: bool = False,
 ) -> None:
-    home = _home.legion_home(context.obj)
+    home = context.meta["session_home"]
     owner_command = _owner_command(context)
     no_color = context.find_root().color is False
 
@@ -298,7 +301,7 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
         raise click.UsageError("--json requires --check")
     if force and not check:
         raise click.UsageError("--force requires --check")
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     if check:
         for flag in ("yes", "dry_run", "source", "ref"):
             if context.get_parameter_source(flag) == click.core.ParameterSource.COMMANDLINE:
@@ -307,7 +310,7 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
         from legion.services.installation import _update
 
         click.echo("Checking the stable release...", err=True)
-        result = _update.get_update(_plugin.PLUGIN_ROOT, context.obj, force=force)
+        result = _update.get_update(_plugin.PLUGIN_ROOT, context.meta["session_home"], force=force)
         if result is None:
             if as_json:
                 exit_with_error(context, _update.FAILURE)
@@ -338,7 +341,7 @@ def _run_lifecycle(
     from legion.services.installation import _tool_install
     from legion.services.lifecycle import _lifecycle
 
-    home = _home.legion_home(context.obj)
+    home = context.meta["session_home"]
     from legion.core._apply import apply
 
     if intent in ("uninstall", "purge"):
@@ -447,7 +450,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
     from legion.cli._answer import emit_answer, exit_with_error
 
     calling = tool is not None and not show_help
-    _select_home(context, context.obj, as_json=calling)
+    _select_home(context, as_json=calling)
     try:
         from legion.mcp.server import call, main as serve
     except ModuleNotFoundError as error:
@@ -459,13 +462,13 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
         click.echo(message, err=True)
         context.exit(1)
     if show_help:
-        for line in _mcp_help(context, context.obj, tool):
+        for line in _mcp_help(context, context.meta["session_home"], tool):
             click.echo(line)
         return
     if tool is None:
         if assignments or input_source is not None:
             exit_with_error(context, f"name a tool: {_MCP_USAGE}", code="usage")
-        context.exit(serve(context.obj))
+        context.exit(serve(context.meta["session_home"]))
     if assignments and input_source is not None:
         exit_with_error(context, "use either -p or --input, not both", code="usage")
 
@@ -477,7 +480,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
             assign(schema, parse_path(path), text, result)
         return result
 
-    answer = anyio.run(call, context.obj, tool, arguments, lambda message: click.echo(message, err=True))
+    answer = anyio.run(call, context.meta["session_home"], tool, arguments, lambda message: click.echo(message, err=True))
     if tool == "overseer" and answer.ok:
         click.echo(answer.data)
         context.exit(0)
@@ -501,7 +504,7 @@ def _read_input(source: str) -> JsonObject:
     raise ValueError("the input must be one JSON object")
 
 
-def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> list[str]:
+def _mcp_help(context: click.Context, home: Path, tool: str | None) -> list[str]:
     import anyio
 
     from legion.cli._answer import exit_with_error
@@ -540,7 +543,7 @@ def _show_report(context: click.Context, report: "Report", as_json: bool, no_col
 def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._status import StatusReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     home = context.meta["session_home"]
     if not as_json:
         from legion.services.lifecycle._lifecycle import first_run
@@ -559,8 +562,8 @@ def guardian() -> None:
 def guardian_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._guardians import GuardiansReport
 
-    _select_home(context, context.obj, as_json=as_json)
-    report = GuardiansReport(_home.legion_home(context.meta["session_home"]), _owner_command(context))
+    _select_home(context, as_json=as_json)
+    report = GuardiansReport(context.meta["session_home"], _owner_command(context))
     _show_report(context, report, as_json, no_color, width)
 
 
@@ -574,8 +577,8 @@ def session() -> None:
 def session_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._sessions import SessionsReport
 
-    _select_home(context, context.obj, as_json=as_json)
-    report = SessionsReport(_home.legion_home(context.meta["session_home"]), _owner_command(context))
+    _select_home(context, as_json=as_json)
+    report = SessionsReport(context.meta["session_home"], _owner_command(context))
     _show_report(context, report, as_json, no_color, width)
 
 
@@ -586,8 +589,8 @@ def session_list(context: click.Context, as_json: bool, no_color: bool, width: i
 def session_rename(context: click.Context, short_id: str, title: str) -> None:
     from legion.core._session_rename import rename_session
 
-    _select_home(context, context.obj)
-    home = _home.legion_home(context.meta["session_home"])
+    _select_home(context)
+    home = context.meta["session_home"]
     try:
         renamed = rename_session(home, short_id, title, list_command=f"{_owner_command(context)} session list")
     except (OSError, ValueError) as error:
@@ -609,8 +612,8 @@ def session_rename(context: click.Context, short_id: str, title: str) -> None:
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._limits import LimitsReport
 
-    _select_home(context, context.obj, as_json=as_json)
-    report = LimitsReport(context.obj, accounts, all_accounts=not as_json, progress=_limit_check_progress, command=_owner_command(context), details=details)
+    _select_home(context, as_json=as_json)
+    report = LimitsReport(context.meta["session_home"], accounts, all_accounts=not as_json, progress=_limit_check_progress, command=_owner_command(context), details=details)
     _show_report(context, report, as_json, no_color, width)
 
 
@@ -624,7 +627,7 @@ def goals() -> None:
 def goals_list(context: click.Context, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._goals import GoalsReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     _show_report(context, GoalsReport(Path.cwd(), all_items, home=context.meta["session_home"]), as_json, no_color, width)
 
 
@@ -634,7 +637,7 @@ def goals_list(context: click.Context, as_json: bool, all_items: bool, no_color:
 def goals_show(context: click.Context, goal: str, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._goals import GoalsReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     _show_report(context, GoalsReport(Path.cwd(), all_items, goal, home=context.meta["session_home"]), as_json, no_color, width)
 
 
@@ -648,7 +651,7 @@ def backlog() -> None:
 def backlog_list(context: click.Context, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._backlog import BacklogReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     _show_report(context, BacklogReport(Path.cwd(), all_items, home=context.meta["session_home"]), as_json, no_color, width)
 
 
@@ -658,7 +661,7 @@ def backlog_list(context: click.Context, as_json: bool, all_items: bool, no_colo
 def backlog_show(context: click.Context, item: str, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._backlog import BacklogReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     _show_report(context, BacklogReport(Path.cwd(), all_items, item, home=context.meta["session_home"]), as_json, no_color, width)
 
 
@@ -678,7 +681,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
     from legion.services.repository._repository import RepositoryError
 
     try:
-        home = _home.legion_home(context.meta["session_home"])
+        home = context.meta["session_home"]
         caller = None
         with suppress(ValueError):
             caller = GuardianCaller(home, os.environ).find()
@@ -697,7 +700,7 @@ def repair(context: click.Context, repo: Path | None) -> None:
     from legion.services.strategy._read import StrategyError
 
     try:
-        home = _home.legion_home(context.meta["session_home"])
+        home = context.meta["session_home"]
         click.echo(repair_activity(repo or Path.cwd(), home, GuardianCaller(home, os.environ).find))
     except (StrategyError, ValueError) as error:
         click.echo(str(error), err=True)
@@ -733,7 +736,7 @@ def channel_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.cli.reports._status import StatusReport
     from legion.cli.reports._status_list import StatusListReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context))
     _show_report(context, StatusListReport(status, "Channels", lambda data: data.channels, channel_list_piece), as_json, no_color, width)
 
@@ -746,14 +749,15 @@ def channel_list(context: click.Context, as_json: bool, no_color: bool, width: i
 def channel_listen(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
     from legion.services.channels import _listener
 
-    context.exit(_listener.run(channel, repo, launch_id, home=context.obj))
+    _select_home(context)
+    context.exit(_listener.run(channel, repo, launch_id, home=context.meta["session_home"]))
 
 
 def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
     from legion.services.channels._channel import ChannelError
     from legion.core._settings_io import SettingsError
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
 
 
@@ -770,7 +774,7 @@ _channel_accounts_option = click.option("--account", "accounts", required=True, 
 def channel_add(context: click.Context, channel_id: str, kind: str, target: str, guardian: str) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, guardian)])
+    _report_channel(context, lambda: [_channel.add(context.meta["session_home"], channel_id, kind, target, guardian)])
 
 
 @channel.command("remove", help="Remove a channel binding")
@@ -779,7 +783,7 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
 def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
+    _report_channel(context, lambda: [_channel.remove(context.meta["session_home"], channel_id)])
 
 
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
@@ -790,14 +794,14 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
 def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], as_json: bool) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
+    _report_channel(context, lambda: _channel.check(context.meta["session_home"], kind, list(accounts)), as_json=as_json)
 
 
 @main.group(help="List, add, sign in to, rename or remove accounts")
 @click.pass_context
 def account(context: click.Context) -> None:
     if context.invoked_subcommand != "list":  # `list` resolves the home itself, so --json can answer in JSON.
-        _select_home(context, context.obj)
+        _select_home(context)
 
 
 def _report_account(context: click.Context, change: Callable[[], list[str]]) -> None:
@@ -819,7 +823,7 @@ def account_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.cli.reports._status import StatusReport
     from legion.cli.reports._status_list import StatusListReport
 
-    _select_home(context, context.obj, as_json=as_json)
+    _select_home(context, as_json=as_json)
     status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context))
     _show_report(context, StatusListReport(status, "Accounts", lambda data: data.accounts, account_list_piece), as_json, no_color, width)
 
@@ -838,7 +842,7 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
     if standard and (aliases or default_model):
         raise click.UsageError("--standard cannot be combined with --alias or --default")
     selected_aliases = [] if aliases == ("",) else list(aliases) if aliases else None
-    _report_account(context, lambda: _accounts.models(_home.legion_home(context.obj), account_id, list(deployments), default_model, selected_aliases, standard, list_only))
+    _report_account(context, lambda: _accounts.models(context.meta["session_home"], account_id, list(deployments), default_model, selected_aliases, standard, list_only))
 
 
 @main.group(help="Manage SSH connections for accounts")
@@ -865,7 +869,7 @@ def remote_setup(context: click.Context, alias: str) -> None:
 def remote_deploy(context: click.Context, alias: str, tool: tuple[str, ...], ref: str, yes: bool, approval: str | None) -> None:
     from legion.services.lifecycle import _lifecycle
 
-    context.exit(_lifecycle.remote_deploy(_home.legion_home(context.obj), alias, list(tool), ref, yes=yes, legion=_owner_command(context), approval=approval))
+    context.exit(_lifecycle.remote_deploy(context.meta["session_home"], alias, list(tool), ref, yes=yes, legion=_owner_command(context), approval=approval))
 
 
 @remote.command("remove", help="Remove an SSH enrollment from local settings")
@@ -874,7 +878,7 @@ def remote_deploy(context: click.Context, alias: str, tool: tuple[str, ...], ref
 def remote_remove(context: click.Context, alias: str) -> None:
     from legion.services.workers import _setup
 
-    _report_worker(context, lambda: _setup.remove(_home.legion_home(context.obj), alias))
+    _report_worker(context, lambda: _setup.remove(context.meta["session_home"], alias))
 
 
 @account.command("signin", help="Open interactive sign-in for an account")
@@ -890,7 +894,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
     from legion.services.limits._summary import forget_reading
     from legion.services.workers import WorkerError, _container, _setup
 
-    home = _home.legion_home(context.obj)
+    home = context.meta["session_home"]
     try:
         settings = _settings_io.load(home)
         agent = next((row for row in settings.agents if row.id == account_id), None)
@@ -937,10 +941,10 @@ def container_lock(context: click.Context, name: str, build_secret: tuple[str, .
     from legion.services.dispatch import container_environments
     from legion.services.dispatch._security import SecurityError
 
-    _select_home(context, context.obj)
+    _select_home(context)
     try:
         result = container_environments.lock_environment(
-            _home.legion_home(context.meta["session_home"]),
+            context.meta["session_home"],
             Path.cwd(),
             name,
             build_secrets=build_secret,
@@ -961,8 +965,8 @@ def container_info(context: click.Context, name: str, as_json: bool) -> None:
     from legion.core._settings_io import SettingsError
     from legion.services.dispatch.container_environments import ContainerEnvironmentError, environment_info
 
-    _select_home(context, context.obj, as_json=as_json)
-    home = _home.legion_home(context.meta["session_home"])
+    _select_home(context, as_json=as_json)
+    home = context.meta["session_home"]
     _report_lines(context, lambda: environment_info(home, Path.cwd(), name), (ContainerEnvironmentError, SettingsError, OSError), as_json=as_json)
 
 
@@ -1059,7 +1063,7 @@ def account_add(
             raise click.UsageError("Foundry options require --provider foundry")
         from legion.services.lifecycle._lifecycle import add_account
 
-        context.exit(add_account(_home.legion_home(context.obj), tool, account_id, worker_id, yes=yes, source=source, legion=_owner_command(context), approval=approval))
+        context.exit(add_account(context.meta["session_home"], tool, account_id, worker_id, yes=yes, source=source, legion=_owner_command(context), approval=approval))
     if not endpoint:
         raise click.UsageError("--endpoint is required for Foundry")
     if approval is not None:
@@ -1074,7 +1078,7 @@ def account_add(
     from legion.core import _settings_io
     from legion.services.lifecycle._lifecycle import ERRORS, _notes_step
 
-    home = _home.legion_home(context.obj)
+    home = context.meta["session_home"]
 
     def foundry() -> list[str]:
         name = account_id or _accounts.next_id(home, _settings_io.load_or_empty(home), _accounts.get_tool(tool).id)
@@ -1107,7 +1111,7 @@ def tool_install(context: click.Context, tool_id: str, yes: bool, method: Option
     from legion.services.installation._tool_install import ToolInstaller, ToolInstallError, current_platform
 
     try:
-        context.exit(ToolInstaller(_home.legion_home(context.obj), current_platform(), yes, click.echo).install(tool_id, method))
+        context.exit(ToolInstaller(context.meta["session_home"], current_platform(), yes, click.echo).install(tool_id, method))
     except (ToolInstallError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -1127,7 +1131,7 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     from legion.services.dispatch import DispatchError, wait
 
     try:
-        result = wait(_home.legion_home(context.meta["session_home"]), dispatch_id, timeout)
+        result = wait(context.meta["session_home"], dispatch_id, timeout)
     except (DispatchError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(2)
@@ -1144,7 +1148,7 @@ def forget_container_command(context: click.Context, dispatch_id: str) -> None:
     from legion.services.dispatch._journal import DispatchError, forget_container
 
     try:
-        click.echo(forget_container(_home.legion_home(context.meta["session_home"]), dispatch_id))
+        click.echo(forget_container(context.meta["session_home"], dispatch_id))
     except (DispatchError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 
@@ -1161,7 +1165,7 @@ def run_command(context: click.Context, account: str, arguments: tuple[str, ...]
     from legion.core._settings_io import SettingsError
 
     try:
-        context.exit(run_account(account, list(arguments), _home.legion_home(context.obj)))
+        context.exit(run_account(account, list(arguments), context.meta["session_home"]))
     except (AccountError, LauncherError, SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
@@ -1174,7 +1178,7 @@ def run_command(context: click.Context, account: str, arguments: tuple[str, ...]
 def account_rename(context: click.Context, account_id: str, new_id: str) -> None:
     from legion.services.accounts import _accounts
 
-    _report_account(context, lambda: _accounts.rename(_home.legion_home(context.obj), account_id, new_id))
+    _report_account(context, lambda: _accounts.rename(context.meta["session_home"], account_id, new_id))
 
 
 @account.command("remove", help="Remove an account (its folder is kept)")
@@ -1184,7 +1188,7 @@ def account_rename(context: click.Context, account_id: str, new_id: str) -> None
 def account_remove(context: click.Context, account_id: str, forget: bool) -> None:
     from legion.services.accounts import _remove
 
-    _report_account(context, lambda: _remove.remove(_home.legion_home(context.obj), account_id, forget=forget))
+    _report_account(context, lambda: _remove.remove(context.meta["session_home"], account_id, forget=forget))
 
 
 @main.command("_remote", hidden=True, context_settings={"ignore_unknown_options": True, "help_option_names": []})
@@ -1194,7 +1198,7 @@ def remote_command(context: click.Context, words: tuple[str, ...]) -> None:
     from legion.services.lifecycle._lifecycle import saved_path
     from legion.services.workers._remote import main as worker_main
 
-    home = _home.legion_home(context.meta["session_home"])
+    home = context.meta["session_home"]
     own_bin = Path(sys.argv[0]).absolute().parent
     with saved_path(own_bin, home / ".local" / "bin", worker_home=home):
         context.exit(worker_main(words, home=home))
@@ -1207,7 +1211,7 @@ def remote_command(context: click.Context, words: tuple[str, ...]) -> None:
 def worker_apply_command(context: click.Context, tools: tuple[str, ...], ref: str | None) -> None:
     from legion.services.workers._worker_apply import apply_worker
 
-    context.exit(apply_worker(_home.legion_home(context.meta["session_home"]), tools, ref or "release"))
+    context.exit(apply_worker(context.meta["session_home"], tools, ref or "release"))
 
 
 @main.command("_dispatch-run", hidden=True)
@@ -1219,7 +1223,7 @@ def dispatch_runner(context: click.Context, dispatch_id: str) -> None:
     from legion.services.dispatch import DispatchError, run_dispatch
 
     try:
-        context.exit(run_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id))
+        context.exit(run_dispatch(context.meta["session_home"], dispatch_id))
     except (DispatchError, OSError, ValueError, psutil.Error) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
@@ -1231,4 +1235,4 @@ def turn_end_command(context: click.Context) -> None:
     from legion.hook._turn_end import turn_end
 
     text = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
-    click.echo(turn_end(text, _home.legion_home(context.meta["session_home"]), os.environ))
+    click.echo(turn_end(text, context.meta["session_home"], os.environ))

@@ -28,7 +28,7 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 
 ### Install and update targets
 
-Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) and local accounts recorded in personalisation. When a packaged skill defines a version banner, install and update check that the stock command on PATH reports the expected CLI and meets any minimum version. On install, Legion shows version-check progress for tools with targets that need a plugin copy. If the check fails, Legion skips the stock folder and prints the reason and any install hint. Each registered account that relies on that command fails, while accounts with their own commands continue. With no eligible CLI and no failed accounts, Legion installs or refreshes the `legion` command. When install succeeds and no account is registered, it prints [first-account guidance](#first-run). A tool you already use in its stock folder appears as found and still needs a Legion account.
+Install, update and uninstall use the [selected home](#legion-commands) for the stock CLI folders (`.claude`, `.codex`, `.copilot`) and local account settings. When a packaged skill defines a version banner, install and update check that the stock command on PATH reports the expected CLI and meets any minimum version. On install, Legion shows version-check progress for tools with targets that need a plugin copy. If the check fails, Legion skips the stock folder and prints the reason and any install hint. Each registered account that relies on that command fails, while accounts with their own commands continue. With no eligible CLI and no failed accounts, Legion installs or refreshes the `legion` command. When install succeeds and no account is registered, it prints [first-account guidance](#first-run). A tool you already use in its stock folder appears as found and still needs a Legion account.
 
 - **Install** skips completed steps and preserves hook approval. It can create missing account folders.
 - **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Legion is already up to date.`
@@ -95,7 +95,7 @@ If the command is unavailable, use the PowerShell bootstrap to update, uninstall
 
 - **Source.** `-Source <source>` or `--source <source>` selects a GitHub marketplace or local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. An explicitly selected checkout applies even at the same version. Identical contents and registrations skip.
 - **Track.** `-Ref release|main` defaults to `release` (the `stable` branch). Add `-Ref main` to follow main. Select both source and ref explicitly when switching tracks.
-- **Home.** `-HomeRoot <folder>` puts `~/.legion` and installer-written files under that folder. The default is your login home.
+- **Home.** `-HomeRoot <folder>` puts `~/.legion` and installer-written files under that folder. The default is your login home. The bootstrap does not read `LEGION_HOME`.
 
 ### Version checks and catalog revisions
 
@@ -168,13 +168,13 @@ When knowledge is enabled, uninstall also removes the llm-wiki plugin and market
 
 Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX). The bootstrap can repeat removal after the command is gone.
 
-- After uv uninstall succeeds or the command is already absent, purge removes recorded portable-tool PATH entries and deletes `~/.legion`, including settings, notes, account folders, Legion-made logins and the footprint index. Windows schedules deletion. Purge omits the link to the deleted log.
-- If `~/.legion/knowledge` exists, answer the separate hub deletion question. Declining or closing input keeps it. `--yes` and `-Yes` approve only the plan.
+- After uv uninstall succeeds or the command is already absent, purge removes recorded portable-tool PATH entries and deletes `<home>/.legion`, including settings, notes, account folders, Legion-made logins and the footprint index. Windows schedules deletion. Purge omits the link to the deleted log.
+- If `<home>/.legion/knowledge` exists, answer the separate hub deletion question. Declining or closing input keeps it. `--yes` and `-Yes` approve only the plan.
 - Outlander folders and repositories stay. Stock CLIs manage their own plugin caches, which can remain after purge.
 
 ## First run
 
-An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, `legion` points to `legion account add`, which lists the tools and their prerequisites. Install and `legion status` also show first-account guidance. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance keep an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
+An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, `legion` points to `legion account add`, which lists the tools and their prerequisites. Install and `legion status` also show first-account guidance. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance include `--home` for an alternate home and preserve an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
 legion account add codex codex-personal
@@ -199,8 +199,8 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
 - **After a version change.** Launch or text status finishes safe work and names what needs `legion install` or a repair, once. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
-- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.` Put `--home <home>` before `install` to select another home.
-- **Version record.** Install updates `~/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
+- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.`
+- **Version record.** Install updates `<home>/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
 
 #### Command installation and PATH
 
@@ -222,11 +222,11 @@ For local Claude accounts, install and account add supply the permission rule `B
 
 Legion records only what it adds. A pre-existing permission rule stays yours. If Legion reports a symbolic link or hard link in place of the settings file, replace the link with a regular file and repeat the command.
 
-An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. `legion status` lists them under **Also on this computer, outside Legion**. The optional llm-wiki plugin goes into Legion accounts only.
+An outlander is the selected home's default `.claude`, `.codex` or `.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. `legion status` lists them under **Also on this computer, outside Legion**. The optional llm-wiki plugin goes into Legion accounts only.
 
 ### Read status before making changes
 
-For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Put `--home <folder>` before the verb to select a home. Otherwise Legion uses `LEGION_HOME` when set or your login home. Text status can finish pending setup.
+For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Text status can finish pending setup.
 
 Status, limits, the account, channel, Guardian and session lists, and goals and backlog list and show commands fit the terminal width. A narrow display stacks rows or wraps the roadmap and messages. Set `--width <columns>` after the last verb to choose a width, for example `legion account list --width 36`. Heading rules extend to the chosen width. Redirected output uses full width by default, with rules ending at the widest line. Status uses `~` for paths within the selected home in text. Set `NO_COLOR` or use `--no-color` before the command or after the last verb to get plain text in a terminal. These options affect the text display. [Console output](design/console.md)
 
@@ -262,6 +262,9 @@ Start a Guardian session with `legion` from any folder. The Guardian reads the b
 
 Run `legion --help` for the owner commands. Use `legion <command> --help` for options.
 
+Put `--home <folder>` before the command to select the parent of its `.legion` folder.
+Without that option, every command uses `LEGION_HOME` when set or your login home.
+
 #### Install and maintain Legion
 
 | Command | What it does |
@@ -290,7 +293,7 @@ Run `legion --help` for the owner commands. Use `legion <command> --help` for op
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
 - Legion records interactive account runs using the selected tool's mode list. Use the Legion launcher when you need a Guardian session.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
-- A missing stock CLI stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does; the printed command keeps an explicit `--home`. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
+- A missing stock CLI stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does. The printed command includes `--home` for an alternate home or when `LEGION_HOME` would send the command to a different home. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
 - Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
 
 ```text
