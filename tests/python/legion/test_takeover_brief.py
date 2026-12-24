@@ -31,9 +31,10 @@ from legion.services.repository import _guard
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
-from legion.services.status._takeover import takeover_brief
 from legion.services.stores import Stores
 from legion.services.strategy import backlog_list, goals_list
+from legion.services.takeover.brief import takeover_brief
+from legion.services.takeover.repository import project_file_problems, repository_tag
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from strategy_fixtures import seed
@@ -493,6 +494,41 @@ def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> N
     assert entry.text is None
 
 
+@pytest.mark.parametrize("case", ["valid", "empty", "interrupted", "linked", "unreadable-git"])
+def test_repository_tag_reads_the_head_without_writing(tmp_path: Path, case: str) -> None:
+    git_dir = tmp_path / ".git"
+    warnings: list[str] = []
+    if case == "unreadable-git":
+        git_dir.write_bytes(b"\xff")
+    else:
+        head = git_dir / "legion"
+        if case == "linked":
+            head = tmp_path / "other"
+            head.mkdir()
+            make_link(git_dir / "legion", head)
+        else:
+            head.mkdir(parents=True)
+        pending = {"tag": "0000000002", "by": "keeper", "what": "write", "files": []} if case == "interrupted" else None
+        (head / "head.json").write_text(json.dumps({"last": "" if case == "empty" else "0000000001", "pending": pending}), encoding="utf-8")
+    before = snapshot(tmp_path)
+    assert repository_tag(tmp_path, warnings) == ("0000000001" if case == "valid" else None)
+    assert warnings == {
+        "linked": ["links are not followed"],
+        "unreadable-git": ["The newest tag is unavailable: the .git marker file is not readable text."],
+    }.get(case, [])
+    assert snapshot(tmp_path) == before
+
+
+def test_linked_project_file_is_reported(tmp_path: Path) -> None:
+    configuration = tmp_path / "configuration"
+    configuration.mkdir()
+    (configuration / "project.json").write_text('{"schemaVersion":1}', encoding="utf-8")
+    make_link(tmp_path / ".legion/configuration", configuration)
+    [problem] = project_file_problems(tmp_path)
+    assert problem["problem"] == "project.json is reached through a link"
+    assert "real copy" in problem["fix"]
+
+
 @pytest.mark.integration
 def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
@@ -542,7 +578,7 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
     brief = read_brief(capsys)
     assert brief["strategy"]["tags"] == {}
     assert brief["strategy"]["interrupted"] == "Legion's tag record is missing or unreadable; run legion repair"
-    assert brief["repository"] == {"root": str(repo.resolve()), "mode": mode}
+    assert brief["repository"] == {"root": str(repo.resolve()), "mode": mode, "newest_tag": None}
     assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main", "session": handoff_path(home).parent.name}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
@@ -572,6 +608,11 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
             assert entry[0] == b""
     assert after == before
 
+    head = _guard.guard_path(repo).parent / "legion/head.json"
+    head.parent.mkdir(parents=True, exist_ok=True)
+    head.write_text('{"last":"0000000001","pending":null}', encoding="utf-8")
+    assert read_brief(capsys)["repository"]["newest_tag"] == "0000000001"
+
 
 @pytest.mark.integration
 def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -581,10 +622,10 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     make_link(config, settings_target)
 
     assert run(["--home", str(home), "status", "--json"]) == 0
-    settings = json.loads(capsys.readouterr().out)["data"]["settings"]
-    assert settings["state"] == "ok"
+    report = json.loads(capsys.readouterr().out)["data"]
+    assert all(issue["code"] != "settings.invalid" for issue in report["issues"])
     brief = read_brief(capsys)
-    assert brief["settings"] == settings
+    assert brief["settings"] == {"state": "ok", "path": str(settings_path(home))}
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
 
 
@@ -656,11 +697,11 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
         assert brief["repository"]["root"] == root
         assert brief["inbox_pending"] is True
         assert brief["dispatches"]["partial"] is True
-        assert brief["dispatches"]["full_read"] == "legion status --json"
+        assert brief["dispatches"]["full_read"] == "legion mcp status -p view takeover -p full true"
         assert len(brief["dispatches"]["items"]) < 60
     assert snapshot(new.parent) == before
-    assert run(["--home", str(home), "status", "--json"]) == 0
-    assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]) == 60
+    assert run(["--home", str(home), "mcp", "status", "-p", "view", "takeover", "-p", "full", "true"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]["items"]) == 60
     assert run(["mcp", "inbox"]) == 0
     inbox = json.loads(capsys.readouterr().out)
     assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]

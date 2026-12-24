@@ -68,7 +68,6 @@ from legion.services.launch._session import prepare_continuation
 from legion.services.repository import _repository
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status import status
 from legion.services.stores import Stores
 from legion.services.strategy import StrategyError, backlog_list
 from pydantic import JsonValue
@@ -438,14 +437,12 @@ def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path,
     monkeypatch.chdir(repo)
     args = ["--home", str(home)]
 
-    assert run([*args, "status", "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)["data"]
-    assert report["problems"] == []
-    warnings = report["warnings"]
+    assert run([*args, "channel", "list", "--json"]) == 0
+    warnings = json.loads(capsys.readouterr().out)["warnings"]
     token_warnings = [line for line in warnings if "holds a bot token outside Legion" in line]
     assert len(token_warnings) == len(tokens)
     assert all(any(line.startswith(str(token)) for line in token_warnings) for token in tokens)
-    assert run([*args, "status"]) == 0
+    assert run([*args, "channel", "list"]) == 0
     output = capsys.readouterr().err
     assert all(output.count(line) == 1 for line in token_warnings)
 
@@ -718,10 +715,9 @@ def test_two_live_guardians_share_repository_operations(
     root = str(_home.resolve_directory(repo))
     with running_guardian(repo, home, peer, waiting_account):
         with running_guardian(repo, home, first, waiting_account):
-            assert {row.id: [session.repository for session in row.sessions] for row in status(repo, Stores(home)).guardians} == {
-                "fixture": [root],
-                "second": [root],
-            }
+            sessions = SessionStore(home).list_sessions(pytest.fail)
+            assert {session.guardian for session in sessions} == {"fixture", "second"}
+            assert [str(session.latest.folder) for session in sessions if session.latest] == [root, root]
             for launch, thread in zip((first, peer), threads, strict=True):
                 environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch.launch_id}
                 instructions = mode_text(environment, {"hook_event_name": "SessionStart", "session_id": thread})
@@ -758,10 +754,9 @@ def test_two_live_guardians_share_repository_operations(
             with pytest.raises(StrategyError, match="changed since you read it"):
                 write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home, caller=fixture_caller(home))
             assert _admit.close_dispatch(Stores(home), "prior-run", fixture_caller(home)).splitlines()[0] == "closed: dispatch prior-run"
-        assert {row.id: [session.repository for session in row.sessions] for row in status(repo, Stores(home)).guardians} == {
-            "fixture": [root],
-            "second": [root],
-        }
+        sessions = SessionStore(home).list_sessions(pytest.fail)
+        assert {session.guardian for session in sessions} == {"fixture", "second"}
+        assert [str(session.latest.folder) for session in sessions if session.latest] == [root, root]
         assert _repository.require_guardian(repo, Stores(home), fixture_caller(home)).guardian == "second"
 
 
@@ -903,9 +898,8 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     launch, queued = live_codex
     alias = repo / ".." / repo.name
 
-    report = status(repo, Stores(home))
-    [guardian] = report.guardians
-    assert [channel.id for channel in report.channels] == ["main"]
+    [session] = SessionStore(home).list_sessions(pytest.fail)
+    assert [channel.id for channel in _settings_io.load(home).channels] == ["main"]
     listener = deliver_owner_messages(alias, home, launch.launch_id, 1, 2)
     [owner_pointer] = queued.read_text(encoding="utf-8").splitlines()
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
@@ -915,8 +909,8 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     [_, guardian_pointer] = queued.read_text(encoding="utf-8").splitlines()
     nudge = json.loads(guardian_pointer)
 
-    [session] = guardian.sessions
-    assert (session.repository, listener, nudge) == (
+    assert session.latest is not None
+    assert (str(session.latest.folder), listener, nudge) == (
         str(_home.resolve_directory(repo)),
         _receivers.STOPPED,
         ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."],
@@ -961,19 +955,12 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
         assert waiting[:3] == ["queue", "--thread", THREAD]
         assert owner_before_thread == owner_after_thread == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
 
-        assert run(["--home", str(home), "status", "--json"]) == 0
         output = capsys.readouterr()
         assert f"channel main is busy; starting without it. {receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in output.err.splitlines()
         assert "starting overseer: codex-a, console only" in output.err.splitlines()
-        [guardian] = json.loads(output.out)["data"]["guardians"]
-        assert guardian["id"] == "fixture"
-        assert [row["id"] for row in guardian["sessions"]] == [receipt.session_id, original.session_id, older.id]
-        assert all("channel" not in row for row in guardian["sessions"])
-        assert all(row["last_activity"].endswith("Z") for row in guardian["sessions"])
-        assert run(["--home", str(home), "status"]) == 0
-        lines = [line.split() for line in capsys.readouterr().out.splitlines()]
-        assert any(line[:2] == ["fixture", receipt.session_id] and line[-3:] == ["active", "just", "now"] for line in lines)
-        assert any(line[:3] == ["main", "telegram", "fixture"] for line in lines)
+        sessions = SessionStore(home).list_sessions(pytest.fail)
+        assert [row.id for row in sessions] == [receipt.session_id, original.session_id, older.id]
+        assert all(row.guardian == "fixture" for row in sessions)
         earlier = datetime.now(UTC).timestamp() - 60
         os.utime(SessionStore(home).sessions_folder() / receipt.session_id / "conversations" / f"{receipt.conversation_id}.json", (earlier, earlier))
         _inbox.send("fixture", "repo-a", "message for older launch with newer activity", SessionStore(home))
@@ -989,13 +976,13 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
     assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "codex-a", "--channel", "main"]) == 1
     assert f"{receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in capsys.readouterr().err
     assert run(["--home", str(home), "--guardian", "fixture", "--account", "codex-a"]) == 0
-    assert [channel.id for channel in status(repo, Stores(home)).channels] == ["main"]
+    assert [channel.id for channel in _settings_io.load(home).channels] == ["main"]
     _inbox.send("fixture", "repo-a", "message after closing", SessionStore(home))
     assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
     assert _channel.remove(SessionStore(home), "main") == (
         f"removed: channel main from session {original.session_id} (active just now). Unread messages stay saved; add the channel again for fixture to read them."
     )
-    assert not status(repo, Stores(home)).channels
+    assert not _settings_io.load(home).channels
 
     # The removed binding's listener has stopped, while the old tool is still registered.
     seed_guardian(home, "another", "# Another Guardian\n")
@@ -1074,18 +1061,19 @@ def test_one_guardian_runs_in_two_repositories_and_closes_independently(repo: Pa
     first = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=[], guardian="fixture")
     second = LaunchPlan(other, account="copilot-a", tool="copilot", arguments=[], guardian="fixture")
     with running_guardian(repo, home, first, waiting_account):
-        [guardian] = status(repo, Stores(home)).guardians
-        [original] = guardian.sessions
+        sessions = SessionStore(home).list_sessions(pytest.fail)
+        [original] = sessions
         with running_guardian(other, home, second, waiting_account):
-            [guardian] = status(repo, Stores(home)).guardians
-            newer, older = guardian.sessions
+            sessions = SessionStore(home).list_sessions(pytest.fail)
+            newer, older = sessions
             assert older == original
-            assert newer.repository == str(_home.resolve_directory(other))
+            assert newer.latest is not None
+            assert newer.latest.folder == _home.resolve_directory(other)
             assert newer.id != original.id
-        [guardian] = status(repo, Stores(home)).guardians
-        assert guardian.sessions == [newer, original]
-    [guardian] = status(repo, Stores(home)).guardians
-    assert guardian.sessions == [newer, original]
+        sessions = SessionStore(home).list_sessions(pytest.fail)
+        assert [session.id for session in sessions] == [newer.id, original.id]
+    sessions = SessionStore(home).list_sessions(pytest.fail)
+    assert [session.id for session in sessions] == [newer.id, original.id]
 
 
 @pytest.mark.integration
@@ -2314,7 +2302,10 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     assert run(["--home", str(home), "--guardian", "other", "--account", "claude-a"]) == 0
     launch = launched[-1][1]
     assert launch.channels == {"telegram": "other-main"}
-    assert run(["--home", str(home), "status"]) == 0
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    issues = json.loads(capsys.readouterr().out)["data"]["issues"]
+    assert any(issue["code"] == "guardian.invalid" and "fixture/profile.md is missing" in issue["message"] for issue in issues)
+    assert run(["--home", str(home), "channel", "list"]) == 0
     assert ["main", "telegram", "fixture", "claude,", "codex"] in [line.split() for line in capsys.readouterr().out.splitlines()]
 
 

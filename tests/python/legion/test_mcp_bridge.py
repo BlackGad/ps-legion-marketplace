@@ -19,8 +19,8 @@ from legion.core._launch_record import launch_path
 from legion.mcp import _dispatch_tool, server
 from legion.mcp.server import build
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status import _takeover
 from legion.services.strategy import backlog_list
+from legion.services.takeover import brief as takeover
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
@@ -403,13 +403,10 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
-    assert len(cli["accounts"]) == len(cli["dispatches"]) == 51
-    assert cli["problems"] == [
-        {"problem": "Worker worker-a was set up by an older Legion and needs an update.", "fix": "legion remote deploy worker-a"},
-        {"problem": "project.json schemaVersion: Field required", "fix": "Add this required field as defined in the bundled project.schema.json"},
-    ]
+    assert len(cli["accounts"]) == 51
+    assert set(cli) == {"legion", "accounts", "workers", "issues"}
+    assert any(issue["code"] == "worker.needs_deploy" for issue in cli["issues"])
     if view == "overview":
-        assert any("tag record" in warning for warning in cli["warnings"])
         assert expected == cli
 
     handoff.write_text("## Now\nUpdated handoff", encoding="utf-8")
@@ -419,7 +416,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
         pytest.fail("a status continuation ran a probe")
 
     monkeypatch.setattr(anyio, "open_process", unexpected_probe)
-    monkeypatch.setattr(_takeover, "limit_summary", unexpected_probe)
+    monkeypatch.setattr(takeover, "limit_summary", unexpected_probe)
     paged_words = [*words, "-p", "max_tokens", "1"]
     unknown_tag = "0" * 64
 
@@ -458,7 +455,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
             collection = brief[name]
             assert len(collection["items"]) == 50
             assert collection["partial"] is True
-            assert collection["full_read"] == "legion status --json"
+            assert collection["full_read"] == ("legion account list --json" if name == "accounts" else "legion mcp status -p view takeover -p full true")
         assert brief["strategy"]["tags"]
         assert brief["files"]["handoff"] == {"path": str(handoff.resolve()), "state": "ok", "text": preview, "truncated": True}
 

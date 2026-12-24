@@ -1,7 +1,7 @@
+import re
 from collections.abc import Mapping
 from io import StringIO
 from math import ceil
-import re
 from typing import Literal, TextIO
 from unicodedata import category
 
@@ -232,18 +232,25 @@ class Renderer:
         first, title, last = columns
         headers = [_text(label, _style.HEADER) for label in piece.headers]
         rows = [headers]
-        rows.extend([_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)] for row in piece.rows)
+        rows.extend([_cell_text(cell, console, tight=index != title or cell.word_limit) for index, cell in enumerate(row)] for row in piece.rows)
         widths = _widths(headers, [rows[1:]])
+        if any(row[first].word_limit for row in piece.rows):
+            widths[first] = min(widths[first], max(1, self.width - widths[title] - widths[last] - 4))
         middle = self.width - widths[first] - widths[last] - 4
         lines = []
-        for row in rows:
+        for index, row in enumerate(rows):
             if not row[first] and not row[title]:
                 lines.append(Text())
                 continue
+            row[first].truncate(widths[first], overflow="ellipsis")
             line = Text().append(row[first])
             if middle > 0:
-                row[title].truncate(middle, overflow="ellipsis", pad=True)
-                line.append(" " * (widths[first] - cell_len(row[first].plain) + 2)).append(row[title]).append("  ").append(row[last])
+                action = row[last]
+                spare = widths[last] + 2 if not action and index and piece.rows[index - 1][title].word_limit else 0
+                row[title].truncate(middle + spare, overflow="ellipsis", pad=bool(action))
+                line.append(" " * (widths[first] - cell_len(row[first].plain) + 2)).append(row[title])
+                if action:
+                    line.append("  ").append(action)
             elif self.width > widths[first] + 2:
                 line.append("  ").append(row[title])
             lines.append(line)

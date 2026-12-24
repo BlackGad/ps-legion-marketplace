@@ -398,9 +398,11 @@ def test_approved_deploy_reports_copilot_progress_or_failure(home: Path, transpo
         assert "build-box: Copilot CLI 1.0.125 installed" in result.stderr
         assert "Copilot CLI unavailable → 1.0.125" in result.stdout
         assert [worker.os for worker in settings.workers or []] == ["linux"]
+        assert [worker.version for worker in settings.workers or []] == [LEGION_VERSION]
     else:
         assert "preparing Copilot CLI failed: installation command exited 22" in result.stderr
         assert [worker.os for worker in settings.workers or []] == [None]
+        assert [worker.version for worker in settings.workers or []] == [None]
 
 
 def applied(preview: Result) -> list[str]:
@@ -470,6 +472,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     assert result.stdout.splitlines()[-1] == f"  legion --home '{home}' account signin claude1"
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
+    assert [entry.version for entry in stored(home).workers or []] == [LEGION_VERSION]
 
     before = _home.settings_path(home).read_bytes()
     repeated = runner.invoke(main, command)
