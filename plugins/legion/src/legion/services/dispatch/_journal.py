@@ -52,15 +52,6 @@ class DispatchError(Exception):
 Row = sqlite3.Row
 
 
-def recorded_ssh_alias(launch: Mapping[str, object]) -> str | None:
-    worker = launch.get("worker")
-    if not isinstance(worker, str):
-        return None
-    _, alias = parse_worker(worker)
-    # Older SSH launches stored the bare alias, including aliases that collide with built-ins.
-    return worker if alias is None and launch.get("identity") else alias
-
-
 UNREADABLE = "{} is not a readable journal; move it aside"
 BUSY = "dispatch journal is busy; try again"
 
@@ -502,14 +493,13 @@ def confirm_abandon_cleanup(home: Path, id: str, reason: str) -> bool:
     return confirmed.rowcount == 1
 
 
-def unsettled(home: Path, *, account: str | None = None, worker: str | None = None) -> list[str]:
+def unsettled(home: Path, *, account: str) -> list[str]:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return []
         rows = connection.execute(
-            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IS NOT NULL "
-            "AND (? IS NULL OR json_extract(request, '$.account') = ?) AND (? IS NULL OR json_extract(launch, '$.worker') = ?) ORDER BY requested_at, id",
-            (account, account, worker, worker),
+            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IS NOT NULL AND json_extract(request, '$.account') = ? ORDER BY requested_at, id",
+            (account,),
         ).fetchall()
     return [row["id"] for row in rows]
 
@@ -654,7 +644,7 @@ def close_dispatch(home: Path, id: str) -> str:
         if row["state"] in ACTIVE:
             raise DispatchError(f"dispatch {id} is still {row['state']}")
         if launch.get("remote"):
-            alias = recorded_ssh_alias(launch)
+            alias = parse_worker(launch.get("worker"))[1]
             location = f" on worker {alias}" if alias is not None else ""
             raise DispatchError(f"dispatch {id} still has a result to settle{location}; run {COLLECT_COMMAND} {id}.")
         if launch.get("container_pending"):

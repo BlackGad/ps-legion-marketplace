@@ -20,7 +20,7 @@ class FileChangedError(OSError):
     pass
 
 
-def retry_busy[T](operation: Callable[[], T], error: Callable[[OSError], Exception]) -> T:
+def retry_busy[T](operation: Callable[[], T], error: Callable[[OSError], Exception] = lambda failure: failure) -> T:
     # A Windows reader can briefly prevent a file from being read, replaced or removed.
     for attempt in range(5):
         try:

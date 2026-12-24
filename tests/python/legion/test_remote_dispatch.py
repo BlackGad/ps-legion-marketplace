@@ -238,6 +238,7 @@ class Bench:
                 launch={
                     "worker": WORKER,
                     "identity": IDENTITY,
+                    "os": SYSTEM,
                     "run_token": TOKEN,
                     "remote": "pending",
                     "fingerprint": [tool, None, f"worker:{IDENTITY}:{ACCOUNT}"],
@@ -663,7 +664,7 @@ def test_limit_probe_blocks_before_staging(bench: Bench, model: str | None) -> N
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]
     assert bench.row()["state"] == "failed"
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.integration
@@ -781,7 +782,7 @@ def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
     assert bench.collect().message == f"skip: dispatch {ID} (failed)"
     assert bench.verbs() == ["probe", "stage", "discard"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert not bench.run.exists()
 
 
@@ -843,7 +844,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert bench.verbs().count("start") == 1
     assert bench.verbs()[-2:] == ["result", "discard"]
     assert bench.row()["state"] == "done"
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
     assert (temp / "report.md").read_text(encoding="utf-8").endswith("brief contents + attachment contents")
     assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
@@ -883,7 +884,7 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     assert bench.row()["state"] == "done"
     assert bench.row()["session_id"] is None
     assert "collected later" in bench.row()["reason"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1000,4 +1001,4 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
     worktree = bench.home / "wt"
     assert (worktree / ".legion/temp/report.md").is_file()
     assert not (worktree / "result.txt").exists()
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []

@@ -290,11 +290,6 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     return name
 
 
-def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
-    change = prepare_foundry(home, account, tool_id, endpoint, names, default, aliases, use_standard, list_only)
-    return change if isinstance(change, list) else change()
-
-
 def prepare_foundry(
     home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool
 ) -> list[str] | Callable[[], list[str]]:

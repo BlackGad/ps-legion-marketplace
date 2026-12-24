@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run
+from foundry_fakes import add_foundry
 from launcher_fakes import write_executable
 
 from legion.services.accounts import _accounts
@@ -94,7 +95,7 @@ def test_foundry_add_discovers_before_settings_lock(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(_discovery, "discover", discover)
     monkeypatch.setattr(_settings_io, "writer", writer)
     monkeypatch.setattr(_accounts, "check_new_id", lambda *_args: None)
-    _accounts.add_foundry(home, "claude-a", "claude", "https://example.test", ["gpt-4"], "gpt-4", [], False, False)
+    add_foundry(home, "claude-a", "claude", "https://example.test", ["gpt-4"], "gpt-4", [], False, False)
     assert events[:2] == ["discover", "lock"]
 
 
@@ -121,7 +122,7 @@ def test_foundry_repeat_add_never_discovers(tmp_path: Path, monkeypatch: pytest.
     )
 
     monkeypatch.setattr(_discovery, "discover", lambda *_args: pytest.fail("repeat add ran discovery"))
-    assert _accounts.add_foundry(home, "codex-a", "codex", "https://example.test", ["gpt-4"], "gpt-4", [], False, False) == ["skip: account codex-a (already done)"]
+    assert add_foundry(home, "codex-a", "codex", "https://example.test", ["gpt-4"], "gpt-4", [], False, False) == ["skip: account codex-a (already done)"]
 
 
 @pytest.mark.parametrize(
@@ -263,7 +264,7 @@ def test_invalid_foundry_alias_does_not_write_tool_config(tmp_path: Path, monkey
     )
     monkeypatch.setattr(_discovery, "discover", lambda *_args: discovery)
     with pytest.raises(SettingsError, match="alias"):
-        _accounts.add_foundry(home, "claude-a", "claude", "https://example.test", ["claude-opus-1", "claude-opus-2"], "claude-opus-1", ["claude-opus-1=opus", "claude-opus-2=opus"], False, False)
+        add_foundry(home, "claude-a", "claude", "https://example.test", ["claude-opus-1", "claude-opus-2"], "claude-opus-1", ["claude-opus-1=opus", "claude-opus-2=opus"], False, False)
     assert not (home / ".legion" / "agents" / "claude-a" / "settings.json").exists()
 
 
@@ -391,7 +392,7 @@ def test_tool_without_foundry_support_is_refused_before_az(tmp_path: Path, monke
     monkeypatch.setattr(_accounts, "get_tool", lambda _tool_id: fourth)
     monkeypatch.setattr(_discovery, "discover", lambda *_args: pytest.fail("az ran"))
     with pytest.raises(_accounts.AccountError, match="tool 'fourth' does not support Foundry"):
-        _accounts.add_foundry(tmp_path, "fourth-a", "fourth", "https://example.test", ["m"], "m", [], False, False)
+        add_foundry(tmp_path, "fourth-a", "fourth", "https://example.test", ["m"], "m", [], False, False)
 
 
 def test_codex_config_that_already_says_the_same_is_left_alone_in_any_quote_style(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

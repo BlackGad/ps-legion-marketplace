@@ -22,7 +22,6 @@ from legion.core._plugin import (
     skill_file,
 )
 from legion.core._settings_models import (
-    REMOVED_SECURITY_LEVEL,
     ChannelDescriptor,
     ChannelTool,
     Foundry,
@@ -37,9 +36,6 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._text import decode_text
-
-OLD_CHANNEL_FIX = "Replace accounts in each channel row with its guardian in personalisation.json"
-OLD_CHANNEL_ROWS = f"{OLD_CHANNEL_FIX}, then run legion status."
 
 
 class Problem(TypedDict):
@@ -108,16 +104,6 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
         location = location[:-1]
         message = "unexpected setting"
         fix = f"Remove the key at this location that is absent from {schema}"
-    elif kind == "removed_setting":
-        if file == "project.json":
-            message = "securityLevel is no longer supported"
-            fix = REMOVED_SECURITY_LEVEL.rstrip(".")
-        else:
-            message = "guest is no longer supported"
-            if error.get("ctx", {}).get("use_container"):
-                fix = "Remove guest. For a supported default container, set worker to container, use a dedicated configDir and remove command and provider if present"
-            else:
-                fix = "Remove guest from this local account row"
     elif kind == "reserved_worker":
         index = error.get("ctx", {}).get("index")
         if isinstance(index, int):
@@ -366,19 +352,7 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
     try:
         settings = model.model_validate_json(text)
     except ValidationError as error:
-        rows = data.get("channels") if model is PersonalisationSettings and isinstance(data, dict) else None
-        old_rows = {index for index, row in enumerate(rows) if isinstance(row, dict) and "accounts" in row} if isinstance(rows, list) else set()
-        problems: list[Problem] = []
-        if old_rows:
-            locations = ", ".join(f"channels[{index}]" + _row_label(data, ("channels", index)) for index in sorted(old_rows))
-            problems.append(finding(f"personalisation.json: channel rows still use accounts at {locations}", OLD_CHANNEL_FIX))
-        for issue in error.errors(include_input=False):
-            location = issue["loc"]
-            old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
-            if old_row_error and (location[2] == "accounts" or (location[2] == "guardian" and issue["type"] == "missing")):
-                continue
-            problems.append(_schema_problem(file, issue, data))
-        return None, problems
+        return None, [_schema_problem(file, issue, data) for issue in error.errors(include_input=False)]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
         for problem in _semantic_problems(settings):

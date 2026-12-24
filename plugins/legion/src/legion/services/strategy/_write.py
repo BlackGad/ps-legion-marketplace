@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import (
     IO,
     Any,
-    Literal,
     Optional,
     cast,
 )
@@ -835,33 +834,13 @@ def _publish(state: Path, change: Change, snapshot: Snapshot, subject: str, why:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
 
 
-def _write_arguments(action: str, item: dict[str, object] | None, why: str | None, target: Target | None, intent: str | None, tags: dict[str, str]) -> dict[str, object]:
-    arguments = {"action": action, "item": item, "target": target.model_dump(by_alias=True, exclude_unset=True) if target else None, "why": why, "intent": intent, "tags": tags}
-    return {name: value for name, value in arguments.items() if value is not None}
-
-
-def plan_write(
-    state: Path,
-    group: Group,
-    action: str,
-    item: Optional[dict[str, object]] = None,
-    why: Optional[str] = None,
-    target: Optional[Target] = None,
-    intent: Optional[str] = None,
-) -> Outcome:
-    # Decide one change without touching the files.
-    arguments = _write_arguments(action, item, why, target, intent, {})
-    kind, raw, scope = validate_write(group, arguments)
-    return _plan(state, group, action, kind, raw, scope, why, intent)
-
-
 class _RevisionChangedError(StrategyError):
     def __init__(self, place: Place, message: str = STALE) -> None:
         super().__init__(message)
         self.file = place.file.relative_to(place.state).as_posix()
 
 
-def _plan(state: Path, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
+def plan_change(state: Path, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
     if action == "add":
         assert kind is not None
         return _add(state, group, kind, raw, target, (intent or "").strip(), why)
@@ -923,22 +902,6 @@ def _check_tags(current: _activity.StrategySession, snapshot: Snapshot, change: 
         raise StrategyError("\n".join(missing))
 
 
-def write(
-    repo: Path,
-    group: Literal["goals", "backlog"],
-    action: str,
-    item: Optional[dict[str, object]] = None,
-    why: Optional[str] = None,
-    target: Optional[Target] = None,
-    *,
-    intent: Optional[str] = None,
-    tags: dict[str, str],
-    home: Path | None = None,
-    caller: GuardianLaunch | None = None,
-) -> dict[str, object]:
-    return write_request(group, {**_write_arguments(action, item, why, target, intent, tags), "repo": str(repo)}, home, caller)
-
-
 def write_request(group: Group, arguments: dict[str, object], home: Path | None, caller: GuardianLaunch | None) -> dict[str, object]:
     kind, raw, target = validate_write(group, arguments)
     action = cast(str, arguments["action"])
@@ -949,7 +912,7 @@ def write_request(group: Group, arguments: dict[str, object], home: Path | None,
     with _activity.session(repo, home, operation="write", caller=caller) as current:
         state = current.state
         try:
-            outcome = _plan(state, group, action, kind, raw, target, why, intent)
+            outcome = plan_change(state, group, action, kind, raw, target, why, intent)
         except _RevisionChangedError as error:
             seen = tags.get(error.file)
             if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:

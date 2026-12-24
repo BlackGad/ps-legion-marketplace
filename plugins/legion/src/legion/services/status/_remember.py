@@ -203,7 +203,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
             last_source: str | None = None
             last_updated: str | None = None
             while authorized():
-                original = retry_busy(read_note, lambda error: error)
+                original = retry_busy(read_note)
                 source = (original or b"").decode("utf-8-sig")
                 updated = _with_memory(source, heading, text.strip())
                 if updated is None:
@@ -214,7 +214,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
                 encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
                 saved = updated.encode(encoding)
                 try:
-                    retry_busy(partial(atomic_write_bytes, path, saved, verify=partial(unchanged, original)), lambda error: error)
+                    retry_busy(partial(atomic_write_bytes, path, saved, verify=partial(unchanged, original)))
                 except FileChangedError:
                     continue
                 last_source = source if original is not None else None

@@ -40,10 +40,10 @@ class ServiceFolder:
     def publish(self, state: ServiceState) -> None:
         data = state.model_dump(mode="json", exclude={"key"})
         data["key"] = state.key.get_secret_value()
-        retry_busy(lambda: atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False), lambda error: error)
+        retry_busy(lambda: atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False))
 
     def remove(self) -> None:
-        retry_busy(lambda: self.state.unlink(missing_ok=True), lambda error: error)
+        retry_busy(lambda: self.state.unlink(missing_ok=True))
 
     def acquire(self, *, timeout: float = 0) -> FileLock:
         return FileLock(self.lock, timeout=timeout, mode=0o600, fallback_to_soft=False, preserve_lock_file=True)

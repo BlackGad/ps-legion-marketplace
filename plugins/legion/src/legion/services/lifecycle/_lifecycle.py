@@ -198,8 +198,6 @@ def _load_settings(home: Path, notices: list[str] | None = None, *, references: 
         return _settings_io.load_or_empty(home, references=references)
     except _settings_io.SettingsError as error:
         if notices is None:
-            if isinstance(error, _settings_io.OldChannelRowsError):
-                raise
             raise LifecycleError(f"Fix invalid settings in {file}: {str(error).rstrip('.')}. Run legion status for settings checks.") from error
         reason = " ".join(str(error).split()).split("; ", 1)[0]
         notices.append(f"skip: account folders (settings invalid: {reason})")
@@ -1293,8 +1291,6 @@ def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
                         click.echo(f"  {step.line}", err=True)
                 click.echo(NEEDS_INSTALL, err=True)
             _write_version(home, version)
-    except _settings_io.OldChannelRowsError:
-        return
     except INSTALL_ERRORS as error:
         settings_error = isinstance(error, _settings_io.SettingsError) or isinstance(error.__cause__, _settings_io.SettingsError)
         if report_settings_errors or not settings_error:

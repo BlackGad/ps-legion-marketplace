@@ -31,7 +31,6 @@ from legion.services.dispatch import (
 )
 from legion.core._lifetime import administrator
 from legion.services.repository._repository import RepositoryError
-from legion.services.workers import _ssh
 
 pytestmark = pytest.mark.integration
 
@@ -78,7 +77,7 @@ elif verb == 'discard':
             home = Path((run / 'discard-journal').read_text())
             row = _journal.get(home, 'task-1')
             assert json.loads(row['launch'])['remote_outcome'] == 'abandoned'
-            assert not _journal.unsettled(home)
+            assert not _journal.unsettled(home, account="claude-a")
         shutil.rmtree(run)
         print('discarded')
     else:
@@ -148,7 +147,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     assert reserve(
         home,
-        launch={"worker": WORKER, "identity": IDENTITY, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
+        launch={"worker": WORKER, "identity": IDENTITY, "os": SYSTEM, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
         streams=_exchange.stream_destinations(str(output / "report.md.log")),
     )
     settings = _home.settings_path(home)
@@ -163,30 +162,6 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(home, output, workers, root / TOKEN)
 
 
-@pytest.mark.parametrize("worker", ["same", "down", "changed"])
-def test_collect_legacy_row_without_a_recorded_system(bench: Bench, worker: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    if SYSTEM == "windows":
-        monkeypatch.setattr(_ssh, "_PROBE_SECONDS", 90)
-    path = _home.settings_path(bench.home)
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    del settings["workers"][0]["os"]
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    bench.claim("lost")
-    if worker == "down":
-        bench.workers.mark(f"down-{WORKER}")
-        assert bench.collect(abandon=True).message == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
-    elif worker == "changed":
-        (bench.run.parent / "identity").write_bytes(b"0" * 32 + b"\n")
-        with pytest.raises(_exchange.CollectError, match="now reaches a different machine or login"):
-            bench.collect()
-        assert bench.verbs() == ["state"]
-    else:
-        bench.seal()
-        assert bench.collect().message == f"collected: dispatch {ID}"
-        assert (bench.output / "report.md").read_bytes() == b"sealed report"
-        assert "state" in bench.verbs()
-
-
 @pytest.mark.parametrize(("previous", "code", "expected"), [("lost", 0, "done"), ("lost", 7, "failed"), ("stopped", 0, "stopped")])
 def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, code: int, expected: str) -> None:
     bench.claim(previous)
@@ -195,7 +170,7 @@ def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, co
     row = bench.row()
     assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, None)
     assert row["reason"] == ("collected later" if previous == "lost" else "the member may still run")
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert _journal.worktree_conflict(bench.home, "wt") is None
     assert (bench.output / "report.md").read_bytes() == b"sealed report"
     assert (bench.output / "report.md.last.md").read_bytes() == b"fallback"
@@ -222,7 +197,7 @@ def test_cleanup_retry_discards_even_after_the_first_discard_removed_the_run(ben
     bench.workers.mark("drop-request-state")
     assert bench.collect() == CollectResult(state="settled", message=f"skip: dispatch {ID} (already collected)")
     assert bench.verbs() == ["state", "result", "discard", "discard"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.parametrize(
@@ -248,6 +223,16 @@ def test_late_collection_waits_for_a_sealed_result(bench: Bench, reply: str, sta
         result = bench.collect()
         assert result.state == state
         assert message in result.message
+    assert bench.verbs() == ["state"]
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
+
+
+def test_late_collection_refuses_a_worker_whose_identity_changed(bench: Bench) -> None:
+    bench.claim("lost")
+    bench.seal()
+    (bench.run.parent / "identity").write_bytes(("c" * 32 + "\n").encode("ascii"))
+    with pytest.raises(_exchange.CollectError, match="worker build-box now reaches a different machine or login"):
+        bench.collect()
     assert bench.verbs() == ["state"]
     assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 

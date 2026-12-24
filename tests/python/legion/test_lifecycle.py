@@ -55,14 +55,15 @@ from legion.core._apply import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
+from legion.core._session_store import create_session
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
     CHECK_UNAVAILABLE,
     COMMAND_FAILED,
 )
-from legion.core._session_store import create_session, sessions_folder
 from legion.core._settings_models import Agent, Worker
+from legion.services.channels import _overseer
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
@@ -94,7 +95,6 @@ INSTALL_CURRENT = "Nothing to do. Legion is already installed for the available 
 QUESTION = "Apply? [y/N]"
 NEEDS_APPROVAL = "need approval. Run legion install."
 UPDATED = "987.6.5"
-OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion status."
 
 
 def read_json(file: Path) -> dict[str, Any]:
@@ -2650,132 +2650,48 @@ def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: 
     assert NEEDS_APPROVAL not in lifecycle.invoke("status").stderr
 
 
-@pytest.fixture
-def old_channel_rows(lifecycle: Lifecycle) -> dict[Path, bytes]:
-    path = lifecycle.settings
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = read_json(path) if path.exists() else {"schemaVersion": 1, "agents": []}
-    data["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    return {path: path.read_bytes()}
-
-
-def assert_owner_data_unchanged(files: dict[Path, bytes]) -> None:
-    assert {file: file.read_bytes() for file in files} == files
-
-
-def assert_only_old_rows_error(result: Result) -> None:
-    assert result.stdout == ""
-    assert result.stderr == "Error: " + OLD_CHANNEL_ROWS + "\n"
-
-
+@pytest.mark.parametrize("command", [("install", "--yes"), ("update", "--yes"), ("--guardian", "fixture", "--account", "claude1")])
 @pytest.mark.integration
-def test_first_launch_on_old_rows_prints_only_the_line_and_writes_no_stamp(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_nothing(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
+    monkeypatch.chdir(launch_repo)
     lifecycle.enable("claude")
     lifecycle.add("claude")
     lifecycle.install()
-    data = read_json(lifecycle.settings)
-    data["channels"] = [
-        {"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]},
-        {"id": "other", "kind": "telegram", "target": "2", "guardian": "elsewhere"},
-    ]
-    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
+    create_session(lifecycle.home, "fixture", "claude", "claude1", launch_repo)
     stamp = lifecycle.home / ".legion/version"
-    stamp.write_bytes(b"0.0.1\n")
-    (lifecycle.home / ".legion/run").mkdir(exist_ok=True)
-    stored = create_session(lifecycle.home, "fixture", "claude", "claude1", launch_repo)
-    session = sessions_folder(lifecycle.home) / stored.id / "session.json"
-    assignment = launch_repo / ".legion/guardian"
-    assignment.write_text("other\n", encoding="utf-8")
-    profile = lifecycle.home / ".legion/guardians/fixture/profile.md"
-    files = {path: path.read_bytes() for path in (lifecycle.settings, stamp, session, assignment, profile)}
-    monkeypatch.chdir(launch_repo)
-    launch_options = ["--guardian", "fixture", "--account", "claude1"]
-
-    assert_only_old_rows_error(lifecycle.invoke(*launch_options, code=1))
-    assert_owner_data_unchanged(files)
-
-    row = data["channels"][0]
-    del row["accounts"]
-    row["guardian"] = "fixture"
-    lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
-    folder = lifecycle.home / ".legion/channels/telegram/main"
-    folder.mkdir(parents=True)
-    (folder / ".env").touch()
-    fake = lifecycle.bin_dir / "launch.py"
-    fake.write_text(
-        f"import runpy, sys\nsys.path.insert(0, {str(Path(fake_cli.__file__).parent)!r})\nif sys.argv[2] in ('plugin', '--version'):\n    runpy.run_path({fake_cli.__file__!r}, run_name='__main__')\n",
-        encoding="utf-8",
-    )
-    write_shim(lifecycle.bin_dir, "claude", fake)
-    launched = lifecycle.invoke(*launch_options)
-    assert "launched claude1 (claude)" in launched.stdout
-    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version, launched.output
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+    path = lifecycle.settings
+    valid = path.read_bytes()
+    row = {"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}
+    path.write_text(json.dumps(json.loads(valid) | {"channels": [row]}), encoding="utf-8")
+    before = tree(lifecycle.home / ".legion")
+    result = lifecycle.invoke(*command, code=1)
+    assert "personalisation.json channels[0] (channel main): unexpected setting" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert tree(lifecycle.home / ".legion") == before
+    path.write_bytes(valid)
+    launches: list[_overseer.Launch] = []
+    monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: launches.append(launch) or 0)
+    lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
+    assert len(launches) == 1
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
-def test_install_on_old_rows_prints_only_the_line_and_exits_nonzero(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes]) -> None:
-    stamp = lifecycle.home / ".legion/version"
-    stamp.write_bytes(b"0.0.1\n")
-    old_channel_rows[stamp] = stamp.read_bytes()
-    assert_only_old_rows_error(lifecycle.invoke("install", "--yes", code=1))
-    assert_owner_data_unchanged(old_channel_rows)
-    assert not lifecycle.settings.with_name("notes.md").exists()
+def tree(folder: Path) -> dict[Path, bytes | None]:
+    return {path: path.read_bytes() if path.is_file() else None for path in folder.rglob("*")}
 
 
-def test_update_by_the_new_binary_on_old_rows_prints_the_line_and_changes_nothing(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes]) -> None:
-    stamp = lifecycle.home / ".legion/version"
-    stamp.write_bytes(b"0.0.1\n")
-    old_channel_rows[stamp] = stamp.read_bytes()
-    result = lifecycle.invoke("update", "--yes", code=1)
-    assert result.stdout == ""
-    assert result.stderr == f"Checking the update source...\nError: Update failed. {OLD_CHANNEL_ROWS}\n"
-    assert_owner_data_unchanged(old_channel_rows)
-    assert not lifecycle.uv.exists()
-
-
-@pytest.mark.parametrize("old_rows", [False, True])
 @pytest.mark.integration
-def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip_notice(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], old_rows: bool) -> None:
-    if old_rows:
-        reason = OLD_CHANNEL_ROWS
-    else:
-        old_channel_rows[lifecycle.settings] = b"{broken"
-        lifecycle.settings.write_bytes(b"{broken")
-        result = lifecycle.invoke("update", "--yes", code=1)
-        reason = "personalisation.json: invalid JSON"
-        assert result.stderr.splitlines()[-1].startswith(f"Error: Update failed. Fix invalid settings in {lifecycle.settings}: {reason}")
-        assert "Correct the JSON syntax in personalisation.json" in result.stderr
+def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip_notice(lifecycle: Lifecycle) -> None:
+    lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
+    lifecycle.settings.write_bytes(b"{broken")
+    result = lifecycle.invoke("update", "--yes", code=1)
+    reason = "personalisation.json: invalid JSON"
+    assert result.stderr.splitlines()[-1].startswith(f"Error: Update failed. Fix invalid settings in {lifecycle.settings}: {reason}")
+    assert "Correct the JSON syntax in personalisation.json" in result.stderr
     result = lifecycle.invoke("uninstall", "--dry-run")
     assert f"skip: account folders (settings invalid: {reason}" in result.stdout
-    assert_owner_data_unchanged(old_channel_rows)
-
-
-@pytest.mark.parametrize("guardians", [0, 1, 2])
-@pytest.mark.integration
-def test_old_rows_from_legion_print_one_line_for_zero_one_and_several_guardians(
-    lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], configured_repo: Path, monkeypatch: pytest.MonkeyPatch, guardians: int
-) -> None:
-    stamp = lifecycle.home / ".legion/version"
-    stamp.write_bytes(b"0.0.1\n")
-    old_channel_rows[stamp] = stamp.read_bytes()
-    for index in range(guardians):
-        profile = seed_guardian(lifecycle.home, f"fixture-{index}", "# Fixture\n")
-        old_channel_rows[profile] = profile.read_bytes()
-    monkeypatch.chdir(configured_repo)
-    assert_only_old_rows_error(lifecycle.invoke("--guardian", "fixture-0", "--account", "fixture-a", code=1))
-    status = lifecycle.invoke("status")
-    assert status.stderr == ""
-    report = json.loads(lifecycle.invoke("status", "--json").stdout)["data"]
-    assert report["settings"]["state"] == "outdated"
-    [problem] = [item for item in report["problems"] if item["problem"].startswith("personalisation.json: channel rows still use accounts")]
-    message = f"{problem['problem']}."
-    fix = f"Fix: {problem['fix']}."
-    assert status.stdout.splitlines().count(message) == 1
-    assert status.stdout.splitlines().count(fix) == 1
-    ordered(status.stdout, message, fix)
-    assert_owner_data_unchanged(old_channel_rows)
-    assert not (configured_repo / ".legion/guardian").exists()
-    assert not (lifecycle.home / ".legion/sessions").exists()
+    assert lifecycle.settings.read_bytes() == b"{broken"
 
 
 @pytest.fixture

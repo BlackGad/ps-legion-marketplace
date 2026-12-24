@@ -254,7 +254,7 @@ def _report_overseer(
 
 def _launch_command() -> click.Command:
     @click.command("", help=_LAUNCH_HELP)
-    @click.option("--session", "session_id", help="Open the conversation with this short session ID, including when it is running.")
+    @click.option("--session", "session_id", help="Open the conversation with this short session ID.")
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the session.")
     @click.option("--tool")
@@ -557,7 +557,7 @@ def guardian() -> None:
     pass
 
 
-@guardian.command("list", help="List Guardians and their running sessions")
+@guardian.command("list", help="List Guardians and their sessions")
 @_report_options("Print Guardian rows as JSON.")
 def guardian_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._guardians import GuardiansReport

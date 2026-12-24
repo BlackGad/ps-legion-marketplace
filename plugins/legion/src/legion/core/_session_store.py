@@ -96,7 +96,7 @@ def edit_session(home: Path, session_id: str, edit: Callable[[Session], Session]
         if updated == snapshot.session:
             return None
         try:
-            retry_busy(partial(save_session, home, updated, previous=snapshot.data, keep_activity=keep_activity), lambda error: error)
+            retry_busy(partial(save_session, home, updated, previous=snapshot.data, keep_activity=keep_activity))
         except FileChangedError:
             continue
         return updated
@@ -141,7 +141,7 @@ def read_session(home: Path, session_id: str) -> Session:
 def read_session_snapshot(home: Path, session_id: str) -> SessionSnapshot:
     try:
         path = _record_path(home, session_id, "session.json")
-        with retry_busy(lambda: path.open("rb"), lambda error: error) as record:
+        with retry_busy(lambda: path.open("rb")) as record:
             used_at = datetime.fromtimestamp(fstat(record.fileno()).st_mtime, UTC)
             raw = record.read()
         data = json.loads(raw)
@@ -219,4 +219,4 @@ def save_thread(home: Path, session_id: str, thread: str) -> None:
     record = _record_path(home, session_id, "session.json")
     if record.is_file():
         with suppress(FileChangedError):
-            retry_busy(lambda: atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False, verify=record.is_file), lambda error: error)
+            retry_busy(lambda: atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False, verify=record.is_file))

@@ -2255,7 +2255,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
 @pytest.mark.parametrize(
     ("case", "reason"),
     [
-        ("contained", "Remove securityLevel from project.json"),
+        ("contained", "project.json"),
         ("guardian", "Read current context"),
         ("update", "an update is running; try again after it"),
         ("resume", "cannot resume earlier"),

@@ -30,6 +30,7 @@ from strategy_fixtures import (
     seed,
     write_json,
     write_scaffold,
+    write_strategy,
 )
 from waiting import eventually
 
@@ -40,28 +41,27 @@ from legion.mcp.server import build
 from legion.services.repository import _repository
 from legion.services.strategy import (
     StrategyError,
-    Target,
     activity as read_activity,
     backlog_list,
     backlog_show,
     goals_list,
     goals_show,
-    write as write_strategy,
 )
 from legion.services.strategy import _write
 from legion.services.strategy._activity import repair, session
+from legion.services.strategy._write_inputs import Target, validate_write
 from legion.services.strategy._write import (
     Files,
     Outcome,
     apply_change,
     check_saved,
-    plan_write,
+    plan_change,
     take_snapshot,
 )
 
 Mode = Literal["private", "shared"]
 
-# Decision tests plan each change with `plan_write` on a plain folder and apply it with `apply_change`: no Git.
+# Decision tests plan each change with `plan_change` on a plain folder and apply it with `apply_change`: no Git.
 # Tests marked `integration` go through the MCP server and real Git: ownership, publishing, rollback and writers.
 
 
@@ -172,8 +172,9 @@ def snapshot(repo: Path) -> dict[str, bytes]:
 def plan(repo: Path, tool: str, **arguments: Any) -> Outcome:
     # Plans one change exactly as the MCP tool hands it to the service.
     group: Literal["goals", "backlog"] = "goals" if tool == "goals_write" else "backlog"
-    target = Target.model_validate(arguments.pop("target", None) or {})
-    return plan_write(repo / ".legion/state", group, arguments.pop("action"), arguments.pop("item", None), arguments.pop("why", None), target, arguments.pop("intent", None))
+    sent = {"tags": {}, **{name: value for name, value in arguments.items() if value is not None}}
+    kind, raw, target = validate_write(group, sent)
+    return plan_change(repo / ".legion/state", group, sent["action"], kind, raw, target, sent.get("why"), sent.get("intent"))
 
 
 def data(outcome: Outcome) -> dict[str, Any]:
@@ -1929,11 +1930,6 @@ def test_write_through_an_alias_of_the_repository_uses_the_receipt(shared_repo: 
     make_link(alias, shared_repo)
     result = write_strategy(alias, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path, caller=fixture_caller(tmp_path))
     assert cast(dict[str, Any], result["item"])["title"] == "Idea"
-
-
-def test_write_without_tags_is_a_type_error(shared_repo: Path) -> None:
-    with pytest.raises(TypeError, match="tags"):
-        cast(Any, write_strategy)(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=shared_repo.parent)
 
 
 def test_set_without_item_tag_is_refused(shared_repo: Path) -> None:

@@ -1,6 +1,4 @@
 import json
-import re
-import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -9,7 +7,6 @@ from typing import Literal, get_args
 from filelock import FileLock, Timeout
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._generated import is_owned
 from legion.core._home import (
     footprint_index,
     full_path,
@@ -17,7 +14,6 @@ from legion.core._home import (
     is_under,
     owner_path_safe,
     same_path,
-    tree_has_reparse,
 )
 from legion.core._settings_models import (
     SchemaVersion,
@@ -107,15 +103,6 @@ def add(home: Path, kind: FootprintKind, path: Path | str, owner: str, key: str 
         _write(home, data)
 
 
-def remove_entry(home: Path, kind: FootprintKind, path: Path | str) -> None:
-    target = full_path(home_path(str(path), home))
-    with lock(home):
-        data = read(home)
-        kept = [entry for entry in data.entries if entry.kind != kind or not same_path(full_path(home_path(entry.path, home)), target)]
-        if len(kept) != len(data.entries):
-            _write(home, data.model_copy(update={"entries": kept}))
-
-
 def remove_exact(home: Path, kind: FootprintKind, path: Path | str, key: str, value: str) -> None:
     target = full_path(home_path(str(path), home))
     with lock(home):
@@ -123,53 +110,3 @@ def remove_exact(home: Path, kind: FootprintKind, path: Path | str, key: str, va
         kept = [entry for entry in data.entries if entry.kind != kind or not same_path(full_path(home_path(entry.path, home)), target) or entry.key != key or entry.value != value]
         if len(kept) != len(data.entries):
             _write(home, data.model_copy(update={"entries": kept}))
-
-
-def is_safe(entry: Footprint, home: Path) -> bool:
-    if re.search(r"(^|[/\\])\.\.([/\\]|$)|[?*]", entry.path):
-        return False
-    path = full_path(home_path(entry.path, home))
-    if not is_under(path, home / ".legion") or not owner_path_safe(path, home):
-        return False
-    if not path.exists():
-        return True
-    if entry.kind == "file":
-        return is_owned(path, "owner command")
-    if not path.is_dir():
-        return False
-    # A linked child can escape the recorded folder, so inspect without following links.
-    return not tree_has_reparse(path)
-
-
-def remove_owner(home: Path, owner: str) -> list[str]:
-    index = footprint_index(home)
-    if not index.exists():
-        return []
-    lines: list[str] = []
-    with lock(home):
-        data = read(home)
-        kept: list[Footprint] = []
-        changed = False
-        for entry in data.entries:
-            if owner not in entry.owners:
-                kept.append(entry)
-                continue
-            changed = True
-            entry.owners = [existing for existing in entry.owners if existing != owner]
-            if entry.owners or entry.kind not in ("file", "folder"):
-                kept.append(entry)
-                continue
-            path = home_path(entry.path, home)
-            if not is_safe(entry, home):
-                lines.append(f"skip: {path} (linked or not legion's)")
-                kept.append(entry)
-                continue
-            if path.exists():
-                lines.append(f"Remove {entry.kind}: {path}")
-                if entry.kind == "folder":
-                    shutil.rmtree(full_path(path))
-                else:
-                    path.unlink()
-        if changed:
-            _write(home, data.model_copy(update={"entries": kept}))
-    return lines

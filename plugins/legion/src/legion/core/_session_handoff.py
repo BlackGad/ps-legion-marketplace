@@ -63,7 +63,7 @@ def read_handoff_bytes(home: Path, session_id: str, *, limit: int = -1) -> bytes
         with path.open("rb") as stream:
             return stream.read(limit)
 
-    return retry_busy(read, lambda error: error)
+    return retry_busy(read)
 
 
 def _check_size(data: bytes) -> None:
@@ -130,7 +130,7 @@ def save_handoff(home: Path, session_id: str, text: str, *, verify: Callable[[],
 
         if not path.parent.is_dir():
             raise FileNotFoundError
-        retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False, verify=current), lambda error: error)
+        retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False, verify=current))
     except FileChangedError:
         raise
     except PermissionError:

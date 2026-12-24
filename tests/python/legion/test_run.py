@@ -72,15 +72,6 @@ def test_success_captures_both_streams_with_closed_stdin_and_literal_arguments(m
     assert result.error.strip() == "err"
 
 
-@pytest.mark.integration
-def test_foreground_output_is_relayed_and_the_exit_code_is_returned(capfd: pytest.CaptureFixture[str]) -> None:
-    code = "import sys; sys.stdout.buffer.write('out … ✔ →'.encode('utf-8')); print('err', file=sys.stderr); raise SystemExit(7)"
-    assert _run.run_foreground(PYTHON, ["-c", code]) == 7
-    output = capfd.readouterr()
-    assert output.out.strip() == "out … ✔ →"
-    assert output.err.strip() == "err"
-
-
 def test_non_zero_exit_code_is_returned(monkeypatch: pytest.MonkeyPatch) -> None:
     process, _ = fake_process(monkeypatch)
     process.returncode = 7

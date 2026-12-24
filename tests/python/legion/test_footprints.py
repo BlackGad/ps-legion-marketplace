@@ -33,35 +33,6 @@ def test_an_index_of_the_previous_release_loses_only_the_retired_kinds(tmp_path:
     assert [entry.kind for entry in _footprints.read(tmp_path).entries] == ["path-entry"]
 
 
-def test_remove_owner_deletes_owned_folder_but_keeps_other_records(tmp_path: Path) -> None:
-    folder = tmp_path / ".legion" / "old"
-    folder.mkdir(parents=True)
-    (folder / "child").write_text("x", encoding="utf-8")
-    _footprints.add(tmp_path, "folder", folder, "account:a")
-    _footprints.add(tmp_path, "path-entry", tmp_path / ".legion" / "notes.md", "account:a")
-    assert _footprints.remove_owner(tmp_path, "account:a") == [f"Remove folder: {folder}"]
-    assert not folder.exists()
-    assert [(entry.kind, entry.owners) for entry in _footprints.read(tmp_path).entries] == [("path-entry", [])]
-
-
-@pytest.mark.parametrize("name", ["Documents", ".legion"])
-def test_remove_owner_preserves_folder_outside_legion_tree(tmp_path: Path, name: str) -> None:
-    folder = tmp_path / name
-    folder.mkdir(parents=True)
-    child = folder / "keep.txt"
-    child.write_text("owner data", encoding="utf-8")
-    _footprints.add(tmp_path, "folder", folder, "account:a")
-    assert _footprints.remove_owner(tmp_path, "account:a") == [f"skip: {folder} (linked or not legion's)"]
-    assert child.read_text(encoding="utf-8") == "owner data"
-
-
-def test_remove_entry_matches_absolute_and_home_relative_path(tmp_path: Path) -> None:
-    target = tmp_path / ".legion" / "bin" / "tool"
-    _footprints.add(tmp_path, "file", target, "account:a")
-    _footprints.remove_entry(tmp_path, "file", "~/.legion/bin/tool")
-    assert _footprints.read(tmp_path).entries == []
-
-
 def test_linked_index_parent_refuses_before_write(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -75,28 +46,7 @@ def test_linked_index_parent_refuses_before_write(tmp_path: Path) -> None:
     assert list(outside.iterdir()) == []
 
 
-def test_remove_owner_keeps_unowned_file(tmp_path: Path) -> None:
-    target = tmp_path / ".legion" / "bin" / "foreign"
-    target.parent.mkdir(parents=True)
-    target.write_text("foreign", encoding="utf-8")
-    _footprints.add(tmp_path, "file", target, "account:a")
-    assert _footprints.remove_owner(tmp_path, "account:a") == [f"skip: {target} (linked or not legion's)"]
-    assert target.read_text(encoding="utf-8") == "foreign"
-
-
-def test_link_in_owned_folder_is_not_deleted(tmp_path: Path) -> None:
-    folder = tmp_path / ".legion" / "old"
-    folder.mkdir(parents=True)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(tmp_path), str(folder / "link"))
-    else:
-        (folder / "link").symlink_to(tmp_path, target_is_directory=True)
-    _footprints.add(tmp_path, "folder", folder, "account:a")
-    assert _footprints.remove_owner(tmp_path, "account:a") == [f"skip: {folder} (linked or not legion's)"]
-    assert folder.exists()
-
-
-def test_account_owner_changes_keep_unfamiliar_owners_verbatim(tmp_path: Path) -> None:
+def test_adding_an_owner_keeps_unfamiliar_owners_verbatim(tmp_path: Path) -> None:
     folder = tmp_path / ".legion" / "shared"
     folder.mkdir(parents=True)
     old_owners = [f"claude:{tmp_path / 'Mixed Case'}{os.sep}", "unknown:owner"]
@@ -106,6 +56,3 @@ def test_account_owner_changes_keep_unfamiliar_owners_verbatim(tmp_path: Path) -
     _footprints.add(tmp_path, "folder", folder, "account:a")
     _footprints.add(tmp_path, "folder", folder, "account:a")
     assert _footprints.read(tmp_path).entries[0].owners == [*old_owners, "account:a"]
-    assert _footprints.remove_owner(tmp_path, "account:a") == []
-    assert _footprints.read(tmp_path).entries[0].owners == old_owners
-    assert folder.is_dir()

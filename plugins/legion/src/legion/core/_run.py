@@ -122,11 +122,6 @@ def _native_command(command: str, arguments: Sequence[str]) -> str | list[str]:
     return words
 
 
-def run_foreground(command: str, arguments: Sequence[str]) -> int:
-    # Keep the terminal on stdout and stderr so the program can draw its own progress.
-    return subprocess.run(_native_command(command, arguments), stdin=subprocess.DEVNULL, check=False).returncode
-
-
 def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str] | None, cwd: Path | None, live: bool, bounded: bool, stdin: IO[bytes] | None) -> subprocess.Popen[bytes]:
     if env is None and "LEGION_BOOTSTRAP_PATH" in os.environ:
         env = os.environ.copy()

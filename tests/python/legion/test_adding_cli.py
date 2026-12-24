@@ -24,6 +24,7 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
+from foundry_fakes import add_foundry
 from launch_fakes import (
     fixture_caller,
     authorize,
@@ -55,7 +56,7 @@ from legion.core._settings_models import Agent, PersonalisationSettings, resolve
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
-from legion.services.accounts import _accounts, _launch
+from legion.services.accounts import _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
@@ -774,7 +775,7 @@ def test_provider(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(_discovery, "discover", lambda *_args: _discovery.FoundryDiscovery(source="management", error="", deployments=deployments))
     endpoint = "https://example-resource.cognitiveservices.azure.com"
     account = "fixture-provider-account"
-    _accounts.add_foundry(tmp_path, account, FOURTH, endpoint, [], None, None, True, False)
+    add_foundry(tmp_path, account, FOURTH, endpoint, [], None, None, True, False)
     [agent] = _settings_io.load(tmp_path).agents
     assert agent.provider is not None
     assert agent.provider.default == f"sample-{preferred}-1"

@@ -3,11 +3,13 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from launcher_fakes import WINDOWS, write_executable
 
 from legion.core._home import settings_path
+from legion.services.accounts import _accounts
 
 ACCESS_CALL = "account get-access-token --resource https://cognitiveservices.azure.com -o json"
 TOKEN_ANSWER = {"stdout": '{"accessToken":"fake-token","expiresOn":"2026-11-18T18:30:00+00:00"}'}
@@ -67,3 +69,8 @@ class Bench:
     def temp_files(self) -> list[Path]:
         folder = self.home / ".legion" / "temp"
         return list(folder.glob("*providers*")) if folder.is_dir() else []
+
+
+def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
+    change = _accounts.prepare_foundry(home, account, tool_id, endpoint, names, default, aliases, use_standard, list_only)
+    return change if isinstance(change, list) else change()

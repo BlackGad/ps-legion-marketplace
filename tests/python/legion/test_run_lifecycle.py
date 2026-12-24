@@ -5,7 +5,6 @@ import errno
 import json
 import os
 import shutil
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
@@ -152,7 +151,7 @@ class Placement:
         assert self.phase() is None
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is None
         assert _journal.reserved_outputs(self.home) == set()
-        assert _journal.unsettled(self.home) == []
+        assert _journal.unsettled(self.home, account=json.loads(row["request"])["account"]) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
         close_result, limits = close_dispatch(self.home, ID, fixture_caller(self.home)).splitlines()
         assert close_result == f"closed: dispatch {ID}"
@@ -359,11 +358,6 @@ def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placeme
     launch = json.loads(row["launch"])
     assert launch["worker"] == {"standard": "local", "contained": "container", "ssh": "build-box"}[placement.name]
     placement.kill_runner()
-    if placement.name != "ssh":
-        # A format-1 host launch can owe settlement even though it never recorded a worker.
-        with sqlite3.connect(_home.dispatch_journal(placement.home)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (1,)
-            db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker') WHERE id = ?", (ID,))
     assert placement.wait().code == 4
     assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "pending")
     warnings: list[str] = []

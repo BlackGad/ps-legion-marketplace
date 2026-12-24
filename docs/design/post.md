@@ -447,9 +447,8 @@ A unique stored entry for the sending mailbox and its message ID decides concurr
 | Commit succeeds but the reply is lost | Retry returns the saved ID, with one mailbox entry |
 | Restart finds files without a row | Leave them in place |
 | A stored row lacks a complete pack | Keep the record and surface the damage. Do not report delivery |
-| The index format changes and the index holds no letters | Recreate the letter schema in one transaction and keep the last assigned cursor |
 | The index file has no tables | Initialize the letter schema as on first start |
-| The index is missing beside existing packs, unreadable, or incompatible while it still holds letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
+| The index is missing beside existing packs, unreadable, or incompatible, with or without letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
 
 **Not built.** An update does not convert stored mail. If the new version stores mail in another way and letters that are not done or outgoing entries wait, the update stops before it changes anything and names them. The owner runs it again when none is left. The update deletes letters that are done, finished entries and the receipts that recognise a repeat. So a message written before such an update is not an order.
 

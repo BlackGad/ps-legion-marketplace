@@ -56,7 +56,7 @@ def read_guardian(home: Path, guardian: str) -> Guardian | None:
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise ValueError("Use a regular file.")
-        data = json.loads(retry_busy(lambda: path.read_text(encoding="utf-8-sig"), lambda error: error))
+        data = json.loads(retry_busy(lambda: path.read_text(encoding="utf-8-sig")))
         if not isinstance(data, dict) or data.keys() != {"name", "duties"}:
             raise ValueError("Expected name and duties.")
         name, duties = data["name"], data["duties"]
@@ -205,7 +205,7 @@ def _read_text(home: Path, guardian: str, field: GuardianTextField) -> str | Non
         return path.read_bytes().decode("utf-8")
 
     try:
-        return retry_busy(read, lambda error: error)
+        return retry_busy(read)
     except FileNotFoundError:
         if field == "notes.md" and profile.is_file():
             return None
@@ -241,6 +241,6 @@ def save_guardian_text(home: Path, guardian: str, field: GuardianTextField, text
 
 def _save_edit(path: Path, data: bytes, current: Callable[[], bool], changed: str) -> None:
     try:
-        retry_busy(lambda: atomic_write_bytes(path, data, verify=current), lambda error: error)
+        retry_busy(lambda: atomic_write_bytes(path, data, verify=current))
     except FileChangedError:
         raise FileChangedError(changed) from None

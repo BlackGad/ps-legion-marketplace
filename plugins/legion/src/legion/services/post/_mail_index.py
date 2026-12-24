@@ -67,19 +67,9 @@ class MailIndex:
             return
 
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' LIMIT 1").fetchone() is None:
-            cls._create(db)
-            return
-        letters = db.execute("SELECT 1 FROM pragma_table_list WHERE schema = 'main' AND name = 'letters' AND type = 'table'").fetchone()
-        if letters is None or db.execute("SELECT 1 FROM letters LIMIT 1").fetchone() is not None:
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' LIMIT 1").fetchone() is not None:
             raise PostError("Post index is damaged or incompatible")
-        sequence = None
-        if db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_sequence'").fetchone() is not None:
-            sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'letters'").fetchone()
-        db.execute("DROP TABLE letters")
         cls._create(db)
-        if sequence is not None:
-            db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('letters', ?)", sequence)
 
     def close(self) -> None:
         self._db.close()

@@ -69,9 +69,9 @@ from legion.services.dispatch import _admit, _journal
 from legion.services.repository import _repository
 from legion.services.status import status
 from legion.services.strategy import StrategyError, backlog_list
-from legion.services.strategy import write as write_strategy
 from pydantic import JsonValue
 from settings_fakes import save_settings
+from strategy_fixtures import write_strategy
 from waiting import eventually
 
 if sys.platform == "win32":

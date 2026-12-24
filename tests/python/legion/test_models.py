@@ -307,25 +307,6 @@ def test_qualified_alias_requires_ssh_enrollment() -> None:
     assert "ssh:container" not in issue
 
 
-@pytest.mark.parametrize("value", [True, False, None])
-def test_guest_is_rejected_by_presence_with_a_fix(value: bool | None) -> None:
-    data = personalisation([LOCAL_ACCOUNT | {"guest": value}])
-    [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
-    assert "agents[0] (account claude-a): guest is no longer supported" in issue
-    assert ("set worker to container" if value is not False else "Remove guest from this local account row") in issue
-    repaired = LOCAL_ACCOUNT | ({"worker": "container"} if value is not False else {})
-    assert issue_lines(PersonalisationSettings, json.dumps(personalisation([repaired]))) == []
-    assert schema_problems(data) > 0
-
-
-@pytest.mark.parametrize("value", ["standard", "contained", None, False])
-def test_project_security_level_is_rejected_by_presence(value: str | bool | None) -> None:
-    data = {"schemaVersion": 1, "securityLevel": value}
-    [issue] = issue_lines(ProjectSettings, json.dumps(data))
-    assert "Remove securityLevel from project.json. Choose where a member runs with its account's worker." in issue
-    assert not Draft7Validator(json.loads(generated_schemas()["project.schema.json"])).is_valid(data)
-
-
 @pytest.mark.parametrize(
     ("account", "expected"),
     [
