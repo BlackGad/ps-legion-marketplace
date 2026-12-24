@@ -12,8 +12,9 @@ nobody would answer. So Legion starts every local member with the tool's
 own protection off (**Built**). Used by hand, the same tool is safer: it
 asks the owner first, or it keeps programs inside one folder.
 
-The default must be no less safe than the tool on its own, for every tool
-Legion supports now or later. This spec covers members. An overseer
+The default must be safer than that, for every tool Legion supports now or
+later. One limit of some tools stays off: the network. A member needs it to
+download packages, so this is [open](#what-stays-open). This spec covers members. An overseer
 session has the owner in front of it, and the tool can ask.
 
 ## The rules
@@ -73,24 +74,21 @@ any tool. See [Containers and SSH workers](#containers-and-ssh-workers).
 
 ### What a tool skill declares
 
-The skill says in `tool.json`, for each system, who makes each rule hold.
-The tool Quill from [Add a tool](tools.md#add-a-tool) could declare:
+The skill lists in `tool.json`, for each system, which of the rules 1 to 4
+hold. The tool Quill from [Add a tool](tools.md#add-a-tool) could declare:
 
 ```json
 "safety": {
-  "linux": {"writes": "tool", "ownerName": "none", "rights": "tool", "secrets": "none"},
-  "macos": {"writes": "tool", "ownerName": "none", "rights": "tool", "secrets": "none"}
+  "linux": ["writes", "rights"],
+  "macos": ["writes", "rights"]
 }
 ```
 
-| Value | Means |
-| --- | --- |
-| `tool` | The tool's own protection does it. |
-| `legion` | Legion does it. |
-| `none` | Not covered. |
+The names are `writes`, `ownerName`, `rights` and `secrets`. A rule that is
+not in the list is not covered.
 
-A missing system, or a tool without `safety`, counts as not covered. Quill
-above is not confined on Windows.
+A missing system, or a tool without `safety`, means that none of them holds.
+Quill above is not confined on Windows.
 
 ### How the start command changes
 
@@ -103,7 +101,7 @@ knowledge of those arguments stays in the skill.
 Two conditions hold for every plan with `confine`:
 
 - The member never waits for an answer. A blocked action fails at once.
-- A run never starts weaker than its label. A skill may say `tool` only
+- A run never starts weaker than its label. A skill may list a rule only
   when the tool refuses to work if its protection is missing.
 
 A new tool needs only its skill: the `safety` entries, the arguments in
