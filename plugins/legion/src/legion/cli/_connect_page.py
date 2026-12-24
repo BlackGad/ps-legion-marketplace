@@ -5,7 +5,6 @@ from legion.cli._channel_view import (
     carried_purposes,
     field,
     purpose_actions,
-    toggled,
 )
 from legion.cli._key_page import KeyPage
 from legion.cli._page_helpers import PageStep, row_of
@@ -21,10 +20,16 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
 from legion.host._program_data import NewProgram
-from legion.services.post import Capabilities, PostError
+from legion.services.post import (
+    Capabilities,
+    CapabilitySwitch,
+    PostError,
+    switched,
+)
 
 _ID = re.compile(r"[a-z0-9-]{1,128}")
 _TITLE = "Connect a channel / "
+_DELETED = "This channel was deleted."
 
 
 class ConnectPage:
@@ -73,7 +78,7 @@ class ConnectPage:
             if not _ID.fullmatch(value):
                 raise ValueError("Use small letters, digits and -")
 
-        view = View([Section("ID"), Lines([Cell("  Small letters, digits and -, such as my-program. It stays forever.", role="muted")])])
+        view = View([Section("ID"), Lines([Cell("  Up to 128 small letters, digits and -, such as my-program. It stays forever.", role="muted")])])
         entered = Page(view, color=self.color).read(self.channel_id, prefill=True, validate=validate)
         if entered:
             self.channel_id = entered
@@ -85,8 +90,8 @@ class ConnectPage:
             self.name = entered.strip()
         return PageStep()
 
-    def toggle(self, group: str, value: str) -> PageStep:
-        self.capabilities = toggled(self.capabilities, group, value)
+    def toggle(self, switch: CapabilitySwitch) -> PageStep:
+        self.capabilities = switched(self.capabilities, switch)
         return PageStep()
 
     def make_key(self) -> PageStep:
@@ -104,18 +109,18 @@ class ConnectPage:
         return PageStep(self.ask_purpose(access.id, name), left=True)
 
     def ask_purpose(self, channel_id: str, name: str) -> str:
-        try:
-            channel = self.client.find(channel_id)
-            if channel is None:
-                return "This channel was deleted."
-            title = Cell(parts=[Cell(_TITLE), Cell(name, role="channel")])
-            view = View([Section(title), Lines(["", Cell("  ✓ Connected", role="done")])])
-            actions = purpose_actions(carried_purposes(channel), str)
-            choice = Page(view, [ActionGroup(actions, "What is it for?")], color=self.color).choose(first=False, back="Decide later")
-            purpose = choice() if choice is not None else None
-            if purpose is None:
-                return f"Connected {name}"
-            step = self.topic.set_purpose(channel_id, None, purpose)
-        except PostError as error:
-            return str(error)
+        channel = self.client.find(channel_id)
+        if channel is None:
+            return _DELETED
+        title = Cell(parts=[Cell(_TITLE), Cell(name, role="channel")])
+        view = View([Section(title), Lines(["", Cell("  ✓ Connected", role="done")])])
+        actions = purpose_actions(carried_purposes(channel))
+        choice = Page(view, [ActionGroup(actions, "What is it for?")], color=self.color).choose(first=False, back="Decide later")
+        purpose = choice() if choice is not None else None
+        step = self.topic.set_purpose(channel_id, None, purpose) if purpose else PageStep()
+        if purpose == "follow" and not step.message:
+            # Following works without a choice, so show what can narrow it.
+            self.topic.show(channel_id, None)
+        if self.client.find(channel_id) is None:
+            return _DELETED
         return step.message or f"Connected {name}"

@@ -7,14 +7,16 @@ from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
 
 from legion.host._post_metadata import read_post_data
-from legion.host._program_data import NewProgram, ProgramSettings, TestMessage
+from legion.host._program_data import NewProgram, TestMessage
 from legion.host._program_door import ProgramDoor
 from legion.services.post import (
     Channel,
+    ChannelChange,
     ChannelOverview,
+    Ends,
+    IssuedKey,
     Post,
-    PostError,
-    Topic,
+    TopicChange,
 )
 
 
@@ -29,10 +31,11 @@ class ProgramOwner:
         channel = f"{base}/{{channel}}"
         app.add_api_route(base, self.list_channels, methods=["GET"])
         app.add_api_route(base, self.add, methods=["POST"])
-        app.add_api_route(channel, self.change, methods=["PUT"])
+        app.add_api_route(channel, self.change, methods=["PATCH"])
         app.add_api_route(channel, self.remove, methods=["DELETE"])
         app.add_api_route(f"{channel}/key", self.rotate, methods=["POST"])
-        app.add_api_route(f"{channel}/topics", self.save_topic, methods=["PUT", "DELETE"])
+        app.add_api_route(f"{channel}/topics", self.change_topic, methods=["PATCH"])
+        app.add_api_route(f"{channel}/topics", self.remove_topic, methods=["DELETE"])
         app.add_api_route(f"{channel}/entries/{{entry}}/resend", self.resend, methods=["POST"])
         app.add_api_route(f"{channel}/test", self.test, methods=["POST"])
 
@@ -45,10 +48,12 @@ class ProgramOwner:
         for config in post.catalog.channel_list():
             pending = post.outgoing.pending(config.id)
             history = post.outgoing.history(config.id)
+            key = post.keys.status(config.id)
             channels.append(
                 ChannelOverview(
                     channel=config,
-                    state=post.keys.state(config.id),
+                    state=key.state,
+                    key_issued=key.issued,
                     topics=post.catalog.topic_statuses(config.id),
                     waiting=[item for item in pending if item.kind == "message"],
                     failed=[item for item in history if item.result and item.result.status == "failed"],
@@ -62,53 +67,49 @@ class ProgramOwner:
         data = await read_post_data(request, NewProgram)
         config = Channel(id=data.id, name=data.name if data.name is not None else data.id, mode=data.mode, capabilities=data.capabilities, own_program=True)
         key = await self.door.work(partial(self.post().keys.issue, config.id, create=config))
-        return JSONResponse({"id": config.id, "address": self.address, "key": key.value}, status_code=201, headers={"Cache-Control": "no-store"})
+        return self.access(config.id, key, 201)
 
     async def change(self, request: Request, channel: str) -> Response:
-        data = await read_post_data(request, ProgramSettings)
-
-        def save() -> None:
-            catalog = self.post().catalog
-            previous = catalog.configuration(channel)
-            if data.mode is None and data.capabilities is not None and previous.mode not in data.capabilities.modes:
-                raise PostError("Send the new mode with these capabilities")
-            config = previous.model_copy(update={name: value for name, value in data if value is not None})
-            catalog.save_channel(config)
-
-        await self.door.work(save)
+        data = await read_post_data(request, ChannelChange)
+        await self.door.work(partial(self.post().catalog.change_channel, channel, data))
         logging.getLogger("legion.post").info("Channel settings saved")
         return Response(status_code=204)
 
     async def rotate(self, channel: str) -> JSONResponse:
         loop = asyncio.get_running_loop()
 
-        def change_key() -> str:
+        def change_key() -> IssuedKey:
             issued = self.post().keys.issue(channel)
             if issued.revoked is not None:
                 loop.call_soon_threadsafe(partial(self.door.revoke, channel, grant=issued.revoked))
-            return issued.value
+            return issued
 
-        key = await self.door.work(change_key)
-        return JSONResponse({"id": channel, "address": self.address, "key": key}, headers={"Cache-Control": "no-store"})
+        return self.access(channel, await self.door.work(change_key), 200)
 
-    async def remove(self, channel: str) -> Response:
+    def access(self, channel: str, key: IssuedKey, status: int) -> JSONResponse:
+        body = {"id": channel, "address": self.address, "key": key.value, "issued": key.issued}
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+
+    async def remove(self, request: Request, channel: str) -> Response:
+        data = await read_post_data(request, Ends)
         loop = asyncio.get_running_loop()
 
         def remove_channel() -> None:
-            self.post().catalog.remove_channel(channel)
+            self.post().catalog.remove_channel(channel, data.ends)
             loop.call_soon_threadsafe(self.door.revoke, channel)
             logging.getLogger("legion.post").info("Channel removed")
 
         await self.door.work(remove_channel)
         return Response(status_code=204)
 
-    async def save_topic(self, request: Request, channel: str) -> Response:
-        catalog = self.post().catalog
-        if request.method == "DELETE":
-            await self.door.work(partial(catalog.remove_topic, channel, request.query_params.get("id")))
-        else:
-            topic = await read_post_data(request, Topic)
-            await self.door.work(partial(catalog.save_topic, channel, topic))
+    async def change_topic(self, request: Request, channel: str) -> Response:
+        data = await read_post_data(request, TopicChange)
+        await self.door.work(partial(self.post().catalog.change_topic, channel, request.query_params.get("id"), data))
+        logging.getLogger("legion.post").info("Channel topics saved")
+        return Response(status_code=204)
+
+    async def remove_topic(self, request: Request, channel: str) -> Response:
+        await self.door.work(partial(self.post().catalog.remove_topic, channel, request.query_params.get("id")))
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
@@ -118,5 +119,5 @@ class ProgramOwner:
 
     async def test(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TestMessage)
-        await self.door.work(partial(self.post().outgoing.send_test, channel, data.topics))
+        await self.door.work(partial(self.post().outgoing.send_test, channel, data.topic))
         return Response(status_code=204)

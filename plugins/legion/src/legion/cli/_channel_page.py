@@ -14,18 +14,17 @@ from legion.cli._channel_view import (
     places,
     stopped_text,
     target_cell,
-    toggled,
     topic_label,
 )
 from legion.cli._inbox_view import guardian_names
 from legion.cli._key_page import KeyPage
 from legion.cli._page_helpers import (
     PageStep,
-    attempt,
+    choose_option,
+    read_name,
     row_of,
-    show_problem,
 )
-from legion.cli._topic_page import TopicPage, sent_message
+from legion.cli._topic_page import TopicPage
 from legion.console import (
     Action,
     Cell,
@@ -36,15 +35,17 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.host._channel_client import ChannelClient
-from legion.host._program_data import ProgramSettings
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
-    Capabilities,
+    CapabilitySwitch,
+    ChannelChange,
+    ChannelEnds,
     ChannelOverview,
     Mode,
     PostError,
-    Topic,
     TopicCatalog,
+    TopicChange,
+    TopicStatus,
 )
 
 _KEY_STATES = {"connected": "works", "waiting": "waiting for the program", "expired": "expired, change the key", "off": "no key"}
@@ -64,11 +65,7 @@ class ChannelPage:
         # Return what the page before should say.
         selected = message = ""
         while True:
-            try:
-                channel = self.client.find(channel_id)
-            except PostError as error:
-                show_problem("Channels", str(error), color=self.color)
-                return ""
+            channel = self.client.find(channel_id)
             if channel is None:
                 return "This channel was deleted."
             title = [Cell(channel.channel.name, role="channel"), Cell(" · Own program", role="muted")]
@@ -91,13 +88,13 @@ class ChannelPage:
             self._connection(channel),
         ]
         if messages := failed_messages(channel):
-            groups.append(ActionGroup(failed_actions(channel, messages, partial(self.resend, channel.id)), "Failed messages"))
+            groups.append(ActionGroup(failed_actions(channel, messages, partial(self.topic.resend, channel.id)), "Failed messages"))
         if channel.unconfirmed:
             rows = [Action(f"entry:{entry.id}", Cell(entry_time(entry)), None, [Cell(entry_place(channel, entry))]) for entry in channel.unconfirmed]
             groups.append(ActionGroup(rows, "May have arrived"))
         if changes := failed_changes(channel):
-            groups.append(ActionGroup(failed_actions(channel, changes, partial(self.resend, channel.id)), "Failed changes"))
-        groups.append(capability_group(config.capabilities, partial(self.toggle, channel.id)))
+            groups.append(ActionGroup(failed_actions(channel, changes, partial(self.topic.resend, channel.id)), "Failed changes"))
+        groups.append(capability_group(config.capabilities, partial(self.switch_capability, channel.id)))
         groups.append(self._actions(channel))
         return groups
 
@@ -122,114 +119,92 @@ class ChannelPage:
         if channel.unconfirmed:
             counts.append(f"{len(channel.unconfirmed)} may have arrived")
         messages = Cell(" · ".join(counts), role="low") if counts else Cell("none failed")
-        mode = [Cell(channel.channel.mode)]
-        if any(entry.command is not None and entry.command.kind == "mode_update" for entry in channel.commands):
-            mode.append(Cell("waiting for the channel", role="low"))
-        both = len(channel.channel.capabilities.modes) == 2
-        other: Mode = "simple" if channel.channel.mode == "topics" else "topics"
-        switch = partial(self.change, channel.id, mode=other) if both else None
-        return ActionGroup(
-            [
-                Action("key", field("Key"), None, [key]),
-                Action("messages", field("Messages"), None, [messages]),
-                Action("mode", field("Mode"), switch, mode, enter="Switch"),
-            ],
-            "Connection",
-        )
+        rows = [Action("key", field("Key"), None, [key]), Action("messages", field("Messages"), None, [messages])]
+        if len(channel.channel.capabilities.modes) == 2:
+            mode = [Cell(channel.channel.mode)]
+            if any(entry.command is not None and entry.command.kind == "mode_update" for entry in channel.commands):
+                mode.append(Cell("waiting for the channel", role="low"))
+            other: Mode = "simple" if channel.channel.mode == "topics" else "topics"
+            rows.append(Action("mode", field("Mode"), partial(self.change, channel.id, ChannelChange(mode=other)), mode, enter="Switch"))
+        return ActionGroup(rows, "Connection")
 
     def _actions(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
         actions = []
-        receivers = [topic.id for topic in places(channel) if can_receive(channel, topic)]
-        if receivers:
-            actions.append(Action("test", Cell("Send a test message", role="hint"), partial(self.test, channel, receivers), enter="Send"))
+        if receivers := [topic for topic in places(channel) if can_receive(channel, topic)]:
+            one = [Cell(f"to {topic_label(channel, receivers[0])}", role="muted")] if len(receivers) == 1 else []
+            actions.append(Action("test", Cell("Send a test message", role="hint"), partial(self.test, channel, receivers), one, enter="Send"))
         actions.append(Action("new-key", Cell("Change the key", role="danger"), partial(self.change_key, channel), enter="Change"))
-        actions.append(Action("delete", Cell("Delete this channel", role="danger"), partial(self.delete, channel), enter="Delete"))
+        actions.append(Action("delete", Cell("Delete this channel", role="danger"), partial(self.delete, channel.id), enter="Delete"))
         return ActionGroup(actions, "Actions")
 
     def open_topic(self, channel_id: str, topic_id: str | None) -> PageStep:
         return PageStep(self.topic.show(channel_id, topic_id))
 
     def add_topic(self, channel_id: str) -> PageStep:
-        name = self.topic.ask_name()
-        if not name:
+        topic_id = uuid4().hex[:12]
+        added = False
+
+        def save(name: str) -> None:
+            nonlocal added
+            self.client.change_topic(channel_id, topic_id, TopicChange(name=name))
+            added = True
+
+        read_name("Topic name", "", save, color=self.color)
+        if not added:
             return PageStep()
-        topic = Topic(id=uuid4().hex[:12], name=name)
-        if message := attempt(partial(self.client.save_topic, channel_id, topic)):
-            return PageStep(message)
-        return PageStep(self.topic.show(channel_id, topic.id), selected=f"topic:{topic.id}")
+        return PageStep(self.topic.show(channel_id, topic_id), selected=f"topic:{topic_id}")
 
     def rename(self, channel: ChannelOverview) -> PageStep:
-        def validate(value: str) -> None:
-            if not value.strip():
-                raise ValueError("Enter a name")
+        def save(name: str) -> None:
+            self.client.change(channel.id, ChannelChange(name=name))
 
-        name = Page(View([Section("Channel name")]), color=self.color).read(channel.channel.name, prefill=True, validate=validate)
-        if not name:
-            return PageStep()
-        return PageStep(attempt(partial(self.client.change, channel.id, ProgramSettings(name=name.strip()))))
+        read_name("Channel name", channel.channel.name, save, color=self.color)
+        return PageStep()
 
-    def toggle(self, channel_id: str, group: str, value: str) -> PageStep:
-        return self.change(channel_id, capability=(group, value))
+    def switch_capability(self, channel_id: str, switch: CapabilitySwitch) -> PageStep:
+        return self.change(channel_id, ChannelChange(capability=switch))
 
-    def change(self, channel_id: str, *, mode: Mode | None = None, capability: tuple[str, str] | None = None) -> PageStep:
+    def change(self, channel_id: str, change: ChannelChange) -> PageStep:
         # Change the mode or one capability, and ask first when that ends a topic.
-        channel = self.client.find(channel_id)
-        if channel is None:
+        note = ""
+        while True:
+            channel = self.client.find(channel_id)
+            if channel is None:
+                return PageStep()
+            old = channel.channel
+            try:
+                new = change.apply(old)
+                TopicCatalog.validate_channel(new)
+                ends = TopicCatalog.ends(old, new, channel.topics)
+                if ends.ids and not self._confirm_ends(channel, new.mode, ends, note):
+                    return PageStep()
+                self.client.change(channel_id, change.model_copy(update={"ends": ends.ids}))
+            except PostError as error:
+                if error.code != "conflict":
+                    return PageStep(str(error))
+                note = str(error)  # There is more to end now, so ask about the present list.
+                continue
+            return PageStep(f"The channel is now in {new.mode} mode" if new.mode != old.mode else "")
+
+    def _confirm_ends(self, channel: ChannelOverview, mode: Mode, ends: ChannelEnds, note: str) -> bool:
+        # One change either deletes topics, with the mode, or stops them, with a direction.
+        ended = {topic.id for topic in [*ends.deleted, *ends.stopped]}
+        facts = link_facts(channel, [topic for topic in channel.topics if topic.id in ended], guardian_names(self.guardians))
+        if ends.deleted:
+            title, last, word, label = f"Switch to {mode} mode?", "Switching back does not restore them.", "switch", "Will be deleted"
+        else:
+            title, last, word, label = "Stop what the channel is used for?", "Messages that still wait for it will fail.", "change", "Will stop"
+        box = DangerBox(title, {"Channel": Cell(channel.channel.name, role="channel")}, last, word, more_label=label, more_facts=facts)
+        return confirm_danger(box, color=self.color, note=note)
+
+    def test(self, channel: ChannelOverview, receivers: list[TopicStatus]) -> PageStep:
+        if len(receivers) == 1:
+            return self.topic.test(channel, receivers[0])
+        labels = {topic.id or "": topic_label(channel, topic) for topic in receivers}
+        chosen = choose_option("Send the test message to", labels, color=self.color)
+        if chosen is None:
             return PageStep()
-        old = channel.channel
-        capabilities = toggled(old.capabilities, *capability) if capability else old.capabilities
-        wanted: Mode = mode or old.mode
-        if capabilities.modes and wanted not in capabilities.modes:
-            wanted = "topics" if wanted == "simple" else "simple"
-        new = old.model_copy(update={"capabilities": capabilities, "mode": wanted})
-        try:
-            TopicCatalog.validate_channel(new)
-        except PostError as error:
-            return PageStep(str(error))
-        if not self._confirm_ends(channel, capabilities, wanted):
-            return PageStep()
-        done = f"The channel is now in {wanted} mode" if wanted != old.mode else ""
-        return PageStep(attempt(partial(self.client.change, channel_id, ProgramSettings(mode=wanted, capabilities=capabilities)), done))
-
-    def _confirm_ends(self, channel: ChannelOverview, capabilities: Capabilities, mode: Mode) -> bool:
-        old = channel.channel
-        new = old.model_copy(update={"capabilities": capabilities, "mode": mode})
-        names = guardian_names(self.guardians)
-        fact = {"Channel": Cell(old.name, role="channel")}
-        named = [topic for topic in channel.topics if topic.id is not None]
-        if old.mode != "simple" and mode == "simple" and named:
-            box = DangerBox(
-                "Switch to simple mode?",
-                fact,
-                "Switching back does not restore them.",
-                "switch",
-                more_label="Will be deleted",
-                more_facts=link_facts(channel, named, names),
-            )
-            if not confirm_danger(box, color=self.color):
-                return False
-        stopping = [
-            topic
-            for topic in channel.topics
-            if (mode == "topics" or topic.id is None) and topic.purpose and TopicCatalog.supports(old, topic.purpose) and not TopicCatalog.supports(new, topic.purpose)
-        ]
-        if not stopping:
-            return True
-        box = DangerBox(
-            "Stop what the channel is used for?",
-            fact,
-            "Messages that still wait for it will fail.",
-            "change",
-            more_label="Will stop",
-            more_facts=link_facts(channel, stopping, names),
-        )
-        return confirm_danger(box, color=self.color)
-
-    def resend(self, channel_id: str, entry: str) -> PageStep:
-        return PageStep(attempt(partial(self.client.resend, channel_id, entry), "Sent again"))
-
-    def test(self, channel: ChannelOverview, topics: list[str | None]) -> PageStep:
-        return PageStep(attempt(partial(self.client.send_test, channel.id, topics), sent_message(channel)))
+        return self.topic.test(channel, next(topic for topic in receivers if (topic.id or "") == chosen))
 
     def change_key(self, channel: ChannelOverview) -> PageStep:
         box = DangerBox(
@@ -248,18 +223,28 @@ class ChannelPage:
         waited = self.key.show(title, channel.channel.name, access)
         return PageStep("Connected" if waited.connected else waited.message)
 
-    def delete(self, channel: ChannelOverview) -> PageStep:
-        names = guardian_names(self.guardians)
-        used = [topic for topic in places(channel) if topic.purpose or topic.id is not None]
-        box = DangerBox(
-            "Delete this channel?",
-            {"Channel": Cell(channel.channel.name, role="channel")},
-            "This cannot be undone.",
-            "delete",
-            more_label="Will also be deleted",
-            more_facts=link_facts(channel, used, names) or None,
-        )
-        if not confirm_danger(box, color=self.color):
-            return PageStep()
-        message = attempt(partial(self.client.remove, channel.id))
-        return PageStep(message or "Deleted the channel", left=not message)
+    def delete(self, channel_id: str) -> PageStep:
+        note = ""
+        while True:
+            channel = self.client.find(channel_id)
+            if channel is None:
+                return PageStep("This channel was deleted.", left=True)
+            used = [topic for topic in places(channel) if topic.purpose or topic.id is not None]
+            box = DangerBox(
+                "Delete this channel?",
+                {"Channel": Cell(channel.channel.name, role="channel")},
+                "This cannot be undone.",
+                "delete",
+                more_label="Will also be deleted",
+                more_facts=link_facts(channel, used, guardian_names(self.guardians)) if used else None,
+            )
+            if not confirm_danger(box, color=self.color, note=note):
+                return PageStep()
+            try:
+                self.client.remove(channel_id, frozenset(topic.id for topic in used))
+            except PostError as error:
+                if error.code != "conflict":
+                    return PageStep(str(error))
+                note = str(error)
+                continue
+            return PageStep("Deleted the channel", left=True)

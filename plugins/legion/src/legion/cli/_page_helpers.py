@@ -36,6 +36,17 @@ def choose_option(title: str, options: dict[str, str], *, color: bool, selected:
     return choice() if choice is not None else None
 
 
+def read_name(title: str, current: str, save: Callable[[str], object], *, color: bool) -> bool:
+    # Ask for a name and save it when it changed. A failed save keeps what was typed in the field.
+    def validate(value: str) -> None:
+        if not value.strip():
+            raise ValueError("Enter a name")
+        if value.strip() != current:
+            save(value.strip())
+
+    return Page(View([Section(title)]), color=color).read(current, prefill=True, validate=validate) is not None
+
+
 def show_problem(title: str, message: str, *, color: bool) -> None:
     # One plain line and the way back.
     Page(View([Section(title), Lines([message])]), color=color).choose(first=False)

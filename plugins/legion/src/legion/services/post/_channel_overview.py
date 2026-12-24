@@ -11,6 +11,7 @@ class ChannelOverview(BaseModel, frozen=True):
 
     channel: Channel
     state: Literal["connected", "waiting", "expired", "off"]
+    key_issued: float | None
     topics: list[TopicStatus]
     waiting: list[Entry]
     failed: list[Entry]

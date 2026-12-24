@@ -2,12 +2,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
+from typing import Literal
 
 from legion.cli._inbox_view import guardian_name
 from legion.console import Action, Cell, CellRole
 from legion.console._action_group import ActionGroup
 from legion.services.post import (
     Capabilities,
+    CapabilitySwitch,
     ChannelOverview,
     Entry,
     Topic,
@@ -24,7 +26,7 @@ PURPOSE_HINTS = {
     "leave": ("Leave messages", "You write, the letters wait for a repository"),
 }
 LEGEND = "⇄ talk with a Guardian · → follow the work · ← leave messages"
-CAPABILITY_GROUPS = (
+CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tuple[str, ...]], ...] = (
     ("To Legion", "incoming", ("text", "files", "menu")),
     ("From Legion", "outgoing", ("text", "files", "emojis")),
     ("Modes", "modes", ("simple", "topics")),
@@ -132,10 +134,13 @@ def preview_cell(channels: list[ChannelOverview]) -> Cell:
     # The words beside Channels on the start page.
     connected = sum(channel.state == "connected" for channel in channels)
     failed = sum(len(failed_messages(channel)) for channel in channels)
+    changes = sum(len(failed_changes(channel)) for channel in channels)
     stopped = sum(bool(stopped_text(topic)) for channel in channels for topic in places(channel))
     parts = [Cell(f"{connected} connected", role="muted")] if channels else []
     if failed:
         parts.extend([Cell(" · "), Cell(_count(failed, "message failed", "messages failed"), role="empty")])
+    if changes:
+        parts.extend([Cell(" · "), Cell(_count(changes, "change failed", "changes failed"), role="empty")])
     if stopped:
         parts.extend([Cell(" · "), Cell(f"{stopped} stopped", role="low")])
     return Cell(parts=parts)
@@ -166,19 +171,16 @@ def channel_rows(channels: list[ChannelOverview], names: dict[str, str]) -> list
     return rows
 
 
-def capability_group[T](capabilities: Capabilities, toggle: Callable[[str, str], T]) -> ActionGroup[T]:
-    # The full list, also what the channel cannot do.
+def capability_group[T](capabilities: Capabilities, switch: Callable[[CapabilitySwitch], T]) -> ActionGroup[T]:
+    # The full list, also what the channel cannot do. A row asks for the other value of what it shows.
     actions = []
     for label, group, values in CAPABILITY_GROUPS:
         for index, value in enumerate(values):
             held = value in getattr(capabilities, group)
             mark = Cell(f"{'✓' if held else '–'} {value}", role=None if held else "muted")
-            actions.append(Action(f"capability:{group}:{value}", field("" if index else label), partial(toggle, group, value), [mark], enter="Change"))
+            run = partial(switch, CapabilitySwitch(group=group, value=value, on=not held))
+            actions.append(Action(f"capability:{group}:{value}", field("" if index else label), run, [mark], enter="Change"))
     return ActionGroup(actions, "Capabilities")
-
-
-def toggled(capabilities: Capabilities, group: str, value: str) -> Capabilities:
-    return capabilities.model_copy(update={group: getattr(capabilities, group) ^ {value}})
 
 
 def carried_purposes(channel: ChannelOverview) -> list[str]:
@@ -188,7 +190,7 @@ def carried_purposes(channel: ChannelOverview) -> list[str]:
 def link_facts(channel: ChannelOverview, topics: list[TopicStatus], names: dict[str, str]) -> dict[str, Cell]:
     # Topics with what they are used for, as a red box lists them.
     links = [Cell(parts=[Cell(f"{topic_label(channel, topic):<16}"), target_cell(topic, names)]) for topic in topics]
-    return {"Links": Cell(parts=[links[0]], below=links[1:])} if links else {}
+    return {"Links": Cell(parts=[links[0]], below=links[1:])}
 
 
 def entry_time(entry: Entry, now: datetime | None = None) -> str:
@@ -212,8 +214,10 @@ def change_text(entry: Entry) -> str:
     kind = entry.command.kind
     if kind == "mode_update":
         return f"switch to {entry.command.mode} mode"
-    words = {"topic_add": "add", "topic_update": "rename", "topic_delete": "delete"}[kind]
-    return f"{words} {entry.command.name or 'a topic'}"
+    if kind == "topic_delete":
+        return f"delete topic {entry.command.topic}"  # The name is gone with the topic.
+    words = {"topic_add": "add", "topic_update": "rename"}[kind]
+    return f"{words} {entry.command.name}"
 
 
 def failed_actions[T](channel: ChannelOverview, entries: list[Entry], resend: Callable[[str], T]) -> list[Action[T]]:
@@ -226,9 +230,9 @@ def failed_actions[T](channel: ChannelOverview, entries: list[Entry], resend: Ca
     return actions
 
 
-def purpose_actions[T](purposes: list[str], choose: Callable[[str], T]) -> list[Action[T]]:
+def purpose_actions(purposes: list[str]) -> list[Action[str]]:
     actions = []
     for purpose in purposes:
         title, hint = PURPOSE_HINTS[purpose]
-        actions.append(Action(purpose, Cell(f"{ARROWS[purpose]}  {title}"), partial(choose, purpose), [Cell(hint, role="side")], enter="Choose"))
+        actions.append(Action(purpose, Cell(f"{ARROWS[purpose]}  {title}"), partial(str, purpose), [Cell(hint, role="side")], enter="Choose"))
     return actions

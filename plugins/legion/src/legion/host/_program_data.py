@@ -18,12 +18,6 @@ class ProgramMessage(PostData):
     manifest: Manifest
 
 
-class ProgramSettings(PostData):
-    name: str | None = None
-    mode: Mode | None = None
-    capabilities: Capabilities | None = None
-
-
 class NewProgram(PostData):
     id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
     name: str | None = None
@@ -37,9 +31,10 @@ class ProgramAccess(PostData):
     id: str
     address: str
     key: SecretStr
+    issued: float  # When the key was made. It tells whether the channel still has this key.
 
 
 class TestMessage(PostData):
     __test__ = False
 
-    topics: list[str | None]  # None is the part outside the topics.
+    topic: str | None  # None is the part outside the topics.

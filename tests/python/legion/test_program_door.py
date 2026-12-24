@@ -54,6 +54,19 @@ def auth(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
+def save_topic(owner: TestClient, topic: str | None, name: str, *, channel: str = "bridge", **change: object) -> int:
+    params = {} if topic is None else {"id": topic}
+    return owner.patch(f"{_OWNER}/{channel}/topics", params=params, json={"name": name, **change}).status_code
+
+
+def switch(owner: TestClient, group: str, value: str, *, on: bool = False, ends: tuple[str, ...] = ()) -> int:
+    change = {"capability": {"group": group, "value": value, "on": on}, "ends": list(ends)}
+    return owner.patch(f"{_OWNER}/bridge", json=change).status_code
+
+
+_TALK = {"purpose": "talk", "guardians": {"action": "only", "value": "keeper"}}
+
+
 def metadata(identifier: str, *, topic: str | None = None, stamp: float = 1000, text: str = "fixture private text") -> dict[str, str]:
     return {"metadata": json.dumps({"id": identifier, "topic": topic, "written_at": stamp, "manifest": {"text": text}})}
 
@@ -81,7 +94,8 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     assert owner.get(_OWNER).json()[0]["state"] == "connected"
     assert owner.get(_OWNER, headers=access).status_code == 403
     assert key not in owner.get(_OWNER).text
-    changed = owner.put(f"{_OWNER}/bridge", json={**_SETTINGS, "name": "Renamed"})
+    assert switch(owner, "modes", "topics", on=True) == 204
+    changed = owner.patch(f"{_OWNER}/bridge", json={"mode": "topics", "name": "Renamed"})
     assert changed.status_code == 204
     assert owner.get("/channel", headers=access).json()["mode"] == "topics"
     rotated = owner.post(f"{_OWNER}/bridge/key")
@@ -91,7 +105,7 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     new_access = auth(rotated.json()["key"])
     assert owner.get("/channel", headers=new_access).json()["id"] == "bridge"
     other = auth(create(owner, _SETTINGS_SIMPLE, "peer"))
-    assert owner.delete(f"{_OWNER}/bridge").status_code == 204
+    assert owner.request("DELETE", f"{_OWNER}/bridge", json={"ends": []}).status_code == 204
     assert owner.get("/channel", headers=new_access).status_code == 401
     assert owner.get("/channel", headers=other).status_code == 200
 
@@ -108,7 +122,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
         now += 600
         with pytest.raises(PostError, match="Use the current program key"):
             store.keys.authenticate(auth(first.value)["Authorization"])
-        assert store.keys.state(config.id) == "expired"
+        assert store.keys.status(config.id).state == "expired"
         second = store.keys.issue(config.id)
         now += 599
         store.keys.authenticate(auth(second.value)["Authorization"])
@@ -146,7 +160,7 @@ def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient,
     message_id = "fixture-private-call-id"
     given_name = "fixture-private-name.txt"
     given_text = "fixture private text"
-    assert owner.put(f"{_OWNER}/other/topics", json={"id": "elsewhere", "name": "Elsewhere"}).status_code == 204
+    assert save_topic(owner, "elsewhere", "Elsewhere", channel="other") == 204
     peer_entry = owner.get("/channel/entries", headers=auth(peer)).json()[0]["id"]
     path = f"/channel/entries/{peer_entry}"
     responses = [
@@ -178,8 +192,9 @@ def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient,
     assert slash.status_code == 404
     assert "location" not in slash.headers
     responses.append(slash)
-    no_files = {**_SETTINGS_SIMPLE, "capabilities": {"toLegion": ["text"], "modes": ["simple"]}}
-    assert owner.put(f"{_OWNER}/bridge", json=no_files).status_code == 204
+    assert switch(owner, "incoming", "files") == 204
+    for value in ("text", "files"):
+        assert switch(owner, "outgoing", value) == 204
     upload = json.loads(metadata(message_id)["metadata"])
     part = {"part_id": "part", "display_name": given_name, "digest": sha256(b"private").hexdigest(), "size": 7}
     upload["manifest"]["parts"] = [part]
@@ -201,9 +216,9 @@ def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tup
     access = auth(create(owner, _SETTINGS))
     topics = f"{_OWNER}/bridge/topics"
     entries = "/channel/entries"
-    assert owner.put(topics, json={"id": "test", "name": "First"}).status_code == 204
+    assert save_topic(owner, "test", "First") == 204
     add = owner.get(entries, headers=access).json()[0]["id"]
-    assert owner.put(topics, json={"id": "test", "name": "Renamed"}).status_code == 204
+    assert save_topic(owner, "test", "Renamed") == 204
     renamed = owner.get(entries, headers=access).json()[0]["id"]
     assert renamed != add
     for _ in range(2):
@@ -229,16 +244,16 @@ def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tup
     assert owner.post(f"{entries}/{resent['id']}/result", headers=access, json={"status": "done", "reason": "unavailable"}).status_code == 204
     assert owner.post(f"{_OWNER}/bridge/entries/{resent['id']}/resend").status_code == 409
     assert owner.get(entries, headers=access).json() == []
-    assert owner.put(topics, json={"id": "swapped", "name": "Before"}).status_code == 204
+    assert save_topic(owner, "swapped", "Before") == 204
     first = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "swapped")
-    assert owner.put(topics, json={"id": "swapped", "name": "After"}).status_code == 204
+    assert save_topic(owner, "swapped", "After") == 204
     second = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "swapped")
     assert owner.post(f"{entries}/{second}/result", headers=access, json={"status": "failed"}).status_code == 204
     assert owner.post(f"{entries}/{first}/result", headers=access, json={"status": "done", "topic_id": "swapped-remote"}).status_code == 204
     assert owner.post(f"{_OWNER}/bridge/entries/{second}/resend").status_code == 204
     repeated = next(item for item in owner.get(entries, headers=access).json() if item["topic"] == "swapped")
     assert (repeated["command"], repeated["name"], repeated["provider_topic"]) == ("topic_update", "After", "swapped-remote")
-    assert owner.put(topics, json={"id": "gone", "name": "Gone"}).status_code == 204
+    assert save_topic(owner, "gone", "Gone") == 204
     removed = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "gone")
     assert owner.delete(topics, params={"id": "gone"}).status_code == 204
     for _ in range(2):
@@ -288,9 +303,8 @@ def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI, M
 def test_upload_rechecks_topic_and_capabilities(door: tuple[TestClient, FastAPI, MailStore], change: str, status: int, receipt: str | None) -> None:
     owner, app, store = door
     key = create(owner, _SETTINGS)
-    topic = {"id": "talk", "name": "Talk", "purpose": "talk", "guardians": ["keeper"]}
     route = f"{_OWNER}/bridge/topics"
-    assert owner.put(route, json=topic).status_code == 204
+    assert save_topic(owner, "talk", "Talk", **_TALK) == 204
 
     async def exercise() -> None:
         started = asyncio.Event()
@@ -311,12 +325,12 @@ def test_upload_rechecks_topic_and_capabilities(door: tuple[TestClient, FastAPI,
                 upload = tasks.create_task(client.post("/channel/letters", headers=headers, content=body()))
                 await started.wait()
                 if change == "destination":
-                    edited = await client.put(route, json={**topic, "guardians": ["other"]}, headers=dict(owner.headers))
+                    edited = await client.patch(route, params={"id": "talk"}, json={"guardians": {"action": "only", "value": "other"}}, headers=dict(owner.headers))
                 elif change == "topic":
                     edited = await client.delete(route, params={"id": "talk"}, headers=dict(owner.headers))
                 else:
-                    caps = {"toLegion": ["text"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}
-                    edited = await client.put(f"{_OWNER}/bridge", json={**_SETTINGS, "capabilities": caps}, headers=dict(owner.headers))
+                    change_files = {"capability": {"group": "incoming", "value": "files", "on": False}}
+                    edited = await client.patch(f"{_OWNER}/bridge", json=change_files, headers=dict(owner.headers))
                 assert edited.status_code == 204
                 resume.set()
                 response = await upload
@@ -348,7 +362,7 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
     owner, _, store = door
     access = auth(create(owner, _SETTINGS))
     for topic in ("first", "second"):
-        assert owner.put(f"{_OWNER}/bridge/topics", json={"id": topic, "name": topic, "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
+        assert save_topic(owner, topic, topic, **_TALK) == 204
 
     def bring(identifier: str, topic: str) -> httpx.Response:
         return owner.post("/channel/letters", files={"metadata": (None, metadata(identifier, topic=topic)["metadata"])}, headers=access)
@@ -362,7 +376,7 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
     assert bring("message-2", "first").status_code == 429
     store.finish(reader, first["letter_id"])
     assert bring("message-2", "first").json()["status"] == "accepted"
-    assert owner.put(f"{_OWNER}/bridge/topics", json={"name": "General", "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
+    assert save_topic(owner, None, "General", **_TALK) == 204
     assert bring("message-4", "").json()["status"] == "accepted"
     assert bring("message-5", "").status_code == 429
 
@@ -426,24 +440,23 @@ def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastA
     access = auth(create(owner, settings))
     channel = f"{_OWNER}/bridge"
     obsolete = {"incoming": ["text"], "outgoing": ["text"], "modes": ["topics"]}
-    assert owner.put(channel, json={"capabilities": obsolete}).status_code == 400
+    assert owner.patch(channel, json={"capabilities": obsolete}).status_code == 400
     for config in (owner.get(_OWNER).json()[0]["channel"], owner.get("/channel", headers=access).json()):
         assert set(config["capabilities"]) == {"toLegion", "fromLegion", "modes"}
         assert config["capabilities"]["toLegion"] == ["text"]
         assert config["capabilities"]["fromLegion"] == ["text"]
     assert owner.get(_OWNER).json()[0]["channel"]["name"] == "bridge"
-    assert owner.put(f"{channel}/topics", json={"id": "old", "name": "Old"}).status_code == 204
+    assert save_topic(owner, "old", "Old") == 204
     [topic] = owner.get(_OWNER).json()[0]["topics"]
     assert (topic["id"], topic["stopped"], topic["reason"], topic["command_waiting"]) == ("old", True, "Nobody reads this topic", True)
     [old] = owner.get("/channel/entries", headers=access).json()
-    simple = {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple"]}
-    refused = owner.put(channel, json={"capabilities": simple})
-    assert refused.status_code == 400
-    assert refused.json()["detail"] == "Send the new mode with these capabilities"
+    # Without the topics capability the mode follows, which deletes the topic: the call has to name it.
+    assert switch(owner, "modes", "topics") == 409
     assert owner.get("/channel", headers=access).json()["topics"] == [{"id": "old", "name": "Old"}]
-    assert owner.put(channel, json={"mode": "simple", "capabilities": simple}).status_code == 204
+    assert switch(owner, "modes", "topics", ends=("old",)) == 204
     assert owner.get(_OWNER).json()[0]["channel"]["capabilities"]["modes"] == ["simple"]
-    assert owner.put(channel, json=settings).status_code == 204
+    assert switch(owner, "modes", "topics", on=True) == 204
+    assert owner.patch(channel, json={"mode": "topics"}).status_code == 204
     assert owner.get("/channel", headers=access).json()["topics"] == []
     [mode] = owner.get("/channel/entries", headers=access).json()
     assert (mode["command"], mode["mode"]) == ("mode_update", "topics")
@@ -464,10 +477,10 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
         owner.post("/post/owner/inbox", headers=headers),
         owner.get(_OWNER, headers=headers),
         owner.post(_OWNER, headers=headers),
-        owner.put(channel, headers=headers),
+        owner.patch(channel, headers=headers),
         owner.delete(channel, headers=headers),
         owner.post(f"{channel}/key", headers=headers),
-        owner.put(f"{channel}/topics", headers=headers),
+        owner.patch(f"{channel}/topics", headers=headers),
         owner.delete(f"{channel}/topics", headers=headers),
         owner.post(f"{channel}/entries/missing/resend", headers=headers),
     ]
@@ -496,7 +509,7 @@ def test_a_named_sender_is_cleaned_and_never_the_owner(
 ) -> None:
     owner, _, store = door
     access = auth(create(owner, _SETTINGS_SIMPLE))
-    assert owner.put(f"{_OWNER}/bridge/topics", json={"name": "Talk", "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
+    assert save_topic(owner, None, "Talk", **_TALK) == 204
     form = json.loads(metadata("message")["metadata"])
     form.update(sender=sender, forwarded=forwarded)
     receipt = owner.post("/channel/letters", files={"metadata": (None, json.dumps(form))}, headers=access).json()
@@ -521,7 +534,7 @@ def test_program_cannot_supply_post_owned_fields(door: tuple[TestClient, FastAPI
 def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(door: tuple[TestClient, FastAPI, MailStore]) -> None:
     owner, app, _ = door
     old = auth(create(owner, _SETTINGS))
-    assert owner.put(f"{_OWNER}/bridge/topics", json={"id": "talk", "name": "Talk"}).status_code == 204
+    assert save_topic(owner, "talk", "Talk") == 204
     [command] = owner.get("/channel/entries", headers=old).json()
     result = f"/channel/entries/{command['id']}/result"
 

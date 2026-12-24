@@ -457,6 +457,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 - One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item, a duty, a letter or all finished letters, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
 - The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
+- A box taller than the window scrolls with Up and Down.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
 - The word for a deletion on every page is "Delete".
 
@@ -569,6 +570,7 @@ Used for ───────────────────────�
 - The part outside the topics has the same page without the section Topic and without Delete.
 - Turning on Orders asks in [the danger box](#the-danger-box).
 - A topic that only receives has no "Send a test message".
+- A test message goes to one place. When the channel has several that can receive, its page asks which one. With one, the row names it.
 
 One item of [the menu](post.md#the-menu):
 
@@ -718,20 +720,21 @@ Actions ────────────────────────
 Connect a channel / Own program ──────────────────────────────────────
 
   Channel         Fern
-  Address file    ~\.legion\post\address.json
+  Address file    ~\.legion\service\address.json
   Key             ps-EXAMPLE-SHOWN-ONLY-ONCE
 
   Put both into the settings of the program and start it.
   The key is shown only now. Nobody can read it later.
+  The program has ten minutes to make its first call.
 
   Waiting for the program…
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
 
-The first call of the program connects it, and the page goes on by itself.
+The first call of the program connects it, and the page goes on by itself. Leaving before that says that the channel stays and that a new key can be made on its page.
 
-Every way ends with the same question:
+Every way ends with the same question. After "Follow the work" the page of the topic opens, where what is followed can be narrowed:
 
 ```text
 Connect a channel / My test bot ──────────────────────────────────────
@@ -748,6 +751,7 @@ What is it for? ─────────────────────�
 ```
 
 - A key is amber, because it is something that only the owner gets.
+- In a small window the page of a new key scrolls with Up and Down.
 - While Legion waits for the other side, the line is yellow and the page goes on by itself.
 
 ### Inbox

@@ -15,6 +15,9 @@ from legion.host._program_data import ProgramAccess
 from legion.services.post import PostError
 
 
+_LEFT = "The channel stays. A new key can be made on its page."
+
+
 @dataclass(frozen=True)
 class KeyWait:
     connected: bool = False
@@ -28,8 +31,8 @@ class KeyPage:
         self.client = client
         self.color = color
 
-    def show(self, title: Cell, name: str, access: ProgramAccess, *, interval: float = 1.0) -> KeyWait:
-        result = KeyWait()
+    def show(self, title: Cell, name: str, access: ProgramAccess) -> KeyWait:
+        result = KeyWait(message=_LEFT)
 
         def done() -> bool:
             nonlocal result
@@ -40,6 +43,8 @@ class KeyPage:
                 return True
             if channel is None:
                 result = KeyWait(message="This channel was deleted.")
+            elif channel.key_issued != access.issued:
+                result = KeyWait(message="The key was changed in another window.")
             elif channel.state == "connected":
                 result = KeyWait(connected=True)
             elif channel.state == "expired":
@@ -65,13 +70,14 @@ class KeyPage:
                         "  holds the current address, because it can change after a restart.",
                         "",
                         "  The key is shown only now. Nobody can read it later.",
+                        "  The program has ten minutes to make its first call.",
                         "",
                         Cell("  Waiting for the program…", role="low"),
                     ]
                 ),
             ]
         )
-        Page(view, color=self.color).watch(done, interval=interval)
+        Page(view, color=self.color).watch(done)
         return result
 
     def _address_file(self) -> str:

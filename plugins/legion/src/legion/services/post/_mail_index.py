@@ -15,7 +15,7 @@ from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
 from legion.services.post._topic_data import SavedTopic
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
-_VERSION = 9
+_VERSION = 10
 BUSY_SECONDS = 5.0
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,

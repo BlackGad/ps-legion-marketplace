@@ -479,7 +479,7 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         assert delete.command == Command(kind="topic_delete", topic="one")
         assert delete.provider_topic == "remote-one"
         post.outgoing.record("example", delete.id, Result(status="done"))
-        with pytest.raises(PostError, match="has been removed"):
+        with pytest.raises(PostError, match="was deleted"):
             post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
 
         post.catalog.save_topic("example", Topic(id="two", name="Two", purpose="follow"))
@@ -497,7 +497,7 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         post.catalog.save_topic("example", Topic(name="Outer", purpose="follow"))
         post.catalog.save_channel(config.model_copy(update={"place": "new-place", "mode": "simple"}))
         assert [item.name for item in submit(post, _RIVER, "outer").topics] == ["Outer"]
-        post.catalog.remove_channel("example")
+        post.catalog.remove_channel("example", frozenset(topic.id for topic in post.catalog.saved_topics("example")))
         assert post.outgoing.ready("example") == []
         assert submit(post, _RIVER, "nobody").status == "nobody"
         with pytest.raises(PostError, match="has been removed"):
@@ -609,3 +609,56 @@ def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) 
         clock.now += 5
         post.maintain()
         assert signals == ["example"]
+
+
+def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_path: Path) -> None:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "example")
+        for name in ("taken", "left"):
+            post.catalog.save_topic("example", Topic(id=name, name=name, purpose="follow"))
+        TestChannel(post.channel, "example").establish_topics()
+        submit(post, _RIVER, "question")
+        entries = {entry.topic: entry for entry in post.outgoing.ready("example")}
+        post.outgoing.manifest("example", entries["taken"].id)
+        clock.now += 3 * _DAY
+        post.maintain()
+        history = {entry.topic: entry for entry in post.outgoing.history("example")}
+        assert history["taken"].result == Result(status="unconfirmed")
+        assert history["left"].result == Result(status="failed")
+        assert (post.topics.filters(_RIVER, None).failed, post.topics.filters(_RIVER, None).unconfirmed) == (1, 1)
+        with pytest.raises(PostError, match="Only a failed"):
+            post.outgoing.resend("example", entries["taken"].id)
+
+
+def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        add_channel(post, "example")
+        topic = Topic(id="one", name="One", purpose="follow")
+        post.catalog.save_topic("example", topic)
+        TestChannel(post.channel, "example").establish_topics()
+        submit(post, _RIVER, "question")
+        [entry] = post.outgoing.ready("example")
+        post.outgoing.manifest("example", entry.id)
+        post.catalog.save_topic("example", topic.model_copy(update={"what_to_send": "Other work"}))
+        post.maintain()
+        [saved] = [item for item in post.outgoing.history("example") if item.kind == "message"]
+        assert saved.result == Result(status="unconfirmed")
+
+
+def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> None:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "example")
+        post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        TestChannel(post.channel, "example").establish_topics()
+        submit(post, _RIVER, "question")
+        [original] = post.outgoing.ready("example")
+        clock.now += 3 * _DAY
+        post.maintain()
+        post.outgoing.resend("example", original.id)
+        post.outgoing.record("example", original.id, Result(status="unconfirmed"))
+        post.outgoing.record("example", original.id, Result(status="failed"))
+        assert [item for item in post.outgoing.history("example") if item.kind == "message"] == []
+        with pytest.raises(PostError, match="Only a failed"):
+            post.outgoing.resend("example", original.id)

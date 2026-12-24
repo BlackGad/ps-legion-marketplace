@@ -4,6 +4,7 @@ from pathlib import Path
 from ps.di import DI
 
 from legion.core._home import resolve_directory
+from legion.services.post._channel_change import CapabilitySwitch, ChannelChange, switched
 from legion.services.post._channel_mailbox import LetterNotice
 from legion.services.post._channel_overview import ChannelOverview
 from legion.services.post._channel_post import ChannelOutbox, ChannelPost
@@ -15,13 +16,17 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._part import Part
 from legion.services.post._post import Post
+from legion.services.post._program_keys import IssuedKey
 from legion.services.post._reader import Reader
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import TopicCatalog, TopicStatus
+from legion.services.post._topic_change import Pick, TopicChange
 from legion.services.post._topic_data import (
     Capabilities,
     Channel,
+    ChannelEnds,
     Command,
+    Ends,
     Entry,
     Filters,
     Message,
@@ -38,14 +43,19 @@ from legion.services.post._upload import Upload
 
 __all__ = [
     "Capabilities",
+    "CapabilitySwitch",
     "Channel",
+    "ChannelChange",
+    "ChannelEnds",
     "ChannelOutbox",
     "ChannelOverview",
     "ChannelPost",
     "Command",
+    "Ends",
     "Entry",
     "Envelope",
     "Filters",
+    "IssuedKey",
     "Letter",
     "MailStore",
     "MailView",
@@ -56,6 +66,7 @@ __all__ = [
     "OutsideMessage",
     "OutsideReceipt",
     "Part",
+    "Pick",
     "Post",
     "PostData",
     "PostError",
@@ -66,9 +77,11 @@ __all__ = [
     "Submission",
     "Topic",
     "TopicCatalog",
+    "TopicChange",
     "TopicStatus",
     "Upload",
     "register_post",
+    "switched",
 ]
 
 

@@ -61,7 +61,9 @@ A new topic has no purpose and carries nothing. Only purposes that the channel c
 | Only from Legion | Follow the work |
 | Only to Legion | Leave messages for a repository |
 
-If a capability goes away later, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
+A new purpose replaces the old one when what it needs is chosen. Until then the old one stays, and choosing the present purpose again changes nothing. A topic without a purpose can be left unfinished.
+
+If a capability goes away later, a purpose that needs it stops and `legion` names what to switch on. Messages that still wait for it fail. The rest of the topic can still be changed.
 
 ## Who gets a message
 
@@ -459,6 +461,8 @@ Post stores capabilities, mode and topics and checks what the channel may carry.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
+A page sends only what the owner changed, and Post applies it to the channel or topic as it is then. So two windows keep each other's changes, and the last change of the same thing wins. A red box names every topic that goes. If more would go at the time of the yes, nothing changes and the box shows the present list.
+
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
 ### Capabilities
@@ -507,7 +511,7 @@ With both modes the owner switches between them on the page of the channel. A sc
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
 - A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
-- If an own program's new capabilities drop the current mode, the owner call must send the new mode with those capabilities. The page asks the owner about the topics before it submits a switch to simple mode.
+- When the owner switches off the current mode among an own program's capabilities, the same change switches to the other mode. The page asks first when that removes topics.
 
 The switch counts in Legion at once, and the channel gets `mode_update`.
 
@@ -660,9 +664,10 @@ Post saves a message once and keeps one outgoing entry per topic. Each entry has
 For private Guardian calls, Post includes the number of failed and unconfirmed messages in a filter list or new send receipt. The answer lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. A change that rules out the message ends the entry. A folder or Guardian that cannot be checked leaves the entry waiting.
-- A temporary failure stays in the queue. An entry that is not delivered within three days fails.
+- A temporary failure stays in the queue. An entry that is not delivered within three days ends.
+- A message counts as taken once the program has read it or one of its files. A message that was never taken, or that the channel reports as failed, is failed. A taken one that gets no result in time, or that Post ends for its own reason, may have arrived.
 - When a channel reports that a message may have arrived, its entry is unconfirmed. Post does not send it again. The page of the channel and the sender see it apart from failed entries, as "may have arrived". The Guardian asks the owner before it sends the message again.
-- The page of the channel shows failed entries. The owner can send a failed message again while Post still keeps it. It goes as a new entry, and only if the channel still allows it. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
+- The page of the channel shows failed entries. The owner can send a failed message again while Post still keeps it. It goes as a new entry, and only if the channel still allows it. The old entry stays marked as sent again, whatever the channel reports about it later. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
 - An entry without a result is offered again, so a crash between sending and recording can send a message twice. Post passes the entry ID along, so that a program can recognise the repeat.
 - An entry that was delivered, failed or is unconfirmed is kept for three days. The pack stays as long as one entry needs it. Removed channels and topics keep only their IDs.
 
@@ -837,6 +842,7 @@ sequenceDiagram
 ```
 
 - The owner types `yes` in [the danger box](visual-identity.md#the-danger-box) first.
+- The page that shows a new key closes when another window changes that key.
 - The old key ends every open line and unfinished call that uses it. The channel is off until the program has the new key. Messages wait meanwhile.
 - Orders that came with the old key and are still open become information, because somebody else may have sent them. The topics keep their right to orders for new messages.
 - Topics, purposes, the menu and waiting messages stay.
@@ -865,19 +871,19 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, and `command_waiting`. Add and replace-key calls return the address and key once.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, and `command_waiting`. Add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |
 | `GET /post/owner/channels` | List channels and their state |
 | `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
-| `PUT /post/owner/channels/{channel}` | Save changes to `name`, `mode` or `capabilities` |
+| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode` or `capability` (`group`, `value`, `on`). `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
 | `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
-| `DELETE /post/owner/channels/{channel}` | Remove the channel |
-| `PUT /post/owner/channels/{channel}/topics` | Save a topic with its ID, name and purpose |
+| `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409 |
+| `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic. Omit `id` to remove the topic outside the named topics |
 | `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
-| `POST /post/owner/channels/{channel}/test` | Send a test message to the listed `topics` by the normal way out. `null` is the place outside the named topics |
+| `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics |
 
 ## Service boundary and extension
 

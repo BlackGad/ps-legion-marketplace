@@ -60,7 +60,7 @@ def exercise_program(home: Path, call_id: str) -> None:
             assert program.get("/channel").raise_for_status().json()["topics"] == []
             with program.stream("GET", "/channel/events") as stream:
                 assert stream.status_code == 200
-                owner.put(f"{bridge}/topics", json={"id": "talk", "name": "Talk", "purpose": "talk", "guardians": ["keeper"]}).raise_for_status()
+                owner.patch(f"{bridge}/topics", params={"id": "talk"}, json={"name": "Talk", "purpose": "talk", "guardians": {"action": "only", "value": "keeper"}}).raise_for_status()
                 event = next(line for line in stream.iter_lines() if line.startswith("data: "))
                 command = json.loads(event.removeprefix("data: "))
             listed = peer.get(entries).raise_for_status().json()

@@ -18,6 +18,7 @@ from legion.services.post._receipts import RECEIPT_SECONDS
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._topic_catalog import (
     REPLACED_COMMAND,
+    UNCONFIRMED,
     Addresses,
     TopicCatalog,
     queue_command,
@@ -120,9 +121,10 @@ class Outgoing:
 
     @staticmethod
     def fail(db: sqlite3.Connection, entry_id: str, now: float, reason: str) -> None:
+        # What the program already took may have arrived, so it is not called failed.
         db.execute(
-            "UPDATE entries SET settled = ?, result = NULL, failure = ? WHERE id = ? AND settled IS NULL",
-            [now, reason, entry_id],
+            "UPDATE entries SET settled = ?, result = CASE WHEN handed THEN ? END, failure = ? WHERE id = ? AND settled IS NULL",
+            [now, UNCONFIRMED, reason, entry_id],
         )
 
     def check(self, db: sqlite3.Connection, row: sqlite3.Row, at: float, target: SavedTopic | None, addresses: Addresses, config: Channel | None) -> bool:
@@ -224,8 +226,10 @@ class Outgoing:
         raise PostError("Choose a file offered to this channel", code="forbidden")
 
     def read_pack(self, channel: str, entry_id: str) -> sqlite3.Row:
+        # Every content of a message leaves through here, so this is where it counts as handed to the program.
         if self.entry(channel, entry_id) is not None:
-            with self.index.connection() as db:
+            with self.index.transaction() as db:
+                db.execute("UPDATE entries SET handed = 1 WHERE channel = ? AND id = ? AND settled IS NULL", [channel, entry_id])
                 row = db.execute(
                     """SELECT pack, digest FROM entries JOIN outgoing_packs ON entries.pack = outgoing_packs.id
                        WHERE channel = ? AND entries.id = ? AND settled IS NULL""",
@@ -263,7 +267,11 @@ class Outgoing:
                 if result.status in {"done", "arrived"}:
                     result = result.model_copy(update={"reason": None})
                 failure = _RESULT_REASONS.get(result.reason) if result.reason is not None else None
-                db.execute("UPDATE entries SET result = ?, settled = ?, failure = ? WHERE id = ?", [result.model_dump_json(), at, failure, entry_id])
+                # "Sent again" stays on the original whatever the program reports late.
+                db.execute(
+                    "UPDATE entries SET result = ?, settled = ?, failure = CASE WHEN failure IS ? THEN failure ELSE ? END WHERE id = ?",
+                    [result.model_dump_json(), at, SENT_AGAIN, failure, entry_id],
+                )
                 if added:
                     topic = row["topic"]
                     established = bool(
@@ -349,26 +357,22 @@ class Outgoing:
             provider_id = topic.provider_id
         queue_command(db, channel, command, self.clock(), provider_id=provider_id)
 
-    def send_test(self, channel: str, topics: list[str | None]) -> None:
-        # Queue one test message for the named topics, the normal way out. None is the part outside the topics.
+    def send_test(self, channel: str, topic: str | None) -> None:
+        # Queue one test message for one place, the normal way out. None is the part outside the topics.
         manifest = Manifest(text=TEST_TEXT)
         addresses = self.catalog.addresses(channel)
         with stage_pack(self.files, PackManifest.prepare(manifest)) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
-                targets = [
-                    item
-                    for item in self.catalog.refresh(db, addresses, channel=channel)
-                    if item.topic.id in topics and item.topic.purpose in {"talk", "follow"} and self.catalog.active(item) and carries(item.channel.capabilities.outgoing, manifest)
-                ]
-                if not targets:
-                    raise PostError("Nothing here can receive a message")
+                if self.catalog.channel(db, channel) is None:
+                    raise PostError("This channel was deleted.", code="missing")
+                target = next((item for item in self.catalog.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
+                if target is None or target.topic.purpose not in {"talk", "follow"} or not self.catalog.active(target) or not carries(target.channel.capabilities.outgoing, manifest):
+                    raise PostError("This place cannot receive a message any more.")
                 self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
-                at = self.clock()
-                for item in targets:
-                    # The way back checks only that the topic is unchanged, not who sends or about what.
-                    queue_message(db, item, pack, None, None, at, manifest=manifest, way_back=True, message_id=None)
+                # The way back checks only that the topic is unchanged, not who sends or about what.
+                queue_message(db, target, pack, None, None, self.clock(), manifest=manifest, way_back=True, message_id=None)
         self.catalog.signal(channel)
 
     def pending(self, channel: str) -> list[Entry]:

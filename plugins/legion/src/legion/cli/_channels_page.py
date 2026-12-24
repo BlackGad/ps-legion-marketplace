@@ -5,7 +5,7 @@ from legion.cli._channel_page import ChannelPage
 from legion.cli._channel_view import LEGEND, ChannelRow, channel_rows
 from legion.cli._connect_page import ConnectPage
 from legion.cli._inbox_view import guardian_names
-from legion.cli._page_helpers import PageStep, row_of, show_problem
+from legion.cli._page_helpers import row_of, show_problem
 from legion.cli._topic_page import TopicPage
 from legion.console import (
     Action,
@@ -56,28 +56,23 @@ class ChannelsPage:
             groups = [ActionGroup(actions, empty="No own programs are connected yet.", right_state=True)]
             if channels:
                 groups.append(ActionGroup([Action("legend", Cell(LEGEND, role="side"), None)]))
-            groups.append(ActionGroup([Action("connect", Cell("Connect a channel", mark="add", role="add"), self.open_connect, enter="Connect")]))
+            groups.append(ActionGroup([Action("connect", Cell("Connect a channel", mark="add", role="add"), self.connect.show, enter="Connect")]))
             if note:
                 groups.append(ActionGroup([Action("other", Cell(note, role="side"), None)]))
             action = Page(View([Section("Channels")], note=message), groups, color=self.color).choose(first=False, selected=selected)
             if action is None:
                 return
-            step = action() or PageStep()
-            selected, message = step.selected or row_of(groups, action), step.message
+            try:
+                message = action() or ""
+            except PostError as error:
+                # A channel that is gone or a service that stopped: the list reads again and shows which.
+                message = str(error)
+            selected = row_of(groups, action)
 
-    def _action(self, index: int, row: ChannelRow) -> Action[PageStep]:
+    def _action(self, index: int, row: ChannelRow) -> Action[str]:
         label, *cells = row.cells
         if not row.channel:
             return Action(f"gap:{index}", label, None, cells)
         if row.is_topic:
-            return Action(f"topic:{row.channel}:{row.topic or ''}", label, partial(self.open_topic, row.channel, row.topic), cells, enter="Open")
-        return Action(f"channel:{row.channel}", label, partial(self.open_channel, row.channel), cells, enter="Open")
-
-    def open_channel(self, channel_id: str) -> PageStep:
-        return PageStep(self.channel.show(channel_id))
-
-    def open_topic(self, channel_id: str, topic_id: str | None) -> PageStep:
-        return PageStep(self.topic.show(channel_id, topic_id))
-
-    def open_connect(self) -> PageStep:
-        return PageStep(self.connect.show())
+            return Action(f"topic:{row.channel}:{row.topic or ''}", label, partial(self.topic.show, row.channel, row.topic), cells, enter="Open")
+        return Action(f"channel:{row.channel}", label, partial(self.channel.show, row.channel), cells, enter="Open")

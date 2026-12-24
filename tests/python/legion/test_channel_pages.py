@@ -4,6 +4,7 @@ import logging
 import re
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
 from typing import cast
@@ -11,6 +12,7 @@ from typing import cast
 import pytest
 import test_post_door
 from cli_runner import run, terminal
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._start_page import open_channels, start_page
 from legion.host._channel_client import ChannelClient
@@ -23,6 +25,7 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
     Capabilities,
     ChannelOverview,
+    MailStore,
     Mode,
     Topic,
 )
@@ -45,15 +48,33 @@ state = test_post_door.state
 
 
 @pytest.fixture
-def channels(tmp_path: Path, client: TestClient, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> Iterator[ChannelClient]:
-    # The owner's calls, with the service running.
+def service(tmp_path: Path, state: ServiceState) -> Iterator[Callable[[], None]]:
+    # The service runs until the test calls this.
     folder = ServiceFolder(tmp_path)
     folder.publish(state)
+    with ExitStack() as held:
+        held.enter_context(folder.acquire())
+        yield held.close
+
+
+@pytest.fixture
+def channels(tmp_path: Path, client: TestClient, service: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> ChannelClient:
+    # The owner's calls, with the service running.
+    del service  # asked for only to be running
     # The pages open their own connection to the same service.
     monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(client.app))
-    with folder.acquire():
-        GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Review work"]), "# Stone")
-        yield ChannelClient(PostClient(client, tmp_path))
+    GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Review work"]), "# Stone")
+    return ChannelClient(PostClient(client, tmp_path))
+
+
+@pytest.fixture
+def store(client: TestClient) -> MailStore:
+    # The store of the service, for what another window does.
+    return cast(FastAPI, client.app).state.mail
+
+
+def hidden(screen: str) -> str:
+    return KEY.sub("ps-<hidden>", screen)
 
 
 class Screen:
@@ -100,6 +121,11 @@ def found(channels: ChannelClient, channel: str = "fern") -> ChannelOverview:
     return item
 
 
+def save_topic(home: Path, topic: Topic) -> None:
+    with MailStore(home, session_exists=lambda _: True) as post:
+        post.catalog.save_topic("fern", topic)
+
+
 def play(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, columns: int = 100, rows: int = 60) -> str:
     # Open Channels, press the keys and return what the screen showed.
     with terminal(monkeypatch, keys, columns=columns, rows=rows) as screen:
@@ -112,12 +138,12 @@ def show(home: Path, screen: io.StringIO) -> None:
         open_channels(Stores(home), "legion", color=False)
     except KeyboardInterrupt:
         # The keys ran out before the owner left: fail this test, not the whole run.
-        raise AssertionError("Still on a page:\n" + screen.getvalue()[-2500:]) from None
+        raise AssertionError("Still on a page:\n" + hidden(screen.getvalue()[-2500:])) from None
 
 
-def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"], None]) -> str:
+def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"], None], *, size: list[int] | None = None) -> str:
     # Open Channels and let `act` press keys as the screen changes.
-    with terminal(monkeypatch, None, columns=100, rows=60) as output, ThreadPoolExecutor(max_workers=1) as driver:
+    with terminal(monkeypatch, None, columns=100, rows=60, size=size) as output, ThreadPoolExecutor(max_workers=1) as driver:
         screen = Screen(output, cast(PipeInput, get_app_session().input))
 
         left = Event()
@@ -156,7 +182,8 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
         screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
         keys.append(screen.key())
         assert found(channels).state == "waiting"
-        assert client.get("/channel", headers=program(keys[0])).status_code == 200
+        connected = client.get("/channel", headers=program(keys[0])).status_code
+        assert connected == 200
         screen.see("What is it for?")
         screen.press(ENTER)
         screen.see("Which Guardian?")
@@ -180,12 +207,14 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
         screen.step(DOWN + ENTER, "Used for")
         screen.press(ESC + ESC)
 
-    assert key not in drive(monkeypatch, tmp_path, look)
+    if key in drive(monkeypatch, tmp_path, look):
+        pytest.fail("a later page showed the key")
     assert run(["--home", str(tmp_path), "channel", "list"]) == 0
     assert run(["--home", str(tmp_path), "channel", "list", "--json"]) == 0
     printed = capsys.readouterr()
     assert "fern" in printed.out
-    assert key not in printed.out + printed.err + caplog.text
+    if key in printed.out + printed.err + caplog.text:
+        pytest.fail("the command or the log showed the key")
     for path in tmp_path.rglob("*"):
         if path.is_file() and path.name != "service.lock":
             assert key.encode() not in path.read_bytes(), path
@@ -201,7 +230,7 @@ def test_follow_takes_repositories_guardians_and_what_to_send(monkeypatch: pytes
         screen.step(DOWN + ENTER, "What to send")
         screen.step(DOWN + ENTER, "Which repositories?")
         screen.step(DOWN + ENTER, "Tab completes it")
-        screen.step(str(shop) + ENTER, "Press Enter to use this repository")
+        screen.step(str(shop) + ENTER, "Use this repository")
         screen.step(ENTER, "Which repositories?")
         screen.step(ESC, "What to send")
         screen.step(DOWN + ENTER, "Which Guardians?")
@@ -234,7 +263,7 @@ def test_leave_shows_the_repository_before_it_saves_and_says_what_is_missing(mon
         screen.step("blog" + ENTER, "Enter the full path of a folder")
         screen.step(ESC, "Stopped: choose a repository")
         screen.step(ENTER, "Tab completes it")
-        screen.step(str(blog) + ENTER, "Press Enter to use this repository")
+        screen.step(str(blog) + ENTER, "Use this repository")
         screen.step(ENTER, "What comes in")
         screen.step(ESC, "←  blog")
         screen.press(ESC)
@@ -264,7 +293,7 @@ def test_owner_adds_renames_and_deletes_a_topic(monkeypatch: pytest.MonkeyPatch,
 
 def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     add(channels, client)
-    channels.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
+    save_topic(tmp_path, Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
 
     def take_text_away(screen: Screen) -> None:
         screen.step(ENTER, "Capabilities")
@@ -274,7 +303,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
         assert "text" in found(channels).channel.capabilities.outgoing
         # The cursor stays on the capability.
         screen.step(ENTER, "Stop what the channel is used for?")
-        screen.step("yes" + ENTER, "Stopped: The channel cannot carry this purpose")
+        screen.step("yes" + ENTER, "Stopped: Switch on something under From Legion")
         screen.press(ESC + ESC)
 
     drive(monkeypatch, tmp_path, take_text_away)
@@ -283,7 +312,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
 
 def test_both_switches_of_the_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     add(channels, client, mode="topics", both=True)
-    channels.save_topic("fern", Topic(id="shop", name="shop", purpose="follow"))
+    save_topic(tmp_path, Topic(id="shop", name="shop", purpose="follow"))
     # Name, outside topics, shop, add, mode.
     switch = ENTER + DOWN * 4 + ENTER
     output = play(monkeypatch, tmp_path, switch + "no" + ENTER + ESC + ESC)
@@ -310,9 +339,10 @@ def test_a_new_key_stops_the_old_one(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         screen.see("Change the key?")
         screen.press("yes" + ENTER)
         key = screen.key()
-        assert key != old
-        assert client.get("/channel", headers=program(old)).status_code == 401
-        assert client.get("/channel", headers=program(key)).status_code == 200
+        if key == old:
+            pytest.fail("the key did not change")
+        statuses = [client.get("/channel", headers=program(value)).status_code for value in (old, key)]
+        assert statuses == [401, 200]
         screen.see("Connected")
         screen.press(ESC + ESC)
 
@@ -322,7 +352,7 @@ def test_a_new_key_stops_the_old_one(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
 def test_failed_messages_are_sent_again_and_may_have_arrived_stands_apart(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     key = add(channels, client)
-    channels.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
+    save_topic(tmp_path, Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
 
     def report(status: str) -> str:
         [entry] = client.get("/channel/entries", headers=program(key)).json()
@@ -332,7 +362,7 @@ def test_failed_messages_are_sent_again_and_may_have_arrived_stands_apart(monkey
         return entry["id"]
 
     output = play(monkeypatch, tmp_path, ENTER + UP * 4 + ENTER + ESC + ESC)
-    assert "Test message sent." in output
+    assert "Queued a test message for all messages." in output
     first = report("failed")
 
     output = play(monkeypatch, tmp_path, ESC)
@@ -365,7 +395,7 @@ def test_a_channel_deleted_in_another_window_says_so(monkeypatch: pytest.MonkeyP
     def delete_elsewhere(screen: Screen) -> None:
         screen.press(ENTER)
         screen.see("Capabilities")
-        channels.remove("fern")
+        channels.remove("fern", frozenset())
         screen.press(DOWN + ENTER)
         screen.see("This channel was deleted.")
         screen.press(ESC)
