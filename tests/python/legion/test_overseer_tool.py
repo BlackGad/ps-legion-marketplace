@@ -494,6 +494,7 @@ def test_handoff_retries_file_sharing_errors(tmp_path: Path, monkeypatch: pytest
 
 
 def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".legion").mkdir()
     home = tmp_path / "home"
     seed_guardian(home, "river", "Review the work.")
     own = create_session(home, "river", "claude", "account-a", tmp_path)

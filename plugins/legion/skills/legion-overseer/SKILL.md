@@ -13,7 +13,7 @@ Member mode disables this skill. If the hook declares member mode or either memb
 
 For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before takeover.
 
-A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), before takeover. Before the first change in a repository without `.legion`, offer [setup](references/setup.md) once per session for that repository. If the owner declines, continue without project memory.
+A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before takeover. Before the first change in a repository without `.legion`, offer [setup](references/setup.md) once per session for that repository. If the owner declines, continue without project memory.
 
 For overseer work, follow the [start and takeover steps](references/takeover.md#launch-context) on the owner's request or the Legion start prompt. For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing. Use installed method skills for design, TDD, debugging and review when present.
 
