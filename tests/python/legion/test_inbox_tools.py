@@ -28,21 +28,13 @@ def profile(home: Path, guardian: str) -> None:
     file.touch()
 
 
-@pytest.mark.parametrize("by_repo", [False, True])
-def test_inbox_tools_send_and_read_for_this_guardian(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_repo: bool) -> None:
+def test_inbox_tools_send_and_read_for_this_guardian(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     guardian = "guardian-a"
     profile(tmp_path, guardian)
     body = "Hello\nfrom: someone else"
     _inbox.send("guardian-c", "Guardian guardian-b", "For someone else", tmp_path)
-    repo = tmp_path / "other" / "repo"
-    assignment = repo / ".legion/guardian"
-    assignment.parent.mkdir(parents=True)
-    assignment.write_text(f"{guardian}\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    address = {"repo": "other/repo"} if by_repo else {"guardian": guardian}
-
     with guardian_launch(tmp_path, "guardian-b", monkeypatch):
-        sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "text": body, **address}))
+        sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "text": body, "guardian": guardian}))
     assert sent.ok, sent
     assert isinstance(sent.data, dict)
     assert sent.data == {"id": sent.data["id"], "to": guardian}
@@ -60,8 +52,6 @@ def test_inbox_tools_send_and_read_for_this_guardian(tmp_path: Path, monkeypatch
     assert isinstance(at, str)
     assert at.endswith("+00:00")
     expected = {"id": sent.data["id"], "from": "Guardian guardian-b", "at": at, "text": body}
-    if by_repo:
-        expected["repo"] = str(repo.resolve())
     assert message == expected
     assert _inbox.has_pending("guardian-c", tmp_path)
 
@@ -74,17 +64,13 @@ def test_inbox_send_read_roundtrip_via_click(
     explicit_home: bool,
 ) -> None:
     home = tmp_path / "alternate home"
-    repo = tmp_path / "repo"
     profile(home, "keeper")
-    assignment = repo / ".legion/guardian"
-    assignment.parent.mkdir(parents=True)
-    assignment.write_text("keeper\n", encoding="utf-8")
     monkeypatch.setenv("LEGION_HOME", str(tmp_path if explicit_home else home))
     options = ["--home", str(home)] if explicit_home else []
     monkeypatch.chdir(tmp_path)
     text = "Привіт 👋"
     with guardian_launch(home, "sender", monkeypatch):
-        assert run([*options, "mcp", "inbox_write", "-p", "action", "send", "-p", "repo", "repo", "-p", "text", text]) == 0
+        assert run([*options, "mcp", "inbox_write", "-p", "action", "send", "-p", "guardian", "keeper", "-p", "text", text]) == 0
     sent = json.loads(capsys.readouterr().out)
     assert sent["warnings"] == []
     folder = home / ".legion/inbox/keeper"
@@ -101,8 +87,8 @@ def test_inbox_send_read_roundtrip_via_click(
             read = json.loads(raw.getvalue().decode("utf-8"))
     [message] = read["data"]["messages"]
     assert (message["from"], message["text"]) == ("Guardian sender", text)
-    assert message.get("repo") == str(repo.resolve())
-    assert json.loads((folder / "done" / name).read_bytes())["repo"] == str(repo.resolve())
+    assert "repo" not in message
+    assert (folder / "done" / name).is_file()
 
 
 def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,12 +111,11 @@ def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: p
 @pytest.mark.parametrize(
     ("tool", "fields", "live", "code", "message"),
     [
-        ("inbox_write", {}, True, "usage", "inbox_write send takes exactly one of guardian or repo"),
-        ("inbox_write", {"guardian": "keeper", "repo": "."}, True, "usage", "inbox_write send takes exactly one of guardian or repo"),
+        ("inbox_write", {}, True, "usage", "'guardian' is a required property"),
+        ("inbox_write", {"guardian": "keeper", "repo": "."}, True, "usage", "inbox_write takes a guardian address"),
         ("inbox_write", {"guardian": "unknown"}, True, "failed", "unknown Guardian unknown"),
         ("inbox_write", {"guardian": "../outside"}, True, "failed", "unknown Guardian ../outside"),
-        ("inbox_write", {"repo": "missing"}, True, "failed", "missing is not an existing folder"),
-        ("inbox_write", {"repo": "."}, True, "failed", ". has no assigned Guardian"),
+        ("inbox_write", {"repo": "missing"}, True, "usage", "inbox_write takes a guardian address"),
         ("inbox_write", {"guardian": "keeper"}, False, "failed", "no Guardian launch; open a Guardian through Legion"),
         ("inbox", {}, False, "failed", "no Guardian launch; open a Guardian through Legion"),
         ("inbox_write", {"guardian": "keeper", "text": ""}, True, "usage", "should be non-empty"),
@@ -187,7 +172,8 @@ def test_inbox_schema_has_no_sender(tmp_path: Path) -> None:
     write = tools["inbox_write"]
     assert write.annotations is not None
     assert write.annotations.openWorldHint
-    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian", "repo"}
+    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian"}
+    assert "guardian" in write.inputSchema["required"]
     read = tools["inbox"]
     assert read.annotations is not None
     assert read.annotations.readOnlyHint

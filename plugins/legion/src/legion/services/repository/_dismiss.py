@@ -4,12 +4,12 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 
 import click
-from filelock import FileLock
 
 from legion.core._apply import (
     Plan,
@@ -19,14 +19,17 @@ from legion.core._apply import (
     approve_plan,
 )
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import guardians_lock, same_path
+from legion.core._home import same_path
 from legion.core._launch_record import (
     LAUNCH_ID,
+    GuardianLaunch,
     is_member,
     session_activity_labels,
     session_launches,
 )
 from legion.core._output import error_line
+from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._run import run_command
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 from legion.services.dispatch import DispatchError, read_dispatches
@@ -147,7 +150,7 @@ def _step(line: str, target: str, path: Path, change: Callable[[], None], *, res
     return Step(line, target, path, run, stop_on_failure=True)
 
 
-def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
+def _steps(repo: Path, lanes: list[Path], guard_path: Path | None = None) -> list[Step]:
     steps: list[Step] = []
     edits = repository_edits(repo)
     ignore = repo / ".gitignore"
@@ -170,7 +173,19 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
             steps.append(_step(f"Remove the legion orchestration section from {name}", name, path, partial(_remove_rules, path, section, history), restores_file=True))
         elif history:
             steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history), restores_file=True))
-    removals = [_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)) for lane in _lane_worktrees(repo)]
+    removals = []
+    for lane in lanes:
+        work = ""
+        if guard_path is None and lane.is_dir():
+            try:
+                status = run_command("git", ["--no-optional-locks", "-C", str(lane), "status", "--porcelain"])
+                if status.exit_code:
+                    work = " (could not check for uncommitted work)"
+                elif status.output.strip():
+                    work = " (has uncommitted work)"
+            except OSError:
+                work = " (could not check for uncommitted work)"
+        removals.append(_step(f"Remove the lane worktree {lane}{work}", "lane", lane, partial(_remove_worktree, repo, lane)))
     removals.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))
     legion = repo / ".legion"
     temp = legion / "temp"
@@ -204,6 +219,16 @@ def _unfinished_dispatches(home: Path, repo: Path) -> dict[str, str]:
         raise RepositoryError(str(error)) from None
 
 
+def _readers(repo: Path, home: Path, caller: str) -> Iterator[GuardianLaunch]:
+    for launch in session_launches(home):
+        if launch.session_id == caller:
+            continue
+        with suppress(OSError, RuntimeError, ValueError):
+            reads = Reads(home, launch)
+            if any(same_path(find_place(path, home).main, repo) for path in reads.places() if path.is_dir()):
+                yield launch
+
+
 def dismiss(repo: Path, home: Path, yes: bool) -> int:
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
@@ -211,10 +236,10 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
-    own = require_guardian(repo, home).session_id if LAUNCH_ID in os.environ else ""
-    peers = session_activity_labels(home, (row for row in session_launches(home) if same_path(row.repo, repo) and row.session_id != own))
-    if peers:
-        click.echo(f"Sessions affected: {', '.join(peers)}.")
+    caller = require_guardian(repo, home).session_id if LAUNCH_ID in os.environ else ""
+    readers = session_activity_labels(home, _readers(find_place(repo, home).main, home, caller))
+    if readers:
+        click.echo(f"Sessions that read this place: {', '.join(readers)}.")
     unfinished = _unfinished_dispatches(home, repo)
     if unfinished:
         click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them, then copy any reports you want out of .legion/; dismiss deletes it.")
@@ -222,17 +247,22 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")
     else:
         click.echo("The file changes stay uncommitted for you to review.")
-    changes = Plan("dismiss", _steps(repo), summary="Dismissed: legion is released from this repository.")
+    lanes = _lane_worktrees(repo)
+    changes = Plan("dismiss", _steps(repo, lanes), summary="Dismissed: legion is released from this repository.")
     if not approve_plan(changes, yes=yes):
         return 0
 
-    with FileLock(guardians_lock(home)), guard(repo) as guard_path:
+    with guard(repo) as guard_path:
         if not _still_orchestrated(legion):
             return 0
         current = _unfinished_dispatches(home, repo)
         if added := sorted(current.keys() - unfinished.keys()):
             raise RepositoryError(f"New dispatches since the preview: {', '.join(added)}. Run dismiss again to review them.")
-        changes.steps = _steps(repo, guard_path)
+        current_lanes = _lane_worktrees(repo)
+        if new_lanes := [lane for lane in current_lanes if not any(same_path(lane, shown) for shown in lanes)]:
+            names = ", ".join(map(str, new_lanes))
+            raise RepositoryError(f"New lane worktrees since the preview: {names}. Run dismiss again to review them.")
+        changes.steps = _steps(repo, current_lanes, guard_path)
         results = apply_steps(changes, errors=(RepositoryError, OSError))
         if results.failures:
             running = [id for id, state in current.items() if state in ("starting", "running")]

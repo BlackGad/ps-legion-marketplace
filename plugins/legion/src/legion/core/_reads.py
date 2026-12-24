@@ -87,8 +87,8 @@ class Reads:
             return self._load()["generation"]
 
     def places(self) -> list[Path]:
-        with self._locked():
-            return [Path(key) for key in self._load()["texts"] if key]
+        # The reads file is replaced atomically. A list of places only needs a snapshot.
+        return [Path(key) for key in self._load()["texts"] if key]
 
     def current(self, key: str, tag: str, hours: int = 0) -> bool:
         return not self.missing({key: tag}, hours)

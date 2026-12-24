@@ -55,7 +55,7 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
     home = tmp_path / "home"
     repo, worktree, folder = tmp_path / "repo", home / "wt", home / "profile"
     worktree.mkdir(parents=True)
-    repo.mkdir()
+    (repo / ".legion").mkdir(parents=True)
     authorize(repo, monkeypatch, home=home)
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)

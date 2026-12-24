@@ -26,7 +26,6 @@ from legion.core._home import (
     check_guardian_id,
     guardian_profile,
     inbox_root,
-    resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._run import run_command
@@ -36,7 +35,7 @@ from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.repository._repository import RepositoryError, calling_guardian, read_guardian
+from legion.services.repository._repository import RepositoryError, calling_guardian
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -52,12 +51,8 @@ class Message(BaseModel):
     at: str
 
 
-class InboxMessage(Message):
-    repo: str | None = Field(default=None, exclude_if=lambda value: value is None)
-
-
 class InboxBatch(BaseModel):
-    messages: list[InboxMessage]
+    messages: list[Message]
     more: bool
 
 
@@ -156,7 +151,7 @@ def take[M: BaseModel](
 def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) -> InboxBatch:
     folder = _inbox_path(calling_guardian(home).guardian, home)
     try:
-        messages, more = take(folder, InboxMessage, max_tokens, warn=warn)
+        messages, more = take(folder, Message, max_tokens, warn=warn)
     except Timeout:
         raise RepositoryError("inbox is busy; try again") from None
     return InboxBatch(messages=messages, more=more)
@@ -165,34 +160,21 @@ def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) 
 def send_to_guardian(
     home: Path,
     text: str,
-    guardian: str | None,
-    repo: str | None,
+    guardian: str,
     warn: Callable[[str], None],
     progress: Callable[[str], None] | None,
 ) -> InboxReceipt:
-    if (guardian is None) == (repo is None):
-        raise RepositoryError("Input validation error: inbox_write send takes exactly one of guardian or repo")
     sender = calling_guardian(home).guardian
-    if repo is not None:
-        folder = resolve_directory(Path(repo))
-        if not folder.is_dir():
-            raise RepositoryError(f"{repo} is not an existing folder")
-        guardian = read_guardian(folder, home)
-        if guardian is None:
-            raise RepositoryError(f"{repo} has no assigned Guardian")
-        repo = str(folder)
-    else:
-        assert guardian is not None
-        try:
-            exists = guardian_profile(home, guardian).is_file()
-        except ValueError:
-            exists = False
-        if not exists:
-            raise RepositoryError(f"unknown Guardian {guardian}")
+    try:
+        exists = guardian_profile(home, guardian).is_file()
+    except ValueError:
+        exists = False
+    if not exists:
+        raise RepositoryError(f"unknown Guardian {guardian}")
     if progress is not None:
         progress(f"Sending Guardian message to {guardian}...")
     try:
-        identifier = send(guardian, f"Guardian {sender}", text, home, repo=repo, warn=warn)
+        identifier = send(guardian, f"Guardian {sender}", text, home, warn=warn)
     except Timeout:
         raise RepositoryError("inbox is busy; try again") from None
     return InboxReceipt(id=identifier, to=guardian)
@@ -204,11 +186,10 @@ def send(
     text: str,
     home: Path,
     *,
-    repo: str | None = None,
     warn: Callable[[str], None] = logging.warning,
 ) -> str:
     identifier = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
-    message = InboxMessage(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat(), repo=repo)
+    message = Message(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat())
     if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
         raise AssertionError("duplicate message ID")
     pointer = f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool."

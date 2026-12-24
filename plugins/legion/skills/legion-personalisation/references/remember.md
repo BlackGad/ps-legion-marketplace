@@ -1,6 +1,6 @@
 # Remember a durable choice
 
-Only an overseer launched as a Guardian for the repository saves. Without that launch, pass the owner's words and the proposed scope to a Guardian session. A member reports them to the overseer and does not write.
+A Guardian session with current context saves. Without that launch, pass the owner's words and the proposed scope to a Guardian session. A member reports them to the overseer and does not write.
 
 Save with the plugin's `context_write` tool using action `add`. It accepts `text`, `scope`, `repo` and `override`. When the tool is unavailable, run the same writer from the repository.
 
@@ -24,7 +24,7 @@ Omit scope for a personal repository choice. If the owner's words leave the reac
 - Besides the owner's words, the overseer may save a machine fact it verified (a probe or a failed run) in `repo` scope, as a dated observation with its source, for example `Observed 2026-12-11 (probe): worker <x> has no GPU`. Keep it apart from owner rules; it never overrides one.
 - One line in the owner's words is saved as `- YYYY-MM-DD — <text>`. Repeating the same line in the same section returns `skipped` and keeps the first date.
 - The result says `saved` or `skipped`, the scope and the file. With the CLI fallback, check `ok`, read the receipt in `data` and report any `warnings`. Use `error.message` if the save fails. Report the outcome to the owner in plain words.
-- Saving to `repo` scope after dismissal reports `This repository has no Legion setup.`
-- A refusal (no Guardian launch for this repository, a member session, a changed launch receipt) stops the save. The overseer follows the takeover checks in [legion-overseer](../../legion-overseer/SKILL.md) before retrying. Use that skill's Reflect flow to remove handled candidates.
+- Saving to `repo` scope after dismissal reports `This folder has no usable .legion setup. In a Git repository, legion repository setup creates it.`
+- A refusal (missing Guardian receipt, a member session, a changed launch receipt) stops the save. The overseer follows the takeover checks in [legion-overseer](../../legion-overseer/SKILL.md) before retrying. Use that skill's Reflect flow to remove handled candidates.
 - Follow the [lesson filing route](../../legion-knowledge/SKILL.md#consult-or-file) for candidates.
 - Put tone, persona, format, question style, message preferences and voice in the awake Guardian's `profile.md`. The overseer keeps current work state, rulings and next action in its handoff or the milestone spec or plan.

@@ -97,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 The installer shows its plan and asks before it changes anything. Then:
 
 1. Pick a tool from the installer’s list and run `legion account add <tool> <name>`. Approve the setup, then run the sign-in command it gives you.
-2. Open a terminal in your repository and run `legion`. Choose **New session** to pick or create a Guardian and set up the repository. Then say what you want done.
+2. Run `legion` from any folder. Choose **New session** to pick or create a Guardian, then say what you want done.
 
 On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 

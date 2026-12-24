@@ -135,6 +135,15 @@ def test_notes_from_a_plain_folder_do_not_seal_it(tmp_path: Path, monkeypatch: p
     assert not (plain / ".legion").exists()
 
 
+def test_guardian_context_offers_setup_once_per_repository(tmp_path: Path) -> None:
+    launch = read_guardian_launch(tmp_path, register_launch(tmp_path, repo=tmp_path, session=True))
+    assert launch is not None
+
+    answer = overseer_pack(tmp_path, launch).text
+    assert answer.count("offer setup once per session for that repository") == 1
+    assert "if the owner declines, continue without project memory" in answer
+
+
 @pytest.mark.integration
 def test_home_git_does_not_seal_a_plain_folder(tmp_path: Path) -> None:
     home = tmp_path / "home"

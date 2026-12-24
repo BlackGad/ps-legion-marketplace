@@ -852,7 +852,6 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
     for name in REQUIRED_FILES:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
-    (repo / _repository.GUARDIAN_FILE).write_text("sample\n", encoding="utf-8")
     seed_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)
     session = FORMATS["event"]["room"]

@@ -3,7 +3,7 @@ from typing import Literal
 
 from legion.core._guardian import Guardian
 
-GuardianSelection = Literal["assigned", "explicit", "first"]
+GuardianSelection = Literal["explicit", "first"]
 
 
 @dataclass(frozen=True)

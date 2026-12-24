@@ -182,7 +182,6 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
             {
                 "Repository": repository.mode,
                 "Newest tag": repository.newest_tag or "none",
-                "Assigned Guardian": repository.guardian or "none",
             }
         )
     if repository.handoff is not None:

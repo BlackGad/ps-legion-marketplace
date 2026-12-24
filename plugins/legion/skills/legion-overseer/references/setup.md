@@ -17,7 +17,7 @@ For an existing or incomplete setup, follow [storage and ignores](layout.md#stor
 
 1. Check the layout and gate with the owner: the mode above, which rules file is authoritative if unclear, and the one command that gates a task, if any. If no Design choice is agreed yet, ask once where the repository keeps its design, for example `DESIGN.md` or `docs/design/` (System Coherence). Offer missing Git tools through [tools.md](tools.md).
 2. Run the setup script once as below; it creates missing files and commits the setup.
-3. Re-read the result. Record the agreed Design path under [Repository choices](workflow-template.md#repository-choices) in `workflow.md`. In Shared mode, commit that edit to the code repository. Confirm every configured step resolves to an indexed script and `project.json` validated.
+3. Re-read the result and refresh the place context after setup. Record the agreed Design path under [Repository choices](workflow-template.md#repository-choices) in `workflow.md`. In Shared mode, commit that edit to the code repository. Confirm every configured step resolves to an indexed script and `project.json` validated.
 4. If the owner wants project-specific tools for container members, guide them through [reviewing, approving and trying a named container environment](contained.md).
 
 ## Setup script
@@ -40,7 +40,7 @@ For container members that need custom repository tools, follow the [container e
 
 ## Dismiss orchestration
 
-Use `legion dismiss [--yes]` inside the repository, from its Guardian session or the owner's own shell. Run it without `--yes` to show the owner the file changes, lane worktrees, other open sessions and unfinished dispatches before asking once. Collect the results the owner wants to keep and copy their reports out of `.legion/` before dismissal. In the owner's terminal they can answer the prompt directly. If you show them the preview in chat, closed input declines and you can rerun with `--yes` after their approval. Removing Private orchestration deletes its local history. Shared file changes stay uncommitted. Open sessions keep their conversations, channels and handoffs. They can reread this place and keep working in other repositories. Calls that require the removed setup report `This repository has no Legion setup.` If the owner later asks for setup, start it from their own shell. Report the final result, including any ignore lines left for the owner.
+Use `legion dismiss [--yes]` inside the repository, from a Guardian session with current context for the repository or the owner's shell. Run it without `--yes` to show the owner the file changes, lane worktrees, including any with uncommitted work, other sessions that read this place and unfinished dispatches before asking once. Collect the results the owner wants to keep and copy their reports out of `.legion/` before dismissal. In the owner's terminal they can answer the prompt directly. If you show them the preview in chat, closed input declines and you can rerun with `--yes` after their approval. Removing Private orchestration deletes its local history. Shared file changes stay uncommitted. Open sessions keep their conversations, channels and handoffs. They can reread this place and keep working in other repositories. Calls that require the removed setup report `This folder has no usable .legion setup. In a Git repository, legion repository setup creates it.` When the owner approves setup, run it in the repository. Report the final result, including any ignore lines left for the owner.
 
 ## Update Legion
 

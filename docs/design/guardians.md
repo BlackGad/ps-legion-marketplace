@@ -147,7 +147,7 @@ A copy records the first session ID in its line and starts with its own copy of 
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
-**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. The terminal can ask to set up the saved repository before opening the session. Work without repository setup is **Not built**.
+**Built** for new and continued sessions in any existing folder. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. Launch creates no project files. Run status to see project file problems.
 
 ### Naming, pinning and deleting
 
@@ -279,7 +279,7 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 
 Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. The base context tells every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
-The turn-end hook reports due reads alongside unreadable files. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives the call ID and the turn-end hook keeps any dispatch reminder it already found.
+The turn-end hook reports due reads alongside unreadable files. **Built.** It checks for runs needing waits or collection in the launch place, and for this Guardian's own runs in every repository. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives the call ID and the turn-end hook keeps any dispatch reminder it already found.
 
 ## Finding the right Guardian
 
@@ -339,7 +339,7 @@ If the other Guardian has no open session, the letter waits, and river tells the
 
 ## Sealing a repository
 
-A Guardian can read any folder without preparation. Before its first change in a repository without `.legion`, it offers to create the folder, because rules, notes and goals of that project need a home. Letters are kept by Post, so they can wait for a repository without `.legion` too.
+**Built.** A Guardian can read any folder without preparation. Before its first change in a repository without `.legion`, it offers to create it once per session for the project's rules, notes and goals. If the owner declines, the Guardian can keep working in the session without project memory. **Not built.** Post keeps letters addressed to a repository without `.legion`.
 
 ```mermaid
 sequenceDiagram
@@ -361,7 +361,7 @@ sequenceDiagram
     Note over G: Fixes the login
 ```
 
-After a no, the Guardian works without the project's memory and does not ask again in this session.
+After a no, the Guardian works without the project's memory and does not offer setup for that repository again in the session.
 
 ## Remembering
 

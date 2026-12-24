@@ -17,6 +17,7 @@ from strategy_fixtures import (
     history,
     item,
     seed,
+    track_scaffold,
     write_json,
     write_tasks,
 )
@@ -29,6 +30,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "repo"
     folder.mkdir()
     monkeypatch.chdir(folder)
+    track_scaffold(folder)
     return folder
 
 
@@ -40,6 +42,22 @@ def command(capsys: pytest.CaptureFixture[str], *words: str) -> tuple[int, str, 
 
 def tree(root: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("tool", ["goals", "backlog"])
+@pytest.mark.parametrize("partial", [False, True])
+def test_strategy_commands_give_one_setup_line_without_usable_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, partial: bool) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    if partial:
+        (folder / ".legion").mkdir()
+    code, out, err = command(capsys, tool, "list")
+    assert code == 1
+    assert out == ""
+    assert (folder / ".legion").exists() is partial
+    assert err.splitlines() == ["Error: This folder has no usable .legion setup. In a Git repository, legion repository setup creates it."]
 
 
 def test_strategy_json_answers_preserve_each_payload(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -74,7 +92,7 @@ def test_goals_preserve_multiline_waiting_and_wrap_long_titles(repo: Path, capsy
 def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     state = seed(repo)
     write_json(state / "goals" / GOAL / "milestones" / DOCS / "milestone.json", item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Tasks"))
-    before = tree(repo)
+    before = tree(state)
     code, out, _ = command(capsys, "goals", "list", "--json")
     assert code == 0
     listed = json.loads(out)["data"]
@@ -163,7 +181,7 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     ]
     code, out, _ = command(capsys, "backlog", "show", ITEM_ONE, "--json")
     assert [entry["id"] for entry in json.loads(out)["data"]["items"]] == [ITEM_ONE]
-    assert tree(repo) == before
+    assert tree(state) == before
 
 
 def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -278,16 +296,17 @@ def test_list_reports_a_damaged_task_without_claiming_emptiness(repo: Path, caps
 
 def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     legacy = repo / ".legion/state/roadmap/old.md"
-    legacy.parent.mkdir(parents=True)
+    legacy.parent.mkdir()
     legacy.write_text("# old\n", encoding="utf-8")
-    before = tree(repo)
+    state = repo / ".legion/state"
+    before = tree(state)
     for words, key in ((["goals", "list"], "goals"), (["backlog", "list"], "items")):
         code, out, _ = command(capsys, *words, "--json")
         assert code == 0
         assert json.loads(out)["data"][key] == []
         assert json.loads(out)["data"]["problems"] == []
     assert command(capsys, "goals", "list")[1] == "No open goals. Ask the overseer to add one.\n"
-    assert tree(repo) == before
+    assert tree(state) == before
     assert not (repo / ".legion/state/goals").exists()
 
     state = seed(repo)

@@ -68,6 +68,8 @@ class _Destination:
 def _destination(repo: Path, home: Path, guardian: str, scope: MemoryScope) -> _Destination:
     if scope in ("repo", "team"):
         mode = repository_mode(repo)
+        if mode == "none" and not (repo / ".legion").is_dir():
+            raise RepositoryError(MISSING_REPOSITORY_SETUP)
         if scope == "team" and mode != "Shared":
             raise RepositoryError("The team scope requires a repository in Shared mode.")
         if mode == "none":

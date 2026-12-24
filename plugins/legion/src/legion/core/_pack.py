@@ -47,7 +47,11 @@ _HEADER = (
     "Tone, persona, question style and message format follow the Guardian's character. If still unclear, ask the owner."
 )
 _SAFETY = "Ask before installing. Speak in plain words."
-_OVERSEER_DEFAULT = "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. Dispatch tasks through Legion and review the results before delivery."
+_OVERSEER_DEFAULT = (
+    "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. "
+    "Dispatch tasks through Legion where the folder has .legion and review the results before delivery. "
+    "Before the first change in a repository with no .legion, offer setup once per session for that repository and, if the owner declines, continue without project memory."
+)
 _MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer."
 KNOWLEDGE_CANDIDATES = Path(".legion/knowledge-candidates.md")
 _LIMIT_BYTES = 48 * 1024

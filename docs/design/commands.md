@@ -193,7 +193,7 @@ status report and `action` selects what to do. `context`, `limits` and
 
 | Tool | Actions and inputs |
 | --- | --- |
-| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt for the repository. |
+| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt. |
 | `limits` | `accounts` lists the accounts to check. |
 | `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
 | `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
@@ -204,7 +204,7 @@ status report and `action` selects what to do. `context`, `limits` and
 | `channel` | Returns the launch's channel, receiver state and a batch of unread owner messages. Marks the returned messages read. Read again while `more` is true. |
 | `channel_write` | `send` takes `text` or `files` (`path`, optional `as` of `photo`, `document` or `voice`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
 | `inbox` | Optional `max_tokens`. Returns an unread batch for the calling Guardian and marks those messages read. |
-| `inbox_write` | `send` takes nonempty `text` and exactly one of `guardian` or `repo`. The launch sets the sender. |
+| `inbox_write` | `send` takes nonempty `text` and the recipient ID as `guardian`. The launch sets the sender. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
@@ -361,7 +361,6 @@ guardian-a  a1b2     ~/my-project  active 2 min ago
 Knowledge          on
 Repository         Private
 Newest tag         none
-Assigned Guardian  guardian-a
 Handoff            saved
 Strategy           no current work
 Backlog            0

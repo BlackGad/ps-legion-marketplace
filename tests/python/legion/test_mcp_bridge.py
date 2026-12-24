@@ -23,6 +23,7 @@ from strategy_fixtures import (
     ITEM_ONE,
     history,
     seed,
+    track_scaffold,
 )
 from test_limits import (
     ACCOUNTS,
@@ -297,6 +298,7 @@ def test_string_results_are_the_unwrapped_value(tmp_path: Path, monkeypatch: pyt
 def test_strategy_read_equals_the_cli_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = tmp_path / "repo", tmp_path / "home"
     repo.mkdir()
+    track_scaffold(repo)
     history(seed(repo))
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "backlog", "show", ITEM_ONE, "--json"]) == 0

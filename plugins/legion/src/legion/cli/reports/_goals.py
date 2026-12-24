@@ -3,7 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._report import Reading, report_errors
+from legion.cli.reports._report import Reading, ReportError, report_errors
+from legion.core._home import legion_home
+from legion.core._place import find_place
+from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, repository_mode
 
 if TYPE_CHECKING:
     from legion.console import View
@@ -17,9 +20,17 @@ def strategy_reading[T: GoalList | GoalShow | BacklogList](data: T) -> Reading[T
     return Reading(data, messages=messages)
 
 
+def roadmap_folder(folder: Path, home: Path | None) -> Path:
+    place = find_place(folder, legion_home(home))
+    if place.sealed and repository_mode(place.main) != "none":
+        return place.main
+    raise ReportError(MISSING_REPOSITORY_SETUP)
+
+
 class GoalsReport:
-    def __init__(self, repo: Path, all_items: bool, goal: str | None = None) -> None:
+    def __init__(self, repo: Path, all_items: bool, goal: str | None = None, *, home: Path | None = None) -> None:
         self.repo = repo
+        self.home = home
         self.all_items = all_items
         self.goal = goal
 
@@ -27,7 +38,8 @@ class GoalsReport:
         from legion.services.strategy import StrategyError, goals_list, goals_show
 
         with report_errors(StrategyError):
-            data = goals_list(self.repo, self.all_items) if self.goal is None else goals_show(self.repo, self.goal, self.all_items)
+            repo = roadmap_folder(self.repo, self.home)
+            data = goals_list(repo, self.all_items) if self.goal is None else goals_show(repo, self.goal, self.all_items)
         return strategy_reading(data)
 
     def view(self, reading: Reading[GoalList | GoalShow]) -> View:

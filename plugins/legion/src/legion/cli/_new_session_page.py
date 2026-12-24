@@ -6,7 +6,7 @@ from pathlib import Path
 
 import click
 
-from legion.cli._launch_prompt import ask_pairing, check_pairing_request, confirm_setup
+from legion.cli._launch_prompt import ask_pairing, check_pairing_request
 from legion.cli._name_cells import account_cell, account_tools
 from legion.cli._output_options import color_enabled
 from legion.console import (
@@ -38,9 +38,9 @@ class NewSessionPage:
         self.home = home
         self.color = color
 
-    def guardian(self, assigned: GuardianChoice | None, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
-        if assigned is not None:
-            return self._existing(assigned, finish, first=first)
+    def guardian(self, explicit: GuardianChoice | None, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
+        if explicit is not None:
+            return self._existing(explicit, finish, first=first)
         listing = list_guardians(self.home)
         problems = [_validate.problem_line(problem) for key, problem in listing.problems.items() if key not in listing.guardians]
         if not listing.guardians:
@@ -179,15 +179,10 @@ def launch(
                 click.echo(message, err=True)
                 return None
         raise _overseer.OverseerError(message)
-    repo = _overseer.launch_repository(repo)
+    repo = _overseer.launch_folder(repo)
     pairing_kind = "telegram" if kind is None else kind
     if pair is not None:
         check_pairing_request(settings, home, pair, pairing_kind, account=account, tool=tool, terminal=interactive_input, owner_command=owner_command)
-    assigned = _overseer.assigned_guardian(repo, home, guardian)
-    had_scaffold = (repo / ".legion").exists()
-    needs_setup = _overseer.repository_needs_setup(repo)
-    if needs_setup and not interactive_input:
-        raise _overseer.OverseerError(_overseer.SETUP_QUESTION)
 
     def prepare(choice: GuardianChoice, first: bool) -> _overseer.Launch | None:
         pairing = (pairing_kind, pair) if pair is not None else None
@@ -215,15 +210,15 @@ def launch(
 
         return _with_account(pages, choice, build, terminal=terminal, first=first)
 
-    if assigned is None and not terminal:
+    explicit = GuardianChoice(guardian, "explicit") if guardian is not None else None
+    if explicit is None and not terminal:
         raise _overseer.OverseerError(missing_options)
-    ready = pages.guardian(assigned, prepare, first=first) if assigned is None or (terminal and not fully_specified) else prepare(assigned, first)
+    ready = pages.guardian(explicit, prepare, first=first) if explicit is None or (terminal and not fully_specified) else prepare(explicit, first)
     if ready is None:
         return None
     if terminal and not fully_specified:
         discard_terminal_input()
-    ready.had_scaffold = had_scaffold
-    return _start(repo, home, ready, pair=pair, needs_setup=needs_setup, after_start=after_start)
+    return _start(repo, home, ready, pair=pair, after_start=after_start)
 
 
 def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool) -> _overseer.Launch | None:
@@ -237,12 +232,9 @@ def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable
     return build(selected) if selected is not None else None
 
 
-def _start(repo: Path, home: Path, ready: _overseer.Launch, *, pair: str | None, needs_setup: bool, after_start: Callable[[], None] | None) -> int | None:
-    if needs_setup and not confirm_setup(retry=ready.profile is not None):
-        return None
+def _start(repo: Path, home: Path, ready: _overseer.Launch, *, pair: str | None, after_start: Callable[[], None] | None) -> int:
     if pair is None:
         first_run(home)
-    ready.setup_project = needs_setup
     if ready.pairing is None:
         return _overseer.start_launch(repo, ready, after_start=after_start)
     pairing_command = "this again"

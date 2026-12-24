@@ -287,7 +287,6 @@ def test_remove_can_follow_admission(home: Path, monkeypatch: pytest.MonkeyPatch
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"schemaVersion":1}' if name.endswith(".json") else "fixture", encoding="utf-8")
-    (repo / ".legion/guardian").write_text("keeper\n", encoding="utf-8")
     folder = home / ".legion/channels/telegram/my-telegram"
     folder.mkdir(parents=True)
     (folder / ".env").touch()

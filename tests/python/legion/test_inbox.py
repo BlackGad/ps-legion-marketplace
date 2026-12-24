@@ -29,21 +29,12 @@ from legion.core._run import RunResult, _cmd_line
 from legion.core._session_store import create_session, save_thread, sessions_folder
 from legion.hook._hook import mode_text
 from legion.services.channels import _inbox
-from legion.services.channels._inbox import InboxMessage
+from legion.services.channels._inbox import Message
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="account programs are .cmd files on Windows only")
 RECIPIENT = "fixture-guardian"
-
-
-def assign(home: Path, repo: Path, guardian: str) -> None:
-    profile = home / ".legion/guardians" / guardian / "profile.md"
-    profile.parent.mkdir(parents=True, exist_ok=True)
-    profile.touch()
-    assignment = repo / ".legion/guardian"
-    assignment.parent.mkdir(parents=True, exist_ok=True)
-    assignment.write_text(guardian + "\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -57,8 +48,10 @@ def inbox_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def repo(tmp_path: Path, inbox_home: Path) -> Path:
     path = tmp_path / "my project"
     path.mkdir()
-    assign(inbox_home.parent, path, RECIPIENT)
-    (path / ".legion/state").mkdir()
+    profile = inbox_home / "guardians" / RECIPIENT / "profile.md"
+    profile.parent.mkdir(parents=True)
+    profile.touch()
+    (path / ".legion/state").mkdir(parents=True)
     for name in REQUIRED_FILES:
         file = path / ".legion" / name
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +106,10 @@ def test_read_orders_moves_and_prunes(inbox_home: Path) -> None:
     done.mkdir()
     at = "2026-11-22T12:00:00+00:00"
     for filename, text in [("002-b.json", "second"), ("001-a.json", "first")]:
-        (new / filename).write_text(json.dumps({"from": "repo-a", "at": at, "text": text}), encoding="utf-8")
+        message = {"from": "repo-a", "at": at, "text": text}
+        if text == "first":
+            message["repo"] = "old-project"
+        (new / filename).write_text(json.dumps(message), encoding="utf-8")
     (new / ".partial.json").write_text("incomplete", encoding="utf-8")
     (done / "old.json").write_text("old", encoding="utf-8")
     (done / "recent.json").write_text("recent", encoding="utf-8")
@@ -123,7 +119,7 @@ def test_read_orders_moves_and_prunes(inbox_home: Path) -> None:
     (files / "001-a-note.txt").touch()
     old = (datetime.now(UTC) - timedelta(days=8)).timestamp()
     os.utime(done / "old.json", (old, old))
-    messages, more = _inbox.take(root, InboxMessage, None)
+    messages, more = _inbox.take(root, Message, None)
     assert [message.model_dump() for message in messages] == [
         {"id": "001-a", "from": "repo-a", "text": "first", "at": at},
         {"id": "002-b", "from": "repo-a", "text": "second", "at": at},
@@ -132,7 +128,7 @@ def test_read_orders_moves_and_prunes(inbox_home: Path) -> None:
     assert sorted(path.name for path in done.iterdir()) == ["001-a.json", "002-b.json", "recent.json"]
     assert [path.name for path in new.iterdir()] == [".partial.json"]
     assert [path.name for path in files.iterdir()] == ["001-a-note.txt"]
-    assert _inbox.take(root, InboxMessage, None) == ([], False)
+    assert _inbox.take(root, Message, None) == ([], False)
 
 
 def test_store_refuses_a_duplicate_before_and_after_read(tmp_path: Path) -> None:
@@ -140,7 +136,7 @@ def test_store_refuses_a_duplicate_before_and_after_read(tmp_path: Path) -> None
     data = b'{"from":"Guardian sender","at":"now","text":"first"}'
     assert _inbox.store(tmp_path, name, data)
     assert not _inbox.store(tmp_path, name, b"changed")
-    messages, more = _inbox.take(tmp_path, InboxMessage, 0)
+    messages, more = _inbox.take(tmp_path, Message, 0)
     assert [(message.id, message.text) for message in messages] == [("001", "first")]
     assert not more
     assert not _inbox.store(tmp_path, name, b"changed")
@@ -154,7 +150,7 @@ def test_message_file_round_trips_through_the_model(inbox_home: Path) -> None:
     file = folder / "new" / f"{identifier}.json"
     data = json.loads(file.read_bytes())
     assert set(data) == {"from", "text", "at"}
-    messages, more = _inbox.take(folder, InboxMessage, 0)
+    messages, more = _inbox.take(folder, Message, 0)
     [message] = messages
     assert not more
     assert message.id == identifier
@@ -185,7 +181,7 @@ def test_read_skips_a_file_it_cannot_move(tmp_path: Path, monkeypatch: pytest.Mo
     if operation == "timestamp":
         monkeypatch.setattr(_inbox.os, "utime", timestamp)
     warnings: list[str] = []
-    messages, more = _inbox.take(tmp_path, InboxMessage, 1, warn=warnings.append)
+    messages, more = _inbox.take(tmp_path, Message, 1, warn=warnings.append)
     assert [message.id for message in messages] == ["001", "003"]
     assert sorted(file.stem for file in (tmp_path / "done").iterdir()) == [message.id for message in messages]
     assert [file.name for file in (tmp_path / "new").iterdir()] == ["002.json"]
@@ -221,11 +217,11 @@ def test_read_continues_when_prune_fails(tmp_path: Path, monkeypatch: pytest.Mon
             patch.setattr(Path, "stat", stat_file)
         else:
             patch.setattr(Path, "unlink", unlink_file)
-        messages, more = _inbox.take(tmp_path, InboxMessage, 0)
+        messages, more = _inbox.take(tmp_path, Message, 0)
     assert [message.id for message in messages] == ["new"]
     assert not more
     assert old.is_file()
-    assert _inbox.take(tmp_path, InboxMessage, 0) == ([], False)
+    assert _inbox.take(tmp_path, Message, 0) == ([], False)
     assert not old.exists()
 
 
@@ -562,7 +558,7 @@ def test_read_skips_bad_files_with_one_warning_each(inbox_home: Path) -> None:
     (new / "004-unicode.json").write_bytes(rb'{"from":"repo-a","at":"t","text":"\ud800"}')
     (new / "005-good.json").write_text(json.dumps({"from": "repo-a", "at": "t", "text": "ok"}), encoding="utf-8")
     warnings: list[str] = []
-    messages, more = _inbox.take(root, InboxMessage, None, warn=warnings.append)
+    messages, more = _inbox.take(root, Message, None, warn=warnings.append)
     assert [(item.id, item.text) for item in messages] == [("005-good", "ok")]
     assert not more
     assert warnings == [f"skipped unreadable message file {name}" for name in ("001-broken.json", "002-incomplete.json", "003-list.json", "004-number.json", "004-unicode.json")]

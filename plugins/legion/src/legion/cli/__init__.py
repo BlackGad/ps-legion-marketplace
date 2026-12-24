@@ -253,11 +253,11 @@ def _launch_command() -> click.Command:
     @click.command("", help=_LAUNCH_HELP)
     @click.option("--session", "session_id", help="Open the conversation with this short session ID, including when it is running.")
     @click.option("--account")
-    @click.option("--guardian", help="Choose an existing Guardian for the repository.")
+    @click.option("--guardian", help="Choose an existing Guardian for the session.")
     @click.option("--tool")
     @click.option("--channel", "channels", multiple=True)
     @click.option("--no-channel", is_flag=True)
-    @click.option("--repo", type=click.Path(path_type=Path))
+    @click.option("--repo", type=click.Path(path_type=Path), help="The folder to open (default: current folder).")
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
     @click.option("--pair", help="Pair a new channel from an interactive session.")
     @click.option("--kind", help="Channel kind for --pair (default: telegram).")
@@ -276,7 +276,7 @@ def _launch_command() -> click.Command:
         kind: str | None = None,
     ) -> None:
         if session_id is not None and any(value is not None for value in (account, guardian, tool, repo, pair, kind)):
-            raise click.UsageError("--session uses the session's saved Guardian, account and repository and cannot be combined with pairing")
+            raise click.UsageError("--session uses the session's saved Guardian, account and folder and cannot be combined with pairing")
         _report_overseer(
             context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, session_id=session_id, pair=pair, kind=kind
         )
@@ -625,7 +625,7 @@ def goals_list(context: click.Context, as_json: bool, all_items: bool, no_color:
     from legion.cli.reports._goals import GoalsReport
 
     _select_home(context, context.obj, as_json=as_json)
-    _show_report(context, GoalsReport(Path.cwd(), all_items), as_json, no_color, width)
+    _show_report(context, GoalsReport(Path.cwd(), all_items, home=context.meta["session_home"]), as_json, no_color, width)
 
 
 @goals.command("show", help="Show one goal by id or by a unique part of its title")
@@ -635,7 +635,7 @@ def goals_show(context: click.Context, goal: str, as_json: bool, all_items: bool
     from legion.cli.reports._goals import GoalsReport
 
     _select_home(context, context.obj, as_json=as_json)
-    _show_report(context, GoalsReport(Path.cwd(), all_items, goal), as_json, no_color, width)
+    _show_report(context, GoalsReport(Path.cwd(), all_items, goal, home=context.meta["session_home"]), as_json, no_color, width)
 
 
 @main.group(help="Read parked requests and scope that was cut")
@@ -649,7 +649,7 @@ def backlog_list(context: click.Context, as_json: bool, all_items: bool, no_colo
     from legion.cli.reports._backlog import BacklogReport
 
     _select_home(context, context.obj, as_json=as_json)
-    _show_report(context, BacklogReport(Path.cwd(), all_items), as_json, no_color, width)
+    _show_report(context, BacklogReport(Path.cwd(), all_items, home=context.meta["session_home"]), as_json, no_color, width)
 
 
 @backlog.command("show", help="Show one backlog item by id")
@@ -659,7 +659,7 @@ def backlog_show(context: click.Context, item: str, as_json: bool, all_items: bo
     from legion.cli.reports._backlog import BacklogReport
 
     _select_home(context, context.obj, as_json=as_json)
-    _show_report(context, BacklogReport(Path.cwd(), all_items, item), as_json, no_color, width)
+    _show_report(context, BacklogReport(Path.cwd(), all_items, item, home=context.meta["session_home"]), as_json, no_color, width)
 
 
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
