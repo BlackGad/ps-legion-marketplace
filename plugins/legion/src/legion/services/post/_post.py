@@ -1,14 +1,15 @@
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Literal, Protocol
 
 from legion.services.post._attachment import Attachment
 from legion.services.post._envelope import Envelope
+from legion.services.post._inbox_models import InboxRow, InboxSelection
 from legion.services.post._letter import Letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._reader import Reader
 from legion.services.post._upload import Upload
-
 
 type MailView = Literal["all", "waiting", "taken", "others"]
 
@@ -30,3 +31,17 @@ class Post(Protocol):
     def put_back(self, reader: Reader, letter_id: str, taken_at: float) -> Envelope: ...
 
     def finish(self, reader: Reader, letter_id: str, note: str | None = None) -> Envelope: ...
+
+    def inbox_envelopes(self, *, finished: bool = False, reply_to: str | None = None, letter_id: str | None = None) -> list[Envelope]: ...
+
+    def inbox_letter(self, letter_id: str) -> Letter: ...
+
+    def inbox_attachment(self, selection: InboxSelection, part_id: str) -> Attachment: ...
+
+    def inbox_damaged(self, letter: Letter) -> list[str]: ...
+
+    def inbox_size(self, rows: Sequence[InboxRow]) -> int: ...
+
+    def inbox_change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool: ...
+
+    def inbox_delete_finished(self, selections: Sequence[InboxSelection]) -> bool: ...

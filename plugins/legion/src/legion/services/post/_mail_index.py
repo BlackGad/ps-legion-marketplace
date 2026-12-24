@@ -5,10 +5,15 @@ from pathlib import Path
 
 from legion.services.post._envelope import Envelope
 from legion.services.post._error import PostError, storage_error
+from legion.services.post._inbox_index import (
+    RESET_LETTER,
+    InboxIndex,
+    deleted_receipt,
+    install_inbox_index,
+)
 from legion.services.post._mailbox import Mailbox
-from legion.services.post._reader import Reader
 from legion.services.post._post import MailView
-
+from legion.services.post._reader import Reader
 
 _VERSION = 5
 _SCHEMA = """CREATE TABLE letters (
@@ -38,9 +43,10 @@ _STATEMENTS = (
     "CREATE INDEX done ON letters(done_at) WHERE done_at IS NOT NULL",
     "CREATE UNIQUE INDEX repeats ON letters(source, message_id) WHERE state IN ('new', 'taken', 'done')",
 )
-_RESET = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken_session = NULL,
-    taken_conversation = NULL, taken_at = NULL"""
-_REPEAT = """SELECT * FROM letters WHERE state IN ('new', 'taken', 'done') AND source = ? AND message_id = ?
+_REPEAT = """SELECT letters.*, COALESCE(inbox_edits.original_destination, letters.destination) AS repeat_destination,
+    CASE WHEN inbox_edits.letter_id IS NULL THEN letters.reply_to ELSE inbox_edits.original_reply END AS repeat_reply
+    FROM letters LEFT JOIN inbox_edits USING (letter_id)
+    WHERE state IN ('new', 'taken', 'done') AND source = ? AND message_id = ?
     AND (done_at IS NULL OR done_at > ?)"""
 
 
@@ -55,12 +61,14 @@ class MailIndex:
     def __init__(self, path: Path, *, has_packs: bool) -> None:
         self.uri = f"{path.as_uri()}?mode=rw"
         self.available = True
+        self.inbox = InboxIndex(self.connection)
         if path.exists():
             try:
                 with self.connection() as db:
                     schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE name IN ('letters', 'waiting', 'done', 'repeats')")}
                     version = db.execute("PRAGMA user_version").fetchone()[0]
                     if db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and version == _VERSION and schema == set(_STATEMENTS):
+                        install_inbox_index(db)
                         return
             except PostError:
                 if self.available:
@@ -75,6 +83,7 @@ class MailIndex:
             for statement in _STATEMENTS:
                 db.execute(statement)
             db.execute(f"PRAGMA user_version = {_VERSION}")
+            install_inbox_index(db)
 
     @contextmanager
     def connection(self, *, create: bool = False) -> Iterator[sqlite3.Connection]:
@@ -94,6 +103,8 @@ class MailIndex:
     def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, at: float, cutoff: float) -> str:
         with self.connection() as db:
             db.execute("UPDATE letters SET state = 'expired' WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [reader.guardian, message_id, cutoff])
+            if receipt := deleted_receipt(db, reader.guardian, message_id, cutoff):
+                return receipt
             inserted = db.execute(
                 """INSERT INTO letters (letter_id, source, source_session, destination, destination_key, message_id, reply_to, reply_session, first_line, state, saved_at, manifest_digest)
                    SELECT ?, ?, ?, ?, ?, ?, ?, (SELECT source_session FROM letters WHERE letter_id = ?), ?, 'new', ?, ?
@@ -126,7 +137,7 @@ class MailIndex:
 
     @staticmethod
     def receipt(row: sqlite3.Row, destination: Mailbox, reply_to: str | None, digest: str) -> str:
-        if row["destination"] != destination.model_dump_json() or row["reply_to"] != reply_to or row["manifest_digest"] != digest:
+        if row["repeat_destination"] != destination.model_dump_json() or row["repeat_reply"] != reply_to or row["manifest_digest"] != digest:
             raise PostError("This message ID already names a different letter", code="conflict")
         return row["letter_id"]
 
@@ -169,13 +180,13 @@ class MailIndex:
     def put_back(self, letter_id: str, guardian: str, taken_at: float) -> sqlite3.Row | None:
         with (
             self.connection() as db,
-            closing(db.execute(f"{_RESET} WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ? RETURNING *", [letter_id, guardian, taken_at])) as cursor,
+            closing(db.execute(f"{RESET_LETTER} WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ? RETURNING *", [letter_id, guardian, taken_at])) as cursor,
         ):
             return cursor.fetchone()
 
     def release_missing(self, letter_id: str, session: str) -> None:
         with self.connection() as db:
-            db.execute(f"{_RESET} WHERE letter_id = ? AND state = 'taken' AND taken_session = ?", [letter_id, session])
+            db.execute(f"{RESET_LETTER} WHERE letter_id = ? AND state = 'taken' AND taken_session = ?", [letter_id, session])
 
     def finish(self, letter_id: str, guardian: str, session: str, at: float, note: str | None) -> sqlite3.Row | None:
         with (
@@ -192,6 +203,8 @@ class MailIndex:
 
     def expire(self, cutoff: float) -> str | None:
         with self.connection() as db:
+            if db.execute("SELECT 1 FROM inbox_deleted WHERE done_at <= ? LIMIT 1", [cutoff]).fetchone():
+                db.execute("DELETE FROM inbox_deleted WHERE done_at <= ?", [cutoff])
             row = db.execute("SELECT letter_id, state FROM letters WHERE done_at <= ? ORDER BY state = 'expired', done_at LIMIT 1", [cutoff]).fetchone()
             if row is None:
                 return None

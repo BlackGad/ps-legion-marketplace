@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from legion.services.post._mailbox import Mailbox
 
@@ -10,6 +10,8 @@ class Envelope(BaseModel):
 
     letter_id: str
     sequence: int
+    revision: int = Field(default=0, exclude=True)
+    waiting_since: float | None = Field(default=None, exclude=True)
     source: Mailbox
     source_session: str
     destination: Mailbox

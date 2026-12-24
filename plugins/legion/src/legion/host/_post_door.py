@@ -12,20 +12,23 @@ from contextlib import (
     contextmanager,
     suppress,
 )
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
+from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_notices import PostNotices, Wake
-from legion.host._post_summary import mail_summary
 from legion.host._post_submission import PostSubmission
+from legion.host._post_summary import mail_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
@@ -37,13 +40,19 @@ from legion.services.post import (
     Reader,
     Upload,
 )
+from legion.services.post._inbox import Inbox
+from legion.services.post._inbox_models import (
+    InboxChanged,
+    InboxLetter,
+    InboxListing,
+    InboxRequest,
+)
 from legion.services.post._manifest import METADATA_LIMIT
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_removed import SessionRemovedError
 from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
-
 
 _LETTERS = "/post/letters"
 
@@ -87,6 +96,8 @@ class PostDoor:
     def mount(self, app: FastAPI) -> None:
         app.add_exception_handler(PostError, self.refused)
         app.add_api_route("/post/summary", self.summary, methods=["POST"])
+        app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None)
+        app.add_api_route("/post/guardian/inbox", self.guardian_inbox, methods=["POST"], response_model=None)
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
         app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
@@ -194,7 +205,16 @@ class PostDoor:
 
         def read() -> str:
             reader = self.reader(self.verify(request), include_repositories=False)
-            return mail_summary(self.require_post(), self.stores.sessions, reader, repository)
+            post = self.require_post()
+            summary = mail_summary(post, self.stores.sessions, reader, repository)
+            if repository is not None:
+                return summary
+            ids = [row.letter_id for row in self.inbox(post).attention()]
+            if not ids:
+                return summary
+            count = len(ids)
+            words = "letter in the Inbox needs" if count == 1 else "letters in the Inbox need"
+            return f"{count} {words} you. IDs: {', '.join(ids)}\n{summary}"
 
         return await self.work(read)
 
@@ -270,3 +290,70 @@ class PostDoor:
         except (ValueError, RecursionError):
             raise PostError("Post needs a JSON note or an empty body") from None
         return await self.work(lambda: self.require_post().finish(reader, letter_id, note))
+
+    def inbox(self, post: Post) -> Inbox:
+        def known(mailbox: Mailbox) -> bool:
+            try:
+                known = mailbox.known(self.stores.guardians)
+            except PostError:
+                return False
+            return mailbox.guardian is not None or (mailbox.repository is not None and known.repository is not None and same_path(mailbox.repository, known.repository))
+
+        def activity(session: str) -> datetime | None:
+            try:
+                return self.stores.sessions.read(session).last_activity
+            except (OSError, ValueError):
+                return None
+
+        return Inbox(post, known, activity)
+
+    async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+        if "legion-call-id" in request.headers:
+            raise HTTPException(403, "Use the Guardian's Inbox tool")
+        return await self.inbox_request(request, owner=True)
+
+    async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+        await self.work(partial(self.verify, request))
+        return await self.inbox_request(request, owner=False)
+
+    async def inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+        body = await read_metadata(request)
+        try:
+            query = InboxRequest.model_validate_json(body)
+        except ValidationError:
+            raise PostError("Post needs a valid Inbox request") from None
+        post = self.require_post()
+        inbox = self.inbox(post)
+
+        def perform() -> InboxListing | InboxLetter | InboxChanged:
+            action = query.action
+            if action in ("list", "finished") or (owner and action == "all"):
+                return inbox.list(query)
+            if owner and action == "delete_finished":
+                return InboxChanged(changed=post.inbox_delete_finished(query.finished))
+            if action == "open" and query.letter_id:
+                return inbox.open(query.letter_id)
+            if action in ("give", "put_back", "delete") and query.selection:
+                destination = None
+                if action == "give":
+                    destination = Mailbox(guardian=query.guardian).known(self.stores.guardians)
+                changed = post.inbox_change(query.selection, action, destination.guardian if destination else None)
+                if changed and destination:
+                    self.notices.start(destination, "", None)
+                current = None if changed else inbox.current(query.selection.letter_id)
+                return InboxChanged(changed=changed, current=current)
+            raise PostError("Choose an Inbox action and supply its letter ID and revision")
+
+        if owner and query.action == "file" and query.selection and query.part_id:
+            selection, part_id = query.selection, query.part_id
+            with ExitStack() as resources:
+
+                def open_inbox_file() -> PostFile:
+                    attachment = post.inbox_attachment(selection, part_id)
+                    resources.callback(attachment.stream.close)
+                    return PostFile(attachment, request.headers.getlist("range"))
+
+                response = await self.work(open_inbox_file)
+                resources.pop_all()
+                return response
+        return await self.work(perform)

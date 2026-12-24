@@ -3,8 +3,8 @@ import hashlib
 import json
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
-from datetime import UTC, datetime
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from time import perf_counter
@@ -22,6 +22,7 @@ from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._service_state import ServiceState
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import MailStore
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
@@ -521,3 +522,55 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         eventually(lambda: len(tried) == 2, "the second wake attempt")
         assert set(tried) == {first.conversation_id, second.conversation_id}
         assert caplog.messages.count("Letter saved; wake failed.") == 1
+
+
+def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClient) -> None:
+    source = mailbox(tmp_path, "source", "sender")
+    target = mailbox(tmp_path, "target")
+    launch = caller(tmp_path, source, guardian="sender")
+    assert launch.call_id
+    headers = {CALL_HEADER: launch.call_id}
+    sent = client.post(LETTERS, data=pack(target), files=PARTS, headers=headers)
+    assert sent.status_code == 200
+    letter_id = sent.json()["letter_id"]
+    GuardianStore(tmp_path).guardian_profile("keeper").unlink()
+    response = client.post("/post/owner/inbox", json={"action": "list"})
+    assert response.status_code == 200
+    assert response.json()["letters"][0]["reason"] == "keeper is deleted"
+    assert response.json()["letters"][0]["letter_id"] == letter_id
+    assert f"1 letter in the Inbox needs you. IDs: {letter_id}" in client.post("/post/summary", content="null", headers=headers).json()
+    assert client.post("/post/owner/inbox", json={"action": "list"}, headers=headers).status_code == 403
+
+
+def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_path: Path, client: TestClient) -> None:
+    source = mailbox(tmp_path, "source", "sender")
+    target = mailbox(tmp_path, "target")
+    sender = proof(caller(tmp_path, source, guardian="sender"))
+    keeper = proof(caller(tmp_path, target))
+    sent = client.post(LETTERS, data=pack(target), files=PARTS, headers=sender)
+    letter_id = sent.json()["letter_id"]
+    assert client.post(f"{LETTERS}/{letter_id}/take", headers=keeper).is_success
+    before = client.post("/post/owner/inbox", json={"action": "open", "letter_id": letter_id}).json()["row"]
+    assert client.post(f"{LETTERS}/{letter_id}/done", json={"note": "Read"}, headers=keeper).is_success
+
+    route = "/post/guardian/inbox"
+    assert client.post(route, json={"action": "finished"}).status_code == 403
+    rows = client.post(route, json={"action": "finished", "guardian": "keeper"}, headers=sender).json()["letters"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["note"] == "Read"
+    assert row["letter_id"] == letter_id
+    assert "message_id" not in row
+    assert "taken_session" not in row
+    select = {"letter_id": letter_id, "revision": row["revision"]}
+    assert client.post(route, json={"action": "delete_finished", "finished": [select]}, headers=sender).status_code == 400
+
+    stale = {"letter_id": letter_id, "revision": before["revision"]}
+    changed = client.post(route, json={"action": "put_back", "selection": stale}, headers=sender).json()
+    assert changed == {"changed": False, "current": row}
+
+    details = client.post(route, json={"action": "open", "letter_id": letter_id}, headers=sender).json()
+    assert details["manifest"]["parts"][0]["display_name"] == "note.bin"
+    assert details["damaged_parts"] == []
+    file = client.post("/post/owner/inbox", json={"action": "file", "selection": select, "part_id": "note"})
+    assert file.content == PARTS["note"]

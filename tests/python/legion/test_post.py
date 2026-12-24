@@ -6,14 +6,12 @@ import sqlite3
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from ps.di import DI
-from pydantic import ValidationError
-
 from legion.services.post import (
     Mailbox,
     MailStore,
@@ -24,7 +22,10 @@ from legion.services.post import (
     Reader,
     register_post,
 )
-
+from legion.services.post._inbox import Inbox
+from legion.services.post._inbox_models import InboxRequest, InboxSelection
+from ps.di import DI
+from pydantic import ValidationError
 
 _DAY = 24 * 60 * 60
 _SENDER = Reader("sender", "1000", "sender-chat")
@@ -391,3 +392,80 @@ def test_unsafe_index_is_refused_and_names_and_text_are_display_only(tmp_path: P
         Manifest(text="", parts=[part(b""), part(b"")])
     for text in ("file:///local", "cid:missing"):
         assert Manifest(text=text).text == text
+
+
+def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> None:
+    clock = Clock()
+    clock.now += 10 * _DAY
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        waiting = send(post, "waiting")
+        taken = send(post, "taken")
+        post.take(_FIRST, taken)
+        unaddressed = send(post, "unaddressed", destination=Mailbox())
+        disappeared = send(post, "deleted-recipient", destination=Mailbox(guardian="moss"))
+        gone_folder = send(post, "deleted-folder", destination=Mailbox(repository=tmp_path / "gone"))
+        clock.now += _DAY
+        recent = send(post, "recent")
+
+        inbox = Inbox(post, lambda destination: destination.guardian == "keeper", lambda _: datetime.fromtimestamp(clock.now - 2 * _DAY, UTC), clock)
+        attention = inbox.list(InboxRequest(action="list"))
+        expected = {
+            waiting: "Waiting since yesterday",
+            taken: "Taken by keeper, last active 2 days ago",
+            unaddressed: "Choose a Guardian",
+            disappeared: "moss is deleted",
+            gone_folder: "gone is deleted",
+        }
+        assert {row.letter_id: row.reason for row in attention.letters} == expected
+        assert inbox.attention() == attention.letters
+        assert attention.other_count == 1
+        assert [row.letter_id for row in inbox.list(InboxRequest(action="all")).letters] == [*expected, recent]
+
+
+def test_inbox_changes_hold_the_revision_and_preserve_repeat_addresses(tmp_path: Path) -> None:
+    clock = Clock()
+    original = Mailbox(guardian="keeper", repository=tmp_path)
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        letter_id = send(post, destination=original)
+        new = post.inbox_letter(letter_id).envelope
+        taken = post.take(_FIRST, letter_id).envelope
+        post.put_back(_FIRST, letter_id, taken.taken_at or 0)
+        stale = InboxSelection(letter_id=letter_id, revision=new.revision)
+        assert post.inbox_change(stale, "delete") is False
+
+        clock.now += _DAY
+        inbox = Inbox(post, lambda _: True, lambda _: None, clock)
+        assert [row.letter_id for row in inbox.attention()] == [letter_id]
+        current = post.inbox_letter(letter_id).envelope
+        latest = InboxSelection(letter_id=letter_id, revision=current.revision)
+        assert post.inbox_change(latest, "give", "moss")
+        moved = post.inbox_letter(letter_id).envelope
+        assert (moved.state, moved.source.guardian, moved.destination.guardian) == ("new", "sender", "moss")
+        assert moved.authority == "information"
+        assert moved.destination.repository == tmp_path
+        assert not inbox.attention()
+        assert send(post, destination=original) == letter_id
+        assert post.inbox_change(InboxSelection(letter_id=letter_id, revision=moved.revision), "delete")
+        assert not (storage(tmp_path) / f"pack-{letter_id}").exists()
+
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as reopened:
+        assert send(reopened, destination=original) == letter_id
+        assert not reopened.inbox_envelopes()
+        clock.now += 3 * _DAY
+        assert send(reopened, destination=original) != letter_id
+
+
+def test_finished_deletion_keeps_other_letters_when_one_selection_changed(tmp_path: Path) -> None:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        ids = [send(post, f"message-{number}") for number in range(2)]
+        for identifier in ids:
+            post.take(_FIRST, identifier)
+            post.finish(_FIRST, identifier, "Done")
+        rows = post.inbox_envelopes(finished=True)
+        selections = [InboxSelection(letter_id=row.letter_id, revision=row.revision) for row in rows]
+        assert post.inbox_change(selections[1], "delete")
+        assert not post.inbox_delete_finished(selections)
+        assert post.inbox_letter(selections[0].letter_id).envelope.note == "Done"
+        assert post.inbox_delete_finished(selections[:1])
+        assert not post.inbox_envelopes(finished=True)
