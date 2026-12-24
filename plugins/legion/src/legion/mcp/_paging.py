@@ -117,6 +117,9 @@ def _split(rendered: str, budget: int) -> list[str]:
             pages.append(rendered[start:end])
             start = end
         end += len(line)
+        while end - start > budget:
+            pages.append(rendered[start : start + budget])
+            start += budget
     pages.append(rendered[start:])
     return pages
 

@@ -203,8 +203,8 @@ status report and `action` selects what to do. `context`, `limits` and
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
 | `channel` | Returns the launch's channel, receiver state and a batch of unread owner messages. Marks the returned messages read. Read again while `more` is true. |
 | `channel_write` | `send` takes `text` or `files` (`path`, optional `as` of `photo`, `document` or `voice`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
-| `inbox` | List waiting, your taken or others’ taken letters, read one letter or save a file. |
-| `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. |
+| `inbox` | List waiting, your taken or others’ taken letters, read one letter or save a file. Read what the owner’s topics want. |
+| `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
 | `inbox_owner` | On the owner’s word, list, open, give, put back or delete a letter across Guardians. |
 
 Client permissions work by tool name, so a noun's reads and its writes

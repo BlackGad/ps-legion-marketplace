@@ -1,10 +1,16 @@
+import json
 from dataclasses import replace
 from pathlib import Path
 
 from legion.core._home import resolve_directory
 from legion.services.post import Envelope, Post, Reader
+from legion.services.post._clean_text import short_name
 from legion.services.sessions._session import activity_text
 from legion.services.sessions._session_store import SessionStore
+
+TOPIC_LINES = 5
+TEXT_LIMIT = 120
+TOPICS_LATE = "Topics were not read in time. Read `inbox` topics before deciding that none fits."
 
 
 def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
@@ -33,11 +39,31 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
     return "\n".join(lines)
 
 
+def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: float) -> str:
+    current = post.topics.preview(reader, repository, wait)
+    lines = []
+    if current.texts:
+        if repository is None:
+            lines.append("Topics for general news. For news of one repository use its list and pass `repo` on both calls.")
+        else:
+            lines.append("Topics for news of this repository. Pass it as `repo` on both calls.")
+        for item in current.texts[:TOPIC_LINES]:
+            shown = item.text if len(item.text) <= TEXT_LIMIT else item.text[: TEXT_LIMIT - 1] + "…"
+            lines.append(f"- {item.id} · {json.dumps(shown, ensure_ascii=False)}")
+        if len(current.texts) > TOPIC_LINES or any(len(item.text) > TEXT_LIMIT for item in current.texts):
+            lines.append(f"Preview of {len(current.texts)} texts. Read all of `inbox` topics before deciding that none fits.")
+        else:
+            lines.append(f"Topic list version: {current.version}")
+    if current.failed or current.unconfirmed:
+        lines.append(f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived).")
+    return "\n".join(lines)
+
+
 def preview(letter: Envelope, reader: Reader) -> str:
     source = letter.source.guardian if letter.source else f"channel {letter.source_channel} · {letter.source_name}"
     line = f"- {letter.letter_id} · {source} · {letter.first_line}"
     if letter.topic_name:
-        line += f" · topic {letter.topic_name}"
+        line += f" · topic {json.dumps(short_name(letter.topic_name), ensure_ascii=False)}"
     if letter.source_session == reader.session:
         line += " · from this session"
     if letter.reply_to and letter.reply_session:

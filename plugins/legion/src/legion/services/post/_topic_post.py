@@ -43,6 +43,13 @@ class TopicPost:
         self.clock = clock
         self.outgoing = outgoing
 
+    # Only reads, so a session's context never holds up a writer.
+    def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
+        repository = self.catalog.repository(place)
+        addresses = self.catalog.addresses()
+        with self.index.connection(wait=wait) as db:
+            return self.current(db, reader, repository, self.reachable(self.catalog.topics(db), addresses, reader, repository))
+
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.catalog.repository(place)
         addresses = self.catalog.addresses()
@@ -94,7 +101,11 @@ class TopicPost:
             current = self.current(db, reader, repository, reachable)
             counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                return SendReceipt(message_id=message.id, status="current", current=current, **counts)
+                if message.reply_to is None:
+                    answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
+                else:
+                    answer = "Nothing sent. Retry answer with the same letter_id, message_id and content."
+                return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
             route = None
             if message.reply_to is not None:
                 route = self.way_back(db, reader, message.reply_to, addresses)
