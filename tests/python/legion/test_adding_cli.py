@@ -79,7 +79,7 @@ from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.installation import _update
+from legion.services.installation import _tool_install, _update
 from legion.services.launch import _start
 from legion.services.launch._plan import LaunchPlan
 from legion.services.launch._request import LaunchRequest
@@ -97,7 +97,7 @@ from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
 from legion.services.runs._named_run import MemberCommand, NamedRun
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status import status
+from legion.services.lifecycle import _targets
 from legion.services.stores import Stores
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
@@ -338,16 +338,16 @@ def test_catalog_refuses_a_linked_skill_folder(sample: Agent, packaged_fixture: 
 
 
 @pytest.mark.usefixtures("client_environment")
-def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
+def test_install_targets_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
     plugin = packaged_fixture / "plugins/legion"
     descriptor = plugin / "skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/.sample")
-    assert sample.tool in {entry.tool for entry in status(tmp_path, Stores(tmp_path)).outlanders}
+    assert sample.tool in {tool.id for tool in _tool_install.load_tools() if _targets.outlander(tmp_path, tool) is not None}
     index = plugin / "tools.json"
     data = json.loads(index.read_bytes())
     data["tools"] = [entry for entry in data["tools"] if entry["id"] != sample.tool]
     index.write_text(json.dumps(data), encoding="utf-8")
-    assert sample.tool not in {entry.tool for entry in status(tmp_path, Stores(tmp_path)).outlanders}
+    assert sample.tool not in {tool.id for tool in _tool_install.load_tools() if _targets.outlander(tmp_path, tool) is not None}
     descriptor.with_name("limits.py").write_text("raise AssertionError('unlisted reader executed')", encoding="utf-8")
     with pytest.raises(ValueError, match=r"fixture.*run legion update"):
         load_limits(sample.tool)

@@ -853,7 +853,7 @@ class Runner:
         upgrade.check_tool(version)
         require(upgrade.installed_click() == updated_pin, f"legion {version} did not install Click {updated_pin}")
         status = json.loads(upgrade.legion("status", "--json", owner=True))["data"]
-        require(Path(status["settings"]["path"]).resolve() == (upgrade.home / ".legion/configuration/personalisation.json").resolve(), "status used the wrong home")
+        require(Path(status["legion"]["folder"]).resolve() == (upgrade.home / ".legion").resolve(), "status used the wrong home")
 
         # Run the MCP client in the original checkout's project environment.
         client = """
@@ -930,8 +930,10 @@ asyncio.run(main())
 
     def check_status(self, cwd: Path | None = None) -> None:
         report = json.loads(self.legion("status", "--json", owner=True, cwd=cwd))["data"]
-        require(report["settings"]["state"] == "ok", "home settings are unavailable")
-        require(report["problems"] == [], f"Status reported setup problems: {report['problems']}")
+        require(report["accounts"], "home accounts are unavailable")
+        # The installed-client suite does not register a service or sign in to subscriptions.
+        issues = [issue for issue in report["issues"] if issue["code"] not in {"service.stopped", "account.signed_out"}]
+        require(not issues, f"Status reported setup problems: {issues}")
 
     def setup_first(self) -> str:
         output = self.setup_accounts()
@@ -1351,7 +1353,7 @@ asyncio.run(main())
         self.check_wiki(WIKI_TAG)
         require(json.loads(pointer.read_text(encoding="utf-8"))["hub_path"] == "~/.legion/knowledge", "wrong wiki hub pointer")
         require((hub / "topics").is_dir() and all((hub / name).is_file() for name in ("wikis.json", "_index.md", "log.md")), "wiki hub files missing")
-        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["legion"]["knowledge"]
         require(status == {"state": "on", "hub": "ready", "hub_repository": True, "missing_accounts": []}, f"unexpected wiki status: {status}")
         return output
 
@@ -1382,7 +1384,7 @@ asyncio.run(main())
         require(hub.is_dir(), "disabling knowledge removed the wiki hub")
         require(pointer.read_bytes() == pointer_before, "disabling knowledge changed the wiki pointer")
         self.check_wiki_removed()
-        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["legion"]["knowledge"]
         require(status["state"] == "off", f"expected knowledge off: {status}")
         return output
 
@@ -1402,7 +1404,7 @@ asyncio.run(main())
         if not repeat:
             self.restore_wiki_accounts("--no-knowledge")
             self.manual_wiki()
-        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["legion"]["knowledge"]
         require(status["state"] == "off", f"expected knowledge off: {status}")
         output = self.legion("uninstall", "--yes")
         for tool, folder in self.wiki_accounts():

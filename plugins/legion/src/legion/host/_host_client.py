@@ -1,30 +1,37 @@
 import httpx
 from filelock import Timeout as LockTimeout
 
-from legion.core._service_contract import COMMAND_FAILED
+from pathlib import Path
+
+from legion.core._service_contract import COMMAND_FAILED, SHUTDOWN_SECONDS
 from legion.host._health import Health
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
-from legion.host._server import SHUTDOWN_SECONDS
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.services.status._models import ServiceReading, ServiceStatus
 
 
 class HostClient:
     def __init__(self, folder: ServiceFolder) -> None:
         self.folder = folder
 
-    def status(self) -> Result:
-        with httpx.Client(timeout=1, trust_env=False) as client:
-            stopped = Result(code=1, message="Legion service is not running")
-            state = self._published_state(stopped)
-            if isinstance(state, Result):
-                return state
-            try:
+    def health(self, *, verify_running: bool = False) -> Health | Result:
+        stopped = Result(code=1, message="Legion service is not running")
+        state = self._published_state(stopped) if verify_running else self._receipt(stopped)
+        if isinstance(state, Result):
+            return state
+        try:
+            with httpx.Client(timeout=1, trust_env=False) as client:
                 response = client.get(f"http://{state.address}/status", headers={"Authorization": state.authorization})
                 response.raise_for_status()
-                health = Health.model_validate_json(response.content)
-            except (OSError, ValueError, httpx.HTTPError):
-                return self._unanswered(stopped)
+                return Health.model_validate_json(response.content)
+        except (OSError, ValueError, httpx.HTTPError):
+            return self._unanswered(stopped) if verify_running else Result(code=COMMAND_FAILED, message="The Legion service did not answer")
+
+    def status(self) -> Result:
+        health = self.health(verify_running=True)
+        if isinstance(health, Result):
+            return health
         post = "available" if health.post_available else "unavailable"
         return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})\nPost: {post}")
 
@@ -45,6 +52,15 @@ class HostClient:
         except (OSError, httpx.HTTPError):
             return self._unanswered(ALREADY_STOPPED)
 
+    def _receipt(self, stopped: Result) -> ServiceState | Result:
+        try:
+            self.folder.check()
+            return self.folder.read()
+        except FileNotFoundError:
+            return stopped
+        except (OSError, ValueError):
+            return Result(code=COMMAND_FAILED, message="Legion service state is unavailable")
+
     def _published_state(self, stopped: Result) -> ServiceState | Result:
         try:
             self.folder.check()
@@ -64,3 +80,10 @@ class HostClient:
             return Result(code=COMMAND_FAILED, message=message) if self.folder.held() else stopped
         except OSError:
             return Result(code=COMMAND_FAILED, message="Legion service state is unavailable")
+
+
+def read_service(home: Path) -> ServiceReading:
+    health = HostClient(ServiceFolder(home)).health()
+    if isinstance(health, Health):
+        return ServiceReading(service=ServiceStatus(state="running", started_at=health.started_at), post_available=health.post_available)
+    return ServiceReading(service=ServiceStatus(state="stopped" if health.code == 1 else "unknown"), message=health.message)

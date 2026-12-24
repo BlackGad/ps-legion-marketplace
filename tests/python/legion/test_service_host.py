@@ -127,7 +127,7 @@ def test_status_and_stop_say_to_try_again_during_start(host: Host) -> None:
 def test_status_exits_two_when_interrupted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["legion.host", "status"])
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
-    monkeypatch.setattr(httpx, "Client", Mock(side_effect=KeyboardInterrupt))
+    monkeypatch.setattr(HostClient, "status", Mock(side_effect=KeyboardInterrupt))
     assert main() == 2
     assert capsys.readouterr().out.strip() == "Legion service command was interrupted"
 

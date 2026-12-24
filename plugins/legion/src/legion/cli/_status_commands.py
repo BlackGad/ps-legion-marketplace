@@ -6,7 +6,7 @@ from legion.cli._command_context import command_stores, owner_hint, select_home
 from legion.cli._report_command import report_options, show_report
 
 
-@click.command("status", help="Show accounts, channels, Guardians and this repository")
+@click.command("status", help="Check the health of Legion, accounts and workers")
 @report_options("Print the typed status report as JSON.")
 def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli.reports._status import StatusReport
@@ -14,11 +14,7 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
     select_home(context, as_json=as_json)
     stores = command_stores(context)
 
-    if not as_json:
-        from legion.services.lifecycle._lifecycle import first_run
-
-        first_run(stores.home, report_settings_errors=False)
-    show_report(context, StatusReport(Path.cwd(), stores, owner_hint(context)), as_json, no_color, width)
+    show_report(context, StatusReport(stores, owner_hint(context)), as_json, no_color, width)
 
 
 def _limit_check_progress(account: str) -> None:
@@ -42,3 +38,17 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
     select_home(context, as_json=as_json)
     report = LimitsReport(context.meta["session_home"], accounts, all_accounts=not as_json, progress=_limit_check_progress, command=owner_hint(context), details=details)
     show_report(context, report, as_json, no_color, width)
+
+
+def run_status_command(home: Path, args: list[str]) -> None:
+    from legion.cli import main
+
+    try:
+        code = main.main(["--home", str(home), *args], standalone_mode=False)
+        if code:
+            click.echo(f"Command exited with status {code}.", err=True)
+    except click.ClickException as error:
+        error.show()
+    except click.Abort:
+        click.echo("Cancelled.", err=True)
+    click.pause("Press any key to return to Status.")

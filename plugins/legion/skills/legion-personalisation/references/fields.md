@@ -24,7 +24,7 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 
 ## Check settings
 
-Never save secrets. Check each edit against the bundled schema. For a read-only check, run `legion status --json`. Check top-level `ok`, then read `data.problems` for each problem and its fix. A successful exit means status built the report.
+Never save secrets. Check each edit against the bundled schema. For a read-only check, run `legion status --json`. Check top-level `ok`, then read `data.issues` for each problem and its fix. A successful exit means status built the report.
 
 For a roster alone, use `legion account list` or `legion channel list`. Put `--home <home>` before the verb to select another home. Text status can finish pending setup, so use it when that work is intended.
 

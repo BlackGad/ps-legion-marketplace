@@ -10,7 +10,7 @@ from legion.console._cell import Cell
 class Action[T]:
     id: str
     label: Cell
-    run: Callable[[], T]
+    run: Callable[[], T] | None
     cells: list[Cell] = field(default_factory=list)
     enter: str = "Select"
     shortcuts: Sequence[Action[T]] = ()

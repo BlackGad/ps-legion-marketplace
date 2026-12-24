@@ -1,37 +1,43 @@
-from typing import Literal, Optional
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-)
+from pydantic import BaseModel, Field
 
-from legion.core._settings_models import (
-    Placement,
-)
-from legion.core._validate import (
-    Problem,
-)
-from legion.services.repository._repository import (
-    RepositoryMode,
-)
-from legion.services.sessions._session_handoff import HandoffState
-from legion.services.status._status_session import StatusSession
-from legion.services.strategy import (
-    StrategySummary,
-)
+from legion.core._settings_models import Placement, WorkerSystem
 
 
-class SettingsState(BaseModel):
-    model_config = ConfigDict(frozen=True)
+class IssueCode(StrEnum):
+    CHECK_FAILED = "check.failed"
+    SETTINGS_INVALID = "settings.invalid"
+    DESCRIPTORS_INVALID = "descriptors.invalid"
+    GUARDIAN_INVALID = "guardian.invalid"
+    HANDOVER_FAILED = "version.handover_failed"
+    SERVICE_STOPPED = "service.stopped"
+    POST_UNAVAILABLE = "post.unavailable"
+    KNOWLEDGE_UNAVAILABLE = "knowledge.unavailable"
+    ACCOUNT_SIGNED_OUT = "account.signed_out"
+    WORKER_NEEDS_DEPLOY = "worker.needs_deploy"
 
+
+class Fix(BaseModel, frozen=True):
+    command: str | None
+    needs_person: bool
+
+
+class Issue(BaseModel, frozen=True):
+    code: IssueCode
+    item: str
+    message: str
+    fix: Fix | None = None
+
+
+class SettingsState(BaseModel, frozen=True):
     state: Literal["ok", "missing", "unreadable", "invalid"]
     path: str
 
 
-class AccountStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class AccountStatus(BaseModel, frozen=True):
     id: str
     tool: str
     config_dir: str | None = None
@@ -39,82 +45,44 @@ class AccountStatus(BaseModel):
     worker: str | None = None
     placement: Placement = "local"
     login_file_present: bool | None = None
-    local_login_file_present: bool | None = Field(default=None, exclude=True)
     can_lead: bool = Field(default=False, exclude=True)
-    running: int = Field(default=0, exclude=True)
 
 
-class OutlanderStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    tool: str
-    config_dir: str
-    legion_version: Optional[str]
-
-
-class ChannelStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class WorkerStatus(BaseModel, frozen=True):
     id: str
-    kind: str
-    guardian: str
-    tools: list[str]
+    system: WorkerSystem | None = None
+    legion_version: str | None = None
 
 
-class RepositoryStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    mode: RepositoryMode = "none"
-    newest_tag: Optional[str] = None
-    handoff: HandoffState | None = None
+class ServiceStatus(BaseModel, frozen=True):
+    state: Literal["running", "stopped", "unknown"] = "unknown"
+    started_at: datetime | None = None
 
 
-class GuardianStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    id: str
-    sessions: list[StatusSession]
-
-
-class KnowledgeStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    state: Literal["on", "off", "not asked"]
-    hub: Optional[Literal["ready", "missing", "invalid"]] = None
-    hub_repository: Optional[bool] = None
-    missing_accounts: list[str]
+class ServiceReading(BaseModel, frozen=True):
+    service: ServiceStatus
+    post_available: bool | None = None
+    message: str = ""
 
 
-class DispatchStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    id: str
-    task: str | None
-    intent: str | None
-    account: str
-    mode: str
-    state: str
-    started: str | None
-    report: str
+class KnowledgeStatus(BaseModel, frozen=True):
+    state: Literal["on", "off", "not asked", "unknown"]
+    hub: Literal["ready", "missing", "invalid"] | None = None
+    hub_repository: bool | None = None
+    missing_accounts: list[str] = Field(default_factory=list)
 
 
-class RecentDispatchStatus(DispatchStatus):
-    ended: str
-
-
-class StatusReport(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    settings: SettingsState
-    accounts: list[AccountStatus]
-    outlanders: list[OutlanderStatus]
-    channels: list[ChannelStatus]
-    guardians: list[GuardianStatus]
-    more_sessions: int
-    repository: RepositoryStatus
+class LegionStatus(BaseModel, frozen=True):
+    version: str | None
+    service: ServiceStatus
+    post: str
     knowledge: KnowledgeStatus
-    strategy: Optional[StrategySummary] = None
-    dispatches: list[DispatchStatus]
-    recent_dispatches: list[RecentDispatchStatus]
-    problems: list[Problem]
-    warnings: list[str]
+    folder: str
+
+
+class StatusReport(BaseModel, frozen=True):
+    legion: LegionStatus
+    accounts: list[AccountStatus]
+    workers: list[WorkerStatus]
+    issues: list[Issue]
+    show_setup: bool = Field(default=False, exclude=True)

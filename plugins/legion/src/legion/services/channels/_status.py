@@ -15,7 +15,14 @@ from legion.core._validate import (
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.lifecycle import _targets
 
-from legion.services.status._models import ChannelStatus
+from pydantic import BaseModel
+
+
+class ChannelStatus(BaseModel, frozen=True):
+    id: str
+    kind: str
+    guardian: str
+    tools: list[str]
 
 
 def channel_token_warnings(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], channels: list[ChannelDescriptor]) -> list[str]:

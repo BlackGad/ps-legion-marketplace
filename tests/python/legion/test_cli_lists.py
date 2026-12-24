@@ -10,7 +10,8 @@ from app_fakes import make_link
 from cli_runner import run
 from legion.core._generated import owner_shell_literal
 from legion.core._output import error_line
-from legion.services import status as status_service
+from legion.host._host_client import read_service
+from legion.services.status import _settings
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
@@ -51,8 +52,8 @@ def test_account_list_prints_one_aligned_row_per_account(parity_home: tuple[Path
 
 
 def test_account_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = parity_home
-    expected = status(repo, Stores(home)).model_dump(mode="json")["accounts"]
+    _repo, home = parity_home
+    expected = status(Stores(home), read_service).model_dump(mode="json")["accounts"]
     assert run(["--home", str(home), "account", "list", "--json", "--width", "9", "--no-color"]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["data"] == expected
@@ -101,11 +102,10 @@ def test_channel_list_prints_kind_guardian_and_supported_tools(parity_home: tupl
     assert len(lines) == 3
 
 
-def test_channel_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = parity_home
+def test_channel_list_json_includes_supported_tools(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _repo, home = parity_home
     add_guardian(home)
-    expected = status(repo, Stores(home)).model_dump(mode="json")["channels"]
-    assert expected
+    expected = [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
     assert run(["--home", str(home), "channel", "list", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"] == expected
 
@@ -136,14 +136,12 @@ def test_empty_json_list_is_an_empty_array(tmp_path: Path, capsys: pytest.Captur
     assert json.loads(capsys.readouterr().out) == {"ok": True, "data": [], "warnings": [], "error": None}
 
 
-def test_settings_problems_are_counted_and_point_to_status(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = parity_home
-    count = len(status(repo, Stores(home)).problems)
-    assert count > 0
-    assert run(["--home", str(home), "channel", "list"]) == 0
-    output = capsys.readouterr()
-    assert output.out == ""
-    assert output.err == f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them.\n"
+def test_channel_list_explains_a_missing_guardian(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, home = parity_home
+    assert run(["--home", str(home), "channel", "list", "--json"]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["data"] == []
+    assert any("no usable Guardian profile" in warning for warning in answer["warnings"])
 
 
 def test_json_keeps_the_problem_note_on_stderr(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -151,7 +149,7 @@ def test_json_keeps_the_problem_note_on_stderr(parity_home: tuple[Path, Path], c
     assert run(["--home", str(home), "account", "list", "--json"]) == 0
     output = capsys.readouterr()
     assert json.loads(output.out)["warnings"] == []
-    assert output.err.endswith("found. Run legion status to see them.\n")
+    assert output.err == ""
 
 
 def test_error_line_flattens_and_keeps_one_prefix() -> None:
@@ -159,14 +157,14 @@ def test_error_line_flattens_and_keeps_one_prefix() -> None:
 
 
 def test_a_failed_report_prints_a_text_error(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(_repo: Path, _home: Path | None, **_options: object) -> None:
-        raise OSError("cannot read the repository")
+    def broken(_home: Path) -> None:
+        raise OSError("cannot read home settings")
 
-    monkeypatch.setattr(status_service, "status", broken)
+    monkeypatch.setattr(_settings, "settings_status", broken)
     assert run(["--home", str(tmp_path), "account", "list"]) == 1
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err == "Error: cannot read the repository\n"
+    assert output.err == "Error: cannot read home settings\n"
 
 
 def write_session(home: Path, identifier: str, folder: Path, last_used: datetime, *, title: str | None = None) -> None:

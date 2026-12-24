@@ -4,6 +4,7 @@ from pathlib import Path
 from legion.core._generated import owner_shell_literal
 from legion.core._home import hint_needs_home
 
+SHUTDOWN_SECONDS = 3
 SERVICE_COMMANDS = ("status", "register", "stop", "unregister")
 SERVICE_FOLDER = Path(".legion/service")
 CHECK = "check"

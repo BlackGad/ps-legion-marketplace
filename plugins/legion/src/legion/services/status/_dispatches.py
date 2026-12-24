@@ -3,7 +3,22 @@ from pathlib import Path
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
 
-from legion.services.status._models import DispatchStatus, RecentDispatchStatus
+from pydantic import BaseModel
+
+
+class DispatchStatus(BaseModel, frozen=True):
+    id: str
+    task: str | None
+    intent: str | None
+    account: str
+    mode: str
+    state: str
+    started: str | None
+    report: str
+
+
+class RecentDispatchStatus(DispatchStatus, frozen=True):
+    ended: str
 
 
 def dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list[DispatchStatus]:

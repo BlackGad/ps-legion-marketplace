@@ -71,14 +71,14 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
-| `account list`, `channel list` | Add `--json` for the same rows as `accounts` and `channels` in the status report. |
+| `account list`, `channel list` | Add `--json` for structured account or channel rows. |
 | `guardian list`, `session list` | Add `--json` for the rows behind the console lists. |
 | `mcp <tool>` | Successful `overseer` calls and help print plain text. Other tool answers are JSON. |
 
 For a whole response, `data` matches the MCP tool result for the same operation and inputs.
 For example, `legion goals list --json` and `legion mcp goals -p action list`
 put the same goal list in `data`. Field names keep their spelling and case.
-Warnings that belong to a status report or takeover brief stay in
+Warnings that belong to a takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
@@ -193,7 +193,7 @@ status report and `action` selects what to do. `context`, `limits` and
 
 | Tool | Actions and inputs |
 | --- | --- |
-| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt. |
+| `status` | `view` is `overview` (default) or `takeover`. Takeover requires a Guardian launch receipt and accepts `repo` and `full`. |
 | `limits` | `accounts` lists the accounts to check. |
 | `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
 | `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
@@ -286,7 +286,7 @@ way, so learning one teaches the rest.
 | Group | Commands | For |
 | --- | --- | --- |
 | Start work | `legion`, `pick`, `run` | Open the overseer, choose which account leads it, or run an account's own CLI. |
-| See how things are | `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See machine and repository status, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
+| See how things are | `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
 | Keep Legion installed | `install`, `update`, `uninstall` | Set up, refresh or remove Legion. |
 | Accounts and machines | `account`, `remote`, `container` | Add, list, sign in to, rename or remove accounts; prepare SSH workers; approve container environments. |
 | Talking to the overseer | `channel` | List, add, remove or check the owner's chat bindings. |
@@ -340,7 +340,7 @@ the shared drawing engine. The text fits the terminal or a chosen `--width`.
 | Shared console lists have aligned columns when space permits and labelled fields at narrow widths. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Run legion account add to see the tools.` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
-| Status names what is wrong and gives one fix on the next line. | See below. |
+| Status shows each problem and its fix beside the affected item. | See below. |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
 
@@ -411,35 +411,29 @@ account profile repairs, the first settings and notes when missing, the knowledg
 (`--knowledge` or `--no-knowledge`), the `legion` command and its PATH
 entry, and the home's version record. One plan, one yes, safe to run again.
 
-The bare launcher and text `status` finish safe steps, such as restoring missing
+The bare launcher finishes safe steps, such as restoring missing
 notes. The finish plan, its results and any approval notice go to standard
 error. A failed finish step gives a `First-run check:` diagnostic and stops
 there: blocked or approval work shows after the first pass where the safe
-steps succeed, together with the version record. The launcher or status report can still succeed. Install shows
+steps succeed, together with the version record. The launcher can still succeed. Install shows
 known failures in the plan, and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 
-`status` checks the settings file and what it refers to, each Guardian's
-folder and profile, the Guardians that channels name, and this repository's
-project file. It uses the recorded worker systems to find workers that need
-`legion remote deploy <worker>` without contacting them.
-Each problem is followed by its fix, and the problems section
-ends with the count. A problem names
-accounts, workers, channels and Guardians by ID and quotes no other value
-from the settings file.
+Status reports the health of Legion, its accounts and SSH workers. It checks
+the home settings and Guardian records. Recorded worker settings identify older
+worker setups without an SSH connection. Status reads local sign-in file
+presence when the tool supports it. Unknown sign-in state is informational.
 
-A script runs `legion status --json` and reads `data.problems`: a list of
-`{"problem": ..., "fix": ...}` objects, empty when everything is valid.
-`data.warnings` keeps things worth knowing that do not make setup invalid,
-such as a stray bot token file. `status` exits 0 whenever it could build
-the report. The MCP overview returns the same report. Text status in a
-fresh home ends with the first-account list and an example when a tool
-is found or its install recipe can start. Before a Guardian exists,
-status shows how to add an eligible local account or open a project
-with one. It includes a conditional sign-in command if none of the
-eligible local accounts is known to be signed in. Printed first-account
-commands include `--home` for an alternate home and preserve an explicit `--home`.
+`legion status --json` and the MCP overview give the same report. Read
+`data.issues` for each problem and fix. Status exits 0 when it builds the
+report. The Status page places fixes beside the affected row. Text prints
+the fix command below the row. A fresh home gets first-account guidance.
+Guidance uses the selected `--home` when an explicit home is needed.
+
+The takeover brief reads repository and project facts, dispatches and
+the current handoff. The lists for sessions, Guardians, channels,
+goals and backlog have their own commands.
 
 ### Push and author check in skills
 

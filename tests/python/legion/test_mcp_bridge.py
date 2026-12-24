@@ -403,13 +403,10 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
-    assert len(cli["accounts"]) == len(cli["dispatches"]) == 51
-    assert cli["problems"] == [
-        {"problem": "Worker worker-a was set up by an older Legion and needs an update.", "fix": "legion remote deploy worker-a"},
-        {"problem": "project.json schemaVersion: Field required", "fix": "Add this required field as defined in the bundled project.schema.json"},
-    ]
+    assert len(cli["accounts"]) == 51
+    assert set(cli) == {"legion", "accounts", "workers", "issues"}
+    assert any(issue["code"] == "worker.needs_deploy" for issue in cli["issues"])
     if view == "overview":
-        assert any("tag record" in warning for warning in cli["warnings"])
         assert expected == cli
 
     handoff.write_text("## Now\nUpdated handoff", encoding="utf-8")
@@ -458,7 +455,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
             collection = brief[name]
             assert len(collection["items"]) == 50
             assert collection["partial"] is True
-            assert collection["full_read"] == "legion status --json"
+            assert collection["full_read"] == ("legion account list --json" if name == "accounts" else "legion mcp status -p view takeover -p full true")
         assert brief["strategy"]["tags"]
         assert brief["files"]["handoff"] == {"path": str(handoff.resolve()), "state": "ok", "text": preview, "truncated": True}
 

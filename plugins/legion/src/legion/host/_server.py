@@ -11,13 +11,11 @@ from typing import Optional
 
 import uvicorn
 
+from legion.core._service_contract import SHUTDOWN_SECONDS
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
 from legion.host._service_state import LOOPBACK, ServiceState
 from legion.host._uvicorn_server import Server
-
-
-SHUTDOWN_SECONDS = 3
 
 
 class ServerRunner:

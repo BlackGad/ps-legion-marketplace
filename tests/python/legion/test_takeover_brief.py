@@ -542,7 +542,7 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
     brief = read_brief(capsys)
     assert brief["strategy"]["tags"] == {}
     assert brief["strategy"]["interrupted"] == "Legion's tag record is missing or unreadable; run legion repair"
-    assert brief["repository"] == {"root": str(repo.resolve()), "mode": mode}
+    assert brief["repository"] == {"root": str(repo.resolve()), "mode": mode, "newest_tag": None}
     assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main", "session": handoff_path(home).parent.name}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
@@ -581,10 +581,10 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     make_link(config, settings_target)
 
     assert run(["--home", str(home), "status", "--json"]) == 0
-    settings = json.loads(capsys.readouterr().out)["data"]["settings"]
-    assert settings["state"] == "ok"
+    report = json.loads(capsys.readouterr().out)["data"]
+    assert all(issue["code"] != "settings.invalid" for issue in report["issues"])
     brief = read_brief(capsys)
-    assert brief["settings"] == settings
+    assert brief["settings"] == {"state": "ok", "path": str(settings_path(home))}
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
 
 
@@ -656,11 +656,11 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
         assert brief["repository"]["root"] == root
         assert brief["inbox_pending"] is True
         assert brief["dispatches"]["partial"] is True
-        assert brief["dispatches"]["full_read"] == "legion status --json"
+        assert brief["dispatches"]["full_read"] == "legion mcp status -p view takeover -p full true"
         assert len(brief["dispatches"]["items"]) < 60
     assert snapshot(new.parent) == before
-    assert run(["--home", str(home), "status", "--json"]) == 0
-    assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]) == 60
+    assert run(["--home", str(home), "mcp", "status", "-p", "view", "takeover", "-p", "full", "true"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]["items"]) == 60
     assert run(["mcp", "inbox"]) == 0
     inbox = json.loads(capsys.readouterr().out)
     assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]

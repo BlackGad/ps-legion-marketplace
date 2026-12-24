@@ -20,17 +20,14 @@ from dispatch_fakes import external_dispatch, reserve
 from launch_fakes import register_launch, seed_guardian
 from launcher_fakes import only_on_path, write_executable
 from legion.core._process import process_started_at
-from legion.core._run import RunResult, run_command
+from legion.core._run import run_command
 from legion.core._strategy_models import TITLE_LIMIT
-from legion.mcp import _paging, _status_tool
+from legion.mcp import _paging
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
-from legion.services.installation import _uv_tool
-from legion.services.repository import _guard, _repository
+from legion.services.repository import _guard
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status import status
-from legion.services.stores import Stores
 from legion.services.strategy import backlog_list, goals_list
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -108,7 +105,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert status["annotations"]["readOnlyHint"] is True
     assert status["annotations"]["openWorldHint"] is True
     status_inputs = status["inputSchema"]["properties"]
-    assert set(status_inputs) == {"view", "repo", "page", "tag", "max_tokens", "session"}
+    assert set(status_inputs) == {"view", "repo", "page", "tag", "max_tokens", "session", "full"}
     assert status_inputs["page"]["minimum"] == status_inputs["page"]["default"] == 1
     assert status_inputs["max_tokens"]["anyOf"] == [{"minimum": 0, "type": "integer"}, {"type": "null"}]
     assert not status["inputSchema"].get("required")
@@ -224,16 +221,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)["data"]
-    assert expected["repository"]["mode"] == "Shared"
-    assert expected["repository"]["newest_tag"] == "0abcdefghi"
-    assert expected["repository"]["handoff"] is None
-    assert [row["id"] for row in expected["dispatches"]] == ["pending"]
-    assert expected["problems"] == [
-        {
-            "problem": "personalisation.json channels[0].guardian (channel main): no usable Guardian profile",
-            "fix": "Set guardian to the ID of an existing Guardian, or run legion channel remove --id main",
-        }
-    ]
+    assert set(expected) == {"legion", "accounts", "workers", "issues"}
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:
@@ -397,7 +385,7 @@ def test_limits_reads_the_selected_home(tmp_path: Path, monkeypatch: pytest.Monk
     anyio.run(check)
 
 
-@pytest.mark.parametrize(("tool", "arguments"), [("status", {}), ("goals", {"action": "list"}), ("backlog", {"action": "list"})])
+@pytest.mark.parametrize(("tool", "arguments"), [("status", {"view": "takeover"}), ("goals", {"action": "list"}), ("backlog", {"action": "list"})])
 def test_reads_refuse_a_folder_that_does_not_exist(tmp_path: Path, tool: str, arguments: dict[str, Any]) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
@@ -459,16 +447,17 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     assert any(message.get("method") == "notifications/progress" and message["params"]["progressToken"] == "4" for message in messages)
     assert [request for request, answer in sorted(answers.items()) if answer.get("isError")] == [8]
     first, second = (answers[request]["structuredContent"]["result"] for request in (3, 9))
-    assert first["warnings"]
-    assert first["repository"]["handoff"] == "ok"
-    assert not second["warnings"]
-    assert second["repository"]["handoff"] == "missing"
+    assert first == second
+    takeover = answers[4]["structuredContent"]["result"]
+    assert takeover["files"]["handoff"]["state"] == "ok"
+    assert takeover["repository"]["newest_tag"] is None
+    assert any("tag record" in warning for warning in takeover["warnings"])
     assert answers[5]["structuredContent"]["result"]["goals"]
     assert answers[6]["structuredContent"]["result"]["items"]
     assert answers[7]["structuredContent"]["result"][0]["account"] == "claude-a"
 
 
-@pytest.mark.parametrize(("module", "step"), [(_status_tool, "existing_folder"), (_paging, "resolve_directory"), (_paging, "atomic_write_bytes")])
+@pytest.mark.parametrize(("module", "step"), [(_paging, "atomic_write_bytes")])
 def test_a_slow_disk_step_of_a_read_leaves_other_tools_answering(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, step: str) -> None:
     reading, other_answered = threading.Event(), threading.Event()
     waited: list[bool] = []
@@ -497,21 +486,6 @@ def test_a_slow_disk_step_of_a_read_leaves_other_tools_answering(shared_repo: Pa
     assert all(waited)
 
 
-@pytest.mark.parametrize("module", [_repository, _uv_tool])
-def test_status_bounds_its_child_commands(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType) -> None:
-    limits: list[float | None] = []
-
-    def run(command: str, arguments: list[str], **options: Any) -> RunResult:
-        limits.append(options.get("timeout"))
-        return run_command(command, arguments, **options)
-
-    monkeypatch.setattr(module, "run_command", run)
-    monkeypatch.setattr(_uv_tool, "find_uv", lambda: sys.executable)
-    status(shared_repo, Stores(shared_repo.parent))
-    assert limits
-    assert all(limits)
-
-
 def repo_with_slow_git(bench: Bench, tmp_path: Path) -> Path:
     repo = tmp_path / "repository"
     for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
@@ -524,7 +498,7 @@ def repo_with_slow_git(bench: Bench, tmp_path: Path) -> Path:
 
 def test_a_cancelled_read_leaves_the_server_answering(connection: Connection, bench: Bench, tmp_path: Path) -> None:
     repo = repo_with_slow_git(bench, tmp_path)
-    connection.send("tools/call", {"name": "status", "arguments": {"repo": str(repo)}}, 3)
+    connection.send("tools/call", {"name": "goals", "arguments": {"action": "list", "repo": str(repo)}}, 3)
     pid = wait_pid(bench.logs / "grandchild.pid")
     connection.send("notifications/cancelled", {"requestId": 3})
     connection.send("tools/call", {"name": "limits", "arguments": {"accounts": ["copilot-a"]}}, 4)

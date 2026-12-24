@@ -39,7 +39,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 ## How a view becomes output
 
 - A report in `cli/reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
-- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Status and Limits load in the background. Guardians reads again after each action.
+- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Start reads the Status count in the background. Limits loads in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
@@ -113,13 +113,13 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 **Built** in all three forms. Each subscription gets one set of quota values. In the table, shared accounts begin on the reset row. In the stacked form, they follow the quotas. A subscription or standalone account without a reading shows only `unknown` in the quota fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
 
-**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
+**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status displays the Legion folder as `~/.legion`. JSON keeps the original path.
 
 The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
 
 Start and All sessions show the first read warning above the list. If there are more, a single summary gives their count and the session list command for the selected home. That command shows every warning.
 
-**Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
+**Built** on the worker row in Status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
 ## JSON
 
@@ -136,7 +136,7 @@ Each interactive page that shows something has a command with the same view:
 | Page | Command | |
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
-| Status | `legion status` | **Built**, with `--json`, the five most recently active saved sessions and a count of the rest |
+| Status | `legion status` | **Built**, with Legion, accounts, workers and typed issues in `--json` |
 | Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
@@ -150,7 +150,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 
 ### Problems and their fixes
 
-**Not built.** The data of `legion status` has one list, `issues`. The page, the text and JSON all read it.
+**Built.** The data of `legion status` has one list, `issues`. The page, the text and JSON all read it.
 
 ```json
 {
@@ -167,7 +167,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
-- `issues` takes the place of `data.problems` and of the section Problems, which are built today. The new Status shows no sessions.
+- Each issue appears beside its item. Use the session list for conversation activity.
 - Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
 - `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
 - The text form prints the fix below the item as a command.
@@ -183,8 +183,8 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
-| Limits and Status | **Built.** The quota table and status report, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| Status | **Not built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
+| Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
+| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty when another remains. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
@@ -230,7 +230,7 @@ Pages follow the same rules everywhere:
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 
-**Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. An explicit Guardian fills the Guardian choice. Launch opens the selected folder without project setup. Status reports repository facts from a subfolder and shows any project file problems. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
+**Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. An explicit Guardian fills the Guardian choice. Launch opens the selected folder without project setup. The takeover brief reports repository facts and project file problems from a subfolder. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
 **Not built.** Channel pairing still uses numbered prompts in the terminal.
 

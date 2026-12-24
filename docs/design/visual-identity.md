@@ -191,15 +191,15 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Not built.** Status shows whether Legion itself is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+**Built.** Status shows whether Legion is healthy on this computer. The takeover brief and roadmap show the work.
 
 ```text
 Status / 2 problems ───────────────────────────────────────────────────
 
 Legion ────────────────────────────────────────────────────────────────
-  Version         0.55.0  up to date
+  Version         0.55.0
   Service         Running  since yesterday 08:12
-  Post            Ready  3 channels connected
+  Post            Ready
   Knowledge       on
   Folder          ~/.legion
 
@@ -207,13 +207,13 @@ Accounts ───────────────────────�
   Account           Runs on         Plugin   State
 ❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
   ● codex-a         this computer   0.55.0   Ready
-  ● codex-box       container       0.55.0   Ready
-  ● claude-remote   build-box       0.54.0   Ready
+  ● codex-box       container       Unknown  Ready
+  ● claude-remote   build-box       Unknown  Unknown
 
 Workers ───────────────────────────────────────────────────────────────
   Worker            System          Legion   State
-  build-box         Windows         0.54.0   Older version   Update
-  mac-box           macOS           0.55.0   Ready
+  build-box         Unknown         Unknown  Older setup   Update
+  mac-box           macOS           Unknown  Ready
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────

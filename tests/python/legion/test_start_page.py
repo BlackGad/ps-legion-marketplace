@@ -29,13 +29,14 @@ from legion.core._launch_record import (
 )
 from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent
+from legion.host._host_client import read_service
 from legion.services import limits, status
+from legion.services.status._models import StatusReport
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
-from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
@@ -76,7 +77,7 @@ def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: 
     assert len(warnings) == 12
 
     with terminal(monkeypatch, "\x1b[A\r", columns=100, rows=24) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
     output = screen.getvalue()
     for label in ("Sessions", session.id, "Legion views", "Exit"):
         assert label in output
@@ -144,7 +145,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
         ),
     )
     with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
@@ -167,7 +168,7 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
         return 0
 
     with terminal(monkeypatch, "\x1b[Ba\r", columns=columns, rows=30) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
     assert "Continue on another account" in screen.getvalue()
 
@@ -208,7 +209,7 @@ def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_pa
         return 0
 
     with terminal(monkeypatch, "\x1b[B\x1b[Bxyes\r\r", rows=30):
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert list((SessionStore(tmp_path).sessions_folder() / deleted.id).iterdir()) == []
 
 
@@ -224,7 +225,7 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
         return 0
 
     with terminal(monkeypatch, "prx\x1b[B\x1b[B" + keys + "\r", rows=24, columns=100) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
     assert "[P] Unpin" in screen.getvalue()
     assert selected == [first.id]
     assert SessionStore(tmp_path).read(first.id).pinned == pinned
@@ -235,7 +236,7 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="Old title"))
     with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
     assert "Rename session" in screen.getvalue()
     assert "Old title" in screen.getvalue()
     assert SessionStore(tmp_path).read(entry.id).title == expected
@@ -259,7 +260,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
 
     exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
     with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
     assert read_guardian_launch(tmp_path, launch_id) is not None
@@ -302,20 +303,19 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     GuardianStore(home).create_guardian(Guardian("river", "River", ["Review changes"]), "# River")
-    report = status.status(tmp_path, Stores(home)).model_copy(update={"problems": [{"problem": "Worker needs an update", "fix": "Deploy the worker"}]})
+    report = status.status(Stores(home), read_service)
     started = Event()
     release = Event()
     reading = Lock()
     overlaps = []
 
-    def read(*_args: object, check_uv: bool = True, **_options: object) -> status.StatusReport:
-        if not check_uv:
-            if not reading.acquire(blocking=False):
-                overlaps.append("status")
-                return report
-            started.set()
-            release.wait()
-            reading.release()
+    def read(_stores: Stores, _read_service: object) -> StatusReport:
+        if not reading.acquire(blocking=False):
+            overlaps.append("status")
+            return report
+        started.set()
+        release.wait()
+        reading.release()
         return report
 
     monkeypatch.setattr(status, "status", read)
@@ -339,15 +339,11 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
                 pipe.send_text("\x1b[A\x1b[A\r\x03")
 
         checking = driver.submit(check)
-        assert start_page(tmp_path, Stores(home), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(home), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
         checking.result()
 
 
-def test_unreadable_status_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    def read(*_args: object, **_kwargs: object) -> status.StatusReport:
-        raise RepositoryError("status is unreadable")
-
-    monkeypatch.setattr(status, "status", read)
+def test_stopped_service_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -358,14 +354,14 @@ def test_unreadable_status_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, 
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_count)
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
         checking.result()
 
 
 def test_failed_preview_keeps_the_start_page_usable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     failed = Event()
 
-    def read(*_args: object, **_kwargs: object) -> status.StatusReport:
+    def read(*_args: object, **_kwargs: object) -> StatusReport:
         failed.set()
         raise RuntimeError("preview read failed")
 
@@ -380,7 +376,7 @@ def test_failed_preview_keeps_the_start_page_usable(monkeypatch: pytest.MonkeyPa
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_failure)
-        assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
         checking.result()
 
     assert "Legion views" in screen.getvalue()
@@ -429,7 +425,7 @@ def test_start_page_opens_the_status_report(monkeypatch: pytest.MonkeyPatch, tmp
                 pipe.send_text("\x1b[B" * 4 + "\r")
                 eventually(lambda: "Next: add your first account" in screen.getvalue(), "finished report", timeout=5)
             finally:
-                pipe.send_text("\r\x1b\r\x03")
+                pipe.send_text("\x1b\x1b\r")
 
         driving = driver.submit(visit)
         assert run(["--home", str(home)]) == 0
@@ -461,20 +457,18 @@ def test_first_session_restores_the_headings_after_scrolling(monkeypatch: pytest
         driving.result()
 
 
-def test_status_command_and_page_show_the_same_warning_before_the_report(
+def test_status_command_and_page_show_the_same_issue(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    warning = "The activity record could not be read."
-    report = status.status(tmp_path, Stores(tmp_path)).model_copy(update={"warnings": [warning]})
-    monkeypatch.setattr(status, "status", lambda *_, **_options: report)
+    warning = "Legion service is not running"
     words = ["--home", str(tmp_path)]
     assert run([*words, "status"]) == 0
     output = capsys.readouterr()
-    assert output.err == warning + "\n"
-    assert "Guardians" in output.out
+    assert output.err == ""
+    assert warning in output.out
 
     with terminal(monkeypatch, None, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -484,11 +478,11 @@ def test_status_command_and_page_show_the_same_warning_before_the_report(
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
                 start = len(screen.getvalue())
                 pipe.send_text("\x1b[B" * 3 + "\r")
-                eventually(lambda: warning in screen.getvalue() and "No Guardians yet." in screen.getvalue(), "status page with its warning", timeout=5)
+                eventually(lambda: warning in screen.getvalue() and "No accounts yet." in screen.getvalue(), "status page with its warning", timeout=5)
                 shown = screen.getvalue()[start:]
-                assert shown.index(warning) < shown.index("No Guardians yet.")
+                assert shown.index(warning) < shown.index("No accounts yet.")
             finally:
-                pipe.send_text("\r\x1b\r\x03")
+                pipe.send_text("\x1b\x1b\r")
 
         driving = driver.submit(visit)
         assert run(words) == 0

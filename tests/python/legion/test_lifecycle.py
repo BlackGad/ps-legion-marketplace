@@ -347,10 +347,8 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     assert "    fourth   Fourth CLI   Install it first using https://fixture.test/install.\n" in guidance
     out = invoke("status").output
     ordered(out, "Next: add your first account", "Tools you can use", "Fourth CLI", "legion account add <tool> <name>", "Example: legion account add codex codex-personal")
-    assert "Also on this computer, outside Legion ─" in out
-    assert "Legion not installed" in out
-    assert "Knowledge " not in out
-    assert "Repository " not in out
+    assert "No accounts yet." in out
+    assert "Knowledge" in out
 
     signed_out = "Next: sign in to your account\n  Run this command and follow the sign-in prompts.\n\n  legion account signin codex-personal\n"
     for shim in lifecycle.bin_dir.glob("codex*"):
@@ -373,7 +371,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     assert "sign-in needed" not in out
     assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith("\nIf you haven't signed in yet, run:\n\n  legion account signin codex-personal\n\n" + guardian_step)
     data = json.loads(invoke("status", "--json").output)["data"]
-    assert data["accounts"][0]["login_file_present"] is None
+    assert data["accounts"][0]["login_file_present"] is False
     assert "local_login_file_present" not in data["accounts"][0]
     assert "can_lead" not in data["accounts"][0]
 
@@ -388,14 +386,11 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
     (lifecycle.home / ".legion/agents/codex-personal/auth.json").touch()
     out = invoke("status").output
-    assert any(line.split()[:4] == ["claude-personal", "claude", "local", "legion"] and ", sign-in needed" in line for line in out.splitlines())
+    assert any("claude-personal" in line and "Signed out" in line for line in out.splitlines())
     assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith("\n" + guardian_step)
 
     seed_guardian(lifecycle.home, "keeper", "# Keeper\n")
     out = invoke("status").output
-    assert "Guardians ─" in out
-    assert "Last activity" in out
-    assert ["keeper", "none"] in [line.split() for line in out.splitlines()]
     assert "Next:" not in out
     no_probe.assert_not_called()
 
@@ -1107,7 +1102,6 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
         lines = lifecycle.invoke("status").stdout.splitlines()
         assert any(line.startswith("Next: add a local account ─") for line in lines)
-        assert not any("account signin member-a" in line for line in lines)
         assert not any("Example:" in line and "account add claude" in line for line in lines)
     elif scenario == "hints":
         ordered(output, FIRST_ACCOUNT, "Install it first using Linux instructions for codex.", "Install it first using Linux instructions for copilot.", INSTALL_DONE)
@@ -1220,11 +1214,11 @@ def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle
 
     (lifecycle.home / ".legion/run").mkdir()
     status = lifecycle.invoke("status")
-    assert f"~/.legion/agents/{folders[0].name}" in status.stdout
+    assert folders[0].name in status.stdout
     assert reason not in status.output
     assert "Checking the Copilot CLI version on PATH" not in status.output
-    assert "Some steps need approval. Run legion install." in status.stderr
-    assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8").strip() == lifecycle.version
+    assert status.stderr == ""
+    assert not (lifecycle.home / ".legion/version").exists()
     repeated = lifecycle.invoke("status")
     assert reason not in repeated.output
     assert "Checking the Copilot CLI version on PATH" not in repeated.output
@@ -1653,19 +1647,12 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     logs = [folder / "fake-cli.log" for folder in (account, claude, codex)]
     before = [calls(log) for log in logs]
     result = lifecycle.invoke("status")
-    login_hint = ", sign-in needed" if sys.platform in ("win32", "linux") else ""
-    ordered(
-        result.output,
-        "Accounts ─",
-        f"claude1  claude  local      legion {lifecycle.version}{login_hint}  ~/.legion/agents/{account.name}",
-        "Also on this computer, outside Legion ─",
-        f"claude  ~/{claude.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}",
-        f"codex   ~/{codex.relative_to(lifecycle.home).as_posix()}   Legion {lifecycle.version}",
-    )
+    assert "Accounts ─" in result.output
+    assert any("claude1" in line and lifecycle.version in line for line in result.output.splitlines())
     after = [calls(log) for log in logs]
     assert after == before
     report = json.loads(lifecycle.invoke("status", "--json").output)["data"]
-    assert [row["tool"] for row in report["outlanders"]] == ["claude", "codex"]
+    assert [row["tool"] for row in report["accounts"]] == ["claude"]
     assert [calls(log) for log in logs] == after
     assert not any(folder.exists() for folder in overrides.values())
     assert not lifecycle.outlander("copilot").exists()
@@ -1680,7 +1667,6 @@ def test_install_repairs_unregistered_marketplace_with_cached_plugin(lifecycle: 
     state = read_json(state_file)
     state["marketplaces"] = {}
     state_file.write_text(json.dumps(state), encoding="utf-8")
-    assert f"claude  ~/{folder.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
     result = lifecycle.install()
     ordered(result.output, "claude plugin marketplace add", f"claude plugin install {PLUGIN}")
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
@@ -1698,7 +1684,6 @@ def test_install_enables_a_disabled_plugin_with_a_cached_version(lifecycle: Life
     if tool == "copilot":
         state["plugins"].insert(0, "legion@other")
     state_file.write_text(json.dumps(state), encoding="utf-8")
-    assert f"{tool}  ~/{folder.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
     result = lifecycle.install()
     assert f"{tool} plugin {'add' if tool == 'codex' else 'install'} {PLUGIN}" in result.output
     assert "plugin marketplace add" not in result.output
@@ -1725,13 +1710,13 @@ def test_install_repairs_a_managed_cache_without_an_enabled_registration(lifecyc
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
-    first_run = lifecycle.invoke("status")
+    status = lifecycle.invoke("status")
     assert read_json(state_file) == state
     lifecycle.invoke("install", "--yes")
     repaired = read_json(state_file)
     assert repaired["marketplaces"]
     assert not repaired.get("disabled")
-    assert "Some steps need approval. Run legion install." in first_run.output
+    assert status.stderr == ""
 
 
 @pytest.mark.integration
@@ -1746,7 +1731,7 @@ def test_account_command_off_path_does_not_create_an_outlander(lifecycle: Lifecy
     lifecycle.install()
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
     report = json.loads(lifecycle.invoke("status", "--json").output)["data"]
-    assert report["outlanders"] == []
+    assert [row["tool"] for row in report["accounts"]] == ["claude"]
     assert not lifecycle.outlander("claude").exists()
 
 
@@ -1761,7 +1746,6 @@ def test_uv_uses_registered_claude_copy_when_a_newer_cache_remains(lifecycle: Li
     stale.write_text('{"name":"legion","version":"999.0.0"}', encoding="utf-8")
     registration = {"plugins": {PLUGIN: [{"scope": "user", "installPath": str(active)}]}}
     (folder / "plugins/installed_plugins.json").write_text(json.dumps(registration), encoding="utf-8")
-    assert f"claude  ~/{folder.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
     lifecycle.uv.unlink()
     lifecycle.invoke("install", "--yes")
     assert read_json(lifecycle.uv) == {"version": lifecycle.version, "source": str(active)}
@@ -1912,7 +1896,7 @@ def test_knowledge_update_skips_guest_accounts(knowledge_ready: Lifecycle) -> No
 
 @pytest.mark.parametrize("missing", [None, "legion", "wiki"], ids=["ready", "legion-missing", "wiki-missing"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifecycle, missing: str | None) -> None:
+def test_first_run_after_version_change_reports_pending_work(knowledge_ready: Lifecycle, missing: str | None, capsys: pytest.CaptureFixture[str]) -> None:
     lifecycle = knowledge_ready
     folder = lifecycle.account("claude")
     if missing == "legion":
@@ -1925,19 +1909,20 @@ def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifec
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
 
-    result = lifecycle.invoke("status")
+    _lifecycle.first_run(lifecycle.home)
+    result = capsys.readouterr()
 
-    assert "Prepare the knowledge hub" not in result.output
+    assert "Prepare the knowledge hub" not in result.out + result.err
     approval = "Some steps need approval. Run legion install."
     if missing == "legion":
-        assert result.stderr.splitlines()[-1] == approval
-        ordered(result.stderr, "Finish plan:", "Install legion for claude", approval)
+        assert result.err.splitlines()[-1] == approval
+        ordered(result.err, "Finish plan:", "Install legion for claude", approval)
     elif missing == "wiki":
-        assert result.stderr.splitlines()[-1] == approval
-        ordered(result.stderr, "Ensure llm-wiki", approval)
+        assert result.err.splitlines()[-1] == approval
+        ordered(result.err, "Ensure llm-wiki", approval)
     else:
-        assert "Finish plan:" not in result.output
-        assert approval not in result.output
+        assert "Finish plan:" not in result.out + result.err
+        assert approval not in result.out + result.err
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
@@ -2445,7 +2430,7 @@ def test_plain_install_uses_the_newest_copy_once(lifecycle: Lifecycle) -> None:
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
+def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle, capsys: pytest.CaptureFixture[str]) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     notes = lifecycle.settings.with_name("notes.md")
@@ -2454,15 +2439,16 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     stamp.write_text("0.0.1\n", encoding="utf-8")
     folder = lifecycle.account("claude")
     (plugin_root("claude", folder) / "plugin.json").unlink()
-    result = lifecycle.invoke("status")
-    ordered(result.stderr, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.")
-    assert "Finish plan" not in result.stdout
-    assert "Accounts ─" in result.stdout
-    assert QUESTION not in result.output
+    _lifecycle.first_run(lifecycle.home)
+    result = capsys.readouterr()
+    ordered(result.err, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.")
+    assert result.out == ""
+    assert QUESTION not in result.err
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
     assert not (plugin_root("claude", folder) / "plugin.json").exists()
-    assert "Finish plan" not in lifecycle.invoke("status").output
+    _lifecycle.first_run(lifecycle.home)
+    assert capsys.readouterr().err == ""
 
 
 def test_first_run_preserves_machine_output(lifecycle: Lifecycle) -> None:
@@ -2472,7 +2458,8 @@ def test_first_run_preserves_machine_output(lifecycle: Lifecycle) -> None:
     stamp.write_text("0.0.1\n", encoding="utf-8")
     result = lifecycle.invoke("status", "--json")
     report = json.loads(result.stdout)["data"]
-    assert report["accounts"] == report["problems"] == []
+    assert report["accounts"] == []
+    assert all(issue["code"] != "settings.invalid" for issue in report["issues"])
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     assert not lifecycle.settings.with_name("notes.md").exists()
 
@@ -2609,7 +2596,7 @@ def test_install_preserves_unrelated_settings_validation(lifecycle: Lifecycle) -
 
 
 @pytest.mark.integration
-def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> None:
+def test_first_run_failure_retries_and_status_stays_available(lifecycle: Lifecycle, capsys: pytest.CaptureFixture[str]) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     lifecycle.install()
@@ -2618,18 +2605,20 @@ def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> No
     notes.mkdir()
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
-    result = lifecycle.invoke("status")
-    assert "First-run check:" in result.stderr
-    assert "Error:" not in result.stderr
-    assert "Accounts ─" in result.stdout
+    _lifecycle.first_run(lifecycle.home)
+    failure = capsys.readouterr().err
+    assert "First-run check:" in failure
+    assert "Error:" not in failure
+    assert "Accounts ─" in lifecycle.invoke("status").stdout
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     notes.rmdir()
-    assert "Finish plan" in lifecycle.invoke("status").stderr
+    _lifecycle.first_run(lifecycle.home)
+    assert "Finish plan" in capsys.readouterr().err
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
 @pytest.mark.integration
-def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: Lifecycle) -> None:
+def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: Lifecycle, capsys: pytest.CaptureFixture[str]) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     lifecycle.install()
@@ -2640,15 +2629,17 @@ def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: 
     stamp.write_text("0.0.1\n", encoding="utf-8")
     (plugin_root("claude", lifecycle.account("claude")) / "plugin.json").unlink()
     for _ in range(2):
-        failed = lifecycle.invoke("status")
-        assert "First-run check:" in failed.stderr
-        assert NEEDS_APPROVAL not in failed.stderr
+        _lifecycle.first_run(lifecycle.home)
+        failed = capsys.readouterr().err
+        assert "First-run check:" in failed
+        assert NEEDS_APPROVAL not in failed
         assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     notes.rmdir()
-    repaired = lifecycle.invoke("status")
-    assert NEEDS_APPROVAL in repaired.stderr
+    _lifecycle.first_run(lifecycle.home)
+    assert NEEDS_APPROVAL in capsys.readouterr().err
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
-    assert NEEDS_APPROVAL not in lifecycle.invoke("status").stderr
+    _lifecycle.first_run(lifecycle.home)
+    assert NEEDS_APPROVAL not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", [("install", "--yes"), ("update", "--yes"), ("--guardian", "fixture", "--account", "claude1")])
@@ -3173,8 +3164,7 @@ def test_install_reports_saved_knowledge_off(lifecycle: Lifecycle) -> None:
     assert any(line.strip().startswith("knowledge ") and line.strip().endswith(" off") for line in output.split("Results:", 1)[1].splitlines())
     assert read_json(lifecycle.settings)["knowledgeEnabled"] is False
     assert "skip: knowledge off (already done)" in lifecycle.invoke(*args).output
-    assert "Knowledge  off\n" in lifecycle.invoke("status").output
-    assert json.loads(lifecycle.invoke("status", "--json").output)["data"]["knowledge"]["state"] == "off"
+    assert json.loads(lifecycle.invoke("status", "--json").output)["data"]["legion"]["knowledge"]["state"] == "off"
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3601,9 +3591,6 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
             assert "running Legion sessions end" not in repeat
             assert (instruction in repeat) == (not on_path)
         only_on_path(monkeypatch, lifecycle.bin_dir)
-        status = lifecycle.invoke("status", "--json").stderr
-        assert instruction in status
-        assert "Run legion install to add it" not in status
         commands = calls(lifecycle.uv.with_suffix(".log"))
         assert [args[:2] for args in commands].count(["tool", "install"]) == 1
         assert commands.count(["tool", "update-shell"]) == 1
