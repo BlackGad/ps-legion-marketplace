@@ -100,9 +100,9 @@ flowchart LR
 ```
 
 The bridge runs the same MCP server in memory and learns the tool names
-and input schemas from it, so each call gets the usual validation,
-request context and time limits. Dispatch and takeover limit-check
-progress go to standard error.
+and input schemas from it, so each call gets the usual validation and
+request context. Dispatch and takeover limit-check progress go to
+standard error.
 
 ```text
 legion mcp

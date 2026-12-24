@@ -2,7 +2,6 @@ import json
 import os
 from pathlib import Path
 
-import anyio
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 
@@ -111,7 +110,7 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
                 _overseer_requests.check_overseer_launch(owner_home, launch)
             return launch
 
-        launch = await anyio.to_thread.run_sync(find_launch)
+        launch = await finish_in_thread(find_launch)
         if launch and (short_id or start_requested):
             raise ValueError(_launch_record.REATTACH)
         if launch is None and (short_id or start_requested):
@@ -121,7 +120,7 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
             folder = Path(path) if path is not None else Path.cwd()
             launch = await finish_in_thread(lambda: _overseer_requests.start_open_chat(owner_home, folder, client_tool, guardian=guardian, session=short_id, name=name, duty=duty))
         if launch is None or not launch.call_id:
-            return await anyio.to_thread.run_sync(_overseer_requests.overseer_list, owner_home)
+            return await finish_in_thread(lambda: _overseer_requests.overseer_list(owner_home))
         if title is not None:
             answer = await finish_in_thread(lambda: _overseer_requests.overseer_title(owner_home, launch, title))
         elif handoff is not None:
@@ -135,7 +134,7 @@ def add_overseer_tool(server: FastMCP, home: Path | None) -> None:
 
 async def open_chat_reminder(home: Path, launch: GuardianLaunch) -> str | None:
     if launch.open_chat:
-        return await anyio.to_thread.run_sync(lambda: attention_reason(attention(home, find_repo_root(launch.repo), guardian=launch.guardian)))
+        return await finish_in_thread(lambda: attention_reason(attention(home, find_repo_root(launch.repo), guardian=launch.guardian)))
     return None
 
 

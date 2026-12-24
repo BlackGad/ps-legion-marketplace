@@ -28,11 +28,16 @@ class Place:
         return os.path.normcase(str(self.worktree))
 
 
-def find_place(path: Path, home: Path) -> Place:
+def existing_folder(path: Path) -> Path:
     folder = resolve_directory(path)
-    home = resolve_directory(home)
     if not folder.is_dir():
         raise ValueError(f"Context path must be an existing folder: {folder}")
+    return folder
+
+
+def find_place(path: Path, home: Path) -> Place:
+    folder = existing_folder(path)
+    home = resolve_directory(home)
     if same_path(folder, home):
         return Place(folder, folder, at_home=True)
     if git := shutil.which("git"):

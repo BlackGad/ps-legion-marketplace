@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class StatusReport:
-    def __init__(self, repo: Path, home: Path | None, command: str) -> None:
+    def __init__(self, repo: Path, home: Path | None, command: str = "legion") -> None:
         self.repo = repo
         self.home = home
         self.command = command

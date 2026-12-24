@@ -5,6 +5,7 @@ import stat
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._text import text_tag
+from legion.mcp._threading import finish_in_thread
 
 PageNumber = Annotated[int, Field(ge=1)]
 PageBudget = Annotated[int | None, Field(ge=0)]
@@ -45,22 +47,13 @@ async def paged[T](
     check_current_text: bool = True,
 ) -> T | Page:
     # Protected tools must authorize the caller and supply a launch scope before entering.
-    home = resolve_directory(home)
-    folder = home / ".legion/temp/pages"
-    cutoff = time.time() - _LIFETIME
-    if owner_path_safe(folder, home):
-        with suppress(OSError):
-            for entry in folder.iterdir():
-                if re.fullmatch(rf"{_DIGEST}-{_DIGEST}", entry.name):
-                    with suppress(OSError):
-                        info = entry.lstat()
-                        if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
-                            entry.unlink()
+    home = await finish_in_thread(partial(resolve_directory, home))
+    await finish_in_thread(partial(_sweep, home))
     tokens = DEFAULT_PAGE_TOKENS if max_tokens is None else max_tokens
     budget = 2 * max(1_000, tokens) if tokens else 0
     if tag is not None:
-        path = _path(home, tool, scope, budget, tag)
-        rendered = _load(path)
+        path = await finish_in_thread(partial(_path, home, tool, scope, budget, tag))
+        rendered = await finish_in_thread(partial(_load, path))
         if complete is not None:
             snapshot = json.loads(rendered)
             rendered = snapshot["text"]
@@ -81,9 +74,9 @@ async def paged[T](
                 await complete()
             return data
         tag = text_tag(rendered)
-        path = _path(home, tool, scope, budget, tag)
+        path = await finish_in_thread(partial(_path, home, tool, scope, budget, tag))
         if complete is None:
-            _save(path, rendered.encode())
+            await finish_in_thread(partial(_save, path, rendered.encode()))
     if page > len(pages):
         raise ValueError("page is out of range")
     if complete is not None:
@@ -99,7 +92,21 @@ async def _advance(path: Path, rendered: str, page: int, pages: int, complete: C
             await anyio.Path(path).unlink(missing_ok=True)
     else:
         snapshot = {"text": rendered, "next": page + 1}
-        atomic_write_bytes(path, json.dumps(snapshot, ensure_ascii=False).encode(), keep_mode=False)
+        data = json.dumps(snapshot, ensure_ascii=False).encode()
+        await finish_in_thread(partial(atomic_write_bytes, path, data, keep_mode=False))
+
+
+def _sweep(home: Path) -> None:
+    folder = home / ".legion/temp/pages"
+    cutoff = time.time() - _LIFETIME
+    if owner_path_safe(folder, home):
+        with suppress(OSError):
+            for entry in folder.iterdir():
+                if re.fullmatch(rf"{_DIGEST}-{_DIGEST}", entry.name):
+                    with suppress(OSError):
+                        info = entry.lstat()
+                        if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
+                            entry.unlink()
 
 
 def _split(rendered: str, budget: int) -> list[str]:
