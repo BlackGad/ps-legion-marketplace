@@ -363,9 +363,9 @@ def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pyte
 
 def test_status_page_opens_manual_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    output = select_issue(page, monkeypatch, details="Legion handover failed.", columns=80)
+    output = select_issue(page, monkeypatch, details="Check the replacement log before retrying.", columns=80)
     assert "Show details" in output
-    assert "Check the replacement log before retrying." in output
+    assert "Legion handover failed." in output
 
 
 def status_with_three_problems(home: Path, monkeypatch: pytest.MonkeyPatch, *, color: bool) -> StatusPage:
