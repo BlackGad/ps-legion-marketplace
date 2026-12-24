@@ -42,13 +42,13 @@ from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import remember
 from legion.services.strategy import (
     StrategyError,
-    Target,
     activity as read_log,
     backlog_list,
     backlog_show,
     goals_list,
     goals_show,
 )
+from legion.services.strategy._write_inputs import Target
 from legion.services.strategy import _activity as activity, _read, _write
 
 TAG = "hp5ydxf1da"
