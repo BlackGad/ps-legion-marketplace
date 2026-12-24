@@ -412,7 +412,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### The danger box
 
-**Built** for session, Guardian and duty deletion. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the drawing are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
+**Built** for session, Guardian, duty, topic and channel deletion, a new key and the switch to simple mode. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the Guardian box are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -460,6 +460,8 @@ What a person can do with the whole thing that a page shows stands in the sectio
 - The word for a deletion on every page is "Delete".
 
 ### Channels
+
+**Built** for own programs. Menu rows and the right to give orders are **not built**.
 
 ```text
 Channels ─────────────────────────────────────────────────────────────
@@ -619,6 +621,8 @@ When space is tight, the double line goes first, then the wide letters of the na
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
 
 ### Connecting a channel
+
+**Built** for own programs. There is one kind, so the page starts at the ID and the capabilities. Channels from skills are **not built**.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 

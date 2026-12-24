@@ -29,7 +29,7 @@ flowchart LR
 
 ## What a topic is for
 
-**Built** in Post. Choosing purposes in the console is **not built**.
+**Built** in Post and in `legion` for own programs. Channels from skills are **not built**.
 
 The owner chooses one purpose for each topic in `legion`.
 
@@ -361,7 +361,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | --- | --- |
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
-| Owner on the computer | Inspect all mail, give, put back and delete letters. Manage own-program channels through the owner HTTP calls. Pairing channels from skills and channel pages are **not built** |
+| Owner on the computer | Inspect all mail, give, put back and delete letters. Manage own-program channels through the owner HTTP calls. Manage own-program channels in `legion`. Pairing channels from skills is **not built** |
 | Channel | Bring or carry mail within its rights through the internal Python interface or the local HTTP calls for own programs |
 
 ### How a session proves its address
@@ -447,7 +447,7 @@ Every operation uses the host key. Guardian routes also require one `Legion-Call
 
 ## Connecting a channel
 
-Post stores capabilities, mode and topics and checks what the channel may carry. An own program connects with its key and reads the wanted state. The owner's HTTP calls manage channels and topics and resend failed commands. Pairing for channels from skills and console controls are **not built**.
+Post stores capabilities, mode and topics and checks what the channel may carry. An own program connects with its key and reads the wanted state. The owner connects an own program and manages it in `legion`: its topics, capabilities and mode, its key, and failed messages and changes. Pairing for channels from skills and their pages are **not built**.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
@@ -645,7 +645,7 @@ The owner is told on the computer when a right changes.
 
 **Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
 
-**Built** for own-program HTTP. Channel pages, menu actions and emojis are **not built**.
+**Built** for own-program HTTP and the channel pages. Menu actions and emojis are **not built**.
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
@@ -654,7 +654,7 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. A change that rules out the message ends the entry. A folder or Guardian that cannot be checked leaves the entry waiting.
 - A temporary failure stays in the queue. An entry that is not delivered within three days fails.
 - When a channel reports that a message may have arrived, its entry is unconfirmed. Post does not send it again. The page of the channel and the sender see it apart from failed entries, as "may have arrived". The Guardian asks the owner before it sends the message again.
-- The page of the channel shows failed entries. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
+- The page of the channel shows failed entries. The owner can send a failed message again while Post still keeps it. It goes as a new entry, and only if the channel still allows it. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
 - An entry without a result is offered again, so a crash between sending and recording can send a message twice. Post passes the entry ID along, so that a program can recognise the repeat.
 - An entry that was delivered, failed or is unconfirmed is kept for three days. The pack stays as long as one entry needs it. Removed channels and topics keep only their IDs.
 
@@ -868,7 +868,8 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `DELETE /post/owner/channels/{channel}` | Remove the channel |
 | `PUT /post/owner/channels/{channel}/topics` | Save a topic with its ID, name and purpose |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic. Omit `id` to remove the topic outside the named topics |
-| `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send the latest failed command for its topic again |
+| `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
+| `POST /post/owner/channels/{channel}/test` | Send a test message to the listed `topics` by the normal way out. `null` is the place outside the named topics |
 
 ## Service boundary and extension
 
