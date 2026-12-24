@@ -11,6 +11,7 @@ from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.post import Mailbox, PostError
+from legion.mcp import _inbox_tools
 from legion.mcp.server import call
 from post_fixtures import caller, mailbox
 from pydantic import SecretStr
@@ -56,3 +57,55 @@ def test_send_exposes_its_generated_retry_id_after_a_lost_receipt(tmp_path: Path
         receipt = post.send(destination, "Work", [], retry_id, None)
         assert receipt.letter_id == "b" * 32
     assert [match[1].decode() if match else None for match in saved] == [retry_id, retry_id]
+
+
+def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
+    folder = ServiceFolder(tmp_path)
+    folder.prepare()
+    folder.publish(ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64)))
+    routes: list[str] = []
+    letter_id = "b" * 32
+
+    def exchange(request: httpx.Request) -> httpx.Response:
+        routes.append(request.url.path)
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "envelope": {
+                        "letter_id": letter_id,
+                        "sequence": 1,
+                        "source": None,
+                        "source_session": "",
+                        "source_name": "Owner",
+                        "source_channel": "example",
+                        "source_topic": "talk",
+                        "destination": {"guardian": "keeper"},
+                        "message_id": "question",
+                        "reply_to": None,
+                        "reply_session": None,
+                        "first_line": "Question",
+                        "saved_at": 1,
+                        "state": "taken",
+                        "taken_guardian": "keeper",
+                        "taken_session": launch.session_id,
+                        "taken_conversation": launch.conversation_id,
+                        "taken_at": 2,
+                        "done_at": None,
+                        "note": None,
+                    },
+                    "manifest": {"text": "Question"},
+                },
+            )
+        if request.url.path == "/post/filters":
+            return httpx.Response(200, json={"version": "sample", "texts": []})
+        assert b'"reply_to":"' + letter_id.encode() + b'"' in request.read()
+        return httpx.Response(200, json={"status": "accepted", "topics": [{"channel": "example", "id": "talk", "name": "Talk"}]})
+
+    monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
+    with folder.acquire():
+        reply = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "answer", "letter_id": letter_id, "text": "Yes"}))
+    assert reply.error is None
+    assert routes == [f"/post/letters/{letter_id}", "/post/filters", "/post/messages"]

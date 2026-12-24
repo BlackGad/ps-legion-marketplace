@@ -8,7 +8,7 @@ from typing import Self
 
 from legion.core._home import resolve_directory
 
-from legion.services.post._channel_mailbox import ChannelMailbox
+from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
 from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
@@ -46,6 +46,8 @@ class MailStore:
         clock: Callable[[], float] = time,
         guardian_exists: Callable[[str], bool] = lambda _: True,
         repository_root: Callable[[Path], Path] = resolve_directory,
+        letter_notice: LetterNotice = lambda *_: None,
+        entries_ready: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._clock = clock
         self._session_exists = session_exists
@@ -53,10 +55,10 @@ class MailStore:
             self._files = PackFiles(home)
             self._index = MailIndex(self._files.index(), has_packs=self._files.has_packs())
             self._files.recover(self._index.letter_ids())
-            self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root)
+            self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready)
             self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
             self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)
-            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, session_exists)
+            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice)
             self.maintain()
         except OSError as error:
             raise storage_error(error) from None

@@ -15,11 +15,13 @@ from legion.host._commands import HostCommands
 from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.services.post import Post, register_post
+from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
 
@@ -44,6 +46,7 @@ def build_container(home: Path) -> DI:
                 stores.sessions.session_exists,
                 guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
                 repository_root=repository_root,
+                letter_notice=PostNotices(stores.sessions, nudge).start,
             )
             yield resources.require(Post)
 

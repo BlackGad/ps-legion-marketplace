@@ -16,7 +16,7 @@ from legion.core._home import same_path
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
 Purpose = Literal["talk", "follow", "leave"]
-CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
+CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete"]
 
 
 class PostData(BaseModel):
@@ -36,6 +36,7 @@ class Channel(PostData):
     mode: Mode
     writer: str | None = None
     place: str | None = None
+    own_program: bool = False
 
 
 class Topic(PostData):
@@ -52,6 +53,10 @@ class TopicRef(PostData):
     channel: str
     id: str | None
     name: str
+
+
+class SkippedTopic(TopicRef):
+    reason: str
 
 
 class FilterText(PostData):
@@ -78,7 +83,8 @@ class SendReceipt(PostData):
     status: Literal["accepted", "nobody", "current", "no_way_back"]
     topics: list[TopicRef] = Field(default_factory=list)
     current: Filters | None = None
-    letter_id: str | None = None
+    skipped: list[SkippedTopic] = Field(default_factory=list)
+    answer: str | None = None
     failed: int = 0
     unconfirmed: int = 0
 
@@ -87,6 +93,8 @@ class OutsideMessage(PostData):
     id: str = Field(min_length=1, max_length=256)
     topic: str | None = None
     writer: str | None = None
+    sender: str | None = None
+    forwarded: bool = False
     place: str | None = None
     written_at: FiniteFloat
     answers: str | None = None
@@ -98,17 +106,11 @@ class OutsideReceipt(PostData):
     answer: str | None = None
 
 
-class MenuItem(PostData):
-    name: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
-    text: str
-
-
 class Command(PostData):
     kind: CommandKind
     topic: str | None = None
     name: str | None = None
     mode: Mode | None = None
-    items: list[MenuItem] = Field(default_factory=list)
 
 
 class Result(PostData):
@@ -139,6 +141,8 @@ class SavedTopic:
     changed_at: float
     text_id: str | None
     last_session: str | None
+    established: bool
+    provider_id: str | None
 
     @property
     def ref(self) -> TopicRef:

@@ -4,6 +4,7 @@ from pathlib import Path
 from ps.di import DI
 
 from legion.core._home import resolve_directory
+from legion.services.post._channel_mailbox import LetterNotice
 from legion.services.post._channel_post import ChannelOutbox, ChannelPost
 from legion.services.post._topic_data import (
     Capabilities,
@@ -62,10 +63,16 @@ __all__ = [
 
 
 def register_post(
-    container: DI, home: Path, session_exists: Callable[[str], bool], *, guardian_exists: Callable[[str], bool] = lambda _: True, repository_root: Callable[[Path], Path] = resolve_directory
+    container: DI,
+    home: Path,
+    session_exists: Callable[[str], bool],
+    *,
+    guardian_exists: Callable[[str], bool] = lambda _: True,
+    repository_root: Callable[[Path], Path] = resolve_directory,
+    letter_notice: LetterNotice = lambda *_: None,
 ) -> None:
     def open_post() -> Iterator[Post]:
-        with MailStore(home, session_exists=session_exists, guardian_exists=guardian_exists, repository_root=repository_root) as post:
+        with MailStore(home, session_exists=session_exists, guardian_exists=guardian_exists, repository_root=repository_root, letter_notice=letter_notice) as post:
             yield post
 
     container.register(Post).factory(open_post)

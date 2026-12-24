@@ -47,7 +47,7 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
 
 
 def preview(letter: Envelope, reader: Reader) -> str:
-    line = f"- {letter.letter_id} · {letter.source.guardian if letter.source else letter.source_channel} · {letter.first_line}"
+    line = f"- {letter.letter_id} · {letter.source.guardian if letter.source else letter.source_name} · {letter.first_line}"
     if letter.source_session == reader.session:
         line += " · from this session"
     if letter.reply_to and letter.reply_session:

@@ -22,6 +22,7 @@ class Envelope(BaseModel):
     first_line: str
     saved_at: float
     authority: Literal["information", "owner_word"] = "information"
+    source_name: str | None = None
     source_channel: str | None = None
     source_topic: str | None = None
     what_comes_in: str | None = None

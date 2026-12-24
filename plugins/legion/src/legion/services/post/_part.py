@@ -6,13 +6,16 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
 )
 
 from legion.services.post._error import PostError
 
 
 PART_ID = r"[A-Za-z0-9_-]{1,64}"
+_DEFAULT_TYPE = "application/octet-stream"
 
 
 class Part(BaseModel):
@@ -21,7 +24,18 @@ class Part(BaseModel):
     part_id: str = Field(pattern=rf"^{PART_ID}$")
     display_name: str
     size: int = Field(ge=0)
+    type: str = _DEFAULT_TYPE
+    voice: bool = False
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        data = handler(self)
+        if self.type == _DEFAULT_TYPE:
+            data.pop("type", None)
+        if not self.voice:
+            data.pop("voice", None)
+        return data
 
     @field_validator("display_name")
     @classmethod

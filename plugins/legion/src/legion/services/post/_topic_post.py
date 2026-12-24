@@ -3,14 +3,13 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import TypedDict
 
 from legion.core._home import resolve_directory
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, expire_repeat
-from legion.services.post._mailbox import Mailbox
+from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
     KEEP_SECONDS,
@@ -22,13 +21,14 @@ from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
-from legion.services.post._topic_catalog import TopicCatalog
+from legion.services.post._topic_catalog import Addresses, TopicCatalog
 from legion.services.post._topic_data import (
     Filters,
     FilterText,
     Message,
     SavedTopic,
     SendReceipt,
+    SkippedTopic,
 )
 
 
@@ -36,11 +36,9 @@ def fingerprint(*values: str | None) -> str:
     return sha256(json.dumps(values, ensure_ascii=True).encode()).hexdigest()
 
 
-@dataclass(frozen=True)
-class Route:
-    topic: SavedTopic | None = None
-    guardian: str | None = None
-    has_return: bool = True
+class ReceiptCounts(TypedDict):
+    failed: int
+    unconfirmed: int
 
 
 class TopicPost:
@@ -51,14 +49,19 @@ class TopicPost:
         self.clock = clock
         self.outgoing = outgoing
 
-    def reachable(self, db: sqlite3.Connection, reader: Reader, repository: Path | None) -> list[SavedTopic]:
-        self.catalog.refresh(db)
-        return [item for item in self.catalog.topics(db) if item.topic.purpose in {"talk", "follow"} and item.allows(reader.guardian, repository) and self.catalog.active(item)]
-
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.catalog.repository(place)
+        addresses = self.catalog.addresses()
         with self.index.transaction() as db:
-            return self.current(db, reader, repository, self.reachable(db, reader, repository))
+            topics = self.catalog.refresh(db, addresses)
+            return self.current(db, reader, repository, self.reachable(topics, addresses, reader, repository))
+
+    def reachable(self, topics: list[SavedTopic], addresses: Addresses, reader: Reader, repository: Path | None) -> list[SavedTopic]:
+        return [
+            item
+            for item in topics
+            if item.topic.purpose in {"talk", "follow"} and item.allows(reader.guardian, repository) and self.catalog.active(item) and self.catalog.usable(item, addresses, reader.guardian, repository)
+        ]
 
     def current(self, db: sqlite3.Connection, reader: Reader, repository: Path | None, topics: list[SavedTopic]) -> Filters:
         return Filters(
@@ -78,85 +81,73 @@ class TopicPost:
             submission.receipt = self.accept(reader, message, manifest, pack)
 
     def accept(self, reader: Reader, message: Message, manifest: Manifest, pack: StagedPack) -> SendReceipt:
-        missing_repository = False
-        try:
-            repository = self.catalog.repository(message.repository)
-        except PostError:
-            missing_repository = True
-            repository = None
-            if message.repository is not None and message.repository.is_absolute():
-                with suppress(OSError, RuntimeError, ValueError):
-                    repository = resolve_directory(message.repository)
+        path = message.repository
+        if path is not None:
+            with suppress(OSError, RuntimeError, ValueError):
+                path = resolve_directory(path) if path.is_absolute() else path
+        digest = fingerprint(os.path.normcase(str(path)) if path is not None else None, message.reply_to, pack.digest)
+        cutoff = self.clock() - KEEP_SECONDS
+        with self.index.connection() as db:
+            if prior := self.repeat(db, reader, message.id, digest, cutoff):
+                return prior
+        repository = self.catalog.repository(message.repository)
+        addresses = self.catalog.addresses()
         with self.index.transaction() as db:
-            first = db.execute(
-                "SELECT fingerprint, receipt FROM sends WHERE guardian = ? AND message_id = ?",
-                [reader.guardian, message.id],
-            ).fetchone()
-            digest = fingerprint(os.path.normcase(str(repository)) if repository is not None else None, message.reply_to, pack.digest)
-            if first is not None:
-                if (missing_repository and repository is None) or digest != first["fingerprint"]:
-                    raise PostError("This message ID already names a different message", code="conflict")
-                return SendReceipt.model_validate_json(first["receipt"])
-            if missing_repository:
-                raise PostError("Post needs a known repository")
-            cutoff = self.clock() - KEEP_SECONDS
-            self.index.reject_letter_repeat(db, reader.guardian, message.id, cutoff)
-            reachable = self.reachable(db, reader, repository)
+            if prior := self.repeat(db, reader, message.id, digest, cutoff):
+                return prior
+            topics = self.catalog.refresh(db, addresses)
+            reachable = self.reachable(topics, addresses, reader, repository)
             current = self.current(db, reader, repository, reachable)
+            counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                return SendReceipt(status="current", current=current, failed=current.failed, unconfirmed=current.unconfirmed)
-            route = self.way_back(db, reader, message.reply_to)
-            if not route.has_return:
-                return SendReceipt(status="no_way_back", failed=current.failed, unconfirmed=current.unconfirmed)
-            targets = [item for item in reachable if (item.text_id is None and message.reply_to is None) or (item.text_id is not None and item.text_id in message.text_ids)]
-            if route.topic is not None and route.topic not in targets:
-                targets.insert(0, route.topic)
-            if any(not carries(item.channel.capabilities.outgoing, manifest) for item in targets):
-                raise PostError("A matching channel cannot carry this message")
+                return SendReceipt(status="current", current=current, **counts)
+            route = None
+            if message.reply_to is not None:
+                route = self.way_back(db, reader, message.reply_to, addresses)
+                if route is None:
+                    return SendReceipt(status="no_way_back", answer="This letter has no way back through a topic.", **counts)
+                if not carries(route.channel.capabilities.outgoing, manifest):
+                    return SendReceipt(status="no_way_back", answer="The reply topic cannot carry this message.", **counts)
+            targets = [item for item in reachable if (item.text_id is None and route is None) or item.text_id in message.text_ids]
+            if route is not None and route not in targets:
+                targets.insert(0, route)
+            skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
+            targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
+            receipt = SendReceipt(status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)
+            if not targets and skipped:
+                return receipt
             at = self.clock()
-            if targets or route.guardian is not None:
-                self.files.publish(pack.folder, pack.id)
             if targets:
+                self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
                 for item in targets:
-                    queue_message(db, item, pack, reader, repository, at, manifest=manifest, way_back=item == route.topic)
-            if route.guardian is not None:
-                expire_repeat(db, reader.guardian, message.id, cutoff)
-                self.reply_letter(db, reader, message, pack, repository, route.guardian, manifest.first_line, at)
-            receipt = SendReceipt(
-                status="accepted" if targets or route.guardian is not None else "nobody",
-                topics=[item.ref for item in targets],
-                letter_id=pack.id if route.guardian is not None else None,
-                failed=current.failed,
-                unconfirmed=current.unconfirmed,
+                    queue_message(db, item, pack, reader, repository, at, manifest=manifest, way_back=item == route, message_id=message.id)
+            db.execute(
+                """INSERT INTO sends VALUES (?, ?, ?, ?, ?) ON CONFLICT(guardian, message_id)
+                   DO UPDATE SET fingerprint = excluded.fingerprint, receipt = excluded.receipt, saved_at = excluded.saved_at""",
+                [reader.guardian, message.id, digest, receipt.model_dump_json(), at],
             )
-            db.execute("INSERT INTO sends VALUES (?, ?, ?, ?)", [reader.guardian, message.id, digest, receipt.model_dump_json()])
-            return receipt
-
-    def way_back(self, db: sqlite3.Connection, reader: Reader, reply_to: str | None) -> Route:
-        if reply_to is None:
-            return Route()
-        original = db.execute(
-            "SELECT * FROM letters WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ?",
-            [reply_to, reader.guardian, reader.session],
-        ).fetchone()
-        if original is None:
-            raise PostError("The session no longer holds the letter it is answering", code="conflict")
-        if original["source_channel"] is None:
-            guardian = original["source"]
-            return Route(guardian=guardian, has_return=self.catalog.guardian_exists(guardian))
-        item = self.catalog.topic(db, original["source_channel"], original["source_topic"])
-        if item is None or item.topic.purpose != "talk" or not self.catalog.active(item) or item.epoch != original["source_epoch"] or reader.guardian not in (item.topic.guardians or ()):
-            return Route(has_return=False)
-        return Route(topic=item)
+        for channel in {item.channel.id for item in targets}:
+            self.catalog.signal(channel)
+        return receipt
 
     @staticmethod
-    def reply_letter(db: sqlite3.Connection, reader: Reader, message: Message, pack: StagedPack, repository: Path | None, guardian: str, first_line: str, at: float) -> None:
-        destination = Mailbox(guardian=guardian, repository=repository)
-        original = db.execute("SELECT source_session FROM letters WHERE letter_id = ?", [message.reply_to]).fetchone()
-        db.execute(
-            """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
-                   reply_to, state, saved_at, manifest_digest, reply_session, first_line)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)""",
-            [pack.id, reader.guardian, reader.session, destination.model_dump_json(), destination.key, message.id, message.reply_to, at, pack.digest, original["source_session"], first_line],
-        )
+    def repeat(db: sqlite3.Connection, reader: Reader, message_id: str, digest: str, cutoff: float) -> SendReceipt | None:
+        row = db.execute(
+            "SELECT fingerprint, receipt FROM sends WHERE guardian = ? AND message_id = ? AND saved_at > ?",
+            [reader.guardian, message_id, cutoff],
+        ).fetchone()
+        if row is None:
+            return None
+        if row["fingerprint"] != digest:
+            raise PostError("This message ID already names a different message", code="conflict")
+        return SendReceipt.model_validate_json(row["receipt"])
+
+    def way_back(self, db: sqlite3.Connection, reader: Reader, reply_to: str, addresses: Addresses) -> SavedTopic | None:
+        original = held_letter(db, reader, reply_to)
+        if original["source_channel"] is None:
+            return None
+        item = self.catalog.topic(db, original["source_channel"], original["source_topic"])
+        if item is not None and item.topic.purpose == "talk" and item.epoch == original["source_epoch"] and reader.guardian in (item.topic.guardians or ()) and self.catalog.usable(item, addresses):
+            return item
+        return None

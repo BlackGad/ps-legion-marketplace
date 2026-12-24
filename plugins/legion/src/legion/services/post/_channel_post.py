@@ -8,15 +8,7 @@ from legion.services.post._topic_data import (
     OutsideReceipt,
     Result,
 )
-from legion.services.post._upload import Upload
-
-
-class IncomingUpload(Protocol):
-    @property
-    def upload(self) -> Upload: ...
-
-    @property
-    def receipt(self) -> OutsideReceipt | None: ...
+from legion.services.post._submission import Submission
 
 
 class ChannelOutbox(Protocol):
@@ -36,4 +28,4 @@ class ChannelPost(Protocol):
     @property
     def outgoing(self) -> ChannelOutbox: ...
 
-    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest) -> AbstractContextManager[IncomingUpload]: ...
+    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest) -> AbstractContextManager[Submission[OutsideReceipt]]: ...
