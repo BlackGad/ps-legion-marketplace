@@ -64,7 +64,7 @@ def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
 def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
     profile = tmp_path / ".legion/guardians/my-guardian/profile.md"
     seed_guardian(tmp_path, "my-guardian", "# My Guardian\n")
-    with pytest.raises(ValueError, match=r"^my-guardian already exists$"):
+    with pytest.raises(ValueError, match=r"^my-guardian already exists; run legion again$"):
         seed_guardian(tmp_path, "my-guardian", "# Replacement\n")
     assert profile.read_bytes() == b"# My Guardian\n"
     assert not (tmp_path / ".legion/configuration").exists()
