@@ -276,16 +276,14 @@ class TopicCatalog:
         queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
         return True
 
-    def remove_topic(self, channel: str, topic: str | None) -> None:
+    def remove_topic(self, channel: str, topic: str) -> None:
         with self.index.transaction() as db:
             item = self.topic(db, channel, topic)
             if item is None:
                 return
-            if topic is not None:
-                queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
-            db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic or ""])
-        if topic is not None:
-            self.signal(channel)
+            queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
+            db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
+        self.signal(channel)
 
     def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> None:
         # `agreed` names the topics that the owner saw: nothing is removed when there are more now.

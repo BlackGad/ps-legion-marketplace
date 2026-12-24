@@ -16,6 +16,7 @@ from legion.services.post import (
     Ends,
     IssuedKey,
     Post,
+    PostError,
     TopicChange,
 )
 
@@ -109,7 +110,10 @@ class ProgramOwner:
         return Response(status_code=204)
 
     async def remove_topic(self, request: Request, channel: str) -> Response:
-        await self.door.work(partial(self.post().catalog.remove_topic, channel, request.query_params.get("id")))
+        topic = request.query_params.get("id")
+        if not topic:
+            raise PostError("Choose a topic to delete")
+        await self.door.work(partial(self.post().catalog.remove_topic, channel, topic))
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
@@ -119,5 +123,5 @@ class ProgramOwner:
 
     async def test(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TestMessage)
-        await self.door.work(partial(self.post().outgoing.send_test, channel, data.topic))
+        await self.door.work(partial(self.post().outgoing.send_test, channel, data.topic, data.mode))
         return Response(status_code=204)

@@ -160,23 +160,22 @@ class TopicPage:
         return self.set_purpose(channel_id, topic_id, purpose) if purpose else PageStep()
 
     def set_purpose(self, channel_id: str, topic_id: str | None, purpose: str) -> PageStep:
-        # A purpose is saved together with what it needs. Only a topic without one may stay unfinished.
+        # A purpose is saved together with what it needs. Leaving before that changes nothing.
         topic = self._find(channel_id, topic_id)
         if topic is None or topic.purpose == purpose:
             return PageStep()
         change = TopicChange.model_validate({"purpose": purpose})
-        unfinished = partial(self._change, channel_id, topic_id, change) if topic.purpose is None else str
         if purpose == "talk":
             names = guardian_names(self.guardians)
             if not names:
-                return PageStep(unfinished() or "There is no Guardian yet.")
+                return PageStep("There is no Guardian yet.")
             guardian = choose_option("Which Guardian?", names, color=self.color)
             if guardian is None:
-                return PageStep(unfinished())
+                return PageStep()
             return PageStep(self._change(channel_id, topic_id, change.model_copy(update={"guardians": Pick(action="only", value=guardian)})))
         if purpose == "leave":
-            chosen = self.repositories.ask(lambda path: self.client.change_topic(channel_id, topic_id, change.model_copy(update={"repositories": Pick(action="only", value=str(path))})))
-            return PageStep("" if chosen else unfinished())
+            self.repositories.ask(lambda path: self.client.change_topic(channel_id, topic_id, change.model_copy(update={"repositories": Pick(action="only", value=str(path))})))
+            return PageStep()
         return PageStep(self._change(channel_id, topic_id, change))
 
     def choose_guardian(self, channel_id: str, topic_id: str | None) -> PageStep:
@@ -258,7 +257,7 @@ class TopicPage:
     def test(self, channel: ChannelOverview, topic: TopicStatus) -> PageStep:
         waits = "" if channel.state == "connected" else " It waits for the program."
         done = f"Queued a test message for {topic_label(channel, topic)}.{waits}"
-        return PageStep(attempt(partial(self.client.send_test, channel.id, topic.id), done))
+        return PageStep(attempt(partial(self.client.send_test, channel.id, topic.id, channel.channel.mode), done))
 
     def delete(self, channel: ChannelOverview, topic: TopicStatus) -> PageStep:
         facts = {"Topic": Cell(topic.name), "Channel": Cell(channel.channel.name, role="channel")}

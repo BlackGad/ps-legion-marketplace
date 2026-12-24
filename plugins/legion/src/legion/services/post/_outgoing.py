@@ -28,6 +28,7 @@ from legion.services.post._topic_data import (
     Channel,
     Command,
     Entry,
+    Mode,
     ReadyEntry,
     Result,
     SavedTopic,
@@ -202,14 +203,22 @@ class Outgoing:
             return [self.view(row, topics.get(row["topic"])) for row in rows if history or self.check(db, row, at, topics.get(row["topic"]), addresses, config)]
 
     def manifest(self, channel: str, entry_id: str) -> Manifest:
-        return self.pack(channel, entry_id).manifest
+        manifest = self.pack(channel, entry_id).manifest
+        self.hand_over(channel, entry_id)
+        return manifest
 
     def pack(self, channel: str, entry_id: str) -> OutgoingPack:
         row = self.read_pack(channel, entry_id)
         pack_id = row["pack"]
 
         def open_part(index: int, part: Part) -> Attachment:
-            return self.files.open_part(pack_id, index, part)
+            attachment = self.files.open_part(pack_id, index, part)
+            try:
+                self.hand_over(channel, entry_id)
+            except PostError:
+                attachment.stream.close()
+                raise
+            return attachment
 
         return OutgoingPack(self.files.manifest(pack_id, row["digest"]), open_part)
 
@@ -226,10 +235,8 @@ class Outgoing:
         raise PostError("Choose a file offered to this channel", code="forbidden")
 
     def read_pack(self, channel: str, entry_id: str) -> sqlite3.Row:
-        # Every content of a message leaves through here, so this is where it counts as handed to the program.
         if self.entry(channel, entry_id) is not None:
-            with self.index.transaction() as db:
-                db.execute("UPDATE entries SET handed = 1 WHERE channel = ? AND id = ? AND settled IS NULL", [channel, entry_id])
+            with self.index.connection() as db:
                 row = db.execute(
                     """SELECT pack, digest FROM entries JOIN outgoing_packs ON entries.pack = outgoing_packs.id
                        WHERE channel = ? AND entries.id = ? AND settled IS NULL""",
@@ -238,6 +245,12 @@ class Outgoing:
             if row is not None:
                 return row
         raise PostError("Choose an entry offered to this channel", code="forbidden")
+
+    def hand_over(self, channel: str, entry_id: str) -> None:
+        # From here on the program has the text or a file, so the message may arrive.
+        with self.index.transaction() as db:
+            if not db.execute("UPDATE entries SET handed = 1 WHERE channel = ? AND id = ? AND settled IS NULL", [channel, entry_id]).rowcount:
+                raise PostError("Choose an entry offered to this channel", code="forbidden")
 
     def record(self, channel: str, entry_id: str, result: Result, *, grant: ProgramGrant | None = None) -> None:
         with self.index.transaction() as db:
@@ -357,17 +370,25 @@ class Outgoing:
             provider_id = topic.provider_id
         queue_command(db, channel, command, self.clock(), provider_id=provider_id)
 
-    def send_test(self, channel: str, topic: str | None) -> None:
+    def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:
         # Queue one test message for one place, the normal way out. None is the part outside the topics.
         manifest = Manifest(text=TEST_TEXT)
         addresses = self.catalog.addresses(channel)
         with stage_pack(self.files, PackManifest.prepare(manifest)) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
-                if self.catalog.channel(db, channel) is None:
+                config = self.catalog.channel(db, channel)
+                if config is None:
                     raise PostError("This channel was deleted.", code="missing")
                 target = next((item for item in self.catalog.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
-                if target is None or target.topic.purpose not in {"talk", "follow"} or not self.catalog.active(target) or not carries(target.channel.capabilities.outgoing, manifest):
+                if (
+                    config.mode != mode
+                    or target is None
+                    or target.topic.purpose not in {"talk", "follow"}
+                    or not self.catalog.active(target)
+                    or not self.catalog.usable(target, addresses)
+                    or not carries(target.channel.capabilities.outgoing, manifest)
+                ):
                     raise PostError("This place cannot receive a message any more.")
                 self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])

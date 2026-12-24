@@ -38,3 +38,4 @@ class TestMessage(PostData):
     __test__ = False
 
     topic: str | None  # None is the part outside the topics.
+    mode: Mode  # The mode that the owner saw. In simple mode that part is the whole channel.

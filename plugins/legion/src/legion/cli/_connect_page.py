@@ -6,7 +6,7 @@ from legion.cli._channel_view import (
     field,
     purpose_actions,
 )
-from legion.cli._key_page import KeyPage
+from legion.cli._key_page import KEY_CHANGED, KeyPage
 from legion.cli._page_helpers import PageStep, row_of
 from legion.cli._topic_page import TopicPage
 from legion.console import (
@@ -19,7 +19,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
-from legion.host._program_data import NewProgram
+from legion.host._program_data import NewProgram, ProgramAccess
 from legion.services.post import (
     Capabilities,
     CapabilitySwitch,
@@ -106,9 +106,10 @@ class ConnectPage:
         waited = self.key.show(Cell(f"{_TITLE}Own program"), name, access)
         if not waited.connected:
             return PageStep(waited.message, left=True)
-        return PageStep(self.ask_purpose(access.id, name), left=True)
+        return PageStep(self.ask_purpose(access, name), left=True)
 
-    def ask_purpose(self, channel_id: str, name: str) -> str:
+    def ask_purpose(self, access: ProgramAccess, name: str) -> str:
+        channel_id = access.id
         channel = self.client.find(channel_id)
         if channel is None:
             return _DELETED
@@ -121,6 +122,9 @@ class ConnectPage:
         if purpose == "follow" and not step.message:
             # Following works without a choice, so show what can narrow it.
             self.topic.show(channel_id, None)
-        if self.client.find(channel_id) is None:
+        channel = self.client.find(channel_id)
+        if channel is None:
             return _DELETED
+        if channel.key_issued != access.issued:
+            return KEY_CHANGED
         return step.message or f"Connected {name}"

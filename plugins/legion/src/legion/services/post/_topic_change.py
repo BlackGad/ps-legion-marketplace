@@ -46,6 +46,8 @@ class TopicChange(PostData):
             values["what_to_send"] = self.what_to_send or None
         if self.what_comes_in is not None:
             values["what_comes_in"] = self.what_comes_in or None
+        if values["purpose"] == "follow" and "only" in {pick.action for pick in (self.guardians, self.repositories) if pick is not None}:
+            raise PostError("Nothing changed. This topic is used for something else now.", code="conflict")
         try:
             return Topic.model_validate(values)
         except ValidationError:

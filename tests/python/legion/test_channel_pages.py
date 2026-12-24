@@ -247,7 +247,7 @@ def test_follow_takes_repositories_guardians_and_what_to_send(monkeypatch: pytes
     assert (topic.purpose, topic.repositories, topic.guardians, topic.what_to_send) == ("follow", frozenset({shop.resolve()}), frozenset({"stone"}), "only releases")
 
 
-def test_leave_shows_the_repository_before_it_saves_and_says_what_is_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+def test_leave_shows_the_repository_before_it_saves(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     add(channels, client)
     blog = mailbox(tmp_path, "blog", "stone")
 
@@ -255,14 +255,15 @@ def test_leave_shows_the_repository_before_it_saves_and_says_what_is_missing(mon
         screen.step(DOWN + ENTER, "Fern / all messages")
         screen.step(ENTER, "What is it for?")
         screen.step(DOWN * 2 + ENTER, "Tab completes it")
-        # Leaving the folder question keeps the purpose and nothing else.
-        screen.step(ESC, "Stopped: choose a repository")
-        [topic] = found(channels).topics
-        assert (topic.purpose, topic.repositories) == ("leave", frozenset())
-        screen.step(DOWN + ENTER, "Tab completes it")
+        # Leaving the folder question changes nothing.
+        screen.step(ESC, "not used yet")
+        assert found(channels).topics == []
+        screen.step(ENTER, "What is it for?")
+        screen.step(DOWN * 2 + ENTER, "Tab completes it")
         screen.step("blog" + ENTER, "Enter the full path of a folder")
-        screen.step(ESC, "Stopped: choose a repository")
-        screen.step(ENTER, "Tab completes it")
+        screen.step(ESC, "not used yet")
+        screen.step(ENTER, "What is it for?")
+        screen.step(DOWN * 2 + ENTER, "Tab completes it")
         screen.step(str(blog) + ENTER, "Use this repository")
         screen.step(ENTER, "What comes in")
         screen.step(ESC, "←  blog")

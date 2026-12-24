@@ -631,6 +631,24 @@ def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_
             post.outgoing.resend("example", entries["taken"].id)
 
 
+def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path) -> None:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "example")
+        post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        TestChannel(post.channel, "example").establish_topics()
+        submit(post, _RIVER, "question")
+        [entry] = post.outgoing.ready("example")
+        # Neither names a file that exists, nor reads the text.
+        assert post.outgoing.pack("example", entry.id).manifest.parts == []
+        with pytest.raises(PostError, match="Choose a file"):
+            post.outgoing.attachment("example", entry.id, "missing")
+        clock.now += 3 * _DAY
+        post.maintain()
+        [saved] = [item for item in post.outgoing.history("example") if item.kind == "message"]
+        assert saved.result == Result(status="failed")
+
+
 def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Path) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         add_channel(post, "example")
