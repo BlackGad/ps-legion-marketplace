@@ -1,9 +1,9 @@
+import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import TypedDict
 
 from legion.core._home import resolve_directory
 from legion.services.post._entries import Entries, NewEntry
@@ -26,15 +26,8 @@ from legion.services.post._topic_data import (
     Message,
     SavedTopic,
     SendReceipt,
-    SizeLimit,
     SkippedTopic,
 )
-
-
-class ReceiptCounts(TypedDict):
-    failed: int
-    unconfirmed: int
-    size_limits: list[SizeLimit]
 
 
 class TopicPost:
@@ -75,7 +68,6 @@ class TopicPost:
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
             texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
             **self.outgoing.counts(db, reader.guardian),
-            size_limits=self.outgoing.size_limits(db, reader.guardian),
         )
 
     @contextmanager
@@ -104,21 +96,17 @@ class TopicPost:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
             topics = self.catalog.refresh(db, addresses)
-            totals = self.outgoing.counts(db, reader.guardian)
-            counts: ReceiptCounts = {
-                "failed": totals.get("failed", 0),
-                "unconfirmed": totals.get("unconfirmed", 0),
-                "size_limits": self.outgoing.size_limits(db, reader.guardian),
-            }
             route = None
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
                 current = self.current(db, reader, repository, reachable)
                 if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
-                    return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
+                    return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, failed=current.failed, unconfirmed=current.unconfirmed)
+                counts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
             else:
+                counts = self.outgoing.counts(db, reader.guardian)
                 route = self.way_back(db, reader, message.reply_to, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
@@ -166,7 +154,8 @@ class TopicPost:
         row = self.index.receipts.find(db, "topic", reader.guardian, message_id, cutoff=cutoff)
         if row is None:
             return None
-        return SendReceipt.model_validate_json(self.index.receipts.check("topic", row, digest))
+        saved = json.loads(self.index.receipts.check("topic", row, digest))
+        return SendReceipt.model_validate({key: value for key, value in saved.items() if key in SendReceipt.model_fields})
 
     def way_back(self, db: sqlite3.Connection, reader: Reader, reply_to: str, addresses: Addresses) -> SavedTopic | None:
         original = held_letter(db, reader, reply_to)

@@ -29,7 +29,6 @@ from legion.services.post._topic_data import (
     ReadyEntry,
     Result,
     SavedTopic,
-    SizeLimit,
 )
 
 RETRY_SECONDS = 5
@@ -80,16 +79,6 @@ class Outgoing:
             [guardian],
         )
         return {row["outcome"]: row["total"] for row in rows}
-
-    @staticmethod
-    def size_limits(db: sqlite3.Connection, guardian: str) -> list[SizeLimit]:
-        rows = db.execute(
-            """SELECT DISTINCT channel, json_extract(result_data, '$.max_bytes') AS max_bytes
-               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND outcome = 'failed' AND superseded IS NOT 'resent'
-               AND max_bytes IS NOT NULL ORDER BY channel, max_bytes""",
-            [guardian],
-        )
-        return [SizeLimit(channel=row["channel"], max_bytes=row["max_bytes"]) for row in rows]
 
     @staticmethod
     def command_allowed(config: Channel | None, command: Command, topic: SavedTopic | None) -> bool:
@@ -150,7 +139,7 @@ class Outgoing:
         if row["outcome"] == "pending":
             return None
         details = json.loads(row["result_data"]) if row["result_data"] is not None else {}
-        return Result.model_validate({"status": row["outcome"], **details})
+        return Result(status=row["outcome"], **{key: value for key, value in details.items() if key in Result.model_fields})
 
     @staticmethod
     def failure(row: sqlite3.Row, result: Result | None) -> str | None:
@@ -334,8 +323,7 @@ class Outgoing:
     @staticmethod
     def validate_result(message: bool, result: Result, *, topic_added: bool) -> None:
         if (
-            (result.max_bytes is not None and result.status != "failed")
-            or (message and result.status == "done")
+            (message and result.status == "done")
             or (not message and (result.status in {"arrived", "unconfirmed"} or result.message_ids))
             or (result.status == "retry" and result.message_ids)
             or (result.topic_id is not None and not topic_added)

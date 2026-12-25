@@ -507,7 +507,7 @@ async def test_upload(opened: ChannelPart, bot: Telegram, mime: str, voice: bool
 
 async def test_upload_limits_and_repeat(opened: ChannelPart, bot: Telegram) -> None:
     oversized = file("image/jpeg", size=50 * 1024**2 + 1)
-    assert await opened.send(Delivery(message("").entry, Manifest(text="stop", parts=[oversized]))) == Result(status="failed", reason="too_large", max_bytes=50 * 1024**2)
+    assert await opened.send(Delivery(message("").entry, Manifest(text="stop", parts=[oversized]))) == Result(status="failed", reason="too_large")
     assert not bot.calls
     payload = b"x" * (Delivery.block_bytes + 1)
     bot.faults.extend([400, 429])

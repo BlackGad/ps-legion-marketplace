@@ -166,12 +166,12 @@ def test_a_changed_text_is_noticed_and_failures_are_seen(post: MailStore, sessio
     sent = session.data("inbox_write", action="tell_topics", version=version, text_ids=text_ids(stale["current"], "only releases", "bills"), text="Version 2 is out")
     assert names(sent) == ["broken", "other"]
     first, second = post.outgoing.ready("example")
-    post.outgoing.record("example", first.id, Result(status="failed", reason="too_large", max_bytes=5000))
+    post.outgoing.record("example", first.id, Result(status="failed", reason="too_large"))
     post.outgoing.record("example", second.id, Result(status="unconfirmed"))
     after = session.data("inbox_write", action="tell_topics", version=version, text="Done")
     assert (after["failed"], after["unconfirmed"]) == (1, 1)
-    assert after["size_limits"] == [{"channel": "example", "max_bytes": 5000}]
-    assert "5000 bytes" in session.context_with("Messages of this Guardian")
+    assert "size_limits" not in after
+    assert "size_limits" not in session.data("inbox", action="topics")
     assert "Messages of this Guardian to topics: 1 failed, 1 unconfirmed (may have arrived)." in session.context_with("Messages of this Guardian")
 
 
