@@ -24,7 +24,7 @@ def report_overseer(context: click.Context, request: "LaunchRequest", *, show_st
 
     from functools import partial
 
-    from legion.cli._start_page import launch_selected, start_page
+    from legion.cli._session_launch import launch_selected
 
     launch = partial(
         launch_selected,
@@ -34,7 +34,12 @@ def report_overseer(context: click.Context, request: "LaunchRequest", *, show_st
         no_color=no_color,
         interactive_page=interactive_page,
     )
-    code = start_page(stores, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(None)
+    if interactive_page:
+        from legion.cli._page_builders import start_page
+
+        code = start_page(stores, owner_command, no_color=no_color, launch=launch).show()
+    else:
+        code = launch(None)
     context.exit(code or 0)
 
 

@@ -11,7 +11,7 @@ from typing import cast
 import pytest
 from cli_runner import terminal
 from fastapi.testclient import TestClient
-from legion.cli._start_page import open_channels
+from legion.cli._page_builders import open_channels
 from legion.host._channel_client import ChannelClient
 from legion.services.post import MailStore, Topic
 from legion.services.stores import Stores

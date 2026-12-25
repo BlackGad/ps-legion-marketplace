@@ -15,7 +15,7 @@ import test_post_door
 from cli_runner import run, terminal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.cli._start_page import open_channels, start_page
+from legion.cli._page_builders import open_channels, start_page
 from legion.host._channel_client import ChannelClient
 from legion.host._post_client import PostClient
 from legion.host._program_data import NewProgram
@@ -452,7 +452,7 @@ def test_start_page_counts_the_channels(monkeypatch: pytest.MonkeyPatch, tmp_pat
                 pipe.send_text(UP + ENTER)
 
         leaving = driver.submit(leave_after_count)
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show() == 0
         leaving.result()
 
 

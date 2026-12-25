@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._inbox_files import InboxFiles
 from legion.cli._inbox_page import InboxPage
-from legion.cli._start_page import start_page
+from legion.cli._page_builders import start_page
 from legion.core._launch_record import LAUNCH_ID
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
@@ -279,7 +279,7 @@ def test_start_loads_attention_count(monkeypatch: pytest.MonkeyPatch, app: FastA
                 pipe.send_text(UP + "\r")
 
         checking = driver.submit(exit_after_preview)
-        assert start_page(Stores(owner.home), "legion", no_color=True, launch=lambda *_: 0) == 0
+        assert start_page(Stores(owner.home), "legion", no_color=True, launch=lambda *_: 0).show() == 0
         checking.result()
 
 
