@@ -159,7 +159,7 @@ class ChannelMailbox:
                 written = at - CLOCK_SECONDS if config.own_program else at
             quoted = self.quoted(db, channel, message)
             # A reply to Legion's answer from the menu is an ordinary message.
-            answer = quoted if quoted is not None and quoted["purpose"] != "answer" else None
+            answer = quoted if quoted is not None and quoted["kind"] != "answer" else None
             epoch = item.epoch if item is not None else None
             moved = item is not None and (answer["epoch"] != epoch if answer is not None else written < item.changed_at)
             if current != choice or current.gone or written < current.changed_at:

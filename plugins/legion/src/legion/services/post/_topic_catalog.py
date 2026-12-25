@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from legion.core._home import same_path
 from legion.services.post._channel_change import ChannelChange
+from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders
 from legion.services.post._topic_change import TopicChange
@@ -17,14 +18,10 @@ from legion.services.post._topic_data import (
     Channel,
     ChannelEnds,
     Command,
-    Result,
     SavedTopic,
     Topic,
 )
 
-REPLACED = "Replaced by a newer one"
-# The result of a message that the program took and never answered for: it may have arrived.
-UNCONFIRMED = Result(status="unconfirmed").model_dump_json()
 _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
     text_id = NULL, provider_id = NULL, established = 0, last_session = NULL, orders_id = NULL WHERE channel = ?"""
 
@@ -36,20 +33,6 @@ class Addresses:
     revisions: frozenset[str]
 
 
-def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
-    # A newer command replaces a waiting one about the same thing: a topic, the mode or the menu.
-    topic = command.topic or ""
-    db.execute(
-        "UPDATE entries SET settled = ?, failure = ? WHERE channel = ? AND topic = ? AND menu = ? AND command IS NOT NULL AND settled IS NULL",
-        [at, REPLACED, channel, topic, command.kind == "menu_update"],
-    )
-    db.execute(
-        """INSERT INTO entries(id, channel, topic, command, provider_id, created, due)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        [uuid4().hex, channel, topic, command.model_dump_json(), provider_id, at, at],
-    )
-
-
 class TopicStatus(Topic):
     stopped: bool
     reason: str | None
@@ -59,8 +42,11 @@ class TopicStatus(Topic):
 
 
 class TopicCatalog:
-    def __init__(self, index: MailIndex, clock: Callable[[], float], guardian_exists: Callable[[str], bool], repository_root: Callable[[Path], Path], ready: Callable[[str], None]) -> None:
+    def __init__(
+        self, index: MailIndex, clock: Callable[[], float], guardian_exists: Callable[[str], bool], repository_root: Callable[[Path], Path], ready: Callable[[str], None], entries: Entries
+    ) -> None:
         self.index = index
+        self.entries = entries
         self.clock = clock
         self.guardian_exists = guardian_exists
         self.repository_root = repository_root
@@ -95,7 +81,9 @@ class TopicCatalog:
     def topic_statuses(self, channel: str) -> list[TopicStatus]:
         addresses = self.addresses(channel)
         with self.index.connection() as db:
-            waiting = {row["topic"] for row in db.execute("SELECT topic FROM entries WHERE channel = ? AND json_extract(command, '$.topic') IS NOT NULL AND settled IS NULL", [channel])}
+            waiting = {
+                row["topic"] for row in db.execute("SELECT topic FROM entries WHERE channel = ? AND kind = 'command' AND json_extract(command, '$.topic') IS NOT NULL AND settled IS NULL", [channel])
+            }
             statuses = []
             for item in self.topics(db, channel=channel):
                 reason = self.stopped_reason(item)
@@ -152,7 +140,7 @@ class TopicCatalog:
             self.validate_channel(channel, check_mode=not replace_key)
             self._write_channel(db, previous, channel)
             if previous is None and len(channel.capabilities.modes) == 2:
-                queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), self.clock())
+                self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), self.clock())
             return previous.binding if previous else None
 
     def update_capabilities(self, channel: str, capabilities: Capabilities) -> Channel:
@@ -224,9 +212,10 @@ class TopicCatalog:
                 [uuid4().hex, at, channel.id],
             )
             db.execute(
-                """UPDATE entries SET settled = COALESCE(settled, ?), result = CASE WHEN handed THEN ? END, failure = 'The pairing changed'
-                   WHERE channel = ? AND (settled IS NULL OR failure = ?) AND (command IS NULL OR ?)""",
-                [at, UNCONFIRMED, channel.id, REPLACED, previous.place != channel.place],
+                """UPDATE entries SET settled = COALESCE(settled, ?), outcome = CASE WHEN handed THEN 'unconfirmed' ELSE 'failed' END,
+                       result_data = NULL, superseded = NULL, failure_code = 'pairing_changed'
+                   WHERE channel = ? AND (settled IS NULL OR superseded = 'replaced') AND (kind != 'command' OR ?)""",
+                [at, channel.id, previous.place != channel.place],
             )
         if previous.mode != channel.mode:
             # The part outside the topics is a different place in another mode.
@@ -234,12 +223,12 @@ class TopicCatalog:
         if previous.mode != channel.mode and channel.mode == "simple":
             db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
             db.execute(
-                """UPDATE entries SET settled = ?, failure = ?
-                   WHERE channel = ? AND settled IS NULL AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
-                [at, REPLACED, channel.id],
+                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = CASE WHEN outcome = 'pending' THEN 'failed' ELSE outcome END
+                   WHERE channel = ? AND settled IS NULL AND kind = 'command' AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
+                [at, channel.id],
             )
         if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
-            queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
+            self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
             queued = True
         if previous.place != channel.place:
             db.execute("UPDATE topics SET provider_id = NULL, established = 0 WHERE channel = ?", [channel.id])
@@ -247,12 +236,12 @@ class TopicCatalog:
             if channel.mode == "topics":
                 for item in self.topics(db, channel=channel.id):
                     if item.topic.id is not None:
-                        queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
+                        self.entries.queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
                         queued = True
         # A new place knows no menu yet. A menu that comes back may find an old list there, also when it is empty now.
         shown = [] if previous.place != channel.place else previous.shown_menu
         if channel.has_menu and (not previous.has_menu or channel.shown_menu != shown):
-            queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
+            self.entries.queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
             queued = True
         return queued
 
@@ -327,7 +316,7 @@ class TopicCatalog:
         if topic.id is None or (previous is not None and previous.name == topic.name):
             return False
         kind = "topic_update" if old is not None and old["established"] else "topic_add"
-        queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
+        self.entries.queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
         return True
 
     def remove_topic(self, channel: str, topic: str) -> None:
@@ -335,7 +324,7 @@ class TopicCatalog:
             item = self.topic(db, channel, topic)
             if item is None:
                 return
-            queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
+            self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
             db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
         self.signal(channel)
 

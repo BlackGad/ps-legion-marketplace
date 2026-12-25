@@ -16,9 +16,14 @@ TOPIC_SCHEMA = (
     )""",
     """CREATE TABLE entries (
         id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL, pack TEXT,
+        kind TEXT NOT NULL CHECK(kind IN ('message', 'reply', 'test', 'answer', 'reaction', 'command')),
+        outcome TEXT NOT NULL DEFAULT 'pending' CHECK(outcome IN ('pending', 'retry', 'done', 'arrived', 'unconfirmed', 'failed')),
+        superseded TEXT CHECK(superseded IN ('replaced', 'resent')),
         guardian TEXT, session TEXT, repository TEXT, purpose TEXT, text_id TEXT, message_id TEXT,
-        way_back INTEGER, epoch TEXT, needs_text INTEGER, needs_files INTEGER, command TEXT, emoji TEXT, reacts_to TEXT, provider_id TEXT, created REAL NOT NULL,
-        due REAL NOT NULL, settled REAL, result TEXT, failure TEXT, handed INTEGER NOT NULL DEFAULT 0,
+        epoch TEXT, needs_text INTEGER NOT NULL, needs_files INTEGER NOT NULL, command TEXT, emoji TEXT, reacts_to TEXT, provider_id TEXT, created REAL NOT NULL,
+        due REAL NOT NULL, settled REAL, result_data TEXT,
+        failure_code TEXT CHECK(failure_code IN ('expired', 'command_unsupported', 'topic_stopped', 'topic_changed',
+            'message_unsupported', 'interrupted', 'pairing_changed')), handed INTEGER NOT NULL DEFAULT 0,
         menu INTEGER GENERATED ALWAYS AS (json_extract(command, '$.kind') IS 'menu_update') VIRTUAL
     )""",
     "CREATE INDEX due_entries ON entries(channel, due) WHERE settled IS NULL",

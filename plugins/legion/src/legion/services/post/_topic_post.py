@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import TypedDict
 
 from legion.core._home import resolve_directory
+from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
     Outgoing,
     carries,
-    queue_message,
 )
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
@@ -38,12 +38,13 @@ class ReceiptCounts(TypedDict):
 
 
 class TopicPost:
-    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], outgoing: Outgoing) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], outgoing: Outgoing, entries: Entries) -> None:
         self.index = index
         self.files = files
         self.catalog = catalog
         self.clock = clock
         self.outgoing = outgoing
+        self.entries = entries
 
     # Only reads, so a session's context never holds up a writer.
     def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
@@ -132,7 +133,27 @@ class TopicPost:
                 self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
                 for item in targets:
-                    queue_message(db, item, pack, reader, repository, at, manifest=manifest, way_back=item == route, message_id=message.id)
+                    topic = item.topic.id or ""
+                    self.entries.insert(
+                        db,
+                        NewEntry(
+                            kind="reply" if item == route else "message",
+                            channel=item.channel.id,
+                            topic=topic,
+                            pack=pack.id,
+                            guardian=reader.guardian,
+                            session=reader.session,
+                            repository=str(repository) if repository is not None else None,
+                            purpose=item.topic.purpose,
+                            text_id=item.text_id,
+                            message_id=message.id,
+                            epoch=item.epoch,
+                            needs_text=bool(manifest.text),
+                            needs_files=bool(manifest.parts),
+                            at=at,
+                        ),
+                    )
+                    db.execute("UPDATE topics SET last_session = ? WHERE channel = ? AND id = ?", [reader.session, item.channel.id, topic])
             self.index.receipts.save(db, "topic", reader.guardian, message.id, digest, receipt.model_dump_json(), at=at)
         for channel in {item.channel.id for item in targets}:
             self.catalog.signal(channel)

@@ -161,6 +161,74 @@ def test_letter_and_topic_message_keep_separate_receipts(tmp_path: Path) -> None
             assert {row[0] for row in db.execute("SELECT kind FROM receipts WHERE message_id = 'same-id'")} == {"letter", "topic"}
 
 
+def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        channel = Channel(
+            id="chat",
+            name="Chat",
+            mode="topics",
+            writer="owner",
+            place="paired",
+            capabilities=Capabilities(incoming=frozenset({"text", "menu"}), outgoing=frozenset({"text", "emojis"}), modes=frozenset({"topics"})),
+        )
+        post.catalog.save_channel(channel)
+        post.catalog.save_topic("chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        outgoing = post.outgoing
+        command = next(entry for entry in outgoing.ready("chat") if entry.topic == "main")
+        outgoing.record("chat", command.id, Result(status="done", topic_id="remote-main"))
+
+        channel_mail = TestChannel(post.channel, "chat")
+        incoming = OutsideMessage(id="incoming", topic="main", writer="owner", place="paired", written_at=clock.now)
+        receipt = channel_mail.bring(incoming)
+        assert receipt.letter_id is not None
+        post.take(_RIVER, receipt.letter_id)
+        post.react(_RIVER, receipt.letter_id, "👍")
+        [reaction] = [entry for entry in outgoing.pending("chat") if entry.kind == "reaction"]
+        post.react(_RIVER, receipt.letter_id, "🎉")
+        [replacement] = [entry for entry in outgoing.pending("chat") if entry.kind == "reaction"]
+        outgoing.record("chat", replacement.id, Result(status="failed", reason="rejected"))
+
+        submit(post, _RIVER, "message")
+        [message] = [entry for entry in outgoing.pending("chat") if entry.kind == "message"]
+        outgoing.record("chat", message.id, Result(status="retry", retry_at=clock.now + 10))
+        retry = outgoing.entry("chat", message.id)
+        assert retry is not None
+        assert retry.result == Result(status="retry", retry_at=clock.now + 10)
+        assert submit(post, _RIVER, "reply", reply_to=receipt.letter_id).status == "accepted"
+        [reply] = [entry for entry in outgoing.ready("chat") if entry.kind == "message"]
+        outgoing.record("chat", reply.id, Result(status="unconfirmed"))
+        outgoing.send_test("chat", "main", "topics")
+        [test] = [entry for entry in outgoing.ready("chat") if entry.kind == "message"]
+        outgoing.record("chat", test.id, Result(status="arrived", message_ids=["remote-test"]))
+        choice = channel_mail.bring(incoming.model_copy(update={"id": "menu", "menu": "status"}))
+        assert choice.status == "accepted"
+        assert choice.epoch is not None
+        outgoing.send_answer("chat", "main", choice.epoch, "Menu answer")
+        # Read the pending answer through the same queue used by channels.
+        [answer] = [entry for entry in outgoing.ready("chat") if entry.kind == "message"]
+
+        history = {entry.id: entry for entry in outgoing.history("chat")}
+        assert history[command.id].result == Result(status="done", topic_id="remote-main")
+        assert history[replacement.id].result == Result(status="failed", reason="rejected")
+        assert history[replacement.id].failure == "The channel rejected the entry"
+        assert history[reply.id].result == Result(status="unconfirmed")
+        assert history[test.id].result == Result(status="arrived", message_ids=["remote-test"])
+        assert reaction.id not in history
+        assert answer.result is None
+        filters = post.topics.filters(_RIVER, None)
+        assert filters.failed == filters.unconfirmed == 1
+        with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
+            saved = {entry: (kind, outcome, superseded) for entry, kind, outcome, superseded in db.execute("SELECT id, kind, outcome, superseded FROM entries")}
+        assert saved[command.id] == ("command", "done", None)
+        assert saved[reaction.id] == ("reaction", "failed", "replaced")
+        assert saved[replacement.id] == ("reaction", "failed", None)
+        assert saved[message.id] == ("message", "retry", None)
+        assert saved[reply.id] == ("reply", "unconfirmed", None)
+        assert saved[test.id] == ("test", "arrived", None)
+        assert saved[answer.id] == ("answer", "pending", None)
+
+
 def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_path: Path) -> None:
     clock = Clock()
     shop, blog = tmp_path / "shop", tmp_path / "blog"
@@ -699,3 +767,5 @@ def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> N
         assert [item for item in post.outgoing.history("example") if item.kind == "message"] == []
         with pytest.raises(PostError, match="Only a failed"):
             post.outgoing.resend("example", original.id)
+        with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
+            assert db.execute("SELECT outcome, superseded FROM entries WHERE id = ?", [original.id]).fetchone() == ("failed", "resent")

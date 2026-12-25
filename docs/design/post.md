@@ -809,6 +809,8 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 
 #### Results and message IDs
 
+Each outgoing entry records its kind, such as a reply or a test, and its delivery outcome. Post also records when a newer entry replaces it or the owner sends it again. The queue and counts use these values, and the pages turn them into words.
+
 | Result | Meaning | What Post does |
 | --- | --- | --- |
 | `done` | The command or reaction is carried out. Not for a message | Ends the entry |
