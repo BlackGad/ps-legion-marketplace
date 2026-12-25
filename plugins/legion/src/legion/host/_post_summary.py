@@ -10,6 +10,7 @@ from legion.services.sessions._session_store import SessionStore
 
 TOPIC_LINES = 5
 TEXT_LIMIT = 120
+REACT_HINT = "`react` of `inbox_write` puts an emoji on a channel letter instead of words."
 TOPICS_LATE = "Topics were not read in time. Read `inbox` topics before deciding that none fits."
 
 
@@ -36,6 +37,9 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
             lines.append(f"{preview(letter, reader)} · {letter.taken_guardian}, session {holder} · {last_activity(sessions, holder)}")
     if others.count > 5:
         lines.append(f"{others.count - 5} more taken by other sessions.")
+    emojis = {channel.id for channel in post.catalog.channel_list() if "emojis" in channel.capabilities.outgoing}
+    if any(letter.source_channel in emojis for letter in [*own.letters, *new.letters]):
+        lines.append(REACT_HINT)
     return "\n".join(lines)
 
 
@@ -55,7 +59,11 @@ def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: flo
         else:
             lines.append(f"Topic list version: {current.version}")
     if current.failed or current.unconfirmed:
-        lines.append(f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived).")
+        line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
+        for failed in post.outgoing.failed_emojis(reader.guardian, wait) if current.failed else []:
+            letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
+            line += f" Emoji {failed.emoji} on {letter} failed: {failed.reason}."
+        lines.append(line)
     return "\n".join(lines)
 
 

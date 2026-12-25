@@ -220,7 +220,6 @@ def add_inbox_tools(server: FastMCP) -> None:
         inbox_write,
         description=(
             "Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at. "
-            "react puts an emoji on a channel letter instead of words. "
             "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo. For a reply use only answer."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),

@@ -131,7 +131,7 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str, tool
     return rows
 
 
-def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None) -> View:
+def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None, chat: bool = False) -> View:
     if now is None:
         now = datetime.now(UTC)
     pools: dict[str, dict[str, AccountLimits]] = {}
@@ -145,7 +145,7 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
         legend.extend([Cell(SEPARATOR), Cell(" this session", mark="current", role="muted")])
     legend.extend([Cell(SEPARATOR), Cell(mark="low", role="danger"), Cell(f" below {_LOW}%", role="muted")])
     pieces: list[Table | Lines] = [Table(_HEADERS, blocks)]
-    if any(cell.text == "unknown" for block in blocks for row in block for cell in row[1:]):
+    if not chat and any(cell.text == "unknown" for block in blocks for row in block for cell in row[1:]):
         pieces.append(Lines(["See legion limits --details for why."]))
     return View(pieces, note=Cell(parts=legend))
 

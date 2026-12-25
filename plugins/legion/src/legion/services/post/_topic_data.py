@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
@@ -37,16 +37,19 @@ class Capabilities(PostData):
 
 
 class MenuItem(PostData):
+    id: str = Field(min_length=1)  # Stays when the command changes. A program never sees it.
     command: str = Field(pattern=f"^{COMMAND_PATTERN}$")
     description: Annotated[str, AfterValidator(one_line), Field(min_length=1)]
     action: MenuAction = "message"
     text: str = ""  # What the owner prepared for the action "message".
+    changed_at: float = 0  # When the command, action or text last changed.
 
-    @model_validator(mode="after")
-    def reserved_action(self) -> Self:
-        if self.command in REPORT_ACTIONS and self.action != self.command:
-            raise ValueError("This command always means its own action")
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def reserved_action(cls, values: object) -> object:
+        if isinstance(values, dict) and values.get("command") in REPORT_ACTIONS:
+            return {**values, "action": values["command"]}
+        return values
 
 
 class ProgramMenuItem(PostData):
@@ -109,6 +112,12 @@ class Filters(PostData):
     version: str
 
 
+class FailedEmoji(PostData):
+    letter_id: str | None  # None when the letter is gone.
+    emoji: str
+    reason: str | None
+
+
 class Message(PostData):
     id: str = Field(min_length=1, max_length=256)
     repository: Path | None = None
@@ -142,12 +151,18 @@ class OutsideMessage(PostData):
     answers: str | None = None
     menu: str | None = None  # The command that was chosen from the menu.
 
+    @property
+    def own_word(self) -> bool:
+        # Only the owner writes without a sender. A blank name is somebody whose name is unknown.
+        return not self.forwarded and self.sender is None
+
 
 class OutsideReceipt(PostData):
     status: Literal["accepted", "dropped", "changed", "unread"]
     letter_id: str | None = None
     answer: str | None = None
     action: ReportAction | None = Field(default=None, exclude=True)  # What Legion now has to answer in that place.
+    epoch: str | None = Field(default=None, exclude=True)  # The topic of that place as it was asked.
 
 
 class Command(PostData):

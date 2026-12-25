@@ -140,7 +140,7 @@ class TopicCatalog:
             previous = self.channel(db, channel)
             if previous is None:
                 raise PostError("This channel was deleted.", code="missing")
-            updated = change.apply(previous)
+            updated = change.apply(previous, self.clock())
             self.validate_channel(updated)
             ends = self.ends(previous, updated, [item.topic for item in self.topics(db, channel=channel)])
             self._agreed(ends.ids, change.ends)
@@ -202,9 +202,9 @@ class TopicCatalog:
                     if item.topic.id is not None:
                         queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
                         queued = True
-        # A new place knows no menu yet.
+        # A new place knows no menu yet. A menu that comes back may find an old list there, also when it is empty now.
         shown = [] if previous.place != channel.place else previous.shown_menu
-        if channel.has_menu and channel.shown_menu != shown:
+        if channel.has_menu and (not previous.has_menu or channel.shown_menu != shown):
             queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
             queued = True
         return queued

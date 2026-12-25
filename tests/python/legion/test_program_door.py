@@ -72,11 +72,17 @@ def metadata(identifier: str, *, topic: str | None = None, stamp: float = 1000, 
 
 
 @pytest.fixture
-def door(tmp_path: Path) -> Iterator[tuple[TestClient, FastAPI, MailStore]]:
+def clock() -> list[float]:
+    # The time of the service. A test that needs later moments sets it.
+    return [1000]
+
+
+@pytest.fixture
+def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastAPI, MailStore]]:
     state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
     events = ProgramEvents()
     with (
-        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1000, entries_ready=events.signal, waiting_per_topic=1) as store,
+        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
         PostDoor.open(Stores(tmp_path), lambda: store) as post,
     ):
         app = make_app(state, lambda: None, post, events)
@@ -491,8 +497,9 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
 @pytest.mark.parametrize(
     ("sender", "forwarded", "preview", "authority"),
     [
-        (None, False, "Bridge", "owner_word"),
-        (None, True, "Bridge", "information"),
+        ("left out", False, "Bridge", "owner_word"),
+        ("left out", True, "Bridge", "information"),
+        (None, False, "Bridge", "information"),
         ("", False, "Bridge", "information"),
         (" \u00a0\t", False, "Bridge", "information"),
         ("A" * 1000, False, "A" * 120, "information"),
@@ -511,7 +518,9 @@ def test_a_named_sender_is_cleaned_and_never_the_owner(
     access = auth(create(owner, _SETTINGS_SIMPLE))
     assert save_topic(owner, None, "Talk", **_TALK) == 204
     form = json.loads(metadata("message")["metadata"])
-    form.update(sender=sender, forwarded=forwarded)
+    form["forwarded"] = forwarded
+    if sender != "left out":
+        form["sender"] = sender
     receipt = owner.post("/channel/letters", files={"metadata": (None, json.dumps(form))}, headers=access).json()
     reader = Reader("keeper", "session", "conversation")
     letter = store.fetch(reader, receipt["letter_id"]).envelope

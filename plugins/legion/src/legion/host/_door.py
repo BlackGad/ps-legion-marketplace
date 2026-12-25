@@ -24,7 +24,7 @@ def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor, even
     replies = MenuReplies(post.require_post, MenuAnswers(post.stores, letters).text)
     programs = ProgramDoor(post.require_post, post.work, events, replies)
     app = FastAPI(
-        lifespan=PostMaintenance(post, events).lifespan,
+        lifespan=PostMaintenance(post, events, replies).lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,

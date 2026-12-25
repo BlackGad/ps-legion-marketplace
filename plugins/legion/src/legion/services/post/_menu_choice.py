@@ -19,7 +19,8 @@ class MenuChoice:
 
     manifest: Manifest  # What goes on as a letter.
     report: ReportAction | None = None  # Legion answers this itself, so no letter goes on.
-    prepared: bool = False  # The text that the owner prepared. It also goes where nobody reads.
+    item_message: bool = False  # A Message item of the menu. It also goes to a followed place.
+    changed_at: float = 0  # When the chosen item got this meaning. An older choice meant something else.
 
     @classmethod
     def read(cls, channel: Channel, message: OutsideMessage, manifest: Manifest) -> "MenuChoice":
@@ -29,11 +30,15 @@ class MenuChoice:
         if command is None or manifest.parts or not channel.has_menu:
             return cls(manifest)
         item = next((item for item in channel.menu if item.command == command), None)
-        # Only the owner's own choice shows the owner's accounts and letters.
-        own = not message.forwarded and message.sender is None
+        # A reserved command means the same with and without an item.
+        changed_at = item.changed_at if item is not None and command not in REPORT_ACTIONS else 0
+        # A tap says only the command. Typed text stays as it was written.
+        fallback = manifest if message.menu is None else Manifest(text=f"/{command}")
         action = command if command in REPORT_ACTIONS else item.action if item else None
-        if action is not None and action != "message" and own:
-            return cls(manifest, report=action)
-        if item is not None and item.action == "message" and item.text.strip():
-            return cls(Manifest(text=item.text), prepared=True)
-        return cls(manifest if manifest.text.strip() else Manifest(text=f"/{command}"))
+        # Only the owner's own choice shows the owner's accounts and letters.
+        if action is not None and action != "message" and message.own_word:
+            return cls(manifest, report=action, changed_at=changed_at)
+        if item is not None and item.action == "message":
+            prepared = Manifest(text=item.text) if item.text.strip() else fallback
+            return cls(prepared, item_message=True, changed_at=changed_at)
+        return cls(fallback, changed_at=changed_at)

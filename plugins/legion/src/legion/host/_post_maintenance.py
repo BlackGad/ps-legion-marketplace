@@ -5,22 +5,26 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
+from legion.host._menu_replies import MenuReplies
 from legion.host._post_door import PostDoor
 from legion.host._program_events import ProgramEvents
 
 
 class PostMaintenance:
-    def __init__(self, door: PostDoor, events: ProgramEvents) -> None:
+    def __init__(self, door: PostDoor, events: ProgramEvents, replies: MenuReplies) -> None:
         self.door = door
         self.events = events
+        self.replies = replies
 
     @asynccontextmanager
     async def lifespan(self, _app: FastAPI) -> AsyncIterator[None]:
         self.events.start()
+        self.replies.start()
         task = asyncio.create_task(self.maintain())
         try:
             yield
         finally:
+            self.replies.stop()
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
