@@ -47,7 +47,7 @@ from legion.services.post.letters import (
     Reader,
 )
 from legion.services.stores import Stores
-from post_fixtures import caller, mailbox
+from post_fixtures import caller, mailbox, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_post import send
@@ -230,7 +230,7 @@ def test_a_channel_repeat_is_recognised_for_three_days_from_arrival(tmp_path: Pa
     reader = Reader("river", "river-session", "river-chat")
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         message = OutsideMessage(id="one", topic="talk", writer="owner", place="paired", written_at=clock.now)
         receipt = channel.bring(message)
@@ -310,7 +310,7 @@ def test_a_number_saved_while_a_pass_waits_counts(tmp_path: Path, clock: Clock) 
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=hold_the_database) as post:
         letter_id = finished(post, clock, "one", days_ago=2)
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         block = True
         post.maintain()
         timers[0].join()

@@ -3,22 +3,21 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
-from legion.services.post._channels import Channels
 from legion.services.post._entries import Entries, NewEntry
+from legion.services.post._entry_view import view
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, read_channel
 from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._receipts import RECEIPT_SECONDS
+from legion.services.post._saved_topic import Addresses, SavedTopic
 from legion.services.post._staged_pack import PackManifest, stage_pack
-from legion.services.post._topic_data import Addresses
 from legion.services.post._topic_data import (
     Channel,
     Command,
     Entry,
     Mode,
     ReadyEntry,
-    SavedTopic,
 )
 from legion.services.post._topics import Topics
 
@@ -30,10 +29,9 @@ def carries(capabilities: frozenset[str], manifest: Manifest) -> bool:
 
 
 class Queue:
-    def __init__(self, index: MailIndex, files: PackFiles, channels: Channels, topics: Topics, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, topics: Topics, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
         self.files = files
-        self.channels = channels
         self.topics = topics
         self.clock = clock
         self.entries = entries
@@ -94,20 +92,20 @@ class Queue:
         at = self.clock()
         with self.index.transaction() as db:
             topics = {item.topic.id or "": item for item in self.topics.refresh(db, addresses, channel=channel)}
-            config = self.channels.channel(db, channel)
+            config = read_channel(db, channel)
             rows = db.execute(
                 """SELECT * FROM entries WHERE channel = :channel AND (:id IS NULL OR id = :id)
                    AND settled IS NULL AND (:id IS NOT NULL OR due <= :at) ORDER BY rowid""",
                 {"channel": channel, "id": entry_id, "at": at},
             ).fetchall()
-            return [self.entries.view(row, topics.get(row["topic"])) for row in rows if self.check(db, row, at, topics.get(row["topic"]), addresses, config)]
+            return [view(row, topics.get(row["topic"])) for row in rows if self.check(db, row, at, topics.get(row["topic"]), addresses, config)]
 
     def send_answer(self, channel: str, topic: str | None, epoch: str | None, text: str) -> None:
         # Queue Legion's own answer to a choice from the menu, for the place of the choice while it is unchanged.
         with stage_pack(self.files, PackManifest.prepare(Manifest(text=text))) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
-                config = self.channels.channel(db, channel)
+                config = read_channel(db, channel)
                 target = self.topics.topic(db, channel, topic)
                 if config is None or not config.has_menu or (target.epoch if target is not None else None) != epoch:
                     return
@@ -126,7 +124,7 @@ class Queue:
         with stage_pack(self.files, PackManifest.prepare(manifest)) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
-                config = self.channels.channel(db, channel)
+                config = read_channel(db, channel)
                 if config is None:
                     raise PostError("This channel was deleted.", code="missing")
                 target = next((item for item in self.topics.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
@@ -149,7 +147,7 @@ class Queue:
 
     def pending(self, channel: str) -> list[Entry]:
         with self.index.connection() as db:
-            return [self.entries.view(row, None) for row in db.execute("SELECT * FROM entries WHERE channel = ? AND settled IS NULL ORDER BY rowid", [channel])]
+            return [view(row, None) for row in db.execute("SELECT * FROM entries WHERE channel = ? AND settled IS NULL ORDER BY rowid", [channel])]
 
     def waiting_count(self, read_at: float) -> int:
         with self.index.connection() as db:

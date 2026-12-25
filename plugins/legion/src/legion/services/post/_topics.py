@@ -7,13 +7,12 @@ from uuid import uuid4
 
 from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, read_channel
+from legion.services.post._saved_topic import Addresses, SavedTopic
 from legion.services.post._topic_change import TopicChange
 from legion.services.post._topic_data import (
-    Addresses,
     Channel,
     Command,
-    SavedTopic,
     Topic,
     TopicStatus,
 )
@@ -35,19 +34,17 @@ class Topics:
         clock: Callable[[], float],
         guardian_exists: Callable[[str], bool],
         repository_root: Callable[[Path], Path],
-        channel: Callable[[sqlite3.Connection, str], Channel | None],
         entries: Entries,
     ) -> None:
         self.index = index
         self.clock = clock
         self.guardian_exists = guardian_exists
         self.repository_root = repository_root
-        self.read_channel = channel
         self.entries = entries
 
     def saved_topics(self, channel: str) -> list[Topic]:
         with self.index.connection() as db:
-            return [item.topic for item in self.list(db, channel=channel)]
+            return [item.topic for item in self.saved(db, channel=channel)]
 
     def topic_statuses(self, channel: str) -> list[TopicStatus]:
         addresses = self.addresses(channel)
@@ -56,7 +53,7 @@ class Topics:
                 row["topic"] for row in db.execute("SELECT topic FROM entries WHERE channel = ? AND kind = 'command' AND json_extract(command, '$.topic') IS NOT NULL AND settled IS NULL", [channel])
             }
             statuses = []
-            for item in self.list(db, channel=channel):
+            for item in self.saved(db, channel=channel):
                 reason = item.stopped_reason
                 if reason is None and not item.usable(addresses):
                     reason = "The Guardian or repository is unavailable"
@@ -77,15 +74,6 @@ class Topics:
             pass
         raise PostError("Post needs a known repository")
 
-    def save_topic(self, channel: str, topic: Topic) -> None:
-        if topic.repositories:
-            topic = topic.model_copy(update={"repositories": frozenset(self.repository(path) for path in topic.repositories)})
-        with self.index.transaction() as db:
-            edit = self._topic_row(db, channel, topic.id)
-            queued = self._write_topic(db, edit, topic)
-        if queued:
-            self.entries.signal(channel)
-
     def change_topic(self, channel: str, topic_id: str | None, change: TopicChange) -> None:
         # A named topic that does not exist yet is added when the change names it.
         pick = change.repositories
@@ -104,7 +92,7 @@ class Topics:
     def _topic_row(self, db: sqlite3.Connection, channel: str, topic: str | None) -> TopicEdit:
         if topic == "" or (topic is not None and (len(topic) > 128 or not topic.isprintable())):
             raise PostError("Post needs a valid topic ID")
-        config = self.read_channel(db, channel)
+        config = read_channel(db, channel)
         if config is None:
             raise PostError("This channel was deleted.", code="missing")
         if topic is not None and config.mode != "topics":
@@ -172,7 +160,7 @@ class Topics:
 
     def addresses(self, channel: str | None = None) -> Addresses:
         with self.index.connection() as db:
-            topics = self.list(db, channel=channel)
+            topics = self.saved(db, channel=channel)
         return self.addresses_of(topics)
 
     def addresses_of(self, topics: list[SavedTopic]) -> Addresses:
@@ -193,7 +181,7 @@ class Topics:
         return Addresses(guardians, frozenset(repositories), frozenset(item.revision for item in topics))
 
     def refresh(self, db: sqlite3.Connection, addresses: Addresses, *, channel: str | None = None) -> list[SavedTopic]:
-        topics = self.list(db, channel=channel)
+        topics = self.saved(db, channel=channel)
         for index, item in enumerate(topics):
             topic = item.topic
             if topic.guardians is None or item.revision not in addresses.revisions:
@@ -213,7 +201,7 @@ class Topics:
         return topics
 
     @staticmethod
-    def list(db: sqlite3.Connection, *, channel: str | None = None, topic: str | None = None) -> list[SavedTopic]:
+    def saved(db: sqlite3.Connection, *, channel: str | None = None, topic: str | None = None) -> list[SavedTopic]:
         rows = db.execute(
             """SELECT topics.*, channels.data AS channel_data FROM topics JOIN channels ON channels.id = topics.channel
                WHERE topics.removed = 0 AND channels.removed = 0
@@ -238,8 +226,4 @@ class Topics:
         ]
 
     def topic(self, db: sqlite3.Connection, channel: str, topic: str | None) -> SavedTopic | None:
-        return next(iter(self.list(db, channel=channel, topic=topic or "")), None)
-
-    @staticmethod
-    def remove_named(db: sqlite3.Connection, channel: str) -> None:
-        db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel])
+        return next(iter(self.saved(db, channel=channel, topic=topic or "")), None)

@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post.channels import Channel, Topic
+from legion.services.post.channels import Channel, ChannelChange, Topic
 from legion.services.post.letters import MailStore, PostError
-from post_fixtures import mailbox
+from post_fixtures import mailbox, set_test_topic
 from test_channel_pages import (
     DOWN,
     ENTER,
@@ -55,7 +55,7 @@ def queued(store: MailStore) -> list[str | None]:
 @pytest.mark.parametrize("saved", [_FILTERED, {"purpose": "talk", "guardians": frozenset()}], ids=["filtered", "stopped-any-repository"])
 def test_the_same_purpose_again_changes_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore, saved: dict) -> None:
     add(channels, client)
-    store.topics.save_topic("fern", Topic(name="Fern", **saved))
+    set_test_topic(store, "fern", Topic(name="Fern", **saved))
     before = topics(store)
     # The list starts on the present purpose.
     play(monkeypatch, tmp_path, _TOPIC + ENTER + ENTER + ESC + ESC + ESC)
@@ -64,7 +64,7 @@ def test_the_same_purpose_again_changes_nothing(monkeypatch: pytest.MonkeyPatch,
 
 def test_a_new_purpose_left_unfinished_keeps_the_old_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client)
-    store.topics.save_topic("fern", Topic(name="Fern", **_FILTERED))
+    set_test_topic(store, "fern", Topic(name="Fern", **_FILTERED))
     before = topics(store)
 
     def act(screen: Screen) -> None:
@@ -89,7 +89,7 @@ def test_leaving_the_first_purpose_changes_nothing(monkeypatch: pytest.MonkeyPat
         screen.step(_TOPIC, "not used yet")
         screen.step(ENTER, "What is it for?")
         screen.step(ENTER, "Which Guardian?")
-        store.topics.save_topic("fern", saved)
+        set_test_topic(store, "fern", saved)
         screen.step(ESC, "What to send")
         screen.press(ESC + ESC + ESC)
 
@@ -99,13 +99,13 @@ def test_leaving_the_first_purpose_changes_nothing(monkeypatch: pytest.MonkeyPat
 
 def test_an_old_single_choice_does_not_replace_the_lists_of_a_new_purpose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client)
-    store.topics.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(store, "fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
     saved = Topic(name="Fern", **_FILTERED)
 
     def act(screen: Screen) -> None:
         screen.step(_TOPIC, "Talk with a Guardian")
         screen.step(DOWN + ENTER, "Which Guardian?")
-        store.topics.save_topic("fern", saved)
+        set_test_topic(store, "fern", saved)
         screen.step(ENTER, "This topic is used for something else now.")
         screen.press(ESC + ESC)
 
@@ -115,8 +115,8 @@ def test_an_old_single_choice_does_not_replace_the_lists_of_a_new_purpose(monkey
 
 def test_a_test_message_is_not_sent_when_its_place_became_the_whole_channel(client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client, mode="topics", both=True)
-    store.topics.save_topic("fern", Topic(name="Fern", purpose="follow"))
-    store.channels.save_channel(config(store).model_copy(update={"mode": "simple"}))
+    set_test_topic(store, "fern", Topic(name="Fern", purpose="follow"))
+    store.channels.change_channel("fern", ChannelChange(mode="simple", ends=frozenset(topic.id for topic in store.topics.saved_topics("fern"))))
     with pytest.raises(PostError, match="cannot receive a message any more"):
         channels.send_test("fern", None, "topics")
     assert queued(store) == []
@@ -126,15 +126,15 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
     add(channels, client, mode="topics")
     GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Ship"]), "# River")
     shop, blog = mailbox(tmp_path, "shop", "stone"), mailbox(tmp_path, "blog", "stone")
-    store.topics.save_topic("fern", Topic(id="shop", name="shop", purpose="follow", guardians=frozenset()))
+    set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow", guardians=frozenset()))
 
     def elsewhere(**change: object) -> None:
-        store.topics.save_topic("fern", topics(store)["shop"].model_copy(update=change))
+        set_test_topic(store, "fern", topics(store)["shop"].model_copy(update=change))
 
     def switch_on(value: str) -> None:
         current = config(store)
         outgoing = current.capabilities.outgoing | {value}
-        store.channels.save_channel(current.model_copy(update={"capabilities": current.capabilities.model_copy(update={"outgoing": outgoing})}))
+        store.channels.update_capabilities(current.id, current.capabilities.model_copy(update={"outgoing": outgoing}))
 
     def act(screen: Screen) -> None:
         screen.step(ENTER, "Capabilities")
@@ -179,11 +179,11 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
 )
 def test_a_red_box_names_all_that_goes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore, keys: str, title: str, word: str) -> None:
     add(channels, client, mode="topics", both=True)
-    store.topics.save_topic("fern", Topic(id="shop", name="shop", purpose="follow"))
+    set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
 
     def act(screen: Screen) -> None:
         screen.step(keys, title)
-        store.topics.save_topic("fern", Topic(id="late", name="added-later", purpose="follow"))
+        set_test_topic(store, "fern", Topic(id="late", name="added-later", purpose="follow"))
         screen.step("yes" + ENTER, "added-later")
         screen.see("Another window added to what this ends.")
         assert set(topics(store)) == {"shop", "late"}
@@ -202,7 +202,7 @@ def test_a_red_box_names_all_that_goes(monkeypatch: pytest.MonkeyPatch, tmp_path
 def test_a_test_message_goes_to_the_one_chosen_place(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client, mode="topics")
     for topic in ("shop", "news"):
-        store.topics.save_topic("fern", Topic(id=topic, name=topic, purpose="follow"))
+        set_test_topic(store, "fern", Topic(id=topic, name=topic, purpose="follow"))
 
     def act(screen: Screen) -> None:
         screen.step(ENTER, "Capabilities")
@@ -216,11 +216,11 @@ def test_a_test_message_goes_to_the_one_chosen_place(monkeypatch: pytest.MonkeyP
 
 def test_the_only_place_is_named_and_one_that_stopped_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client)
-    store.topics.save_topic("fern", Topic(name="Fern", purpose="follow"))
+    set_test_topic(store, "fern", Topic(name="Fern", purpose="follow"))
 
     def act(screen: Screen) -> None:
         screen.step(ENTER, "to all messages")
-        store.topics.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset()))
+        set_test_topic(store, "fern", Topic(name="Fern", purpose="talk", guardians=frozenset()))
         screen.step(UP * 4 + ENTER, "This place cannot receive a message any more.")
         screen.press(ESC + ESC)
 
@@ -233,7 +233,7 @@ def test_a_guardian_named_any_is_one_guardian(monkeypatch: pytest.MonkeyPatch, t
     add(channels, client)
     guardians = GuardianStore(tmp_path)
     guardians.create_guardian(Guardian("any", "Aaa", ["Help"]), "# Any")
-    store.topics.save_topic("fern", Topic(name="Fern", purpose="follow", guardians=frozenset({"stone"})))
+    set_test_topic(store, "fern", Topic(name="Fern", purpose="follow", guardians=frozenset({"stone"})))
     # All messages, Repository, then Guardians: Any Guardian, Aaa, Stone.
     play(monkeypatch, tmp_path, _TOPIC + DOWN * 2 + ENTER + keys + ESC + ESC + ESC + ESC)
     assert topics(store)[None].guardians == (frozenset({"any", "stone"}) if keys == DOWN + ENTER else None)
@@ -270,7 +270,7 @@ def test_a_name_that_could_not_be_saved_stays_in_the_field(monkeypatch: pytest.M
 
 def test_text_of_a_deleted_topic_stays_in_the_editor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client, mode="topics")
-    store.topics.save_topic("fern", Topic(id="shop", name="shop", purpose="follow"))
+    set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
 
     def act(screen: Screen) -> None:
         screen.step(DOWN * 2 + ENTER, "Fern / shop")
@@ -342,7 +342,7 @@ def test_the_folder_field_comes_back_filled(monkeypatch: pytest.MonkeyPatch, tmp
 
 def test_the_mode_row_and_failed_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     key = add(channels, client, mode="topics")
-    store.topics.save_topic("fern", Topic(id="shop", name="shop", purpose="follow"))
+    set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
     [command] = client.get("/channel/entries", headers=program(key)).json()
     assert client.post(f"/channel/entries/{command['id']}/result", headers=program(key), json={"status": "done", "topic_id": "r1"}).status_code == 204
     store.topics.remove_topic("fern", "shop")

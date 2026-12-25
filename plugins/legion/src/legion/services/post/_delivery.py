@@ -1,14 +1,12 @@
 import sqlite3
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import BinaryIO
 
 from legion.services.post._attachment import Attachment
-from legion.services.post._channels import Channels
 from legion.services.post._entries import Entries
+from legion.services.post._entry_view import read_result
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, read_channel
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._part import Part
@@ -30,10 +28,9 @@ class OutgoingPack:
 
 
 class Delivery:
-    def __init__(self, index: MailIndex, files: PackFiles, channels: Channels, topics: Topics, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, topics: Topics, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
         self.files = files
-        self.channels = channels
         self.topics = topics
         self.clock = clock
         self.entries = entries
@@ -59,11 +56,6 @@ class Delivery:
             return attachment
 
         return OutgoingPack(self.files.manifest(pack_id, row["digest"]), open_part)
-
-    @contextmanager
-    def file(self, channel: str, entry_id: str, part_id: str) -> Iterator[BinaryIO]:
-        with self.attachment(channel, entry_id, part_id).stream as stream:
-            yield stream
 
     def attachment(self, channel: str, entry_id: str, part_id: str) -> Attachment:
         pack = self.pack(channel, entry_id)
@@ -101,7 +93,7 @@ class Delivery:
             if grant is not None:
                 ProgramKeys.check(db, grant)
             row = db.execute("SELECT * FROM entries WHERE channel = ? AND id = ?", [channel, entry_id]).fetchone()
-            config = self.channels.channel(db, channel)
+            config = read_channel(db, channel)
             if row is None or config is None:
                 raise PostError("Choose an entry offered to this channel", code="forbidden" if grant else "missing")
             command = Command.model_validate_json(row["command"]) if row["kind"] == "command" else None
@@ -123,7 +115,7 @@ class Delivery:
                 result = Result(status="failed" if row["kind"] in {"command", "reaction"} else "unconfirmed")
                 added = False
             if result.status == "retry":
-                if result == self.entries.result(row) and at < row["due"]:
+                if result == read_result(row) and at < row["due"]:
                     return
                 due = at + RETRY_SECONDS if result.retry_at is None or result.retry_at <= at else result.retry_at
                 db.execute(

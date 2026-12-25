@@ -55,6 +55,7 @@ from legion.services.post.skill import (
 )
 from legion.services.stores import Stores
 from waiting import eventually
+from post_fixtures import set_test_topic
 
 state = test_post_door.state
 client = test_post_door.client
@@ -386,7 +387,7 @@ def test_safe_restart_and_refusal(lantern: Lantern, app: FastAPI, state: Service
         connect(client, lantern)
         eventually(lambda: lantern.opened, "opened", timeout=4)
         mail: MailStore = app.state.mail
-        mail.topics.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+        set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
         lantern.fault = "hang"
         mail.queue.send_test("fern", None, "simple")
         eventually(lambda: any(d.manifest for d in lantern.sent), "handed", timeout=5)
@@ -496,7 +497,7 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     path = BASE + "/fern"
     assert client.patch(path, json={"capability": {"group": "incoming", "value": "text", "on": False}}).status_code == 403
     assert client.patch(path, json={"mode": "topics"}).is_success
-    mail.topics.save_topic("fern", Topic(id="t", name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(id="t", name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     assert client.patch(path, json={"menu": {"id": "a", "add": True, "command": "hello", "description": "Hi", "text": "Hi"}}).is_success
     downloads = []
     payload = b"x" * (128 * 1024 + 1)
@@ -561,7 +562,7 @@ def test_delete_without_safe(client: TestClient, channels: ChannelClient, lanter
 def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
     mail: MailStore = app.state.mail
-    mail.topics.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     message = OutsideMessage(id="one", writer="one", place="home", written_at=lantern.now)
     lantern.incoming.extend(
         [
@@ -587,7 +588,7 @@ def test_slow_read_and_send_survive_a_minute(client: TestClient, lantern: Lanter
     lantern.fault = "slow"
     connect(client, lantern)
     mail: MailStore = app.state.mail
-    mail.topics.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(d.manifest for d in lantern.sent), "sending", timeout=5)
     loop = lantern.code.get_loop()
@@ -616,7 +617,7 @@ def test_locked_at_confirmation(client: TestClient, lantern: Lantern) -> None:
 def test_orders_and_menu_on_replacement(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
     mail: MailStore = app.state.mail
-    mail.topics.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     assert client.patch(BASE + "/fern", json={"menu": {"id": "a", "add": True, "command": "hello", "description": "Hi", "text": "Ready"}}).is_success
     [topic] = mail.topics.topic_statuses("fern")
     mail.orders.allow("fern", None, topic.revision)
@@ -668,7 +669,7 @@ def test_stopping_events_releases_the_wait_for_an_idle_channel(client: TestClien
 def test_retry_and_final_failure(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
     mail: MailStore = app.state.mail
-    mail.topics.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     lantern.results = [Result(status="retry", retry_at=10), Result(status="failed", reason="unavailable")]
     mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(entry.result and entry.result.status == "retry" for entry in mail.queue.pending("fern")), "retry", timeout=5)
@@ -687,7 +688,7 @@ def test_other_channel_runs_during_hung_open(client: TestClient, lantern: Lanter
     session = confirm(client, lantern, channel="elm")
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
     mail: MailStore = app.state.mail
-    mail.topics.save_topic("elm", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "elm", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     mail.queue.send_test("elm", None, "simple")
     eventually(lambda: any(item.manifest for item in lantern.sent), "other channel delivered", timeout=5)
     assert client.request("DELETE", BASE + "/fern", json={"ends": []}).is_success
@@ -697,7 +698,7 @@ def test_other_channel_runs_during_hung_open(client: TestClient, lantern: Lanter
 def test_temporary_refusal_keeps_the_cursor(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
     mail: MailStore = app.state.mail
-    mail.topics.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     for name in ("one", "two"):
         lantern.incoming.append(Incoming(OutsideMessage(id=name, writer="one", place="home", written_at=lantern.now), name))
     eventually(lambda: lantern.seen, "first message", timeout=4)
@@ -711,7 +712,7 @@ def test_temporary_refusal_keeps_the_cursor(client: TestClient, lantern: Lantern
 
 
 def talk(mail: MailStore, topic: str | None = None) -> None:
-    mail.topics.save_topic("fern", Topic(id=topic, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(id=topic, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
 
 
 @pytest.mark.parametrize("sender", [None, "", "Alex"])

@@ -33,6 +33,7 @@ from legion.services.post.letters import (
 )
 from ps.di import DI
 from pydantic import ValidationError
+from post_fixtures import set_test_channel
 
 _DAY = 24 * 60 * 60
 _SENDER = Reader("sender", "1000", "sender-chat")
@@ -393,7 +394,7 @@ def test_post_starts_fresh_after_a_format_change_without_pending_mail(tmp_path: 
         letter = send(post)
         post.take(_FIRST, letter)
         post.finish(_FIRST, letter)
-        post.channels.save_channel(Channel(id="demo", name="Demo", mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))))
+        set_test_channel(post, Channel(id="demo", name="Demo", mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))))
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
         db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
     pack = storage(tmp_path) / f"pack-{letter}"

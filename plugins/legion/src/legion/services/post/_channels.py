@@ -5,7 +5,7 @@ from uuid import uuid4
 from legion.services.post._channel_change import ChannelChange
 from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, drop_orders
+from legion.services.post._mail_index import MailIndex, drop_orders, read_channel
 from legion.services.post._topic_data import (
     Binding,
     Capabilities,
@@ -23,18 +23,13 @@ class Channels:
         self.clock = clock
         self.entries = entries
 
-    @staticmethod
-    def channel(db: sqlite3.Connection, channel: str) -> Channel | None:
-        row = db.execute("SELECT data FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
-        return Channel.model_validate_json(row["data"]) if row is not None else None
-
     def channel_list(self) -> list[Channel]:
         with self.index.connection() as db:
             return [Channel.model_validate_json(row["data"]) for row in db.execute("SELECT data FROM channels WHERE removed = 0 ORDER BY id")]
 
     def configuration(self, channel: str) -> Channel:
         with self.index.connection() as db:
-            config = self.channel(db, channel)
+            config = read_channel(db, channel)
         if config is None:
             raise PostError("Choose a channel", code="missing")
         return config
@@ -49,7 +44,7 @@ class Channels:
             if not replace_key:
                 self._unused(db, channel)
                 return
-            previous = self.channel(db, channel)
+            previous = read_channel(db, channel)
             if previous is None or previous.binding is None or previous.binding.kind != kind:
                 raise PostError("Choose a channel of this kind")
 
@@ -57,7 +52,7 @@ class Channels:
         binding = channel.binding
         assert binding is not None
         with self.index.transaction() as db:
-            previous = self.channel(db, channel.id)
+            previous = read_channel(db, channel.id)
             if replace_key:
                 if previous is None or previous.binding is None or previous.binding.kind != binding.kind or previous.binding.account != binding.account:
                     raise PostError("Choose a key for the same account")
@@ -73,7 +68,7 @@ class Channels:
 
     def update_capabilities(self, channel: str, capabilities: Capabilities) -> Channel:
         with self.index.transaction() as db:
-            previous = self.channel(db, channel)
+            previous = read_channel(db, channel)
             if previous is None:
                 raise PostError("Choose a channel", code="missing")
             if previous.capabilities == capabilities:
@@ -82,25 +77,14 @@ class Channels:
             self._write_channel(db, previous, updated)
             return updated
 
-    def save_channel(self, channel: Channel) -> None:
-        with self.index.transaction() as db:
-            old = db.execute("SELECT * FROM channels WHERE id = ?", [channel.id]).fetchone()
-            previous = self.channel(db, channel.id)
-            if old is not None and previous is None:
-                raise PostError("This channel ID has been removed", code="conflict")
-            channel.validate_configuration(check_mode=channel.own_program or previous is None or previous.mode != channel.mode)
-            queued = self._write_channel(db, previous, channel)
-        if queued:
-            self.entries.signal(channel.id)
-
     def change_channel(self, channel: str, change: ChannelChange) -> None:
         with self.index.transaction() as db:
-            previous = self.channel(db, channel)
+            previous = read_channel(db, channel)
             if previous is None:
                 raise PostError("This channel was deleted.", code="missing")
             updated = change.apply(previous, self.clock())
             updated.validate_configuration()
-            ends = ChannelEnds.between(previous, updated, [item.topic for item in self.topics.list(db, channel=channel)])
+            ends = ChannelEnds.between(previous, updated, [item.topic for item in self.topics.saved(db, channel=channel)])
             self._agreed(ends.ids, change.ends)
             queued = self._write_channel(db, previous, updated)
         if queued:
@@ -143,7 +127,12 @@ class Channels:
             # The part outside the topics is a different place in another mode.
             db.execute("UPDATE topics SET orders_id = NULL WHERE channel = ? AND id = ''", [channel.id])
         if previous.mode != channel.mode and channel.mode == "simple":
-            self.topics.remove_named(db, channel.id)
+            db.execute(
+                """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
+                       text_id = NULL, provider_id = NULL, established = 0, last_session = NULL, orders_id = NULL
+                   WHERE channel = ? AND id != ''""",
+                [channel.id],
+            )
             db.execute(
                 """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
                    WHERE channel = ? AND settled IS NULL AND kind = 'command' AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
@@ -156,7 +145,7 @@ class Channels:
             db.execute("UPDATE topics SET provider_id = NULL, established = 0 WHERE channel = ?", [channel.id])
             db.execute("DELETE FROM message_ids WHERE channel = ?", [channel.id])
             if channel.mode == "topics":
-                for item in self.topics.list(db, channel=channel.id):
+                for item in self.topics.saved(db, channel=channel.id):
                     if item.topic.id is not None:
                         self.entries.queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
                         queued = True
@@ -170,9 +159,9 @@ class Channels:
     def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> Binding | None:
         # `agreed` names the topics that the owner saw: nothing is removed when there are more now.
         with self.index.transaction() as db:
-            used = frozenset(item.topic.id for item in self.topics.list(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
+            used = frozenset(item.topic.id for item in self.topics.saved(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
             self._agreed(used, agreed)
-            config = self.channel(db, channel)
+            config = read_channel(db, channel)
             db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0, program_key_hash = NULL, key_issued = NULL, key_connected = 0 WHERE id = ?", [channel])
             db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0", [channel])
         return config.binding if config else None

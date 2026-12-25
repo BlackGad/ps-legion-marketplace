@@ -29,6 +29,7 @@ from test_post_topics import (
     add_channel,
 )
 from test_repository import git
+from post_fixtures import replace_test_pairing, set_test_channel, set_test_topic
 
 _DAY = 24 * 60 * 60
 _RIVER = Reader("river", "river-session", "river-chat")
@@ -43,7 +44,7 @@ class Orders:
         self.clock = clock
         self.id = channel
         add_channel(post, channel)
-        post.topics.save_topic(channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
+        set_test_topic(post, channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
         self.channel = TestChannel(post, channel)
         self.channel.establish_topics()
         self.sent = 0
@@ -293,7 +294,7 @@ def test_a_time_far_ahead_of_the_arrival_is_not_an_order(post: MailStore, clock:
 def test_a_program_clock_that_is_ahead_does_not_make_an_order_of_an_older_message(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
     config = post.channels.configuration("example")
-    post.channels.save_channel(config.model_copy(update={"own_program": True}))
+    set_test_channel(post, config.model_copy(update={"own_program": True}))
     clock.now += 120
     orders.grant()
     clock.now += 30
@@ -306,7 +307,7 @@ def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: MailStore, clock
     orders = Orders(post, clock)
     config = post.channels.configuration("example")
     capabilities = config.capabilities.model_copy(update={"incoming": frozenset({"text", "menu"})})
-    post.channels.save_channel(config.model_copy(update={"capabilities": capabilities}))
+    post.channels.update_capabilities(config.id, capabilities)
     post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", add=True, command="merge", description="Merge", text="Merge it")))
     orders.allow()
     assert orders.level(orders.write("/merge", menu="merge")) == "order"
@@ -331,7 +332,7 @@ def _another_repository(orders: Orders, home: Path) -> None:
 
 def _pair_again(orders: Orders, _: Path) -> None:
     config = orders.post.channels.configuration(orders.id)
-    orders.post.channels.save_channel(config.model_copy(update={"writer": "another"}))
+    replace_test_pairing(orders.post, config.model_copy(update={"writer": "another"}))
 
 
 def _remove_channel(orders: Orders, _: Path) -> None:
@@ -414,7 +415,7 @@ def test_a_new_key_turns_open_orders_into_information_and_keeps_the_right(post: 
     orders = Orders(post, clock)
     other = Orders(post, clock, channel="other")
     config = post.channels.configuration("example")
-    post.channels.save_channel(config.model_copy(update={"own_program": True}))
+    set_test_channel(post, config.model_copy(update={"own_program": True}))
     new, taken, done = open_orders(orders)
     other.allow()
     elsewhere = other.write()
@@ -450,7 +451,7 @@ def _channel(change: ChannelChange) -> Change:
 
 SHOWN: dict[str, Change] = {
     "mode": _channel(ChannelChange(mode="simple", ends=frozenset({"talk"}))),
-    "pairing": lambda post, _: post.channels.save_channel(post.channels.configuration("example").model_copy(update={"writer": "another"})),
+    "pairing": lambda post, _: replace_test_pairing(post, post.channels.configuration("example").model_copy(update={"writer": "another"})),
     "capability": _channel(ChannelChange(capability=CapabilitySwitch(group="incoming", value="files", on=False))),
     "guardian": _outside(TopicChange(guardians=Pick(action="only", value="stone"))),
     "repository": lambda post, home: _outside(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(post, home),
@@ -462,7 +463,7 @@ SHOWN: dict[str, Change] = {
 @pytest.mark.parametrize("change", SHOWN)
 def test_a_yes_to_what_another_window_changed_switches_nothing_on(post: MailStore, clock: Clock, tmp_path: Path, change: str) -> None:
     orders = Orders(post, clock)
-    post.topics.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
+    set_test_topic(post, "example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
     seen = orders.revision(None)
     SHOWN[change](post, tmp_path)
     with pytest.raises(PostError, match="Nothing was switched on") as refused:
@@ -476,7 +477,7 @@ def test_a_change_of_mode_ends_the_right_outside_the_topics(post: MailStore, clo
     orders = Orders(post, clock)
     before: Literal["simple", "topics"] = "topics" if mode == "simple" else "simple"
     post.channels.change_channel("example", ChannelChange(mode=before, ends=frozenset({"talk"})))
-    post.topics.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
+    set_test_topic(post, "example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
     post.orders.allow("example", None, orders.revision(None))
     clock.now += 61
     message = orders.message().model_copy(update={"topic": None})
@@ -489,10 +490,10 @@ def test_a_change_of_mode_ends_the_right_outside_the_topics(post: MailStore, clo
 
 def test_only_a_working_talk_topic_takes_orders(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
-    post.topics.save_topic("example", Topic(id="news", name="News", purpose="follow"))
+    set_test_topic(post, "example", Topic(id="news", name="News", purpose="follow"))
     with pytest.raises(PostError, match="Only a talk topic"):
         post.orders.allow("example", "news", orders.revision("news"))
     capabilities = Capabilities(incoming=frozenset(), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
-    post.channels.save_channel(post.channels.configuration("example").model_copy(update={"capabilities": capabilities}))
+    post.channels.update_capabilities("example", capabilities)
     with pytest.raises(PostError, match="Only a talk topic"):
         orders.grant()

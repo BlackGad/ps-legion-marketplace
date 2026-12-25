@@ -80,7 +80,7 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
             summary = StoreSummary.read(db, version, has_packs=PackFiles.has_packs(index.parent))
             # These formats record a skill binding in channel data. The update view has only names and program flags.
             skill_channels = bool(
-                summary and summary.channels and version in {15, 16} and db.execute("SELECT 1 FROM channels WHERE removed = 0 AND json_extract(data, '$.binding') IS NOT NULL LIMIT 1").fetchone()
+                summary and summary.channels and version in {15, 16, 17} and db.execute("SELECT 1 FROM channels WHERE removed = 0 AND json_extract(data, '$.binding') IS NOT NULL LIMIT 1").fetchone()
             )
     except (OSError, ValueError, sqlite3.Error):
         raise store_recovery(folder) from None

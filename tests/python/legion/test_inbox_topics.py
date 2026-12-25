@@ -18,6 +18,7 @@ from test_post_topics import (
     add_channel,
     submit,
 )
+from post_fixtures import set_test_topic
 
 
 def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(tmp_path: Path) -> None:
@@ -26,7 +27,7 @@ def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         channel.establish_topics()
         letter_id = send(post, sender=stone, destination=Mailbox(guardian="river"))
@@ -50,7 +51,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         channel.establish_topics()
         message = OutsideMessage(id="from-outside", topic="talk", writer="owner", place="paired", written_at=clock.now)

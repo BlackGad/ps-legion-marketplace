@@ -1,4 +1,3 @@
-import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -15,14 +14,13 @@ from legion.services.post._pack_files import PackFiles
 from legion.services.post._queue import carries
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPT_SECONDS, fingerprint
+from legion.services.post._saved_topic import Addresses, SavedTopic
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_data import (
-    Addresses,
     Filters,
     FilterText,
     Message,
-    SavedTopic,
     SendReceipt,
     SkippedTopic,
 )
@@ -42,15 +40,15 @@ class TopicPost:
     def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
         repository = self.topics.repository(place)
         with self.index.connection(wait=wait) as db:
-            topics = self.topics.list(db)
-            return self.current(db, reader, repository, self.reachable(topics, self.topics.addresses_of(topics), reader, repository))
+            topics = self.topics.saved(db)
+            return self.current(reader, repository, self.history.counts(db, reader.guardian), self.reachable(topics, self.topics.addresses_of(topics), reader, repository))
 
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.topics.repository(place)
         addresses = self.topics.addresses()
         with self.index.transaction() as db:
             topics = self.topics.refresh(db, addresses)
-            return self.current(db, reader, repository, self.reachable(topics, addresses, reader, repository))
+            return self.current(reader, repository, self.history.counts(db, reader.guardian), self.reachable(topics, addresses, reader, repository))
 
     def reachable(self, topics: list[SavedTopic], addresses: Addresses, reader: Reader, repository: Path | None) -> list[SavedTopic]:
         return [
@@ -59,11 +57,11 @@ class TopicPost:
             if item.topic.purpose in {"talk", "follow"} and item.topic.allows(reader.guardian, repository) and item.active and item.usable(addresses, reader.guardian, repository)
         ]
 
-    def current(self, db: sqlite3.Connection, reader: Reader, repository: Path | None, topics: list[SavedTopic]) -> Filters:
+    def current(self, reader: Reader, repository: Path | None, counts: ReceiptCounts, topics: list[SavedTopic]) -> Filters:
         return Filters(
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
             texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
-            **self.history.counts(db, reader.guardian),
+            **counts,
         )
 
     @contextmanager
@@ -92,17 +90,16 @@ class TopicPost:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
             topics = self.topics.refresh(db, addresses)
+            counts = self.history.counts(db, reader.guardian)
             route = None
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
-                current = self.current(db, reader, repository, reachable)
+                current = self.current(reader, repository, counts, reachable)
                 if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
-                    return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, failed=current.failed, unconfirmed=current.unconfirmed)
-                counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
+                    return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
             else:
-                counts = self.history.counts(db, reader.guardian)
                 original = held_letter(db, reader, message.reply_to)
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
                 if route is None:
@@ -151,5 +148,4 @@ class TopicPost:
         row = self.index.receipts.find(db, "topic", reader.guardian, message_id, cutoff=cutoff)
         if row is None:
             return None
-        saved = json.loads(self.index.receipts.check("topic", row, digest))
-        return SendReceipt.model_validate({key: value for key, value in saved.items() if key in SendReceipt.model_fields})
+        return SendReceipt.model_validate_json(self.index.receipts.check("topic", row, digest))

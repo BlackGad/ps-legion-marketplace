@@ -39,6 +39,7 @@ from legion.services.stores import Stores
 from missing_safe import MissingSafe
 from pydantic import SecretStr
 from starlette.types import Message
+from post_fixtures import set_test_topic
 
 _OWNER = "/post/owner/channels"
 _SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}}
@@ -584,7 +585,7 @@ def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(do
 def queued_files(door: tuple[TestClient, FastAPI, MailStore]) -> tuple[str, str]:
     owner, _, store = door
     key = create(owner, _SETTINGS_SIMPLE)
-    store.topics.save_topic("bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
+    set_test_topic(store, "bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
     reader = Reader("keeper", "session", "conversation")
     filters = store.topic_post.filters(reader, None)
     files = {"file": ("one-note.txt", b"first"), "file-one": ("note.txt", b"second"), "FILE": ("one-NOTE.TXT", b"third")}
@@ -669,7 +670,7 @@ def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestC
     owner, _, store = door
     create(owner, _SETTINGS)
     assert store.channels.configuration("bridge").mode == "topics"
-    store.topics.save_topic("bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
+    set_test_topic(store, "bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
     read = store.topics.topic_statuses
 
     def changed_meanwhile(channel: str) -> list[TopicStatus]:

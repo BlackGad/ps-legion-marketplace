@@ -10,6 +10,7 @@ import pytest
 from legion.services.post.channels import (
     Capabilities,
     Channel,
+    ChannelChange,
     Message,
     OutsideMessage,
     OutsideReceipt,
@@ -28,6 +29,7 @@ from legion.services.post.letters import (
     Upload,
 )
 from legion.services.post.skill import Command
+from post_fixtures import replace_test_pairing, set_test_channel, set_test_topic
 
 
 def test_design_routing_example(tmp_path: Path) -> None:
@@ -36,7 +38,8 @@ def test_design_routing_example(tmp_path: Path) -> None:
     blog.mkdir()
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         topics = post.topic_post
-        post.channels.save_channel(
+        set_test_channel(
+            post,
             Channel(
                 id="example",
                 name="Example",
@@ -46,12 +49,12 @@ def test_design_routing_example(tmp_path: Path) -> None:
                     modes=frozenset({"topics"}),
                 ),
                 mode="topics",
-            )
+            ),
         )
-        post.topics.save_topic("example", Topic(id="main", name="main", purpose="talk", guardians=frozenset({"river"})))
-        post.topics.save_topic("example", Topic(id="shop", name="shop", purpose="follow", repositories=frozenset({shop})))
-        post.topics.save_topic("example", Topic(id="releases", name="releases", purpose="follow", what_to_send="releases and anything that is broken"))
-        post.topics.save_topic("example", Topic(id="reviews", name="reviews", purpose="talk", guardians=frozenset({"stone"})))
+        set_test_topic(post, "example", Topic(id="main", name="main", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="shop", name="shop", purpose="follow", repositories=frozenset({shop})))
+        set_test_topic(post, "example", Topic(id="releases", name="releases", purpose="follow", what_to_send="releases and anything that is broken"))
+        set_test_topic(post, "example", Topic(id="reviews", name="reviews", purpose="talk", guardians=frozenset({"stone"})))
         rows = (
             ("river", shop, "Version 2.1 is out", True, ("main", "shop", "releases")),
             ("river", shop, "I started the login page", False, ("main", "shop")),
@@ -118,7 +121,7 @@ def add_channel(post: MailStore, channel: str, *, writer: str = "owner") -> Chan
         place="paired",
         capabilities=Capabilities(incoming=frozenset({"text", "files"}), outgoing=frozenset({"text", "files"}), modes=frozenset({"simple", "topics"})),
     )
-    post.channels.save_channel(config)
+    set_test_channel(post, config)
     return config
 
 
@@ -150,7 +153,7 @@ def write_part(upload: Upload, data: bytes) -> None:
 def test_letter_and_topic_message_keep_separate_receipts(tmp_path: Path) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         add_channel(post, "chat")
-        post.topics.save_topic("chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
         letter = Manifest(text="A letter")
         with post.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as first:
             pass
@@ -175,8 +178,8 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
             place="paired",
             capabilities=Capabilities(incoming=frozenset({"text", "menu"}), outgoing=frozenset({"text", "emojis"}), modes=frozenset({"topics"})),
         )
-        post.channels.save_channel(channel)
-        post.topics.save_topic("chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        set_test_channel(post, channel)
+        set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
         command = next(entry for entry in post.queue.ready("chat") if entry.topic == "main")
         post.delivery.record("chat", command.id, Result(status="done", topic_id="remote-main"))
 
@@ -240,9 +243,9 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         talk = Topic(id="talk", name="talk", purpose="talk", guardians=frozenset({"river"}), repositories=frozenset({shop}))
-        post.topics.save_topic("example", talk)
-        post.topics.save_topic("example", Topic(id="notes", name="notes", purpose="leave", repositories=frozenset({shop}), what_comes_in="code issues"))
-        post.topics.save_topic("example", Topic(id="follow", name="follow", purpose="follow"))
+        set_test_topic(post, "example", talk)
+        set_test_topic(post, "example", Topic(id="notes", name="notes", purpose="leave", repositories=frozenset({shop}), what_comes_in="code issues"))
+        set_test_topic(post, "example", Topic(id="follow", name="follow", purpose="follow"))
         channel = TestChannel(post, "example")
         channel.establish_topics()
         assert submit(post, _RIVER, "question", shop).status == "accepted"
@@ -271,7 +274,7 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         assert envelope.reply_session == _RIVER.session
         assert [t.id for t in submit(post, _RIVER, "reply", blog, reply_to=incoming.letter_id).topics] == ["talk"]
         clock.now += 1
-        post.topics.save_topic("example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
+        set_test_topic(post, "example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
         assert submit(post, _RIVER, "again", blog, reply_to=incoming.letter_id).status == "no_way_back"
         assert channel.bring(original.model_copy(update={"id": "old-text", "answers": None})).status == "changed"
         assert channel.bring(original.model_copy(update={"id": "old-question", "written_at": clock.now})).status == "changed"
@@ -294,7 +297,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         for name in ("slow", "fast"):
-            post.topics.save_topic("example", Topic(id=name, name=name, purpose="follow"))
+            set_test_topic(post, "example", Topic(id=name, name=name, purpose="follow"))
         channel = TestChannel(post, "example")
         assert submit(post, _RIVER, "first", manifest=manifest, data=payload).status == "accepted"
         channel.establish_topics()
@@ -303,7 +306,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
         assert [entry.id for entry in post.queue.ready(channel.id)] == [fast.id]
         assert post.queue.entry("other", fast.id) is None
         assert post.delivery.manifest(channel.id, fast.id) == manifest
-        with post.delivery.file(channel.id, fast.id, "file") as stream:
+        with post.delivery.attachment(channel.id, fast.id, "file").stream as stream:
             assert stream.read() == payload
         post.delivery.record(channel.id, fast.id, Result(status="unconfirmed", message_ids=["maybe"]))
         assert post.queue.ready(channel.id) == []
@@ -334,9 +337,9 @@ def test_edit_replaces_waiting_topic_command_and_rechecks_messages(tmp_path: Pat
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         topic = Topic(id="one", name="First", purpose="follow", what_to_send="Builds")
-        post.topics.save_topic("example", topic)
+        set_test_topic(post, "example", topic)
         first = post.queue.ready("example")[0]
-        post.topics.save_topic("example", topic.model_copy(update={"name": "Renamed"}))
+        set_test_topic(post, "example", topic.model_copy(update={"name": "Renamed"}))
         newer = post.queue.ready("example")[0]
         assert newer.id != first.id
         assert newer.command == Command(kind="topic_add", topic="one", name="Renamed")
@@ -352,7 +355,7 @@ def test_edit_replaces_waiting_topic_command_and_rechecks_messages(tmp_path: Pat
         assert sent.receipt is not None
         assert sent.receipt.status == "accepted"
         entry = post.queue.ready("example")[0]
-        post.topics.save_topic("example", topic.model_copy(update={"name": "Renamed", "what_to_send": "Releases"}))
+        set_test_topic(post, "example", topic.model_copy(update={"name": "Renamed", "what_to_send": "Releases"}))
         current = post.topic_post.filters(_RIVER, None)
         assert current.version != filters.version
         assert current.texts[0].id != filters.texts[0].id
@@ -371,16 +374,16 @@ def test_empty_selections_and_lost_capability_stop_topics(tmp_path: Path) -> Non
     guardians = {"river"}
     with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardians.__contains__) as post:
         config = add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="any", name="Any", purpose="follow"))
-        post.topics.save_topic("example", Topic(id="empty", name="None", purpose="follow", guardians=frozenset()))
-        post.topics.save_topic("example", Topic(id="chosen", name="Chosen", purpose="follow", guardians=frozenset({"river"}), repositories=frozenset({shop})))
+        set_test_topic(post, "example", Topic(id="any", name="Any", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="empty", name="None", purpose="follow", guardians=frozenset()))
+        set_test_topic(post, "example", Topic(id="chosen", name="Chosen", purpose="follow", guardians=frozenset({"river"}), repositories=frozenset({shop})))
         TestChannel(post, "example").establish_topics()
         first = submit(post, _RIVER, "first", shop)
         assert [t.id for t in first.topics] == ["any", "chosen"]
         guardians.clear()
         shop.rmdir()
         assert [t.id for t in submit(post, _RIVER, "next").topics] == ["any"]
-        post.channels.save_channel(config.model_copy(update={"capabilities": Capabilities(incoming=frozenset({"text"}), modes=frozenset({"topics"}))}))
+        post.channels.update_capabilities(config.id, Capabilities(incoming=frozenset({"text"}), modes=frozenset({"topics"})))
         assert post.queue.ready("example") == []
         assert post.topic_post.filters(_RIVER, None).failed == 3
 
@@ -389,7 +392,7 @@ def test_concurrent_repeats_save_one_receipt_and_all_destinations(tmp_path: Path
     with MailStore(tmp_path, session_exists=lambda _: True) as post, ThreadPoolExecutor(2) as workers:
         add_channel(post, "example")
         for name in ("one", "two"):
-            post.topics.save_topic("example", Topic(id=name, name=name, purpose="follow"))
+            set_test_topic(post, "example", Topic(id=name, name=name, purpose="follow"))
         TestChannel(post, "example").establish_topics()
         current = post.topic_post.filters(_RIVER, None)
         message = Message(id="repeat", version=current.version)
@@ -427,7 +430,7 @@ def test_late_delivery_result_replaces_post_expiry(tmp_path: Path) -> None:
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         entry = post.queue.ready("example")[0]
@@ -451,9 +454,9 @@ def test_only_channels_that_can_carry_the_manifest_get_an_entry(tmp_path: Path) 
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "files")
         config = add_channel(post, "text")
-        post.channels.save_channel(config.model_copy(update={"capabilities": Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))}))
-        post.topics.save_topic("files", Topic(id="follow", name="Files", purpose="follow"))
-        post.topics.save_topic("text", Topic(id="talk", name="Text", purpose="talk", guardians=frozenset({"river"})))
+        post.channels.update_capabilities(config.id, Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"})))
+        set_test_topic(post, "files", Topic(id="follow", name="Files", purpose="follow"))
+        set_test_topic(post, "text", Topic(id="talk", name="Text", purpose="talk", guardians=frozenset({"river"})))
         for name in ("files", "text"):
             TestChannel(post, name).establish_topics()
         receipt = submit(post, _RIVER, "files", manifest=manifest, data=payload)
@@ -480,13 +483,13 @@ def test_delivery_results_after_edits_and_reused_ids_keep_the_latest_question(tm
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         follow = Topic(id="follow", name="Follow", purpose="follow")
-        post.topics.save_topic("example", follow)
-        post.topics.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", follow)
+        set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         channel.establish_topics()
         submit(post, _RIVER, "first")
         old = {entry.topic: entry for entry in post.queue.ready("example")}
-        post.topics.save_topic("example", follow.model_copy(update={"what_to_send": "Other work"}))
+        set_test_topic(post, "example", follow.model_copy(update={"what_to_send": "Other work"}))
         post.maintain()
         post.delivery.record("example", old["follow"].id, Result(status="unconfirmed"))
         assert post.topic_post.filters(_RIVER, None).unconfirmed == 1
@@ -520,8 +523,8 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
 
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, guardian_exists=guardian_exists) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="repo", name="Repo", purpose="follow", repositories=frozenset({shop}), guardians=frozenset({"river"})))
-        post.topics.save_topic("example", Topic(id="any", name="Any", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="repo", name="Repo", purpose="follow", repositories=frozenset({shop}), guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="any", name="Any", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "waiting", shop)
         shop.rmdir()
@@ -555,7 +558,7 @@ def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path
 
     with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post, ThreadPoolExecutor(2) as workers:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         filters = workers.submit(post.topic_post.filters, _RIVER, None)
         try:
             assert checking.wait(5)
@@ -570,7 +573,7 @@ def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path
 def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_path: Path) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         config = add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         add = post.queue.ready("example")[0]
         post.topics.remove_topic("example", "one")
         post.delivery.record("example", add.id, Result(status="done", topic_id="remote-one"))
@@ -579,12 +582,12 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         assert delete.provider_topic == "remote-one"
         post.delivery.record("example", delete.id, Result(status="done"))
         with pytest.raises(PostError, match="was deleted"):
-            post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+            set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
 
-        post.topics.save_topic("example", Topic(id="two", name="Two", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="two", name="Two", purpose="follow"))
         old = post.queue.ready("example")[0]
         post.delivery.record("example", old.id, Result(status="done", topic_id="remote-two"))
-        post.channels.save_channel(config.model_copy(update={"place": "new-place"}))
+        replace_test_pairing(post, config.model_copy(update={"place": "new-place"}))
         submit(post, _RIVER, "waits-for-new-place")
         mode, new = post.queue.ready("example")
         assert mode.command == Command(kind="mode_update", mode="topics")
@@ -593,14 +596,15 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         post.delivery.record("example", new.id, Result(status="done", topic_id="new-two"))
         assert [entry.provider_topic for entry in post.queue.ready("example")] == [None, "new-two"]
 
-        post.topics.save_topic("example", Topic(name="Outer", purpose="follow"))
-        post.channels.save_channel(config.model_copy(update={"place": "new-place", "mode": "simple"}))
+        set_test_topic(post, "example", Topic(name="Outer", purpose="follow"))
+        post.channels.change_channel("example", ChannelChange(mode="simple", ends=frozenset({"two"})))
         assert [item.name for item in submit(post, _RIVER, "outer").topics] == ["Outer"]
+        paired = post.channels.configuration("example")
         post.channels.remove_channel("example", frozenset(topic.id for topic in post.topics.saved_topics("example")))
         assert post.queue.ready("example") == []
         assert submit(post, _RIVER, "nobody").status == "nobody"
-        with pytest.raises(PostError, match="has been removed"):
-            post.channels.save_channel(config)
+        with pytest.raises(PostError, match="Choose a new channel ID"):
+            post.channels.connect(paired, replace_key=False)
 
 
 def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path) -> None:
@@ -608,7 +612,7 @@ def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         config = add_channel(post, "example")
         talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
-        post.topics.save_topic("example", talk)
+        set_test_topic(post, "example", talk)
         channel = TestChannel(post, "example")
         channel.establish_topics()
         assert submit(post, _RIVER, "question").message_id == "question"
@@ -616,10 +620,10 @@ def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path
 
         late = OutsideMessage(id="late", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="unknown")
         clock.now += 10
-        post.topics.save_topic("example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
+        set_test_topic(post, "example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
         assert channel.bring(late).status == "changed"
 
-        post.channels.save_channel(config.model_copy(update={"place": "new-place"}))
+        replace_test_pairing(post, config.model_copy(update={"place": "new-place"}))
         clock.now += 10
         reply = channel.bring(late.model_copy(update={"id": "new", "place": "new-place", "written_at": clock.now, "answers": "7"}))
         assert reply.letter_id is not None
@@ -635,12 +639,12 @@ def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None
         if known:
             return True
         known = True
-        post.topics.save_topic("example", talk.model_copy(update={"name": "Chosen again"}))
+        set_test_topic(post, "example", talk.model_copy(update={"name": "Chosen again"}))
         return False
 
     with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", talk)
+        set_test_topic(post, "example", talk)
         TestChannel(post, "example").establish_topics()
         known = False
         post.maintain()
@@ -651,14 +655,15 @@ def test_outside_repeat_precedes_capability_checks_and_forwarded_text_is_informa
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         config = add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         message = OutsideMessage(id="forward", topic="talk", writer="owner", place="paired", written_at=clock.now + 120, forwarded=True, sender="Reader")
         receipt = channel.bring(message)
         assert receipt.letter_id
         letter = post.fetch(_RIVER, receipt.letter_id).envelope
         assert (letter.source_name, letter.authority) == ("Reader", "information")
-        post.channels.save_channel(config.model_copy(update={"own_program": True, "capabilities": Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))}))
+        set_test_channel(post, config.model_copy(update={"own_program": True}))
+        post.channels.update_capabilities(config.id, Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"})))
         assert channel.bring(message) == receipt
         with pytest.raises(PostError, match="time or topic"):
             channel.bring(message.model_copy(update={"id": "new"}))
@@ -672,7 +677,7 @@ def test_entries_ready_callback_sees_committed_queue(tmp_path: Path) -> None:
 
     with MailStore(tmp_path, session_exists=lambda _: True, entries_ready=signal) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         assert signals == [[Command(kind="topic_add", topic="one", name="One")]]
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "send")
@@ -687,7 +692,7 @@ def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) 
     signals: list[str] = []
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=signals.append) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         [entry] = post.queue.ready("example")
         post.maintain()
         signals.clear()
@@ -715,7 +720,7 @@ def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         for name in ("taken", "left"):
-            post.topics.save_topic("example", Topic(id=name, name=name, purpose="follow"))
+            set_test_topic(post, "example", Topic(id=name, name=name, purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         entries = {entry.topic: entry for entry in post.queue.ready("example")}
@@ -734,7 +739,7 @@ def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         [entry] = post.queue.ready("example")
@@ -752,12 +757,12 @@ def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Pat
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         add_channel(post, "example")
         topic = Topic(id="one", name="One", purpose="follow")
-        post.topics.save_topic("example", topic)
+        set_test_topic(post, "example", topic)
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         [entry] = post.queue.ready("example")
         post.delivery.manifest("example", entry.id)
-        post.topics.save_topic("example", topic.model_copy(update={"what_to_send": "Other work"}))
+        set_test_topic(post, "example", topic.model_copy(update={"what_to_send": "Other work"}))
         post.maintain()
         [saved] = [item for item in post.history.settled("example") if item.kind == "message"]
         assert saved.result == Result(status="unconfirmed")
@@ -767,7 +772,7 @@ def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> N
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.topics.save_topic("example", Topic(id="one", name="One", purpose="follow"))
+        set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         [original] = post.queue.ready("example")

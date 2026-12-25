@@ -253,8 +253,7 @@ def attachment_part(path: Path, part_id: str) -> Part:
 
 def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission, paths: list[Path]) -> Iterator[bytes]:
     yield f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode("ascii")
-    exclude = {"version"} if isinstance(submission, TopicSubmission) and submission.reply_to is not None else None
-    yield submission.model_dump_json(exclude=exclude).encode()
+    yield submission.model_dump_json().encode()
     for part, path in zip(submission.manifest.parts, paths, strict=True):
         yield f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part.part_id}"; filename="attachment"\r\n\r\n'.encode("ascii")
         try:

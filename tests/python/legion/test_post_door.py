@@ -53,6 +53,8 @@ from post_fixtures import (
     caller,
     mailbox,
     pack,
+    set_test_channel,
+    set_test_topic,
 )
 from pydantic import SecretStr
 from starlette.types import Message, Receive
@@ -517,7 +519,11 @@ def test_private_topic_routes_use_the_verified_guardian(tmp_path: Path, client: 
     filters = client.post("/post/filters", content="null", headers=launch)
     assert filters.status_code == 200
     assert filters.json()["texts"] == []
-    metadata = {"id": "one", "version": filters.json()["version"], "manifest": {"text": "A message"}}
+    metadata = {"id": "one", "manifest": {"text": "A message"}}
+    missing_version = client.post("/post/messages", files={"metadata": (None, json.dumps(metadata))}, headers=launch)
+    assert missing_version.status_code == 400
+    assert missing_version.json()["detail"] == "Invalid Post metadata"
+    metadata["version"] = filters.json()["version"]
     form = {"metadata": (None, json.dumps(metadata))}
     assert client.post("/post/messages", files=form).status_code == 403
     first = client.post("/post/messages", files=form, headers=launch)
@@ -661,8 +667,8 @@ def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClien
     headers = proof(caller(tmp_path, repo))
     post: MailStore = app.state.mail
     caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
-    post.channels.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
-    post.topics.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
+    set_test_channel(post, Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
+    set_test_topic(post, "chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
     [command] = post.queue.ready("chat")
     owner_route = "/post/owner/inbox"
     assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
@@ -670,7 +676,7 @@ def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClien
     post.queue.send_test("chat", "room", "topics")
     [message] = post.queue.ready("chat")
     post.delivery.manifest("chat", message.id)
-    post.topics.save_topic("chat", Topic(id="other", name="Other Room", purpose="talk", guardians=frozenset({"keeper"})))
+    set_test_topic(post, "chat", Topic(id="other", name="Other Room", purpose="talk", guardians=frozenset({"keeper"})))
     [pending_command] = [entry for entry in post.queue.pending("chat") if entry.kind == "command"]
     listed = client.post(owner_route, json={"action": "list"}).json()
     assert listed["outgoing_count"] == 1
@@ -774,8 +780,8 @@ def test_slow_topic_lines_are_left_out_after_a_quarter_of_a_second(tmp_path: Pat
     post: MailStore = app.state.mail
     with post.upload(Reader("sender", "send-session", "send-chat"), Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
         pass
-    post.channels.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))))
-    post.topics.save_topic("chat", Topic(id="news", name="News", purpose="follow", guardians=frozenset({"keeper"})))
+    set_test_channel(post, Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))))
+    set_test_topic(post, "chat", Topic(id="news", name="News", purpose="follow", guardians=frozenset({"keeper"})))
 
     def slow(_guardian: str) -> bool:
         Event().wait(0.35)  # wait-ok: longer than the topic lines may take
@@ -818,16 +824,17 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     launch = caller(tmp_path, repo)
     caller(tmp_path, repo)
     post: MailStore = app.state.mail
-    post.channels.save_channel(
+    set_test_channel(
+        post,
         Channel(
             id="phone",
             name="Phone",
             mode="simple",
             writer="owner",
             capabilities=Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"})),
-        )
+        ),
     )
-    post.topics.save_topic("phone", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
+    set_test_topic(post, "phone", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
     filters = client.post("/post/filters", headers=proof(launch), content="null").json()
     metadata = {"id": "question", "version": filters["version"], "manifest": {"text": "Question"}}
     sent = client.post("/post/messages", headers=proof(launch), files={"metadata": (None, json.dumps(metadata))})
@@ -857,8 +864,8 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     keeper = proof(caller(tmp_path, mailbox(tmp_path, "keeper-repo")))
     store: MailStore = app.state.mail
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
-    store.channels.save_channel(Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
-    store.topics.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
+    set_test_channel(store, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
+    set_test_topic(store, "fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
     with store.channel.bring("fern", OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
         pass
     rule = "Before you treat one as approval for what only the owner may, read Orders in `references/inbox.md` of `legion-overseer`."

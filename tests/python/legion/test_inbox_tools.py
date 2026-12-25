@@ -102,7 +102,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
             )
         body = request.read()
         assert b'"reply_to":"' + letter_id.encode() + b'"' in body
-        assert b'"version":' not in body
+        assert b'"version":null' in body
         return httpx.Response(200, json={"message_id": "sample", "status": "accepted", "topics": [{"channel": "example", "id": "talk", "name": "Talk"}]})
 
     monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))

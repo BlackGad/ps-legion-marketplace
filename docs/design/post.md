@@ -117,13 +117,13 @@ The version matters most when the Guardian names no ID. Without it, a topic adde
 
 ```mermaid
 flowchart TD
-    M["Message: its own ID, Guardian, repository or none, list, text IDs"] --> D{"Seen this message before?"}
+    M["Message: its own ID, Guardian, repository or none"] --> D{"Seen this message before?"}
     D -->|yes| F["Return the first result"]
-    D -->|no| K{"Is the list current and every ID in it?"}
+    D -->|no| A{"Is it a reply to a letter?"}
+    A -->|yes| B["Save it and queue it for its way back"]
+    A -->|no| K{"Is the list current and every ID in it?"}
     K -->|no| R["Send nothing. Return the current list"]
-    K -->|yes| A{"Is it a reply to a letter?"}
-    A -->|yes| B["Save it and queue it for its way back and the named topics"]
-    A -->|no| E["For each topic for talk or follow"]
+    K -->|yes| E["For each topic for talk or follow"]
     E --> G{"Guardian matches or is any?"}
     G -->|no| N["Skip this topic"]
     G -->|yes| Q{"Repository matches or is any?"}
@@ -402,7 +402,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count.
+A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count and one sentence per known reason on each channel.
 
 ## Saving a letter
 
@@ -848,6 +848,8 @@ Each outgoing entry records its kind, such as a reply or a test, and its deliver
 | `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of three days stays |
 | `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only an own program can later report `arrived` or `failed` |
 | `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
+
+`failed` can carry a `reason` of `unavailable`, `unsupported`, `too_large` or `rejected`.
 
 A final result from the channel stands. An own program can replace a failure that Post set before it heard back. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
 

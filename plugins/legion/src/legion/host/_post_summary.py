@@ -65,10 +65,13 @@ def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: flo
             lines.append(f"Topic list version: {current.version}")
     if current.failed or current.unconfirmed:
         line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
-        for failed in post.history.failed_emojis(reader.guardian, wait) if current.failed else []:
-            letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
-            reason = f": {failed.reason}" if failed.reason else ""
-            line += f" Emoji {failed.emoji} on {letter} failed{reason}."
+        if current.failed:
+            for failed in post.history.failed_emojis(reader.guardian, wait):
+                letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
+                reason = f": {failed.reason}" if failed.reason else ""
+                line += f" Emoji {failed.emoji} on {letter} failed{reason}."
+            for channel, reasons in sorted(post.history.failed_files(reader.guardian, wait).items()):
+                line += "".join(f" Channel {channel}: {reason}." for reason in sorted(reasons))
         lines.append(line)
     return "\n".join(lines)
 

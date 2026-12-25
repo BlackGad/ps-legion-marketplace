@@ -31,6 +31,7 @@ from test_program_door import (
     switch,
 )
 from waiting import eventually
+from post_fixtures import set_test_channel
 
 clock = test_program_door.clock
 door = test_program_door.door
@@ -571,7 +572,7 @@ def test_a_failed_menu_sent_again_is_the_present_one(door: Door) -> None:
     assert owner.post(f"{_ENTRIES}/{update['id']}/result", headers=access, json={"status": "failed", "reason": "rejected"}).status_code == 204
     # The program moves to a new place, where an empty menu queues nothing.
     moved: Channel = store.channels.configuration("bridge").model_copy(update={"menu": [], "place": "elsewhere"})
-    store.channels.save_channel(moved)
+    set_test_channel(store, moved)
     [failed] = [entry for entry in store.history.settled("bridge") if entry.command is not None and entry.command.kind == "menu_update"]
 
     store.history.resend("bridge", failed.id)

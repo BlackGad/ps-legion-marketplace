@@ -5,9 +5,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from legion.services.post._channels import Channels
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, envelope, insert_letter
+from legion.services.post._mail_index import (
+    MailIndex,
+    envelope,
+    insert_letter,
+    read_channel,
+)
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._menu_choice import MenuChoice
@@ -15,15 +19,14 @@ from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._queue import carries
 from legion.services.post._receipts import fingerprint
+from legion.services.post._saved_topic import Addresses, SavedTopic
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_data import (
-    Addresses,
     CLOCK_SECONDS,
     Channel,
     OutsideMessage,
     OutsideReceipt,
-    SavedTopic,
 )
 from legion.services.post._topics import Topics
 from legion.services.post._upload import Upload
@@ -49,7 +52,6 @@ class ChannelMailbox:
         self,
         index: MailIndex,
         files: PackFiles,
-        channels: Channels,
         topics: Topics,
         clock: Callable[[], float],
         notice: LetterNotice,
@@ -59,7 +61,6 @@ class ChannelMailbox:
     ) -> None:
         self.index = index
         self.files = files
-        self.channels = channels
         self.topics = topics
         self.clock = clock
         self.notice = notice
@@ -92,7 +93,7 @@ class ChannelMailbox:
     def checked(self, db: sqlite3.Connection, channel: str, message: OutsideMessage | Refusal, revision: str | None, grant: ProgramGrant | None) -> Channel | None:
         if grant is not None:
             ProgramKeys.check(db, grant)
-        config = self.channels.channel(db, channel)
+        config = read_channel(db, channel)
         if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
             raise PostError("Channel not found", code="missing")
         if config.writer != message.writer or config.place != message.place:

@@ -1,19 +1,17 @@
 import sqlite3
 from collections.abc import Callable
 
-from legion.services.post._channels import Channels
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, read_channel
 from legion.services.post._topics import Topics
 
 
 class Reactions:
     # The emojis that Guardians put on letters that came through a channel.
 
-    def __init__(self, index: MailIndex, channels: Channels, topics: Topics, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, topics: Topics, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
-        self.channels = channels
         self.topics = topics
         self.clock = clock
         self.entries = entries
@@ -24,7 +22,7 @@ class Reactions:
             raise PostError("Only a letter from a channel can get an emoji.")
         addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
-            config = self.channels.channel(db, channel)
+            config = read_channel(db, channel)
             if config is not None and "emojis" not in config.capabilities.outgoing:
                 raise PostError("This channel has no emojis. Write a message instead.")
             target = self.topics.way_back(db, letter, guardian, addresses)
