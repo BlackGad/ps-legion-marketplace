@@ -15,6 +15,7 @@ class ProgramMessage(PostData):
     forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
+    menu: str | None = Field(default=None, min_length=1, max_length=256)  # The command that was chosen.
     manifest: Manifest
 
 

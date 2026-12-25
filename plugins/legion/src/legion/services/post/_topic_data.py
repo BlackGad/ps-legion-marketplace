@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    model_validator,
 )
 
 from legion.core._home import same_path
@@ -16,7 +17,11 @@ from legion.services.post._clean_text import one_line, short_name
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
 Purpose = Literal["talk", "follow", "leave"]
-CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete"]
+CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
+ReportAction = Literal["status", "limits", "inbox"]
+MenuAction = ReportAction | Literal["message"]
+REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
+COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
 
 
 class PostData(BaseModel):
@@ -31,6 +36,26 @@ class Capabilities(PostData):
     modes: frozenset[Mode]
 
 
+class MenuItem(PostData):
+    command: str = Field(pattern=f"^{COMMAND_PATTERN}$")
+    description: Annotated[str, AfterValidator(one_line), Field(min_length=1)]
+    action: MenuAction = "message"
+    text: str = ""  # What the owner prepared for the action "message".
+
+    @model_validator(mode="after")
+    def reserved_action(self) -> Self:
+        if self.command in REPORT_ACTIONS and self.action != self.command:
+            raise ValueError("This command always means its own action")
+        return self
+
+
+class ProgramMenuItem(PostData):
+    # What a program shows of an item.
+
+    name: str
+    text: str
+
+
 class Channel(PostData):
     id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
     name: str
@@ -39,6 +64,16 @@ class Channel(PostData):
     writer: str | None = None
     place: str | None = None
     own_program: bool = False
+    menu: tuple[MenuItem, ...] = ()
+
+    @property
+    def has_menu(self) -> bool:
+        # Legion answers a choice in the channel, so it needs both.
+        return "menu" in self.capabilities.incoming and "text" in self.capabilities.outgoing
+
+    @property
+    def shown_menu(self) -> tuple[ProgramMenuItem, ...]:
+        return tuple(ProgramMenuItem(name=item.command, text=item.description) for item in self.menu) if self.has_menu else ()
 
 
 class Topic(PostData):
@@ -105,12 +140,14 @@ class OutsideMessage(PostData):
     place: str | None = None
     written_at: FiniteFloat
     answers: str | None = None
+    menu: str | None = None  # The command that was chosen from the menu.
 
 
 class OutsideReceipt(PostData):
     status: Literal["accepted", "dropped", "changed", "unread"]
     letter_id: str | None = None
     answer: str | None = None
+    action: ReportAction | None = Field(default=None, exclude=True)  # What Legion now has to answer in that place.
 
 
 class Command(PostData):
@@ -118,6 +155,7 @@ class Command(PostData):
     topic: str | None = None
     name: str | None = None
     mode: Mode | None = None
+    items: tuple[ProgramMenuItem, ...] | None = None
 
 
 class Result(PostData):
@@ -133,8 +171,10 @@ class Entry(PostData):
     topic: str | None
     provider_topic: str | None = None
     sender_session: str | None = None
-    kind: Literal["message", "command"]
+    kind: Literal["message", "command", "reaction"]
     command: Command | None = None
+    message: str | None = None  # The program's own ID of the message that gets the emoji.
+    emoji: str | None = None
     result: Result | None = None
     failure: str | None = None
     at: float | None = None  # When delivery ended.

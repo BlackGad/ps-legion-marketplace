@@ -21,7 +21,7 @@ from legion.services.post._topic_data import (
     Topic,
 )
 
-REPLACED_COMMAND = "Replaced by a newer command"
+REPLACED = "Replaced by a newer one"
 # The result of a message that the program took and never answered for: it may have arrived.
 UNCONFIRMED = Result(status="unconfirmed").model_dump_json()
 _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
@@ -42,10 +42,11 @@ def read_channel(data: str) -> Channel:
 
 
 def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
+    # A newer command replaces a waiting one about the same thing: a topic, the mode or the menu.
     topic = command.topic or ""
     db.execute(
-        "UPDATE entries SET settled = ?, failure = ? WHERE channel = ? AND topic = ? AND command IS NOT NULL AND settled IS NULL",
-        [at, REPLACED_COMMAND, channel, topic],
+        "UPDATE entries SET settled = ?, failure = ? WHERE channel = ? AND topic = ? AND menu = ? AND command IS NOT NULL AND settled IS NULL",
+        [at, REPLACED, channel, topic, command.kind == "menu_update"],
     )
     db.execute(
         """INSERT INTO entries(id, channel, topic, command, provider_id, created, due)
@@ -181,14 +182,14 @@ class TopicCatalog:
             db.execute(
                 """UPDATE entries SET settled = COALESCE(settled, ?), result = CASE WHEN handed THEN ? END, failure = 'The pairing changed'
                    WHERE channel = ? AND (settled IS NULL OR failure = ?) AND (command IS NULL OR ?)""",
-                [at, UNCONFIRMED, channel.id, REPLACED_COMMAND, previous.place != channel.place],
+                [at, UNCONFIRMED, channel.id, REPLACED, previous.place != channel.place],
             )
         if previous.mode != channel.mode and channel.mode == "simple":
             db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
             db.execute(
                 """UPDATE entries SET settled = ?, failure = ?
                    WHERE channel = ? AND settled IS NULL AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
-                [at, REPLACED_COMMAND, channel.id],
+                [at, REPLACED, channel.id],
             )
         if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
             queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
@@ -201,6 +202,11 @@ class TopicCatalog:
                     if item.topic.id is not None:
                         queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
                         queued = True
+        # A new place knows no menu yet.
+        shown = () if previous.place != channel.place else previous.shown_menu
+        if channel.has_menu and channel.shown_menu != shown:
+            queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
+            queued = True
         return queued
 
     def save_topic(self, channel: str, topic: Topic) -> None:
@@ -316,6 +322,13 @@ class TopicCatalog:
             raise PostError("A follow topic cannot take messages in")
         if topic.purpose == "leave" and (guardians is not None or repositories is None or len(repositories) > 1 or topic.what_to_send):
             raise PostError("A repository topic needs one repository")
+
+    def way_back(self, db: sqlite3.Connection, letter: sqlite3.Row, guardian: str, addresses: Addresses) -> SavedTopic | None:
+        # The talk topic that the letter came from, while it is unchanged and this Guardian's.
+        item = self.topic(db, letter["source_channel"], letter["source_topic"])
+        if item is not None and item.topic.purpose == "talk" and item.epoch == letter["source_epoch"] and guardian in (item.topic.guardians or ()) and self.usable(item, addresses):
+            return item
+        return None
 
     def active(self, item: SavedTopic) -> bool:
         return self.stopped_reason(item) is None

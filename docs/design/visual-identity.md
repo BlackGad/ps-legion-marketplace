@@ -463,7 +463,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### Channels
 
-**Built** for own programs. Menu rows and the right to give orders are **not built**.
+**Built** for own programs, with the menu. The right to give orders is **not built**.
 
 ```text
 Channels ─────────────────────────────────────────────────────────────

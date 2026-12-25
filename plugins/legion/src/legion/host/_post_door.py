@@ -19,14 +19,14 @@ from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import TypeAdapter, ValidationError
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from legion.core._launch_record import GuardianLaunch
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
-from legion.host._post_metadata import read_metadata
+from legion.host._post_metadata import read_metadata, read_post_data
 from legion.host._post_notices import PostNotices, Wake
-from legion.host._post_submission import PostSubmission, TopicSubmission
+from legion.host._post_submission import PostSubmission, Reaction, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
@@ -109,6 +109,7 @@ class PostDoor:
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/take", self.take, methods=["POST"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/put-back", self.put_back, methods=["POST"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/done", self.finish, methods=["POST"])
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/emoji", self.react, methods=["POST"], status_code=204, response_class=Response)
 
     @staticmethod
     async def refused(_request: Request, error: Exception) -> JSONResponse:
@@ -276,6 +277,12 @@ class PostDoor:
             return self.require_post().take(reader, letter_id)
 
         return await self.work(claim)
+
+    async def react(self, request: Request, letter_id: str) -> Response:
+        reader = await self.work(partial(self.read_as, request))
+        data = await read_post_data(request, Reaction)
+        await self.work(lambda: self.require_post().react(reader, letter_id, data.emoji))
+        return Response(status_code=204)
 
     async def put_back(self, request: Request, letter_id: str) -> Envelope:
         reader = await self.work(partial(self.read_as, request))

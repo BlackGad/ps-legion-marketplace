@@ -152,7 +152,4 @@ class TopicPost:
         original = held_letter(db, reader, reply_to)
         if original["source_channel"] is None:
             return None
-        item = self.catalog.topic(db, original["source_channel"], original["source_topic"])
-        if item is not None and item.topic.purpose == "talk" and item.epoch == original["source_epoch"] and reader.guardian in (item.topic.guardians or ()) and self.catalog.usable(item, addresses):
-            return item
-        return None
+        return self.catalog.way_back(db, original, reader.guardian, addresses)

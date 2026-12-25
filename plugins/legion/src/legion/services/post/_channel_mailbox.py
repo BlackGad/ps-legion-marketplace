@@ -7,6 +7,7 @@ from pathlib import Path
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, envelope, insert_letter
 from legion.services.post._mailbox import Mailbox
+from legion.services.post._menu_choice import MenuChoice
 from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._outgoing import Outgoing, carries
 from legion.services.post._pack_files import PackFiles
@@ -66,22 +67,35 @@ class ChannelMailbox:
             if config is None:
                 raise PostError("Channel not found", code="missing")
             item = self.catalog.topic(db, channel, message.topic)
+            choice = MenuChoice.read(config, message, manifest)
             if config.writer != message.writer or config.place != message.place:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
                 config = None
             elif self.index.receipts.find(db, source(channel), message.id) is None:
-                self.check_message(db, config, message, manifest, self.clock(), item)
+                self.check_message(db, config, message, manifest, self.clock(), item, choice)
         prepared = PackManifest.prepare(manifest)
         if config is None:
             yield Submission(Upload(None, prepared.manifest), receipt=OutsideReceipt(status="dropped"))
             return
-        with stage_pack(self.files, prepared) as pack:
+        # A repeat is judged by what the program sent, whatever the owner prepared since.
+        with stage_pack(self.files, PackManifest.prepare(choice.manifest)) as pack:
             submission = Submission[OutsideReceipt](pack.upload)
             yield submission
             pack.upload.complete()
-            submission.receipt = self.accept(channel, message, manifest, pack, starting_epoch=item.epoch if item is not None else None, grant=grant)
+            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting_epoch=item.epoch if item is not None else None, grant=grant)
 
-    def accept(self, channel: str, message: OutsideMessage, manifest: Manifest, pack: StagedPack, *, starting_epoch: str | None, grant: ProgramGrant | None = None) -> OutsideReceipt:
+    def accept(
+        self,
+        channel: str,
+        message: OutsideMessage,
+        manifest: Manifest,
+        pack: StagedPack,
+        choice: MenuChoice,
+        sent: str,
+        *,
+        starting_epoch: str | None,
+        grant: ProgramGrant | None = None,
+    ) -> OutsideReceipt:
         addresses = self.catalog.addresses(channel)
         with self.index.transaction() as db:
             if grant is not None:
@@ -93,19 +107,21 @@ class ChannelMailbox:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ?", [channel])
                 return OutsideReceipt(status="dropped")
             at = self.clock()
-            content = fingerprint(message.model_dump_json(), pack.digest)
+            content = fingerprint(message.model_dump_json(), sent)
             if prior := self.index.receipts.find(db, source(channel), message.id):
                 status, letter_id = self.index.receipts.check(prior, content)["status"], prior["letter_id"]
                 return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=letter_id)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
-            self.check_message(db, config, message, manifest, at, item)
-            if item is None:
+            self.check_message(db, config, message, manifest, at, item, choice)
+            if choice.report is not None and (message.topic is None or item is not None):
+                receipt = OutsideReceipt(status="accepted", action=choice.report)
+            elif item is None:
                 receipt = _UNREAD
             elif starting_epoch != item.epoch:
                 receipt = _CHANGED
             else:
-                receipt = self.deliver(db, channel, message, manifest, pack, at, addresses, item)
+                receipt = self.deliver(db, channel, message, choice, pack, at, addresses, item)
             self.index.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
@@ -117,15 +133,20 @@ class ChannelMailbox:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt
 
-    def check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, item: SavedTopic | None) -> None:
+    def check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, item: SavedTopic | None, choice: MenuChoice) -> None:
         if config.own_program and message.written_at > at + 60:
             raise PostError("The message time or topic is invalid")
-        if not config.capabilities.incoming or not carries(config.capabilities.incoming, manifest) or (config.mode == "simple" and message.topic is not None):
+        if (
+            not config.capabilities.incoming
+            or not carries(config.capabilities.incoming, manifest)
+            or (config.mode == "simple" and message.topic is not None)
+            or (message.menu is not None and not config.has_menu)
+        ):
             raise PostError("Choose a topic and message format allowed for this channel", code="forbidden")
         recent = self.index.receipts.count_since(db, source(config.id), at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
-        if item is not None and self.catalog.active(item) and item.topic.purpose != "follow":
+        if item is not None and choice.report is None and self.catalog.active(item) and (item.topic.purpose != "follow" or choice.prepared):
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",
                 [config.id, item.topic.id],
@@ -133,7 +154,8 @@ class ChannelMailbox:
             if waiting >= self.waiting_per_topic:
                 raise PostError("Wait for existing messages to be handled", code="rate")
 
-    def deliver(self, db: sqlite3.Connection, channel: str, message: OutsideMessage, manifest: Manifest, pack: StagedPack, at: float, addresses: Addresses, item: SavedTopic) -> OutsideReceipt:
+    def deliver(self, db: sqlite3.Connection, channel: str, message: OutsideMessage, choice: MenuChoice, pack: StagedPack, at: float, addresses: Addresses, item: SavedTopic) -> OutsideReceipt:
+        manifest = choice.manifest
         answer = None
         if message.answers is not None:
             answer = db.execute(
@@ -148,10 +170,13 @@ class ChannelMailbox:
             written = at - 60 if item.channel.own_program else at
         if answer is None and written < item.changed_at:
             return _CHANGED
-        if not self.catalog.active(item) or not self.catalog.usable(item, addresses) or item.topic.purpose == "follow":
+        follow = item.topic.purpose == "follow"
+        if not self.catalog.active(item) or not self.catalog.usable(item, addresses) or (follow and not choice.prepared):
             return _UNREAD
-        repository = next(iter(item.topic.repositories or ()), None)
-        if repository is None and answer is not None and answer["repository"] is not None:
+        repositories = item.topic.repositories or frozenset()
+        # With none or several the letter has no address, and the owner gives it to a Guardian.
+        repository = next(iter(repositories)) if len(repositories) == 1 else None
+        if repository is None and not follow and answer is not None and answer["repository"] is not None:
             repository = Path(answer["repository"])
         talk = item.topic.purpose == "talk"
         guardian = next(iter(item.topic.guardians or ()), None) if talk else None

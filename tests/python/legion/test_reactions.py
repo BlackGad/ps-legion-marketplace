@@ -1,0 +1,129 @@
+import asyncio
+import json
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+import test_post_door
+from fastapi.testclient import TestClient
+from legion.core._launch_record import LAUNCH_ID
+from legion.host._health import Health
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
+from legion.mcp import _inbox_tools
+from legion.mcp.server import call
+from post_fixtures import LETTERS, caller, mailbox
+from pydantic import SecretStr
+from test_post_door import proof
+
+app = test_post_door.app
+client = test_post_door.client
+notices = test_post_door.notices
+state = test_post_door.state
+
+_OWNER = "/post/owner/channels"
+_ENTRIES = "/channel/entries"
+
+
+def connect(client: TestClient, *, emojis: bool = True) -> dict[str, str]:
+    capabilities = {"toLegion": ["text"], "fromLegion": ["text", *(["emojis"] if emojis else [])], "modes": ["simple"]}
+    created = client.post(_OWNER, json={"id": "fern", "mode": "simple", "capabilities": capabilities})
+    access = {"Authorization": f"Bearer {created.json()['key']}"}
+    assert client.get("/channel", headers=access).status_code == 200
+    change: dict[str, object] = {"purpose": "talk", "guardians": {"action": "only", "value": "keeper"}}
+    assert client.patch(f"{_OWNER}/fern/topics", json=change).status_code == 204
+    return access
+
+
+def arrive(client: TestClient, access: dict[str, str]) -> str:
+    fields = {"id": "m812", "written_at": time.time(), "manifest": {"text": "Hello"}}
+    return client.post("/channel/letters", files={"metadata": (None, json.dumps(fields))}, headers=access).json()["letter_id"]
+
+
+def react(client: TestClient, headers: dict[str, str], letter: str, emoji: str) -> httpx.Response:
+    return client.post(f"{LETTERS}/{letter}/emoji", json={"emoji": emoji}, headers=headers)
+
+
+def report(client: TestClient, access: dict[str, str], entry: str, status: str, **extra: str) -> None:
+    assert client.post(f"{_ENTRIES}/{entry}/result", headers=access, json={"status": status, **extra}).status_code == 204
+
+
+@pytest.fixture
+def keeper(client: TestClient, tmp_path: Path) -> dict[str, str]:
+    assert client.app  # The mailbox is made after the running app.
+    return proof(caller(tmp_path, mailbox(tmp_path, "repo")))
+
+
+def test_an_emoji_reaches_the_program_and_a_newer_one_replaces_it(client: TestClient, keeper: dict[str, str]) -> None:
+    access = connect(client)
+    letter = arrive(client, access)
+
+    assert react(client, keeper, letter, "👀").status_code == 204
+    [first] = client.get(_ENTRIES, headers=access).json()
+    assert {key: first[key] for key in ("kind", "message", "emoji")} == {"kind": "reaction", "message": "m812", "emoji": "👀"}
+    assert react(client, keeper, letter, "✅").status_code == 204
+
+    [newer] = client.get(_ENTRIES, headers=access).json()
+    assert (newer["emoji"], newer["id"] != first["id"]) == ("✅", True)
+    report(client, access, newer["id"], "done")
+    assert client.get(_ENTRIES, headers=access).json() == []
+    filters = client.post("/post/filters", headers=keeper, content=b"null").json()
+    assert (filters["failed"], filters["unconfirmed"]) == (0, 0)
+
+
+def test_an_emoji_the_channel_does_not_know_reaches_the_guardian_as_failed(client: TestClient, keeper: dict[str, str]) -> None:
+    access = connect(client)
+    letter = arrive(client, access)
+    assert react(client, keeper, letter, "🦄").status_code == 204
+    [entry] = client.get(_ENTRIES, headers=access).json()
+
+    report(client, access, entry["id"], "failed", reason="unsupported")
+
+    assert client.post("/post/filters", headers=keeper, content=b"null").json()["failed"] == 1
+    [failed] = client.get(_OWNER).json()[0]["failed"]
+    assert failed["failure"] == "The channel does not support this entry"
+    assert client.post(f"{_OWNER}/fern/entries/{entry['id']}/resend").status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("emojis", "purpose", "status", "detail"),
+    [
+        (False, "talk", 400, "This channel has no emojis. Write a message instead."),
+        (True, "leave", 400, "This letter has no way back through a topic."),
+    ],
+)
+def test_an_emoji_that_cannot_go_says_why(client: TestClient, tmp_path: Path, emojis: bool, purpose: str, status: int, detail: str) -> None:
+    repo = mailbox(tmp_path, "repo")
+    keeper = proof(caller(tmp_path, repo))
+    access = connect(client, emojis=emojis)
+    letter = arrive(client, access)
+    if purpose == "leave":
+        change = {"purpose": "leave", "repositories": {"action": "only", "value": str(repo)}}
+        assert client.patch(f"{_OWNER}/fern/topics", json=change).status_code == 204
+
+    response = react(client, keeper, letter, "👀")
+
+    assert (response.status_code, response.json()["detail"]) == (status, detail)
+    assert client.get(_ENTRIES, headers=access).json() == []
+
+
+def test_inbox_write_puts_an_emoji_on_a_letter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
+    folder = ServiceFolder(tmp_path)
+    folder.prepare()
+    folder.publish(ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64)))
+    sent: list[tuple[str, dict[str, str]]] = []
+
+    def exchange(request: httpx.Request) -> httpx.Response:
+        sent.append((request.url.path, json.loads(request.read())))
+        return httpx.Response(204)
+
+    monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
+    with folder.acquire():
+        reply = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "react", "letter_id": "b" * 32, "emoji": "👀"}))
+
+    assert reply.error is None
+    assert sent == [(f"{LETTERS}/{'b' * 32}/emoji", {"emoji": "👀"})]

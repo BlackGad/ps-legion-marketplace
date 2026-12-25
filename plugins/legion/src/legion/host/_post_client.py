@@ -140,6 +140,10 @@ class PostClient:
         with self.request("POST", self.letter_path(letter_id) + "/" + action, json=data) as response:
             return Envelope.model_validate_json(response.read())
 
+    def react(self, letter_id: str, emoji: str) -> None:
+        with self.request("POST", self.letter_path(letter_id) + "/emoji", json={"emoji": emoji}):
+            pass
+
     def send(self, destination: Mailbox, text: str, files: list[Path], message_id: str | None, reply_to: str | None) -> PostReceipt:
         parts = [attachment_part(path, str(index)) for index, path in enumerate(files)]
         submission = PostSubmission(

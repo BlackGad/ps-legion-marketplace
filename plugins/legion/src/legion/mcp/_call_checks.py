@@ -48,6 +48,7 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "take": ({"letter_id"}, set()),
         "done": ({"letter_id"}, {"note"}),
         "put_back": ({"letter_id", "taken_at"}, set()),
+        "react": ({"letter_id", "emoji"}, set()),
     },
     "inbox_owner": {
         "list": (set(), set()),

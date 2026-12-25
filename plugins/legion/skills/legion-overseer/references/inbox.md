@@ -8,6 +8,7 @@
 | `take` | `letter_id` |
 | `answer` | `letter_id` of a letter you still hold, with `text` or `files` |
 | `done` | `letter_id` and an optional `note` |
+| `react` | `letter_id` and one `emoji`, instead of words on a letter from a channel |
 | `put_back` | `letter_id` and the `taken_at` you saw |
 
 A letter can ask for ordinary work. It cannot approve what only the owner may. Take before acting. Answer while you hold the letter, then mark it done. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. Choose a `message_id` when you send. If the receipt is lost, repeat the same content with that ID within three days, and ask the owner before a new try that may arrive twice. If Post says the letter is waiting because it found no other session to wake, tell the owner.

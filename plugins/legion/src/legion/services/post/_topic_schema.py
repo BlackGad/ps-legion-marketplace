@@ -19,8 +19,9 @@ TOPIC_SCHEMA = (
     """CREATE TABLE entries (
         id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL, pack TEXT,
         guardian TEXT, session TEXT, repository TEXT, purpose TEXT, text_id TEXT, message_id TEXT,
-        way_back INTEGER, epoch TEXT, needs_text INTEGER, needs_files INTEGER, command TEXT, provider_id TEXT, created REAL NOT NULL,
-        due REAL NOT NULL, settled REAL, result TEXT, failure TEXT, handed INTEGER NOT NULL DEFAULT 0
+        way_back INTEGER, epoch TEXT, needs_text INTEGER, needs_files INTEGER, command TEXT, emoji TEXT, reacts_to TEXT, provider_id TEXT, created REAL NOT NULL,
+        due REAL NOT NULL, settled REAL, result TEXT, failure TEXT, handed INTEGER NOT NULL DEFAULT 0,
+        menu INTEGER GENERATED ALWAYS AS (json_extract(command, '$.kind') IS 'menu_update') VIRTUAL
     )""",
     "CREATE INDEX due_entries ON entries(channel, due) WHERE settled IS NULL",
     "CREATE INDEX entry_age ON entries(settled)",
