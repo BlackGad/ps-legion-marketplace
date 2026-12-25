@@ -501,7 +501,7 @@ def test_the_switch_of_a_stopped_topic_stays_while_orders_are_on(monkeypatch: py
     shutil.rmtree(shop)
 
     def switch(screen: Screen) -> None:
-        screen.step(_PLACE, "you can give orders")
+        screen.step(_PLACE, "Orders          ◆")
         screen.see("Stopped")
         screen.step(DOWN * 3 + ENTER, "Orders are off.")
         screen.press(ESC + ESC + ESC)
@@ -536,7 +536,7 @@ def test_a_change_of_the_topic_says_that_orders_are_off(monkeypatch: pytest.Monk
     channels.allow_orders("fern", None, found(channels).topics[0].revision)
 
     def change(screen: Screen) -> None:
-        screen.step(_PLACE, "you can give orders")
+        screen.step(_PLACE, "Orders          ◆")
         channels.change_topic("fern", None, TopicChange(guardians=Pick(action="only", value="river")))
         # The page reads the topic again after the next action.
         screen.step(DOWN * 2 + ENTER, "Which repository?")
