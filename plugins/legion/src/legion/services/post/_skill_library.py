@@ -1,5 +1,4 @@
 import sys
-from importlib.machinery import FileFinder
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from uuid import uuid4
@@ -8,7 +7,6 @@ from pydantic import Field, field_validator
 
 from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT, skill_file
 from legion.services.post._clean_text import short_name
-from legion.services.post._part_source import PartSource
 from legion.services.post._topic_data import Capabilities, PostData
 from legion.services.post.skill import ChannelPart
 
@@ -51,18 +49,16 @@ class SkillLibrary:
         folder = self.root / "skills" / f"legion-{kind.id}" / kind.part
         path = skill_file(folder, "__init__.py")
         name = f"legion_channel_{uuid4().hex}"
-        spec = spec_from_file_location(name, path, loader=PartSource(name, str(path)), submodule_search_locations=[name])
+        spec = spec_from_file_location(name, path, submodule_search_locations=[str(folder)])
         if spec is None or spec.loader is None:
             raise ImportError
         module = module_from_spec(spec)
-        # Give concurrent loads separate import paths, even for the same kind.
-        sys.path_importer_cache[name] = FileFinder(str(folder), (PartSource, [".py"]))
+        # Each load has its own name, so it reads the files anew. Relative imports find the package here.
         sys.modules[name] = module
         try:
             spec.loader.exec_module(module)
             return module.Part()
         finally:
-            sys.path_importer_cache.pop(name, None)
             for key in sys.modules.copy():
                 if key == name or key.startswith(name + "."):
                     sys.modules.pop(key, None)

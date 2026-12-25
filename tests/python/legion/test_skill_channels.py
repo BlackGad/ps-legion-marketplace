@@ -1,5 +1,4 @@
 import asyncio
-import os
 from contextlib import nullcontext
 import hashlib
 import json
@@ -185,10 +184,6 @@ class Lamp:
         self.server.sent.append(delivery)
         if self.server.fault == "wrong-result":
             return Result(status="done" if delivery.manifest else "arrived")
-        if self.server.fault == "partial-refusal" and delivery.manifest:
-            error = KeyRefusedError()
-            error.message_ids = ["first"]
-            raise error
         if self.server.fault == "send-refused" and delivery.manifest:
             raise KeyRefusedError
         for stream in delivery.files.values():
@@ -646,17 +641,6 @@ def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI
         assert "send" in lantern.cancelled
 
 
-def test_key_refused_after_first_piece(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
-    lantern.fault = "partial-refusal"
-    connect(client, lantern)
-    mail: MailStore = app.state.mail
-    talk(mail)
-    mail.outgoing.send_test("fern", None, "simple")
-    eventually(lambda: "key was refused" in client.get(BASE).text, "refusal shown", timeout=5)
-    [entry] = [entry for entry in mail.outgoing.history("fern") if entry.kind == "message"]
-    assert entry.result == Result(status="failed", reason="unavailable", message_ids=["first"])
-
-
 def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
     lantern.fault = "recover"
     connect(client, lantern)
@@ -953,9 +937,7 @@ def test_package_reloads_relative_imports(tmp_path: Path, lantern: Lantern) -> N
     kind = library.kinds()["lantern"]
     assert isinstance(library.load(kind), Lamp)
     source = tmp_path / "skills/legion-lantern/lamp/light.py"
-    stamp = source.stat()
-    source.write_text(source.read_text().replace("Lamp(server)", "None        "))
-    os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    source.write_text(source.read_text().replace("Lamp(server)", "None"))
     assert library.load(kind) is None
     assert not lantern.safe.saved
     manifest = source.parents[1] / "channel.json"

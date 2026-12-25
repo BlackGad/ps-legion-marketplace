@@ -6,7 +6,7 @@
 
 The example offers “Telegram” with the description “A bot of yours. You talk to Legion from your phone”. It declares all [capabilities](post.md#capabilities).
 
-- [Pairing](post.md#pairing) asks for a hidden token with “Make a bot with @BotFather in Telegram and paste its token here.” The part accepts digits, a colon and ASCII letters. It calls `getMe` and shows the bot's name and address.
+- [Pairing](post.md#pairing) asks for a hidden token with “Make a bot with @BotFather in Telegram and paste its token here.” It calls `getMe` and shows the bot's name and address.
 - Only a person in a private chat can send the matching code. Telegram confirms the code and all earlier updates when the part asks for the next one. The bot asks the person to continue in Legion and send earlier messages again. Legion asks for confirmation. Changing the key uses the same steps.
 - Telegram permits one long poll per bot. Stop any other reader first, including a reader from [Channels](channels.md). Telegram keeps updates for a limited time while the service is off.
 - The part asks for messages and edits. It saves the next offset in the channel's private `state.json` as Post acknowledges each update. A permanent refusal or a drop counts as read. A temporary failure before acknowledgment leaves the update for another try.

@@ -18,7 +18,6 @@ from legion.services.post._topic_data import (
     Result,
 )
 from legion.services.post.skill import (
-    ChannelError,
     ChannelPart,
     Delivery,
     Incoming,
@@ -119,13 +118,7 @@ class SkillRunner:
                 # Only this entry waits, for example for a file that Legion cannot read now.
                 await self.work(partial(outgoing.record, self.channel, entry.id, Result(status="retry")))
                 return
-            try:
-                result = await call_part(part.send(delivery))
-            except ChannelError as error:
-                if error.message_ids:
-                    failed = Result(status="failed", reason="unavailable", message_ids=error.message_ids)
-                    await self.work(partial(outgoing.record, self.channel, entry.id, failed))
-                raise
+            result = await call_part(part.send(delivery))
         await self.work(partial(outgoing.record, self.channel, entry.id, result))
         self.healthy()
 

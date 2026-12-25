@@ -10,7 +10,6 @@ from pathlib import Path
 from secrets import choice
 from string import ascii_letters
 from threading import Event
-from time import time
 from typing import Any
 
 import httpx
@@ -214,10 +213,10 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
             assert "@test_bot" in page["shown"]
             code = page["code"]
-            bot.add(1, text=code)
-            bot.add(2, text=code, date=int(time()), chat={"id": -3, "type": "group"})
-            bot.add(3, text=code, date=int(time()), **{"from": {"id": 8, "is_bot": True}})
-            bot.add(4, text=code, date=int(time()))
+            bot.add(1, text="written before")
+            bot.add(2, text=code, chat={"id": -3, "type": "group"})
+            bot.add(3, text=code, **{"from": {"id": 8, "is_bot": True}})
+            bot.add(4, text=code)
             bot.add(5, text="later", chat={"id": -3, "type": "group"})
             confirm = poll(client, session, "confirm")
             assert confirm["person"] == "Alex @alex (7)"
@@ -524,14 +523,18 @@ async def test_errors(opened: ChannelPart, bot: Telegram, caplog: pytest.LogCapt
         assert result.message_ids == [str(len(bot.sent))]
         assert result.status == ("unconfirmed" if fault == 503 else "failed")
     bot.faults.extend([0, 401])
-    with pytest.raises(KeyRefusedError) as refused:
-        await opened.send(message("x" * 4097))
-    assert refused.value.message_ids == [str(len(bot.sent))]
+    assert await opened.send(message("x" * 4097)) == Result(status="failed", reason="unavailable", message_ids=[str(len(bot.sent))])
+    for fault in (httpx.ReadTimeout, 503):
+        bot.faults.append(fault)
+        assert await opened.send(command(Command(kind="mode_update", mode="topics"))) == Result(status="retry")
+    await opened.send(command(Command(kind="mode_update", mode="topics")))
+    bot.faults.append(503)
+    assert (await opened.send(command(Command(kind="topic_add", topic="work", name="Work")))).status == "failed"
     hidden(bot, caplog.text)
 
 
 async def test_token(tmp_path: Path, bot: Telegram) -> None:
-    for key in ("", "a", bot.key + "/", bot.key + " ", bot.key + "?", bot.key + "\n", bot.key + "1", bot.key + ":"):
+    for key in ("", "a", bot.key + "/", bot.key + " ", bot.key + "?", bot.key + "\n", bot.key + ":"):
         with pytest.raises(KeyRefusedError):
             await load(tmp_path).open(key, "9", tmp_path)
     assert not bot.calls

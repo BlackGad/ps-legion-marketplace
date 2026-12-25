@@ -61,9 +61,11 @@ class Sender:
                 await self.client.call("setMessageReaction", {"chat_id": self.chat, "message_id": int(entry.message or ""), "reaction": [{"type": "emoji", "emoji": entry.emoji}]})
                 return Result(status="done")
             return await self.message(delivery, ids)
-        except ChannelError as error:
-            error.message_ids = ids
-            raise
+        except ChannelError:
+            if not ids:
+                raise
+            # The next call reports the lost connection.
+            return Result(status="failed", message_ids=ids, reason="unavailable")
         except OfflineError:
             return Result(status="failed", message_ids=ids, reason="unavailable") if ids else Result(status="retry")
         except RejectedError:
@@ -71,7 +73,10 @@ class Sender:
         except Exception:
             if entry.kind == "message":
                 return Result(status="unconfirmed", message_ids=ids)
-            return Result(status="failed", reason="unavailable")
+            if entry.command and entry.command.kind == "topic_add":
+                # A repeat could make a second topic.
+                return Result(status="failed", reason="unavailable")
+            return Result(status="retry")
 
     async def message(self, delivery: Delivery, ids: list[str]) -> Result:
         manifest = delivery.manifest

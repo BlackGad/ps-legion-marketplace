@@ -7,7 +7,7 @@ from legion.services.post.skill import KeyRefusedError
 
 class BotTransport(httpx.AsyncBaseTransport):
     def __init__(self, key: str, transport: httpx.AsyncBaseTransport | None) -> None:
-        if not re.fullmatch(r"[0-9]+:[A-Za-z]+", key):
+        if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", key):
             raise KeyRefusedError
         self.key = key
         self.transport = transport or httpx.AsyncHTTPTransport(verify=system_certificates(), trust_env=False)

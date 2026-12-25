@@ -1,5 +1,3 @@
-from time import time
-
 from legion.services.post.skill import Identity, Steps
 
 from .client import Client
@@ -14,7 +12,6 @@ async def pair(client: Client, steps: Steps) -> Identity:
     bot = await client.call("getMe", {})
     address = "@" + bot["username"]
     steps.show(person(bot))
-    started = int(time())
     expected = steps.code("Send this code to the bot in a private chat.")
     steps.wait("Waiting for the code…")
     offset = 0
@@ -26,7 +23,7 @@ async def pair(client: Client, steps: Steps) -> Identity:
             if message.get("chat", {}).get("type") != "private" or user.get("is_bot") is not False:
                 continue
             code = message.get("text", "")
-            if code.replace(" ", "") != expected or message["date"] < started:
+            if code.replace(" ", "") != expected:
                 continue
             place = message["chat"]["id"]
             await client.updates(offset, confirm=True)

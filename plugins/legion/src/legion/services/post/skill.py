@@ -15,8 +15,8 @@ from legion.services.post._topic_data import (
 
 
 class ChannelError(Exception):
-    # A short explanation for the owner. Keep IDs already delivered before a refusal.
-    message_ids: list[str] | None = None
+    # A short explanation for the owner.
+    pass
 
 
 class FileUnavailableError(Exception):
