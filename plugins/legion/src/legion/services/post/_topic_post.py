@@ -8,13 +8,11 @@ from pathlib import Path
 from legion.core._home import resolve_directory
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
+from legion.services.post._history import History
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
-from legion.services.post._outgoing import (
-    Outgoing,
-    carries,
-)
 from legion.services.post._pack_files import PackFiles
+from legion.services.post._queue import carries
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPT_SECONDS, fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
@@ -31,12 +29,12 @@ from legion.services.post._topic_data import (
 
 
 class TopicPost:
-    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], outgoing: Outgoing, entries: Entries) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], history: History, entries: Entries) -> None:
         self.index = index
         self.files = files
         self.catalog = catalog
         self.clock = clock
-        self.outgoing = outgoing
+        self.history = history
         self.entries = entries
 
     # Only reads, so a session's context never holds up a writer.
@@ -67,7 +65,7 @@ class TopicPost:
         return Filters(
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
             texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
-            **self.outgoing.counts(db, reader.guardian),
+            **self.history.counts(db, reader.guardian),
         )
 
     @contextmanager
@@ -106,7 +104,7 @@ class TopicPost:
                 counts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
             else:
-                counts = self.outgoing.counts(db, reader.guardian)
+                counts = self.history.counts(db, reader.guardian)
                 route = self.way_back(db, reader, message.reply_to, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)

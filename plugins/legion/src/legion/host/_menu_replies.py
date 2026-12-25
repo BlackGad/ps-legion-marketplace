@@ -51,6 +51,6 @@ class MenuReplies:
             logger.warning("A menu choice could not be read (%s)", type(error).__name__)
             text = f"Legion could not read {question.action.title()}. Try again."
         try:
-            self.post().outgoing.send_answer(question.channel, question.topic, question.epoch, text)
+            self.post().queue.send_answer(question.channel, question.topic, question.epoch, text)
         except Exception as error:
             logger.warning("A menu answer could not be saved (%s)", type(error).__name__)

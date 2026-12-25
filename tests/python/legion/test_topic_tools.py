@@ -143,7 +143,7 @@ def test_a_session_reads_the_texts_and_sends_one_message_with_a_file(post: MailS
     changed = session.use("inbox_write", action="tell_topics", version=listing["version"], text="Another failure", message_id="build-1")
     assert changed.error is not None
     assert "already names a different message" in changed.error["message"]
-    assert len(post.outgoing.ready("example")) == 1
+    assert len(post.queue.ready("example")) == 1
 
 
 def test_a_changed_text_is_noticed_and_failures_are_seen(post: MailStore, session: Session) -> None:
@@ -157,7 +157,7 @@ def test_a_changed_text_is_noticed_and_failures_are_seen(post: MailStore, sessio
     assert stale["status"] == "current"
     assert "stop" in stale["answer"]
     assert sorted(item["text"] for item in stale["current"]["texts"]) == ["bills", "only releases"]
-    assert post.outgoing.ready("example") == []
+    assert post.queue.ready("example") == []
 
     version = stale["current"]["version"]
     nobody = session.data("inbox_write", action="tell_topics", version=version, text="I started the login page")
@@ -165,9 +165,9 @@ def test_a_changed_text_is_noticed_and_failures_are_seen(post: MailStore, sessio
 
     sent = session.data("inbox_write", action="tell_topics", version=version, text_ids=text_ids(stale["current"], "only releases", "bills"), text="Version 2 is out")
     assert names(sent) == ["broken", "other"]
-    first, second = post.outgoing.ready("example")
-    post.outgoing.record("example", first.id, Result(status="failed", reason="too_large"))
-    post.outgoing.record("example", second.id, Result(status="unconfirmed"))
+    first, second = post.queue.ready("example")
+    post.delivery.record("example", first.id, Result(status="failed", reason="too_large"))
+    post.delivery.record("example", second.id, Result(status="unconfirmed"))
     after = session.data("inbox_write", action="tell_topics", version=version, text="Done")
     assert (after["failed"], after["unconfirmed"]) == (1, 1)
     assert "size_limits" not in after
@@ -349,7 +349,7 @@ def test_a_member_cannot_read_or_tell_topics(post: MailStore, session: Session, 
     for answer in (session.use("inbox", action="topics"), session.use("inbox_write", action="tell_topics", version=version, text="Work")):
         assert answer.error is not None
         assert answer.error["code"] == "refused"
-    assert post.outgoing.ready("example") == []
+    assert post.queue.ready("example") == []
 
 
 def test_a_stopped_post_refuses_and_leaves_the_context_without_topics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

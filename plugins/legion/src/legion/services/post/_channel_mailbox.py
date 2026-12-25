@@ -10,9 +10,9 @@ from legion.services.post._mail_index import MailIndex, envelope, insert_letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._menu_choice import MenuChoice
-from legion.services.post._outgoing import Outgoing, carries
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
+from legion.services.post._queue import carries
 from legion.services.post._receipts import fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
@@ -49,7 +49,6 @@ class ChannelMailbox:
         files: PackFiles,
         catalog: TopicCatalog,
         clock: Callable[[], float],
-        outgoing: Outgoing,
         notice: LetterNotice,
         *,
         messages_per_minute: int,
@@ -59,7 +58,6 @@ class ChannelMailbox:
         self.files = files
         self.catalog = catalog
         self.clock = clock
-        self.outgoing = outgoing
         self.notice = notice
         self.messages_per_minute = messages_per_minute
         self.waiting_per_topic = waiting_per_topic

@@ -1309,9 +1309,9 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
             post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
             post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
             if state == "outgoing":
-                [command] = post.outgoing.ready("chat")
-                post.outgoing.record("chat", command.id, DeliveryResult(status="done", topic_id="remote-room"))
-                post.outgoing.send_test("chat", "room", "topics")
+                [command] = post.queue.ready("chat")
+                post.delivery.record("chat", command.id, DeliveryResult(status="done", topic_id="remote-room"))
+                post.queue.send_test("chat", "room", "topics")
         else:
             destination = Mailbox(repository=lifecycle.home / "example-repo") if state == "open" else Mailbox(guardian="keeper")
             letter = send(post, destination=destination, manifest=Manifest(text="private body"))

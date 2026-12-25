@@ -53,8 +53,8 @@ class ProgramOwner:
         # The topics first: a yes to a channel that changes in between then names an old revision.
         topics = {config.id: post.catalog.topic_statuses(config.id) for config in post.catalog.channel_list()}
         for config in post.catalog.channel_list():
-            pending = post.outgoing.pending(config.id)
-            history = post.outgoing.history(config.id)
+            pending = post.queue.pending(config.id)
+            history = post.history.settled(config.id)
             key = post.keys.status(config.id)
             detail = self.skills.state(config.id) if config.binding else ""
             channels.append(
@@ -135,10 +135,10 @@ class ProgramOwner:
         return Response(status_code=204)
 
     async def resend(self, channel: str, entry: str) -> Response:
-        await self.door.work(partial(self.post().outgoing.resend, channel, entry))
+        await self.door.work(partial(self.post().history.resend, channel, entry))
         return Response(status_code=204)
 
     async def test(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TestMessage)
-        await self.door.work(partial(self.post().outgoing.send_test, channel, data.topic, data.mode))
+        await self.door.work(partial(self.post().queue.send_test, channel, data.topic, data.mode))
         return Response(status_code=204)

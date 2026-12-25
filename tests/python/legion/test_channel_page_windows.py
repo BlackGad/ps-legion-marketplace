@@ -49,7 +49,7 @@ def topics(store: MailStore) -> dict[str | None, Topic]:
 
 
 def queued(store: MailStore) -> list[str | None]:
-    return [entry.topic for entry in store.outgoing.pending("fern") if entry.kind == "message"]
+    return [entry.topic for entry in store.queue.pending("fern") if entry.kind == "message"]
 
 
 @pytest.mark.parametrize("saved", [_FILTERED, {"purpose": "talk", "guardians": frozenset()}], ids=["filtered", "stopped-any-repository"])

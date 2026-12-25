@@ -103,10 +103,10 @@ class TestChannel:
         return submission.receipt
 
     def establish_topics(self) -> None:
-        for entry in self.post.outgoing.ready(self.id):
+        for entry in self.post.queue.ready(self.id):
             assert entry.command is not None
             assert entry.command.kind == "topic_add"
-            self.post.outgoing.record(self.id, entry.id, Result(status="done", topic_id=f"remote-{entry.topic}"))
+            self.post.delivery.record(self.id, entry.id, Result(status="done", topic_id=f"remote-{entry.topic}"))
 
 
 def add_channel(post: MailStore, channel: str, *, writer: str = "owner") -> Channel:
@@ -177,9 +177,8 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         )
         post.catalog.save_channel(channel)
         post.catalog.save_topic("chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
-        outgoing = post.outgoing
-        command = next(entry for entry in outgoing.ready("chat") if entry.topic == "main")
-        outgoing.record("chat", command.id, Result(status="done", topic_id="remote-main"))
+        command = next(entry for entry in post.queue.ready("chat") if entry.topic == "main")
+        post.delivery.record("chat", command.id, Result(status="done", topic_id="remote-main"))
 
         channel_mail = TestChannel(post, "chat")
         incoming = OutsideMessage(id="incoming", topic="main", writer="owner", place="paired", written_at=clock.now)
@@ -187,32 +186,32 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         assert receipt.letter_id is not None
         post.take(_RIVER, receipt.letter_id)
         post.react(_RIVER, receipt.letter_id, "👍")
-        [reaction] = [entry for entry in outgoing.pending("chat") if entry.kind == "reaction"]
-        outgoing.record("chat", reaction.id, Result(status="retry", retry_at=clock.now + 10))
+        [reaction] = [entry for entry in post.queue.pending("chat") if entry.kind == "reaction"]
+        post.delivery.record("chat", reaction.id, Result(status="retry", retry_at=clock.now + 10))
         post.react(_RIVER, receipt.letter_id, "🎉")
-        [replacement] = [entry for entry in outgoing.pending("chat") if entry.kind == "reaction"]
-        outgoing.record("chat", replacement.id, Result(status="failed", reason="rejected"))
+        [replacement] = [entry for entry in post.queue.pending("chat") if entry.kind == "reaction"]
+        post.delivery.record("chat", replacement.id, Result(status="failed", reason="rejected"))
 
         submit(post, _RIVER, "message")
-        [message] = [entry for entry in outgoing.pending("chat") if entry.kind == "message"]
-        outgoing.record("chat", message.id, Result(status="retry", retry_at=clock.now + 10))
-        retry = outgoing.entry("chat", message.id)
+        [message] = [entry for entry in post.queue.pending("chat") if entry.kind == "message"]
+        post.delivery.record("chat", message.id, Result(status="retry", retry_at=clock.now + 10))
+        retry = post.queue.entry("chat", message.id)
         assert retry is not None
         assert retry.result == Result(status="retry", retry_at=clock.now + 10)
         assert submit(post, _RIVER, "reply", reply_to=receipt.letter_id).status == "accepted"
-        [reply] = [entry for entry in outgoing.ready("chat") if entry.kind == "message"]
-        outgoing.record("chat", reply.id, Result(status="unconfirmed"))
-        outgoing.send_test("chat", "main", "topics")
-        [test] = [entry for entry in outgoing.ready("chat") if entry.kind == "message"]
-        outgoing.record("chat", test.id, Result(status="arrived", message_ids=["remote-test"]))
+        [reply] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
+        post.delivery.record("chat", reply.id, Result(status="unconfirmed"))
+        post.queue.send_test("chat", "main", "topics")
+        [test] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
+        post.delivery.record("chat", test.id, Result(status="arrived", message_ids=["remote-test"]))
         choice = channel_mail.bring(incoming.model_copy(update={"id": "menu", "menu": "status"}))
         assert choice.status == "accepted"
         assert choice.epoch is not None
-        outgoing.send_answer("chat", "main", choice.epoch, "Menu answer")
+        post.queue.send_answer("chat", "main", choice.epoch, "Menu answer")
         # Read the pending answer through the same queue used by channels.
-        [answer] = [entry for entry in outgoing.ready("chat") if entry.kind == "message"]
+        [answer] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
 
-        history = {entry.id: entry for entry in outgoing.history("chat")}
+        history = {entry.id: entry for entry in post.history.settled("chat")}
         assert history[command.id].result == Result(status="done", topic_id="remote-main")
         assert history[replacement.id].result == Result(status="failed", reason="rejected")
         assert history[replacement.id].failure == "The channel rejected the entry"
@@ -247,10 +246,10 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         channel = TestChannel(post, "example")
         channel.establish_topics()
         assert submit(post, _RIVER, "question", shop).status == "accepted"
-        question = next(e for e in channel.post.outgoing.ready(channel.id) if e.topic == "talk")
+        question = next(e for e in channel.post.queue.ready(channel.id) if e.topic == "talk")
         assert question.provider_topic == "remote-talk"
         assert question.sender_session == _RIVER.session
-        channel.post.outgoing.record(channel.id, question.id, Result(status="arrived", message_ids=["one", "two"]))
+        channel.post.delivery.record(channel.id, question.id, Result(status="arrived", message_ids=["one", "two"]))
 
         original = OutsideMessage(id="answer", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="two")
         assert channel.bring(original.model_copy(update={"writer": "someone"})).status == "dropped"
@@ -299,34 +298,34 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
         channel = TestChannel(post, "example")
         assert submit(post, _RIVER, "first", manifest=manifest, data=payload).status == "accepted"
         channel.establish_topics()
-        slow, fast = post.outgoing.ready(channel.id)
-        post.outgoing.record(channel.id, slow.id, Result(status="retry", retry_at=clock.now + 30))
-        assert [entry.id for entry in post.outgoing.ready(channel.id)] == [fast.id]
-        assert post.outgoing.entry("other", fast.id) is None
-        assert post.outgoing.manifest(channel.id, fast.id) == manifest
-        with post.outgoing.file(channel.id, fast.id, "file") as stream:
+        slow, fast = post.queue.ready(channel.id)
+        post.delivery.record(channel.id, slow.id, Result(status="retry", retry_at=clock.now + 30))
+        assert [entry.id for entry in post.queue.ready(channel.id)] == [fast.id]
+        assert post.queue.entry("other", fast.id) is None
+        assert post.delivery.manifest(channel.id, fast.id) == manifest
+        with post.delivery.file(channel.id, fast.id, "file") as stream:
             assert stream.read() == payload
-        post.outgoing.record(channel.id, fast.id, Result(status="unconfirmed", message_ids=["maybe"]))
-        assert post.outgoing.ready(channel.id) == []
+        post.delivery.record(channel.id, fast.id, Result(status="unconfirmed", message_ids=["maybe"]))
+        assert post.queue.ready(channel.id) == []
         assert post.topics.filters(_RIVER, None).unconfirmed == 1
-        post.outgoing.record(channel.id, fast.id, Result(status="arrived", message_ids=["maybe"]))
-        post.outgoing.record(channel.id, fast.id, Result(status="failed"))
-        assert next(e.result for e in post.outgoing.history(channel.id) if e.id == fast.id) == Result(status="arrived", message_ids=["maybe"])
+        post.delivery.record(channel.id, fast.id, Result(status="arrived", message_ids=["maybe"]))
+        post.delivery.record(channel.id, fast.id, Result(status="failed"))
+        assert next(e.result for e in post.history.settled(channel.id) if e.id == fast.id) == Result(status="arrived", message_ids=["maybe"])
         clock.now += 30
-        assert [entry.id for entry in post.outgoing.ready(channel.id)] == [slow.id]
-        post.outgoing.record(channel.id, slow.id, Result(status="retry", retry_at=clock.now + 4 * _DAY))
+        assert [entry.id for entry in post.queue.ready(channel.id)] == [slow.id]
+        post.delivery.record(channel.id, slow.id, Result(status="retry", retry_at=clock.now + 4 * _DAY))
 
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         packs = tmp_path / ".legion/service/post"
         assert len(list(packs.glob("pack-*"))) == 1
         clock.now += 3 * _DAY - 30
         post.maintain()
-        assert post.outgoing.ready("example") == []
-        assert post.outgoing.history("example")[0].failure == "Delivery time expired"
+        assert post.queue.ready("example") == []
+        assert post.history.settled("example")[0].failure == "Delivery time expired"
         assert len(list(packs.glob("pack-*"))) == 1
         clock.now += 3 * _DAY
         post.maintain()
-        assert post.outgoing.history("example") == []
+        assert post.history.settled("example") == []
         assert not list(packs.glob("pack-*"))
 
 
@@ -336,29 +335,29 @@ def test_edit_replaces_waiting_topic_command_and_rechecks_messages(tmp_path: Pat
         add_channel(post, "example")
         topic = Topic(id="one", name="First", purpose="follow", what_to_send="Builds")
         post.catalog.save_topic("example", topic)
-        first = post.outgoing.ready("example")[0]
+        first = post.queue.ready("example")[0]
         post.catalog.save_topic("example", topic.model_copy(update={"name": "Renamed"}))
-        newer = post.outgoing.ready("example")[0]
+        newer = post.queue.ready("example")[0]
         assert newer.id != first.id
         assert newer.command == Command(kind="topic_add", topic="one", name="Renamed")
-        post.outgoing.record("example", first.id, Result(status="done", topic_id="remote-one"))
-        renamed = post.outgoing.ready("example")[0]
+        post.delivery.record("example", first.id, Result(status="done", topic_id="remote-one"))
+        renamed = post.queue.ready("example")[0]
         assert renamed.command == Command(kind="topic_update", topic="one", name="Renamed")
         assert renamed.provider_topic == "remote-one"
-        post.outgoing.record("example", renamed.id, Result(status="done"))
+        post.delivery.record("example", renamed.id, Result(status="done"))
         filters = post.topics.filters(_RIVER, None)
         message = Message(id="first", version=filters.version, text_ids=frozenset({filters.texts[0].id}))
         with post.topics.send(_RIVER, message, Manifest(text="Build failed")) as sent:
             pass
         assert sent.receipt is not None
         assert sent.receipt.status == "accepted"
-        entry = post.outgoing.ready("example")[0]
+        entry = post.queue.ready("example")[0]
         post.catalog.save_topic("example", topic.model_copy(update={"name": "Renamed", "what_to_send": "Releases"}))
         current = post.topics.filters(_RIVER, None)
         assert current.version != filters.version
         assert current.texts[0].id != filters.texts[0].id
-        assert post.outgoing.entry("example", entry.id) is None
-        assert any(item.failure == "The topic changed" for item in post.outgoing.history("example"))
+        assert post.queue.entry("example", entry.id) is None
+        assert any(item.failure == "The topic changed" for item in post.history.settled("example"))
         with post.topics.send(_RIVER, message.model_copy(update={"version": "old"}), Manifest(text="Build failed")) as repeat:
             pass
         assert repeat.receipt == sent.receipt
@@ -382,7 +381,7 @@ def test_empty_selections_and_lost_capability_stop_topics(tmp_path: Path) -> Non
         shop.rmdir()
         assert [t.id for t in submit(post, _RIVER, "next").topics] == ["any"]
         post.catalog.save_channel(config.model_copy(update={"capabilities": Capabilities(incoming=frozenset({"text"}), modes=frozenset({"topics"}))}))
-        assert post.outgoing.ready("example") == []
+        assert post.queue.ready("example") == []
         assert post.topics.filters(_RIVER, None).failed == 3
 
 
@@ -406,7 +405,7 @@ def test_concurrent_repeats_save_one_receipt_and_all_destinations(tmp_path: Path
         assert one is not None
         assert one == two
         assert [topic.name for topic in one.topics] == ["one", "two"]
-        assert [entry.topic for entry in post.outgoing.ready("example")] == ["one", "two"]
+        assert [entry.topic for entry in post.queue.ready("example")] == ["one", "two"]
         assert len(list((tmp_path / ".legion/service/post").glob("pack-*"))) == 1
 
 
@@ -431,11 +430,11 @@ def test_late_delivery_result_replaces_post_expiry(tmp_path: Path) -> None:
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
-        entry = post.outgoing.ready("example")[0]
+        entry = post.queue.ready("example")[0]
         clock.now += 3 * _DAY
         post.maintain()
-        post.outgoing.record("example", entry.id, Result(status="arrived"))
-        saved = next(row for row in post.outgoing.history("example") if row.id == entry.id)
+        post.delivery.record("example", entry.id, Result(status="arrived"))
+        saved = next(row for row in post.history.settled("example") if row.id == entry.id)
         assert saved.result == Result(status="arrived")
         assert saved.failure is None
 
@@ -460,9 +459,9 @@ def test_only_channels_that_can_carry_the_manifest_get_an_entry(tmp_path: Path) 
         receipt = submit(post, _RIVER, "files", manifest=manifest, data=payload)
         assert [topic.name for topic in receipt.topics] == ["Files"]
         assert [(topic.name, topic.reason) for topic in receipt.skipped] == [("Text", "The channel cannot carry this message.")]
-        outgoing = post.outgoing.ready("files")[0]
-        assert post.outgoing.manifest("files", outgoing.id) == manifest
-        assert post.outgoing.ready("text") == []
+        outgoing = post.queue.ready("files")[0]
+        assert post.delivery.manifest("files", outgoing.id) == manifest
+        assert post.queue.ready("text") == []
         question = TestChannel(post, "text").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=clock.now))
         assert question.letter_id
         post.take(_RIVER, question.letter_id)
@@ -486,16 +485,16 @@ def test_delivery_results_after_edits_and_reused_ids_keep_the_latest_question(tm
         channel = TestChannel(post, "example")
         channel.establish_topics()
         submit(post, _RIVER, "first")
-        old = {entry.topic: entry for entry in post.outgoing.ready("example")}
+        old = {entry.topic: entry for entry in post.queue.ready("example")}
         post.catalog.save_topic("example", follow.model_copy(update={"what_to_send": "Other work"}))
         post.maintain()
-        post.outgoing.record("example", old["follow"].id, Result(status="unconfirmed"))
+        post.delivery.record("example", old["follow"].id, Result(status="unconfirmed"))
         assert post.topics.filters(_RIVER, None).unconfirmed == 1
-        post.outgoing.record("example", old["talk"].id, Result(status="arrived", message_ids=["same"]))
+        post.delivery.record("example", old["talk"].id, Result(status="arrived", message_ids=["same"]))
         submit(post, _RIVER, "second")
-        new = post.outgoing.ready("example")[0]
-        post.outgoing.record("example", new.id, Result(status="arrived", message_ids=["same"]))
-        assert post.outgoing.ready("example") == []
+        new = post.queue.ready("example")[0]
+        post.delivery.record("example", new.id, Result(status="arrived", message_ids=["same"]))
+        assert post.queue.ready("example") == []
         incoming = OutsideMessage(id="reply", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="same")
         receipt = channel.bring(incoming)
         assert receipt.letter_id
@@ -528,12 +527,12 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
         shop.rmdir()
         damaged = True
         post.maintain()
-        assert [row.topic for row in post.outgoing.ready("example")] == ["any"]
+        assert [row.topic for row in post.queue.ready("example")] == ["any"]
         assert [item.id for item in submit(post, _STONE, "other").topics] == ["any"]
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, guardian_exists=guardian_exists) as post:
         shop.mkdir()
         damaged = False
-        assert [row.topic for row in post.outgoing.ready("example")] == ["repo", "any", "any"]
+        assert [row.topic for row in post.queue.ready("example")] == ["repo", "any", "any"]
         assert [item.id for item in submit(post, _RIVER, "again", shop).topics] == ["repo", "any"]
 
 
@@ -572,33 +571,33 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         config = add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
-        add = post.outgoing.ready("example")[0]
+        add = post.queue.ready("example")[0]
         post.catalog.remove_topic("example", "one")
-        post.outgoing.record("example", add.id, Result(status="done", topic_id="remote-one"))
-        delete = post.outgoing.ready("example")[0]
+        post.delivery.record("example", add.id, Result(status="done", topic_id="remote-one"))
+        delete = post.queue.ready("example")[0]
         assert delete.command == Command(kind="topic_delete", topic="one")
         assert delete.provider_topic == "remote-one"
-        post.outgoing.record("example", delete.id, Result(status="done"))
+        post.delivery.record("example", delete.id, Result(status="done"))
         with pytest.raises(PostError, match="was deleted"):
             post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
 
         post.catalog.save_topic("example", Topic(id="two", name="Two", purpose="follow"))
-        old = post.outgoing.ready("example")[0]
-        post.outgoing.record("example", old.id, Result(status="done", topic_id="remote-two"))
+        old = post.queue.ready("example")[0]
+        post.delivery.record("example", old.id, Result(status="done", topic_id="remote-two"))
         post.catalog.save_channel(config.model_copy(update={"place": "new-place"}))
         submit(post, _RIVER, "waits-for-new-place")
-        mode, new = post.outgoing.ready("example")
+        mode, new = post.queue.ready("example")
         assert mode.command == Command(kind="mode_update", mode="topics")
         assert new.command == Command(kind="topic_add", topic="two", name="Two")
         assert new.provider_topic is None
-        post.outgoing.record("example", new.id, Result(status="done", topic_id="new-two"))
-        assert [entry.provider_topic for entry in post.outgoing.ready("example")] == [None, "new-two"]
+        post.delivery.record("example", new.id, Result(status="done", topic_id="new-two"))
+        assert [entry.provider_topic for entry in post.queue.ready("example")] == [None, "new-two"]
 
         post.catalog.save_topic("example", Topic(name="Outer", purpose="follow"))
         post.catalog.save_channel(config.model_copy(update={"place": "new-place", "mode": "simple"}))
         assert [item.name for item in submit(post, _RIVER, "outer").topics] == ["Outer"]
         post.catalog.remove_channel("example", frozenset(topic.id for topic in post.catalog.saved_topics("example")))
-        assert post.outgoing.ready("example") == []
+        assert post.queue.ready("example") == []
         assert submit(post, _RIVER, "nobody").status == "nobody"
         with pytest.raises(PostError, match="has been removed"):
             post.catalog.save_channel(config)
@@ -613,7 +612,7 @@ def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path
         channel = TestChannel(post, "example")
         channel.establish_topics()
         assert submit(post, _RIVER, "question").message_id == "question"
-        post.outgoing.record("example", post.outgoing.ready("example")[0].id, Result(status="arrived", message_ids=["7"]))
+        post.delivery.record("example", post.queue.ready("example")[0].id, Result(status="arrived", message_ids=["7"]))
 
         late = OutsideMessage(id="late", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="unknown")
         clock.now += 10
@@ -669,7 +668,7 @@ def test_entries_ready_callback_sees_committed_queue(tmp_path: Path) -> None:
     signals: list[list[Command | None]] = []
 
     def signal(channel: str) -> None:
-        signals.append([entry.command for entry in post.outgoing.ready(channel)])
+        signals.append([entry.command for entry in post.queue.ready(channel)])
 
     with MailStore(tmp_path, session_exists=lambda _: True, entries_ready=signal) as post:
         add_channel(post, "example")
@@ -689,13 +688,13 @@ def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) 
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=signals.append) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
-        [entry] = post.outgoing.ready("example")
+        [entry] = post.queue.ready("example")
         post.maintain()
         signals.clear()
         for _ in range(3):
             post.maintain()
         assert not signals
-        post.outgoing.record("example", entry.id, Result(status="retry", retry_at=clock.now + 10))
+        post.delivery.record("example", entry.id, Result(status="retry", retry_at=clock.now + 10))
         post.maintain()
         signals.clear()
         post.maintain()
@@ -704,7 +703,7 @@ def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) 
         post.maintain()
         post.maintain()
         assert signals == ["example"]
-        post.outgoing.record("example", entry.id, Result(status="retry", retry_at=clock.now + 2))
+        post.delivery.record("example", entry.id, Result(status="retry", retry_at=clock.now + 2))
         signals.clear()
         clock.now += 5
         post.maintain()
@@ -719,16 +718,16 @@ def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_
             post.catalog.save_topic("example", Topic(id=name, name=name, purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
-        entries = {entry.topic: entry for entry in post.outgoing.ready("example")}
-        post.outgoing.manifest("example", entries["taken"].id)
+        entries = {entry.topic: entry for entry in post.queue.ready("example")}
+        post.delivery.manifest("example", entries["taken"].id)
         clock.now += 3 * _DAY
         post.maintain()
-        history = {entry.topic: entry for entry in post.outgoing.history("example")}
+        history = {entry.topic: entry for entry in post.history.settled("example")}
         assert history["taken"].result == Result(status="unconfirmed")
         assert history["left"].result == Result(status="failed")
         assert (post.topics.filters(_RIVER, None).failed, post.topics.filters(_RIVER, None).unconfirmed) == (1, 1)
         with pytest.raises(PostError, match="Only a failed"):
-            post.outgoing.resend("example", entries["taken"].id)
+            post.history.resend("example", entries["taken"].id)
 
 
 def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path) -> None:
@@ -738,14 +737,14 @@ def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
-        [entry] = post.outgoing.ready("example")
+        [entry] = post.queue.ready("example")
         # Neither names a file that exists, nor reads the text.
-        assert post.outgoing.pack("example", entry.id).manifest.parts == []
+        assert post.delivery.pack("example", entry.id).manifest.parts == []
         with pytest.raises(PostError, match="Choose a file"):
-            post.outgoing.attachment("example", entry.id, "missing")
+            post.delivery.attachment("example", entry.id, "missing")
         clock.now += 3 * _DAY
         post.maintain()
-        [saved] = [item for item in post.outgoing.history("example") if item.kind == "message"]
+        [saved] = [item for item in post.history.settled("example") if item.kind == "message"]
         assert saved.result == Result(status="failed")
 
 
@@ -756,11 +755,11 @@ def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Pat
         post.catalog.save_topic("example", topic)
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
-        [entry] = post.outgoing.ready("example")
-        post.outgoing.manifest("example", entry.id)
+        [entry] = post.queue.ready("example")
+        post.delivery.manifest("example", entry.id)
         post.catalog.save_topic("example", topic.model_copy(update={"what_to_send": "Other work"}))
         post.maintain()
-        [saved] = [item for item in post.outgoing.history("example") if item.kind == "message"]
+        [saved] = [item for item in post.history.settled("example") if item.kind == "message"]
         assert saved.result == Result(status="unconfirmed")
 
 
@@ -771,16 +770,16 @@ def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> N
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
-        [original] = post.outgoing.ready("example")
+        [original] = post.queue.ready("example")
         clock.now += 3 * _DAY
         post.maintain()
-        post.outgoing.resend("example", original.id)
+        post.history.resend("example", original.id)
         with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
             assert db.execute("SELECT failure_code FROM entries WHERE id = ?", [original.id]).fetchone() == ("expired",)
-        post.outgoing.record("example", original.id, Result(status="unconfirmed"))
-        post.outgoing.record("example", original.id, Result(status="failed"))
-        assert [item for item in post.outgoing.history("example") if item.kind == "message"] == []
+        post.delivery.record("example", original.id, Result(status="unconfirmed"))
+        post.delivery.record("example", original.id, Result(status="failed"))
+        assert [item for item in post.history.settled("example") if item.kind == "message"] == []
         with pytest.raises(PostError, match="Only a failed"):
-            post.outgoing.resend("example", original.id)
+            post.history.resend("example", original.id)
         with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
             assert db.execute("SELECT outcome, superseded FROM entries WHERE id = ?", [original.id]).fetchone() == ("failed", "resent")

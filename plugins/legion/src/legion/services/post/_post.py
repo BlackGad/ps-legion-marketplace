@@ -5,7 +5,9 @@ from typing import Literal, Protocol
 
 from legion.services.post._attachment import Attachment
 from legion.services.post._channel_mailbox import ChannelMailbox
+from legion.services.post._delivery import Delivery
 from legion.services.post._envelope import Envelope, MailView
+from legion.services.post._history import History
 from legion.services.post._inbox_models import (
     ExpiringLetters,
     InboxAttention,
@@ -16,8 +18,8 @@ from legion.services.post._mail_group import MailGroup
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._order_rights import OrderRights
-from legion.services.post._outgoing import Outgoing
 from legion.services.post._program_keys import ProgramKeys
+from legion.services.post._queue import Queue
 from legion.services.post._reader import Reader
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
@@ -30,7 +32,11 @@ class Post(Protocol):
     @property
     def channel(self) -> ChannelMailbox: ...
     @property
-    def outgoing(self) -> Outgoing: ...
+    def queue(self) -> Queue: ...
+    @property
+    def delivery(self) -> Delivery: ...
+    @property
+    def history(self) -> History: ...
     @property
     def keys(self) -> ProgramKeys: ...
     @property

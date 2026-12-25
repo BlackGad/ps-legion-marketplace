@@ -663,29 +663,29 @@ def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClien
     caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
     post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
     post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
-    [command] = post.outgoing.ready("chat")
+    [command] = post.queue.ready("chat")
     owner_route = "/post/owner/inbox"
     assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
-    post.outgoing.record("chat", command.id, Result(status="done", topic_id="remote-room"))
-    post.outgoing.send_test("chat", "room", "topics")
-    [message] = post.outgoing.ready("chat")
-    post.outgoing.manifest("chat", message.id)
+    post.delivery.record("chat", command.id, Result(status="done", topic_id="remote-room"))
+    post.queue.send_test("chat", "room", "topics")
+    [message] = post.queue.ready("chat")
+    post.delivery.manifest("chat", message.id)
     post.catalog.save_topic("chat", Topic(id="other", name="Other Room", purpose="talk", guardians=frozenset({"keeper"})))
-    [pending_command] = [entry for entry in post.outgoing.pending("chat") if entry.kind == "command"]
+    [pending_command] = [entry for entry in post.queue.pending("chat") if entry.kind == "command"]
     listed = client.post(owner_route, json={"action": "list"}).json()
     assert listed["outgoing_count"] == 1
     discard = {"action": "delete_outgoing", "read_at": listed["read_at"]}
     refused = client.post("/post/guardian/inbox", json=discard, headers=headers)
     assert refused.status_code >= 400
-    assert post.outgoing.pending("chat")
+    assert post.queue.pending("chat")
     assert client.post(owner_route, json=discard).json()["changed"]
     assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
-    assert [entry.id for entry in post.outgoing.pending("chat")] == [pending_command.id]
-    [discarded] = [entry for entry in post.outgoing.history("chat") if entry.id == message.id]
+    assert [entry.id for entry in post.queue.pending("chat")] == [pending_command.id]
+    [discarded] = [entry for entry in post.history.settled("chat") if entry.id == message.id]
     assert discarded.result is not None
     assert discarded.result.status == "unconfirmed"
     with pytest.raises(PostError, match="Only a failed message or change can be sent again"):
-        post.outgoing.resend("chat", message.id)
+        post.history.resend("chat", message.id)
 
 
 def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_path: Path, client: TestClient) -> None:
@@ -832,8 +832,8 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     metadata = {"id": "question", "version": filters["version"], "manifest": {"text": "Question"}}
     sent = client.post("/post/messages", headers=proof(launch), files={"metadata": (None, json.dumps(metadata))})
     assert sent.json()["status"] == "accepted"
-    entry = post.outgoing.ready("phone")[0]
-    post.outgoing.record("phone", entry.id, Result(status="arrived", message_ids=["remote-question"]))
+    entry = post.queue.ready("phone")[0]
+    post.delivery.record("phone", entry.id, Result(status="arrived", message_ids=["remote-question"]))
     message = OutsideMessage(id="answer", writer="owner", sender="Owner Name", answers="remote-question", written_at=datetime.now(UTC).timestamp())
     with post.channel.bring("phone", message, Manifest(text="Answer")) as brought:
         pass

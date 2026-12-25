@@ -15,7 +15,7 @@ flowchart LR
     subgraph S["Legion service"]
         P["Post"] --> MG["Mailbox of each Guardian"]
         P --> MR["Mailbox of each repository"]
-        P --> OUT["Outgoing, one entry per topic"]
+        P --> OUT["Queue, one entry per topic"]
     end
 ```
 
@@ -834,6 +834,8 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it. When a channel gets its menu back, it gets the present list, also an empty one.
 
 #### Results and message IDs
+
+Queue decides what is ready and in which order. Delivery hands over packs and records results. History shows settled entries and resends failures.
 
 Each outgoing entry records its kind, such as a reply or a test, and its delivery outcome. Post also records when a newer entry replaces it or the owner sends it again. The queue and counts use these values, and the pages turn them into words.
 

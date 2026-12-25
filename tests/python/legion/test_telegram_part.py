@@ -238,7 +238,7 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             bot.add(6, text="hello", message_thread_id=20)
             eventually(mail.inbox_envelopes, "letter", timeout=5)
             assert mail.channel.dropped("fern") == 1
-            mail.outgoing.send_test("fern", "t", "topics")
+            mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
             assert bot.sent[-1]["message_thread_id"] == 20
             bot.pause_download = True
