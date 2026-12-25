@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 from threading import Event
+from time import sleep
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from legion.core._launch_record import LAUNCH_ID, GuardianLaunch
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
+from legion.services.sessions._session_store import SessionStore
 from legion.services.post import (
     Capabilities,
     Channel,
@@ -311,6 +313,21 @@ def test_topics_that_are_slow_or_fail_do_not_hide_the_letters(post: MailStore, s
         assert BROKEN not in summary
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("slow", ["caller", "topics"])
+def test_a_slower_first_answer_still_brings_the_topics(post: MailStore, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    add_channel(post, "example")
+    add_topics(post, ("example", "broken", BROKEN))
+    target, name = (SessionStore, "read") if slow == "caller" else (post.topics, "preview")
+    real: Callable[..., Any] = getattr(target, name)
+
+    def late(*arguments: Any) -> Any:
+        sleep(0.15)  # wait-ok: a cold disk or a busy computer
+        return real(*arguments)
+
+    monkeypatch.setattr(target, name, late)
+    assert BROKEN in summary_with_a_letter(post, client, session, None)
 
 
 def test_context_reads_topics_while_another_writer_works(post: MailStore, tmp_path: Path, session: Session, client: TestClient) -> None:

@@ -8,7 +8,7 @@ from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 
 
-MAIL_SECONDS = 0.2
+MAIL_SECONDS = 1.0  # Longer than the service takes for its optional lines, so a slow one keeps the letters.
 
 
 async def context_mail(home: Path, launch: GuardianLaunch, repository: Path | None) -> str:
