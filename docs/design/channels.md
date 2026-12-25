@@ -186,8 +186,8 @@ for letters. See [Something arrived](tool-roles.md#something-arrived).
 The wake runs the tool's command with `inboxQueueArgs`, replacing the
 whole arguments `{session}` and `{pointer}`, under the account's profile
 and a 15 second budget. It goes to the launch that received the message, and only
-when the tool's startup hook recorded that launch's conversation ID
-through `hooks.threadEvidence`. On Windows no wake is sent when any final
+when Legion knows that launch's conversation ID, which the tool's
+startup hook records through `hooks.threadEvidence`. On Windows no wake is sent when any final
 argument holds `%`, `!`, `^` or `"`, which a second command-shell pass
 could change. A failed or skipped wake changes nothing saved; the session
 finds the message at its next read.
@@ -311,7 +311,7 @@ its `from` field.
   program starts with the state variable and `remove` names of every kind
   cleared from its inherited environment. For each kind with `state` for
   its tool, a connected launch or a pairing launch gets its channel
-  folder; console-only sessions, direct runs, members, probes and wakes
+  folder; console-only sessions, direct runs, local members, probes and wakes
   get an empty `.none` folder. Queues and saved files live outside the
   channel folders.
 - **Stray credentials.** `legion channel list` warns about a credential file at
