@@ -849,6 +849,44 @@ Options ────────────────────────
 
 Enter asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 
+**Not built.** The page groups the [options of the tools](tool-roles.md#options) by role. Each tool stands open below its role. The choices in this example show what a tool can offer.
+
+```text
+Options ───────────────────────────────────────────────────────────────
+
+Overseer ──────────────────────────────────────────────────────────────
+  Claude Code
+❯   Mode                  safer
+      What this window may do on this computer.
+  Codex
+    Mode                  full rights
+  Copilot CLI
+    No options
+
+Member ────────────────────────────────────────────────────────────────
+  Claude Code
+    Mode                  safer
+  Codex
+    Mode                  safer
+    Reasoning             medium
+  Copilot CLI
+    No options
+
+Letters ───────────────────────────────────────────────────────────────
+  Keep finished letters   3 days
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Change · [Esc] Back
+```
+
+- Overseer is for the windows in which you talk to a Guardian. Member is for the runs that a Guardian starts.
+- A tool stands below a role when it has that role and an account that can take it. A role without tools does not appear.
+- The name of a tool has its colour. "No options" is muted, and the pointer skips it.
+- Enter on a switch turns it. Enter on a choice shows the choices, with the present one selected. Esc keeps it.
+- The help line stands below the current row. After a change the page says "Counts from the next start."
+- A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change removes the note.
+
 ## Where the look lives
 
 A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.

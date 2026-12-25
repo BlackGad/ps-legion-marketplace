@@ -4,6 +4,10 @@ This spec says what any agent tool must be and do for Legion, how to tell
 whether a tool fits, and how to add one. What one tool supports is
 declared in its own skill.
 
+**Not built.** The manifest gets one section for each role, each role gets
+one script, and the owner chooses options for each tool and role. The
+approved design is in [Tool roles, scripts and options](tool-roles.md).
+
 ## What a tool is to Legion
 
 A tool is a program Legion starts by a command, with an account's profile
@@ -864,6 +868,8 @@ shipped catalog and wheel.
 
 ## Related designs
 
+- [Tool roles, scripts and options](tool-roles.md) for the approved role
+  sections, script calls and options.
 - [The member boundary](members.md) for what a member may reach.
 - [Channels and Guardian messages](channels.md) for channel references per
   tool.

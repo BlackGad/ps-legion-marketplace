@@ -178,6 +178,9 @@ The listener:
    channel `<id>`; read it with the channel tool." The service learns that
    the batch arrived from the next fetch, after the wake.
 
+**Not built.** The tool's own script does the waking, with the same call as
+for letters. See [Something arrived](tool-roles.md#something-arrived).
+
 The wake runs the tool's command with `inboxQueueArgs`, replacing the
 whole arguments `{session}` and `{pointer}`, under the account's profile
 and a 15 second budget. It goes to the launch that received the message, and only
