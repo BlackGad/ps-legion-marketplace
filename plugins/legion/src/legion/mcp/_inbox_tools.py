@@ -25,16 +25,18 @@ from legion.services.post.channels import (
     SendReceipt,
 )
 from legion.services.post.letters import (
+    REVISION_PATTERN,
     Envelope,
+    GuardianName,
     InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRequest,
     InboxSelection,
     Letter,
+    LetterId,
     Mailbox,
     PostError,
-    REVISION_PATTERN,
 )
 from legion.services.repository._repository import require_launch
 
@@ -135,7 +137,7 @@ async def inbox_write(
     ctx: ToolContext,
     action: Literal["send", "answer", "tell_topics", "take", "done", "put_back", "react"],
     letter_id: str | None = None,
-    guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
+    guardian: GuardianName | None = None,
     repo: str | None = None,
     text: str = "",
     files: list[str] | None = None,
@@ -189,9 +191,9 @@ async def inbox_write(
 async def inbox_owner(
     ctx: ToolContext,
     action: Literal["list", "finished", "open", "give", "put_back", "delete"],
-    letter_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None,
+    letter_id: LetterId | None = None,
     revision: Annotated[str, Field(pattern=REVISION_PATTERN)] | None = None,
-    guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
+    guardian: GuardianName | None = None,
     repo: str | None = None,
     days: Annotated[int, Field(ge=1, le=MAX_FINISHED_LETTER_DAYS)] | None = None,
 ) -> InboxListing | InboxLetter | InboxChanged:

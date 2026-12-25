@@ -1,0 +1,166 @@
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+
+from legion.core._home import resolve_directory
+from legion.services.post._envelope import Envelope, Letter, MailView
+from legion.services.post._error import PostError
+from legion.services.post._mail_index import MailIndex, envelope
+from legion.services.post._mailbox import Mailbox
+from legion.services.post._manifest import METADATA_LIMIT, Manifest
+from legion.services.post._pack_files import PackFiles
+from legion.services.post._part import Attachment
+from legion.services.post._reactions import Reactions
+from legion.services.post._reader import Reader
+from legion.services.post._receipts import fingerprint
+from legion.services.post._staged_pack import PackManifest, stage_pack
+from legion.services.post._upload import Upload
+
+
+def missing_letter() -> PostError:
+    return PostError("Letter not found in this mailbox", code="missing")
+
+
+def _conflict(row: sqlite3.Row) -> PostError:
+    if row["state"] == "taken":
+        holder = f"{row['taken_guardian']}, session {row['taken_session']}"
+        return PostError(f"Letter is taken by {holder}", code="conflict")
+    message = "Take this letter first." if row["state"] == "new" else "This letter is done. Send a new letter instead."
+    return PostError(message, code="conflict")
+
+
+@dataclass(eq=False)
+class Letters:
+    _index: MailIndex
+    _files: PackFiles
+    _reactions: Reactions
+    _clock: Callable[[], float]
+
+    @contextmanager
+    def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> Iterator[Upload]:
+        if not message_id.strip() or len(message_id) > 256 or not message_id.isprintable():
+            raise PostError("Post needs a valid message ID")
+        if destination.repository is not None:
+            with suppress(OSError, RuntimeError, ValueError):
+                destination = destination.model_copy(update={"repository": resolve_directory(destination.repository)})
+        prepared = PackManifest.prepare(manifest)
+        content = fingerprint(destination.model_dump_json(), reply_to, prepared.digest)
+        if repeated := self._index.repeat(reader.guardian, message_id, content):
+            upload = Upload(None, prepared.manifest)
+            yield upload
+            upload.complete()
+            upload.letter_id = repeated
+            return
+
+        reply_session = None
+        if reply_to is not None:
+            original = self._addressed(reader, reply_to, self._index.finished_cutoff())
+            if original["state"] != "taken" or original["taken_session"] != reader.session:
+                raise _conflict(original)
+            if original["source_channel"] is not None or destination.guardian != original["source"]:
+                raise PostError("A reply goes to the original sender")
+            reply_session = original["source_session"]
+
+        with stage_pack(self._files, prepared) as pack:
+            upload = pack.upload
+            yield upload
+            upload.complete()
+            self._files.publish(pack.folder, pack.id)
+            try:
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), content)
+            except PostError as error:
+                # An uncertain commit leaves the pack for startup recovery.
+                if error.code == "conflict":
+                    self._files.release([pack.id])
+                raise
+            upload.accepted = upload.letter_id == pack.id
+            upload.reply_session = reply_session
+            if not upload.accepted:
+                self._files.release([pack.id])
+
+    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:
+        if not 0 <= after < 2**63 or not 1 <= limit <= 100:
+            raise PostError("Post needs a valid cursor and a page size from 1 to 100")
+        mailboxes = json.dumps(reader.mailboxes)
+        self._index.release_deleted()
+        return [envelope(row) for row in self._index.waiting(reader, mailboxes, after, limit, view)]
+
+    def mail_groups(self, reader: Reader, repository: Path | None) -> dict[str, list[Envelope]]:
+        groups: dict[str, list[Envelope]] = {"own": [], "new": [], "others": []}
+        key = Mailbox(repository=repository).key if repository is not None else None
+        mailboxes = json.dumps([key] if key else reader.mailboxes)
+        self._index.release_deleted()
+        for row in self._index.waiting(reader, mailboxes, 0, -1, "all"):
+            if key is not None and row["destination_key"] != key:
+                continue
+            name = "new" if row["state"] == "new" else "own" if row["taken_session"] == reader.session else "others"
+            groups[name].append(envelope(row))
+        return groups
+
+    @staticmethod
+    def _visible(reader: Reader, row: sqlite3.Row, *, release: bool = False) -> bool:
+        return row["taken_session"] == reader.session or row["destination_key"] in reader.mailboxes or (release and row["taken_guardian"] == reader.guardian)
+
+    def _addressed(self, reader: Reader, letter_id: str, cutoff: float, *, release: bool = False) -> sqlite3.Row:
+        row = self._index.lookup(letter_id, cutoff)
+        if row is None:
+            raise missing_letter()
+        if not self._visible(reader, row, release=release):
+            if row["taken_guardian"] == reader.guardian:
+                raise PostError("Read the place for this letter first.", code="missing")
+            raise missing_letter()
+        row = self._index.current(row)
+        if row is None or not self._visible(reader, row, release=release):
+            raise missing_letter()
+        return row
+
+    def fetch(self, reader: Reader, letter_id: str) -> Letter:
+        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
+        return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
+
+    def attachment(self, reader: Reader, letter_id: str, part_id: str) -> Attachment:
+        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
+        manifest = self._files.manifest(letter_id, row["manifest_digest"])
+        return self._files.attachment(letter_id, manifest, part_id)
+
+    def take(self, reader: Reader, letter_id: str) -> Letter:
+        cutoff = self._index.finished_cutoff()
+        row = self._addressed(reader, letter_id, cutoff)
+        manifest = self._files.manifest(letter_id, row["manifest_digest"])
+        saved = self._index.take(letter_id, reader.guardian, reader.session, reader.conversation, self._clock())
+        if saved is None:
+            saved = self._addressed(reader, letter_id, cutoff)
+            if saved["state"] != "taken" or saved["taken_session"] != reader.session:
+                raise _conflict(saved)
+        return Letter(envelope=envelope(saved), manifest=manifest)
+
+    def put_back(self, reader: Reader, letter_id: str, taken_at: float) -> Envelope:
+        cutoff = self._index.finished_cutoff()
+        row = self._addressed(reader, letter_id, cutoff, release=True)
+        if row["taken_at"] != taken_at:
+            return envelope(row)
+        if row["taken_guardian"] != reader.guardian:
+            raise _conflict(row)
+        saved = self._index.put_back(letter_id, reader.guardian, taken_at, self._clock())
+        return envelope(saved if saved is not None else self._addressed(reader, letter_id, cutoff, release=True))
+
+    def finish(self, reader: Reader, letter_id: str, note: str | None = None) -> Envelope:
+        if note is not None and len(note.encode("utf-8")) > METADATA_LIMIT:
+            raise PostError("Post metadata exceeds 64 MiB")
+        cutoff = self._index.finished_cutoff()
+        row = self._addressed(reader, letter_id, cutoff)
+        if row["taken_session"] != reader.session:
+            raise _conflict(row)
+        saved = self._index.finish(letter_id, reader.guardian, reader.session, self._clock(), note)
+        if saved is None:
+            saved = self._addressed(reader, letter_id, cutoff)
+            if saved["state"] != "done" or saved["taken_session"] != reader.session:
+                raise _conflict(saved)
+        return envelope(saved)
+
+    def react(self, reader: Reader, letter_id: str, emoji: str) -> None:
+        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
+        self._reactions.put(reader.guardian, reader.session, row, emoji)

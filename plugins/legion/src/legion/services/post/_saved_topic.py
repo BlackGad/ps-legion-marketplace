@@ -58,11 +58,7 @@ class SavedTopic:
             return "Nobody reads this topic"
         if not self.channel.supports(topic.purpose):
             return self._switch_on(topic.purpose)
-        if topic.guardians == frozenset():
-            return "This topic needs a Guardian"
-        if topic.repositories == frozenset():
-            return "This topic needs a repository"
-        return None
+        return f"This topic needs a {address}" if (address := topic.missing_address) else None
 
     def _switch_on(self, purpose: str) -> str:
         # What the owner has to switch on for the channel to carry the purpose again.

@@ -2,17 +2,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
-from typing import Literal
+from typing import Literal, get_args
 
-from legion.reports._inbox_view import guardian_name
 from legion.console import Action, Cell, CellRole
 from legion.console._action_group import ActionGroup
+from legion.reports._inbox_view import guardian_name
 from legion.services.post.channels import (
     Capabilities,
     CapabilitySwitch,
     ChannelOverview,
     Entry,
+    FromLegion,
     MenuAction,
+    Mode,
+    ToLegion,
     Topic,
     TopicStatus,
 )
@@ -28,9 +31,9 @@ PURPOSE_HINTS = {
 MENU_ACTIONS: dict[MenuAction, str] = {"status": "Status", "limits": "Limits", "inbox": "Inbox", "message": "Message"}
 LEGEND = "⇄ talk with a Guardian · → follow the work · ← leave messages"
 CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tuple[str, ...]], ...] = (
-    ("To Legion", "incoming", ("text", "files", "menu")),
-    ("From Legion", "outgoing", ("text", "files", "emojis")),
-    ("Modes", "modes", ("simple", "topics")),
+    ("To Legion", "incoming", get_args(ToLegion)),
+    ("From Legion", "outgoing", get_args(FromLegion)),
+    ("Modes", "modes", get_args(Mode)),
 )
 DELETED_TOPIC = "a deleted topic"
 _LABEL_WIDTH = 14
@@ -53,10 +56,6 @@ def places(channel: ChannelOverview) -> list[TopicStatus]:
     outside = outside or TopicStatus(name=channel.channel.name, stopped=False, reason=None, command_waiting=False)
     named = [topic for topic in channel.topics if topic.id is not None] if channel.channel.mode == "topics" else []
     return [outside, *named]
-
-
-def can_receive(channel: ChannelOverview, topic: TopicStatus) -> bool:
-    return topic.purpose in {"talk", "follow"} and not topic.stopped and "text" in channel.channel.capabilities.outgoing
 
 
 def repository_text(topic: Topic) -> str:
@@ -100,10 +99,8 @@ def target_cell(topic: TopicStatus, names: dict[str, str]) -> Cell:
 def stopped_text(topic: TopicStatus) -> str:
     if not topic.stopped or topic.purpose is None:
         return ""
-    if topic.guardians == frozenset():
-        return "Stopped: choose a Guardian"
-    if topic.repositories == frozenset():
-        return "Stopped: choose a repository"
+    if address := topic.missing_address:
+        return f"Stopped: choose a {address}"
     return f"Stopped: {topic.reason}"
 
 

@@ -313,7 +313,7 @@ The Guardian checks its duties before taking a repository letter. **Not built.**
 
 - Only the session that took a letter can finish it. A repeat returns the first note and time.
 - Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
-- When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
+- When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them. If the record cannot be read, the letters stay taken.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
 The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
@@ -402,7 +402,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count and one sentence per known reason on each channel.
+A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure in the topic list and in context.
 
 ## Saving a letter
 
@@ -701,7 +701,7 @@ The owner is told on the computer when a right changes. **Built** on the page of
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
-For private Guardian calls, Post includes the number of failed and unconfirmed messages in a filter list or new send receipt. The answer lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
+The topic list and context show the Guardian's failed and unconfirmed counts and up to five failures, newest first. Each failure shows the channel, the start of the message or the emoji and its letter, and the reason when known. A send receipt includes the counts and names the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. A change that rules out the message ends the entry. A folder or Guardian that cannot be checked leaves the entry waiting.
 - A temporary failure stays in the queue. An entry that is not delivered within three days ends.
@@ -956,11 +956,30 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 
 ## Service boundary and extension
 
-**Built.** The host container wires the Post door and registers one store for each run. Python callers use `legion.services.post.letters` for letters and storage, `legion.services.post.channels` for channels and topics, and `legion.services.post.skill` for the provider contract. The door opens its store under the host lock and closes it after its workers finish.
+The host opens one store under the host lock, builds the doors with their dependencies and closes the store after its workers finish. Python callers use `legion.services.post.letters`, `legion.services.post.channels` and `legion.services.post.skill`.
 
-Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/post/`, using `core/` for shared path and launch checks. Reuse the host lock, private service folder, rotating log, FastAPI app and Uvicorn runner. Open Post under the lock before publishing readiness. During shutdown stop admitting work, allow a bounded drain and close storage before releasing the lock. An interrupted upload follows the same recovery rules as a crash.
+| Class | Job |
+| --- | --- |
+| `Letters` | Save, list, read and change letters for a verified session. |
+| `OwnerInbox` | Read and change the owner's Inbox. |
+| `LetterDoor` | Handle verified session calls for letters and messages to topics. |
+| `InboxDoor` | Handle Inbox requests from the owner and verified Guardians. |
+| `ChannelDoor` | Handle the owner's channel, topic, key and delivery requests. |
+| `ProgramDoor` | Handle requests from programs with a current channel key. |
+| `SkillChannels` | Pair skill channels and run their listeners. |
+| `ChannelMailbox` | Receive channel messages and save letters. |
+| `PostNotices` | Wake eligible sessions when a letter becomes available. |
+| `Channels` | Manage channel configuration and pairing. |
+| `Topics` | Keep topic settings and resolve their addresses. |
+| `Queue` | Order outgoing entries. |
+| `Delivery` | Hand over entries and record results. |
+| `History` | Show settled entries and resend failures. |
 
-The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wires constructor dependencies in one place. Keep Claude, Codex and Copilot out of Post's routing and storage.
+Channel intake carries a program grant or a skill binding revision through the save. A skill call supplies its file IDs with the message. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
+
+Keep HTTP and process lifetime in `host/` and Post rules in `services/post/`. Use `core/` for shared path and launch checks. Open Post before publishing readiness. At shutdown, stop admitting work, allow a bounded drain and close storage before releasing the host lock. An interrupted upload follows the same recovery rules as a crash.
+
+Keep Claude, Codex and Copilot out of Post's routing and storage.
 
 ### Add a channel skill
 

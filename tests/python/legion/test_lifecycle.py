@@ -63,7 +63,6 @@ from legion.core._apply import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
-from legion.services.sessions._session_store import SessionStore
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
@@ -71,8 +70,6 @@ from legion.core._service_contract import (
     COMMAND_FAILED,
 )
 from legion.core._settings_models import Agent, Worker
-from legion.services.launch import _start
-from legion.services.launch._plan import LaunchPlan
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
@@ -82,9 +79,11 @@ from legion.services.installation import (
     _user_path,
     _uv_tool,
 )
+from legion.services.launch import _start
+from legion.services.launch._plan import LaunchPlan
 from legion.services.lifecycle import (
-    _catalog,
     _account_profile,
+    _catalog,
     _first_run,
     _install_plan,
     _plugins,
@@ -95,22 +94,24 @@ from legion.services.post.channels import (
     Binding,
     Capabilities,
     Channel,
-    Result as DeliveryResult,
     Topic,
 )
+from legion.services.post.channels import (
+    Result as DeliveryResult,
+)
 from legion.services.post.letters import (
+    STORE_FORMAT,
     Mailbox,
-    MailStore,
     Manifest,
     Reader,
-    STORE_FORMAT,
 )
+from legion.services.sessions._session_store import SessionStore
 from legion.services.workers import _container
+from post_fixtures import open_test_post, set_test_channel, set_test_topic
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 from test_post import make_format_two_index, send, storage
 from waiting import WaitTimeoutError, eventually
-from post_fixtures import set_test_channel, set_test_topic
 
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
@@ -248,7 +249,7 @@ def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
     dispatch = _journal.get(lifecycle.home, "expired")
     assert dispatch is not None
     assert dispatch["state"] == "starting"
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         letter = send(post)
         index = storage(lifecycle.home) / "index.sqlite3"
         before = index.read_bytes()
@@ -1304,7 +1305,7 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
         marker.write_text(f"{STORE_FORMAT if state == 'same' else STORE_FORMAT + 1}\n", encoding="ascii")
     keeper = Reader("keeper", "session", "chat")
     index = storage(lifecycle.home) / "index.sqlite3"
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         if state in ("outgoing", "command"):
             caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
             set_test_channel(post, Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
@@ -1317,9 +1318,9 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
             destination = Mailbox(repository=lifecycle.home / "example-repo") if state == "open" else Mailbox(guardian="keeper")
             letter = send(post, destination=destination, manifest=Manifest(text="private body"))
             if state in ("taken", "done"):
-                post.take(keeper, letter)
+                post.letters.take(keeper, letter)
             if state == "done":
-                post.finish(keeper, letter)
+                post.letters.finish(keeper, letter)
                 caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
                 set_test_channel(post, Channel(id="chat", name="Example", mode="simple", capabilities=caps))
                 set_test_channel(post, Channel(id="program", name="Demo", mode="simple", own_program=True, capabilities=caps))
@@ -1371,7 +1372,7 @@ def test_readable_older_store_points_to_inbox_before_recovery(lifecycle: Lifecyc
     lifecycle.install()
     lifecycle.publish_update()
     (lifecycle.source / "plugins/legion/post-format.txt").write_text(f"{STORE_FORMAT}\n", encoding="ascii")
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         send(post)
     index = storage(lifecycle.home) / "index.sqlite3"
     with closing(sqlite3.connect(index)) as db:
@@ -1411,11 +1412,11 @@ def test_install_over_existing_command_checks_post_before_asking(lifecycle: Life
     lifecycle.publish_update()
     (lifecycle.source / "plugins/legion/post-format.txt").write_text(f"{STORE_FORMAT + 1}\n", encoding="ascii")
     keeper = Reader("keeper", "session", "chat")
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         letter = send(post)
         if state == "done":
-            post.take(keeper, letter)
-            post.finish(keeper, letter)
+            post.letters.take(keeper, letter)
+            post.letters.finish(keeper, letter)
     args = ("install", "--source", str(lifecycle.source))
     blocked = state == "open"
     preview = lifecycle.invoke(*args, "--dry-run", code=int(blocked)).output
@@ -1446,7 +1447,7 @@ def test_update_reads_the_registered_marketplace_post_format(lifecycle: Lifecycl
         return str(STORE_FORMAT + 1).encode("ascii")
 
     monkeypatch.setattr(_http, "get_bytes", fetch)
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         send(post)
         result = lifecycle.invoke("update", "--yes", code=1)
         assert "1 open letter (1 for Guardian keeper)" in result.output
@@ -1471,7 +1472,7 @@ def test_command_replacement_checks_delivered_format_after_service_stop(lifecycl
         return str(delivered if early == "empty" else STORE_FORMAT).encode("ascii")
 
     monkeypatch.setattr(_http, "get_bytes", fetch)
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         if early != "empty":
             send(post)
 
@@ -1487,7 +1488,7 @@ def test_command_replacement_checks_delivered_format_after_service_stop(lifecycl
         verb = args[4]
         changes.append(verb)
         if verb == "stop" and early == "empty":
-            with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+            with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
                 send(post)
         return RunResult(exit_code=CHECK_CURRENT if verb == "check" else 0, output="", error="", timed_out=False)
 
@@ -1500,8 +1501,8 @@ def test_command_replacement_checks_delivered_format_after_service_stop(lifecycl
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), UPDATED)
     assert not _stop_event.stop_path(lifecycle.home).exists()
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
-        assert len(post.waiting(Reader("keeper", "session", "chat"))) == 1
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
+        assert len(post.letters.waiting(Reader("keeper", "session", "chat"))) == 1
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -1515,7 +1516,7 @@ def test_update_ignores_the_format_of_an_old_plugin_copy(lifecycle: Lifecycle, m
     manifest.write_text(json.dumps(read_json(manifest) | {"version": "0.1.0"}), encoding="utf-8")
     (older / "post-format.txt").write_text(f"{STORE_FORMAT - 1}\n", encoding="ascii")
     monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: str(STORE_FORMAT).encode("ascii"))
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         send(post)
     output = lifecycle.invoke("update", "--dry-run").output
     assert "stores letters in a new way" not in output
@@ -1536,14 +1537,14 @@ def test_update_ignores_the_format_of_the_only_plugin_copy_being_replaced(lifecy
     lifecycle.publish_update()
     monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: marker.read_bytes())
     reader = Reader("keeper", "session", "chat")
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         send(post)
 
     assert "Legion updated." in lifecycle.invoke("update", "--yes").output
     lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), UPDATED)
     assert read_json(lifecycle.uv)["version"] == UPDATED
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
-        assert len(post.waiting(reader)) == 1
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
+        assert len(post.letters.waiting(reader)) == 1
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -1557,7 +1558,7 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     lifecycle.publish_update()
     marker.write_text(f"{STORE_FORMAT + 1}\n", encoding="ascii")
     monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: str(STORE_FORMAT).encode("ascii"))
-    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+    with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first") if skill_channel else None
         channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding)
@@ -1760,7 +1761,7 @@ def test_update_force_stops_only_the_recorded_dispatch_process_tree(lifecycle: L
     observed = worktree / "stop-observed"
     script = """
 import os, subprocess, sys, time
-from contextlib import nullcontext
+from contextlib import nullcontext, nullcontext
 from pathlib import Path
 from legion.core import _stop_event
 

@@ -26,12 +26,13 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import OutsideMessage, Topic
 from legion.services.post.letters import (
     InboxListing,
+    InboxReason,
     InboxRequest,
     InboxRow,
     Mailbox,
-    MailStore,
     Manifest,
     PostError,
+    PostServices,
     Reader,
 )
 from legion.services.stores import Stores
@@ -87,6 +88,7 @@ def test_inbox_renders_attention_and_escape_does_not_change_a_letter(monkeypatch
         done_at=None,
         note=None,
         reason="moss is deleted",
+        attention=InboxReason(kind="deleted", detail="moss"),
     )
     client.inbox.return_value = InboxListing(letters=[row], total=1, other_count=2)
     page = InboxPage(client, GuardianStore(tmp_path), Mock(spec=InboxFiles), Mock(), color=False)
@@ -108,7 +110,7 @@ def test_inbox_renders_attention_and_escape_does_not_change_a_letter(monkeypatch
 
 def test_give_is_first_even_on_a_long_letter_and_shows_the_name(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
     inbox.guardians.create_guardian(Guardian("stone", "The Stone Guardian", ["Review work"]), "# Stone")
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     letter_id = send(post, manifest=Manifest(text="A long letter\n" + "Lots of details\n" * 40 + "BOTTOM"))
     with terminal(monkeypatch, None, rows=16) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -129,28 +131,28 @@ def test_give_is_first_even_on_a_long_letter_and_shows_the_name(monkeypatch: pyt
         inbox.show()
         checking.result()
     assert "Given to The Stone Guardian" in screen.getvalue()
-    assert post.inbox_letter(letter_id).envelope.destination.guardian == "stone"
+    assert post.inbox.letter(letter_id).envelope.destination.guardian == "stone"
 
 
 def test_put_back_shows_result(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     letter_id = send(post)
     session = Stores(inbox.client.home).sessions.create_session("keeper", "codex", "fixture-account", inbox.client.home)
-    post.take(Reader("keeper", session.id, session.conversations[0].id), letter_id)
+    post.letters.take(Reader("keeper", session.id, session.conversations[0].id), letter_id)
     with terminal(monkeypatch, "\r" + DOWN + "\r" + ESC, rows=25) as screen:
         inbox.show(InboxRequest(action="all"))
     assert "Put back" in screen.getvalue()
-    assert post.inbox_letter(letter_id).envelope.state == "new"
+    assert post.inbox.letter(letter_id).envelope.state == "new"
 
 
 def test_delete_from_list_shows_result(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     letter_id = send(post)
     with terminal(monkeypatch, "xyes\r" + ESC, rows=25) as screen:
         inbox.show()
     assert "Deleted" in screen.getvalue()
     with pytest.raises(PostError, match="Letter not found"):
-        post.inbox_letter(letter_id)
+        post.inbox.letter(letter_id)
 
 
 def test_delete_reports_who_took_the_letter_while_confirmation_was_open(
@@ -158,7 +160,7 @@ def test_delete_reports_who_took_the_letter_while_confirmation_was_open(
     app: FastAPI,
     inbox: InboxPage,
 ) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     letter_id = send(post)
     session = Stores(inbox.client.home).sessions.create_session("keeper", "codex", "fixture-account", inbox.client.home)
     reader = Reader("keeper", session.id, session.conversations[0].id)
@@ -170,7 +172,7 @@ def test_delete_reports_who_took_the_letter_while_confirmation_was_open(
                 eventually(lambda: "New and taken" in screen.getvalue(), "Inbox opened")
                 pipe.send_text("x")
                 eventually(lambda: "Delete this letter?" in screen.getvalue(), "delete confirmation")
-                post.take(reader, letter_id)
+                post.letters.take(reader, letter_id)
                 pipe.send_text("yes\r")
                 eventually(lambda: "Keeper has taken this letter. Nothing was changed." in screen.getvalue(), "current state")
             finally:
@@ -179,43 +181,43 @@ def test_delete_reports_who_took_the_letter_while_confirmation_was_open(
         checking = driver.submit(take_while_open)
         inbox.show(InboxRequest(action="all"))
         checking.result()
-    assert post.inbox_letter(letter_id).envelope.state == "taken"
+    assert post.inbox.letter(letter_id).envelope.state == "taken"
 
 
 def test_finished_filter_and_bulk_delete_include_hidden_letters(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     for index in (1, 2):
         letter_id = send(post, f"m{index}", destination=Mailbox(guardian=f"keeper-{index}"), manifest=Manifest(text=f"Letter {index}"))
         name = f"keeper-{index}"
         session = Stores(inbox.client.home).sessions.create_session(name, "codex", "fixture-account", inbox.client.home)
         reader = Reader(name, session.id, session.conversations[0].id)
-        post.take(reader, letter_id)
-        post.finish(reader, letter_id, "Read")
+        post.letters.take(reader, letter_id)
+        post.letters.finish(reader, letter_id, "Read")
     with terminal(monkeypatch, UP * 2 + "\r" + DOWN + "\r" + DOWN * 3 + "\ryes\r" + ESC, rows=32) as screen:
         inbox.show(InboxRequest(action="finished"))
     output = screen.getvalue()
     assert "Keeper 1" in output
     assert "This also deletes letters hidden by the filters." in output
     assert "Deleted the finished letters" in output
-    assert not post.inbox_envelopes(finished=True)
+    assert not post.inbox.envelopes(finished=True)
 
 
 def test_the_next_finished_letter_is_chosen_after_a_deletion(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     session = Stores(inbox.client.home).sessions.create_session("keeper", "codex", "fixture-account", inbox.client.home)
     reader = Reader("keeper", session.id, session.conversations[0].id)
     for index in (1, 2):
         letter_id = send(post, f"m{index}", destination=Mailbox(guardian="keeper"))
-        post.take(reader, letter_id)
-        post.finish(reader, letter_id)
+        post.letters.take(reader, letter_id)
+        post.letters.finish(reader, letter_id)
     with terminal(monkeypatch, "xyes\r" * 2 + ESC, rows=32):
         inbox.show(InboxRequest(action="finished"))
-    assert not post.inbox_envelopes(finished=True)
+    assert not post.inbox.envelopes(finished=True)
 
 
 def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app: FastAPI, inbox: InboxPage) -> None:
     monkeypatch.chdir(tmp_path)
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     payload = b"Fixture"
     send(post, manifest=Manifest(text="Work", parts=[part(payload)]), chunks=[payload])
     keys = "\r" + DOWN + "\r\r\r" + ESC * 2
@@ -228,7 +230,7 @@ def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 
 @pytest.mark.parametrize("hidden", [" " * 60, "x" * 3000])
 def test_open_warns_for_each_file_and_clears_the_previous_copy(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage, launch_file: Mock, hidden: str) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     payload = b"Fixture"
     attachment = part(payload).model_copy(update={"display_name": f"invoice.pdf{hidden}.exe"})
     send(post, manifest=Manifest(text="Work", parts=[attachment]), chunks=[payload])
@@ -288,7 +290,7 @@ def test_stopped_inbox_explains_login_registration_before_starting(monkeypatch: 
 
 
 def test_start_loads_attention_count(monkeypatch: pytest.MonkeyPatch, app: FastAPI, owner: PostClient) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     send(post)
     monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(app))
     with terminal(monkeypatch, None, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
@@ -311,7 +313,7 @@ def test_topic_letter_is_visible_on_pages_and_in_json(
     inbox: InboxPage,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     add_channel(post, "example")
     repo = inbox.client.home / "project"
     repo.mkdir()

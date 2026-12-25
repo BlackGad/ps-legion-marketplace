@@ -24,30 +24,32 @@ from legion.cli._options_page import OptionsPage
 from legion.cli._page_builders import start_page
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
-from legion.host._door import make_app
-from missing_safe import MissingSafe
 from legion.host._post_client import PostClient
-from legion.host._post_door import PostDoor
-from legion.host._post_notices import PostNotices
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import OutsideMessage, Topic
 from legion.services.post.letters import (
-    Inbox,
     InboxChanged,
     InboxListing,
     InboxRequest,
     InboxSelection,
     Mailbox,
-    MailStore,
     Manifest,
     PostError,
+    PostServices,
     Reader,
 )
 from legion.services.stores import Stores
-from post_fixtures import caller, mailbox, set_test_topic
+from missing_safe import MissingSafe
+from post_fixtures import (
+    caller,
+    mailbox,
+    open_test_app,
+    open_test_post,
+    set_test_topic,
+)
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_post import send
@@ -75,8 +77,7 @@ def clock() -> Clock:
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState, clock: Clock) -> Iterator[FastAPI]:
     stores = Stores(tmp_path)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as mail, PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door:
-        app = make_app(state, lambda: None, door, safe=MissingSafe())
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as mail, open_test_app(state, lambda: None, stores, mail, safe=MissingSafe()) as app:
         app.state.mail = mail
         yield app
 
@@ -98,12 +99,12 @@ def saved_days(home: Path) -> object:
     return json.loads(settings_path(home).read_text(encoding="utf-8")).get("finished_letter_days")
 
 
-def finished(post: MailStore, clock: Clock, message_id: str, *, days_ago: float = 0, text: str = "Work") -> str:
+def finished(post: PostServices, clock: Clock, message_id: str, *, days_ago: float = 0, text: str = "Work") -> str:
     now = clock.now
     clock.now = now - days_ago * DAY
     letter_id = send(post, message_id, sender=_SENDER, destination=Mailbox(guardian="keeper"), manifest=Manifest(text=text))
-    post.take(_READER, letter_id)
-    post.finish(_READER, letter_id)
+    post.letters.take(_READER, letter_id)
+    post.letters.finish(_READER, letter_id)
     clock.now = now
     return letter_id
 
@@ -144,7 +145,7 @@ def test_a_wrong_value_is_explained_and_asked_again(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.parametrize(("answer", "saved"), [("yes", 1), ("no", None)])
 def test_fewer_days_with_letters_that_go_ask_first(monkeypatch: pytest.MonkeyPatch, app: FastAPI, owner: PostClient, clock: Clock, answer: str, saved: int | None) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     old = [finished(post, clock, name, days_ago=2) for name in ("one", "two")]
     recent = finished(post, clock, "recent")
 
@@ -154,7 +155,7 @@ def test_fewer_days_with_letters_that_go_ask_first(monkeypatch: pytest.MonkeyPat
     assert "2 letters, 8 B" in output
     assert "Letters finished more than 1 day ago are deleted now." in output
     assert (saved_days(owner.home) if settings_path(owner.home).exists() else None) == saved
-    remaining = {row.letter_id for row in post.inbox_envelopes(finished=True)}
+    remaining = {row.letter_id for row in post.inbox.envelopes(finished=True)}
     assert remaining == ({recent} if saved else {recent, *old})
 
 
@@ -165,38 +166,38 @@ def test_fewer_days_save_nothing_while_the_letters_cannot_be_counted(monkeypatch
 
 
 def test_a_changed_value_counts_while_the_service_runs(app: FastAPI, owner: PostClient, clock: Clock) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     letter_id = finished(post, clock, "one", days_ago=2)
     choose_days(owner.home, 30)
     clock.now += 5 * DAY
     post.maintain()
-    assert post.inbox_letter(letter_id)
+    assert post.inbox.letter(letter_id)
 
     settings_path(owner.home).write_text("{", encoding="utf-8")
     clock.now += 400 * DAY
     post.maintain()
-    assert post.inbox_letter(letter_id)
+    assert post.inbox.letter(letter_id)
 
     choose_days(owner.home, 1)
     with pytest.raises(PostError, match="Letter not found"):
-        post.inbox_letter(letter_id)
+        post.inbox.letter(letter_id)
     post.maintain()
-    assert not post.inbox_envelopes(finished=True)
+    assert not post.inbox.envelopes(finished=True)
     assert not (owner.home / f".legion/service/post/pack-{letter_id}").exists()
 
 
-def resend(post: MailStore, message_id: str, text: str = "Work", to: str = "keeper") -> str:
+def resend(post: PostServices, message_id: str, text: str = "Work", to: str = "keeper") -> str:
     return send(post, message_id, sender=_SENDER, destination=Mailbox(guardian=to), manifest=Manifest(text=text))
 
 
 @pytest.mark.parametrize("days", [1, 3, 30])
 def test_a_repeat_is_recognised_for_three_days_from_arrival(tmp_path: Path, clock: Clock, days: int) -> None:
     choose_days(tmp_path, days)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         finished_id = finished(post, clock, "finished")
         deleted_id = finished(post, clock, "deleted")
-        row = next(row for row in post.inbox_envelopes(finished=True) if row.letter_id == deleted_id)
-        assert post.inbox_change(InboxSelection(letter_id=deleted_id, revision=row.revision), "delete")
+        row = next(row for row in post.inbox.envelopes(finished=True) if row.letter_id == deleted_id)
+        assert post.inbox.change(InboxSelection(letter_id=deleted_id, revision=row.revision), "delete")
         waiting_id = resend(post, "waiting")
         clock.now += 2 * DAY
         post.maintain()
@@ -213,22 +214,22 @@ def test_a_repeat_is_recognised_for_three_days_from_arrival(tmp_path: Path, cloc
 
 def test_a_reused_message_id_leaves_the_earlier_letter_as_it_was(tmp_path: Path, clock: Clock) -> None:
     choose_days(tmp_path, 30)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         first = finished(post, clock, "report")
         # Any printable message ID is valid, also one that looks like a letter ID.
         finished(post, clock, first)
         clock.now += 4 * DAY
         second = resend(post, "report", "New work")
         assert second != first
-        assert post.inbox_letter(first).envelope.message_id == "report"
-        assert post.inbox_letter(second).envelope.message_id == "report"
+        assert post.inbox.letter(first).envelope.message_id == "report"
+        assert post.inbox.letter(second).envelope.message_id == "report"
 
 
 @pytest.mark.parametrize("days", [1, 30])
 def test_a_channel_repeat_is_recognised_for_three_days_from_arrival(tmp_path: Path, clock: Clock, days: int) -> None:
     choose_days(tmp_path, days)
     reader = Reader("river", "river-session", "river-chat")
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
@@ -236,8 +237,8 @@ def test_a_channel_repeat_is_recognised_for_three_days_from_arrival(tmp_path: Pa
         receipt = channel.bring(message)
         unread = channel.bring(message.model_copy(update={"id": "lost", "topic": "missing"}))
         assert receipt.letter_id
-        post.take(reader, receipt.letter_id)
-        post.finish(reader, receipt.letter_id)
+        post.letters.take(reader, receipt.letter_id)
+        post.letters.finish(reader, receipt.letter_id)
         clock.now += 2 * DAY
         post.maintain()
         assert channel.bring(message) == receipt
@@ -256,29 +257,29 @@ def packs(home: Path) -> list[Path]:
 
 def test_a_missing_settings_file_deletes_nothing(tmp_path: Path, clock: Clock) -> None:
     choose_days(tmp_path, 30)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         letter_id = finished(post, clock, "one", days_ago=10)
         settings_path(tmp_path).unlink()
         post.maintain()
-        assert post.inbox_letter(letter_id)
+        assert post.inbox.letter(letter_id)
         # A file without the field means 3 days.
         settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
         with pytest.raises(PostError, match="Letter not found"):
-            post.inbox_letter(letter_id)
+            post.inbox.letter(letter_id)
         post.maintain()
         assert not packs(tmp_path)
 
 
 def test_reading_never_cleans(tmp_path: Path, clock: Clock) -> None:
     choose_days(tmp_path, 1)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         finished(post, clock, "old", days_ago=2)
         waiting_id = resend(post, "waiting")
-        post.waiting(_READER)
-        post.mail_groups(_READER, None)
-        post.fetch(_READER, waiting_id)
-        post.take(_READER, waiting_id)
-        post.inbox_envelopes(finished=True)
+        post.letters.waiting(_READER)
+        post.letters.mail_groups(_READER, None)
+        post.letters.fetch(_READER, waiting_id)
+        post.letters.take(_READER, waiting_id)
+        post.inbox.envelopes(finished=True)
         assert len(packs(tmp_path)) == 2
         post.maintain()
         assert [pack.name for pack in packs(tmp_path)] == [f"pack-{waiting_id}"]
@@ -307,14 +308,14 @@ def test_a_number_saved_while_a_pass_waits_counts(tmp_path: Path, clock: Clock) 
         timers.append(Timer(0.5, save_and_release))
         timers[0].start()
 
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=hold_the_database) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=hold_the_database) as post:
         letter_id = finished(post, clock, "one", days_ago=2)
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         block = True
         post.maintain()
         timers[0].join()
-        assert post.inbox_letter(letter_id)
+        assert post.inbox.letter(letter_id)
 
 
 def shown(screen: io.StringIO, choice: str) -> bool:
@@ -367,7 +368,7 @@ def test_inbox_names_the_chosen_time(monkeypatch: pytest.MonkeyPatch, owner: Pos
 @pytest.mark.parametrize(("days", "expected"), [(None, 3), (30, 3), (7, 2), (1, 1)])
 def test_guardian_inbox_accepts_any_number_of_days(monkeypatch: pytest.MonkeyPatch, app: FastAPI, owner: PostClient, clock: Clock, days: int | None, expected: int) -> None:
     choose_days(owner.home, 30)
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     for name, age in (("today", 0), ("week", 5), ("month", 20)):
         finished(post, clock, name, days_ago=age)
     launch = caller(owner.home, mailbox(owner.home, "repo"))
@@ -381,7 +382,7 @@ def test_guardian_inbox_accepts_any_number_of_days(monkeypatch: pytest.MonkeyPat
 
 
 def test_a_number_saved_by_another_window_is_what_the_entry_is_compared_with(monkeypatch: pytest.MonkeyPatch, app: FastAPI, owner: PostClient, clock: Clock) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     choose_days(owner.home, 3)
     with terminal(monkeypatch, None, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -428,22 +429,22 @@ def test_with_one_day_today_is_narrower_than_the_last_day(app: FastAPI, owner: P
     choose_days(owner.home, 1)
     # Noon, so that 18 hours ago is yesterday.
     clock.now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     finished(post, clock, "yesterday", days_ago=18 / 24)
     finished(post, clock, "today")
-    listing = Inbox(post, lambda _: True, lambda _: None, clock).list(InboxRequest(action="finished", days=days))
+    listing = post.inbox.list(InboxRequest(action="finished", days=days))
     assert len(listing.letters) == expected
 
 
 def test_many_letters_are_deleted_in_parts(tmp_path: Path, clock: Clock) -> None:
     choose_days(tmp_path, 3)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         for number in range(250):
             finished(post, clock, f"m{number}", days_ago=2)
         choose_days(tmp_path, 1)
         post.maintain()
         assert 0 < len(packs(tmp_path)) < 250
-        assert not post.inbox_envelopes(finished=True)
+        assert not post.inbox.envelopes(finished=True)
         eventually(lambda: post.maintain() or not packs(tmp_path), "all files removed", timeout=30)
 
 
@@ -466,7 +467,7 @@ def test_start_page_opens_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 
 
 def test_delete_all_takes_only_the_letters_that_the_page_counted(owner: PostClient, app: FastAPI, clock: Clock) -> None:
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     choose_days(owner.home, 1)
     recent = finished(post, clock, "recent")
     older = finished(post, clock, "older", days_ago=2)

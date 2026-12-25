@@ -417,6 +417,9 @@ with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': 
         assert client.get(LETTERS, headers=headers('recipient')).json() == []
     else:
         assert client.get(LETTERS, headers=headers('recipient')).status_code == 503
+        assert client.get(LETTERS).status_code == 503
+        assert client.get('/post/owner/channels/kinds').status_code == 503
+        assert client.get('/channel').status_code == 503
 """
 
 
@@ -570,12 +573,11 @@ from pathlib import Path
 from threading import Event
 
 from legion.host._host import Host
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._server import ServerRunner
 from legion.host._system_safe import SystemSafe
 from legion.host._service_folder import ServiceFolder
-from legion.services.post.letters import MailStore
+from post_fixtures import open_test_app, open_test_post
 from legion.services.stores import Stores
 
 
@@ -587,8 +589,9 @@ def wake(_launch, _pointer, home, _warn):
 
 home = Path(os.environ["LEGION_HOME"])
 stores = Stores(home)
-post = partial(MailStore, home, session_exists=stores.sessions.session_exists)
-runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), notices=PostNotices(stores.sessions, wake)), safe=SystemSafe())
+post = partial(open_test_post, home, session_exists=stores.sessions.session_exists)
+notices = PostNotices(stores.sessions, wake)
+runner = ServerRunner(lambda state, stop, events: open_test_app(state, stop, stores, post(entries_ready=events.signal, letter_notice=notices.start), events, notices=notices, safe=SystemSafe()))
 result = Host(ServiceFolder(home), runner).run(pid=os.getpid(), version="1.2.3")
 raise SystemExit(result.code)
 """

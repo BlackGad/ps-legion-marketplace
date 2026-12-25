@@ -5,8 +5,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from legion.core._settings_models import MAX_FINISHED_LETTER_DAYS
-from legion.services.post._mailbox import Mailbox
+from legion.services.post._envelope import LetterId, LetterSummary
+from legion.services.post._mailbox import GuardianName
 from legion.services.post._manifest import Manifest
+from legion.services.post._part import PartId
 
 REVISION_PATTERN = r"^[0-9a-f]{16}$"
 INBOX_LIMIT = 100
@@ -19,21 +21,29 @@ class InboxAttention:
     ids: list[str]
 
 
-class InboxRow(BaseModel):
-    letter_id: str
+type AttentionKind = Literal["choose", "deleted", "waiting", "taken"]
+
+
+class InboxReason(BaseModel):
+    kind: AttentionKind
+    detail: str = ""
+
+    def text(self, name: str = "") -> str:
+        match self.kind:
+            case "choose":
+                return "Choose a Guardian"
+            case "deleted":
+                return f"{name or self.detail} is deleted"
+            case "waiting":
+                return f"Waiting since {self.detail}" if self.detail == "yesterday" else f"Waiting {self.detail.removesuffix(' ago')}"
+            case "taken":
+                return f"Taken by {name}, {self.detail}"
+
+
+class InboxRow(LetterSummary):
     revision: str
-    source: Mailbox | None
-    source_name: str | None = None
-    topic_name: str | None = None
-    destination: Mailbox
-    state: Literal["new", "taken", "done"]
-    first_line: str
-    saved_at: float
-    taken_guardian: str | None
-    taken_at: float | None
-    done_at: float | None
-    note: str | None
     reason: str = ""
+    attention: InboxReason | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class InboxListing(BaseModel):
@@ -55,7 +65,7 @@ class InboxLetter(BaseModel):
 
 
 class InboxSelection(BaseModel):
-    letter_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    letter_id: LetterId
     revision: str = Field(pattern=REVISION_PATTERN)
 
 
@@ -64,12 +74,12 @@ class InboxRequest(BaseModel):
 
     action: Literal["count", "list", "all", "finished", "open", "give", "put_back", "delete", "delete_finished", "delete_outgoing", "expiring", "file"]
     selection: InboxSelection | None = None
-    letter_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
-    guardian: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]*$")
+    letter_id: LetterId | None = None
+    guardian: GuardianName | None = None
     repository: Path | None = None
     # None lists the whole time that finished letters are kept.
     days: int | None = Field(default=None, ge=1, le=MAX_FINISHED_LETTER_DAYS)
-    part_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    part_id: PartId | None = None
     # Bulk deletion takes only entries that the page counted.
     oldest: float | None = Field(default=None, allow_inf_nan=False)
     read_at: float | None = Field(default=None, allow_inf_nan=False)

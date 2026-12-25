@@ -2,14 +2,18 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from functools import partial
 
+from legion.services.post._channel_mailbox import ChannelMailbox
+from legion.services.post._channels import Channels
+from legion.services.post._delivery import Delivery as PostDelivery
 from legion.services.post._error import PostError
-from legion.services.post._skill_inbox import SkillInbox
-from legion.services.post._post import Post
-from legion.services.post._skill_storage import SkillStorage
+from legion.services.post._queue import Queue
 from legion.services.post._skill_calls import call_part, close_part, problem
+from legion.services.post._skill_inbox import SkillInbox
 from legion.services.post._skill_library import Kind, SkillLibrary
+from legion.services.post._skill_storage import SkillStorage
 from legion.services.post._submission import Work
 from legion.services.post._topic_data import (
     Entry,
@@ -27,16 +31,22 @@ from legion.services.post.skill import (
 type MenuAnswer = Callable[[str, str | None, str | None, ReportAction], None]
 
 
+@dataclass(eq=False)
 class SkillRunner:
-    def __init__(self, post: Post, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work, change: Callable[[str], asyncio.Event]) -> None:
-        self.post = post
-        self.channel = channel
-        self.work = work
-        self.change = change
-        self.library = library
-        self.storage = storage
-        self.answer = answer
-        self.state = "Connecting"
+    channels: Channels
+    mailbox: ChannelMailbox
+    queue: Queue
+    delivery: PostDelivery
+    channel: str
+    library: SkillLibrary
+    storage: SkillStorage
+    answer: MenuAnswer
+    work: Work
+    change: Callable[[str], asyncio.Event]
+    state: str = field(default="Connecting", init=False)
+    task: asyncio.Task[None] = field(init=False)
+
+    def __post_init__(self) -> None:
         self.task = asyncio.create_task(self.run())
 
     def healthy(self) -> None:
@@ -48,8 +58,8 @@ class SkillRunner:
         while True:
             secrets: dict[str, str] = {}
             try:
-                await self.work(partial(self.post.delivery.interrupted, self.channel))
-                channel = await self.work(partial(self.post.channels.configuration, self.channel))
+                await self.work(partial(self.delivery.interrupted, self.channel))
+                channel = await self.work(partial(self.channels.configuration, self.channel))
                 assert channel.binding
                 kinds = await self.work(self.library.kinds)
                 kind = kinds.get(channel.binding.kind)
@@ -57,13 +67,13 @@ class SkillRunner:
                     self.state = "Install the channel skill"
                     await asyncio.sleep(2)
                     continue
-                config = await self.work(partial(self.post.channels.update_capabilities, self.channel, kind.capabilities))
+                config = await self.work(partial(self.channels.update_capabilities, self.channel, kind.capabilities))
                 if config.mode not in kind.capabilities.modes:
                     self.state = "Choose a supported mode"
                     await asyncio.sleep(2)
                     continue
                 secrets = await asyncio.to_thread(self.storage.read, channel.binding.reference)
-                self.inbox = SkillInbox(self.post.channel, config, self.work)
+                self.inbox = SkillInbox(self.mailbox, config, self.work)
                 await self.connect(kind, secrets, config.place or "")
             except Exception as error:
                 state = problem(error, secrets.values())
@@ -91,7 +101,7 @@ class SkillRunner:
             while True:
                 # Subscribe before reading so a write during the scan wakes us too.
                 change = self.change(self.channel)
-                entries = await self.work(partial(self.post.queue.ready, self.channel))
+                entries = await self.work(partial(self.queue.ready, self.channel))
                 for entry in entries:
                     if entry.topic not in sending:
                         sending[entry.topic] = asyncio.create_task(self.send(part, entry))
@@ -114,10 +124,10 @@ class SkillRunner:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self.work(partial(self.post.delivery.interrupted, self.channel))
+            await self.work(partial(self.delivery.interrupted, self.channel))
 
     async def send(self, part: ChannelPart, entry: Entry) -> None:
-        sender = self.post.delivery
+        sender = self.delivery
         with ExitStack() as files:
             try:
                 delivery = await self.work(partial(self.prepare, entry, files))
@@ -136,7 +146,7 @@ class SkillRunner:
         entry = entry.model_copy(update={"sender_session": None})
         if entry.kind != "message":
             return Delivery(entry)
-        pack = self.post.delivery.pack(self.channel, entry.id, hand_over=False)
+        pack = self.delivery.pack(self.channel, entry.id, hand_over=False)
         streams = {item.part_id: files.enter_context(pack.open_part(index, item).stream) for index, item in enumerate(pack.manifest.parts)}
         return Delivery(entry, pack.manifest, streams)
 

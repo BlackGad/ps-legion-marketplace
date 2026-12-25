@@ -14,29 +14,37 @@ from legion.services.post.channels import (
     Message,
     OutsideMessage,
     OutsideReceipt,
+    ProgramGrant,
     Result,
     SendReceipt,
     Topic,
 )
 from legion.services.post.letters import (
     Mailbox,
-    MailStore,
     Manifest,
     Part,
-    Post,
     PostError,
+    PostServices,
     Reader,
     Upload,
 )
 from legion.services.post.skill import Command
-from post_fixtures import replace_test_pairing, set_test_channel, set_test_topic
+from post_fixtures import (
+    TEST_BINDING,
+    dropped_messages,
+    open_test_post,
+    replace_test_pairing,
+    set_test_channel,
+    set_test_topic,
+    skill_source,
+)
 
 
 def test_design_routing_example(tmp_path: Path) -> None:
     shop, blog = tmp_path / "shop", tmp_path / "blog"
     shop.mkdir()
     blog.mkdir()
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         topics = post.topic_post
         set_test_channel(
             post,
@@ -77,7 +85,8 @@ def test_design_routing_example(tmp_path: Path) -> None:
                 pass
             assert sent.receipt is not None
             assert sent.receipt.status == "current"
-            assert sent.receipt.current == topics.filters(river, shop)
+            assert sent.receipt.current is not None
+            assert sent.receipt.current.model_dump() == topics.filters(river, shop).model_dump(exclude={"failures"})
 
 
 _DAY = 24 * 60 * 60
@@ -95,12 +104,13 @@ class Clock:
 class TestChannel:
     __test__ = False
 
-    def __init__(self, post: Post, channel: str) -> None:
+    def __init__(self, post: PostServices, channel: str) -> None:
         self.post = post
         self.id = channel
+        self.grant: ProgramGrant | None = None
 
     def bring(self, message: OutsideMessage, manifest: Manifest | None = None) -> OutsideReceipt:
-        with self.post.channel.bring(self.id, message, manifest or Manifest(text="Can you look?")) as submission:
+        with self.post.channel.bring(self.grant or skill_source(self.post, self.id), message, manifest or Manifest(text="Can you look?")) as submission:
             pass
         assert submission.receipt is not None
         return submission.receipt
@@ -112,10 +122,12 @@ class TestChannel:
             self.post.delivery.record(self.id, entry.id, Result(status="done", topic_id=f"remote-{entry.topic}"))
 
 
-def add_channel(post: MailStore, channel: str, *, writer: str = "owner") -> Channel:
+def add_channel(post: PostServices, channel: str, *, writer: str = "owner", own_program: bool = False) -> Channel:
     config = Channel(
         id=channel,
         name=channel,
+        binding=None if own_program else TEST_BINDING,
+        own_program=own_program,
         mode="topics",
         writer=writer,
         place="paired",
@@ -126,7 +138,7 @@ def add_channel(post: MailStore, channel: str, *, writer: str = "owner") -> Chan
 
 
 def submit(
-    post: MailStore,
+    post: PostServices,
     reader: Reader,
     message_id: str,
     repository: Path | None = None,
@@ -151,15 +163,15 @@ def write_part(upload: Upload, data: bytes) -> None:
 
 
 def test_letter_and_topic_message_keep_separate_receipts(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         add_channel(post, "chat")
         set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
         letter = Manifest(text="A letter")
-        with post.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as first:
+        with post.letters.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as first:
             pass
         sent = submit(post, _RIVER, "same-id")
         assert sent.status == "accepted"
-        with post.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as repeat:
+        with post.letters.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as repeat:
             pass
         assert repeat.letter_id == first.letter_id
         assert submit(post, _RIVER, "same-id") == sent
@@ -169,10 +181,11 @@ def test_letter_and_topic_message_keep_separate_receipts(tmp_path: Path) -> None
 
 def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         channel = Channel(
             id="chat",
             name="Chat",
+            binding=TEST_BINDING,
             mode="topics",
             writer="owner",
             place="paired",
@@ -187,11 +200,11 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         incoming = OutsideMessage(id="incoming", topic="main", writer="owner", place="paired", written_at=clock.now)
         receipt = channel_mail.bring(incoming)
         assert receipt.letter_id is not None
-        post.take(_RIVER, receipt.letter_id)
-        post.react(_RIVER, receipt.letter_id, "👍")
+        post.letters.take(_RIVER, receipt.letter_id)
+        post.letters.react(_RIVER, receipt.letter_id, "👍")
         [reaction] = [entry for entry in post.queue.pending("chat") if entry.kind == "reaction"]
         post.delivery.record("chat", reaction.id, Result(status="retry", retry_at=clock.now + 10))
-        post.react(_RIVER, receipt.letter_id, "🎉")
+        post.letters.react(_RIVER, receipt.letter_id, "🎉")
         [replacement] = [entry for entry in post.queue.pending("chat") if entry.kind == "reaction"]
         post.delivery.record("chat", replacement.id, Result(status="failed", reason="rejected"))
 
@@ -240,7 +253,7 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
     shop, blog = tmp_path / "shop", tmp_path / "blog"
     shop.mkdir()
     blog.mkdir()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         talk = Topic(id="talk", name="talk", purpose="talk", guardians=frozenset({"river"}), repositories=frozenset({shop}))
         set_test_topic(post, "example", talk)
@@ -256,18 +269,18 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
 
         original = OutsideMessage(id="answer", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="two")
         assert channel.bring(original.model_copy(update={"writer": "someone"})).status == "dropped"
-        assert post.channel.dropped("example") == 1
+        assert dropped_messages(post, "example") == 1
         unknown = channel.bring(original.model_copy(update={"id": "unknown", "topic": "notes"}))
         assert unknown.letter_id is not None
         notes_reader = Reader(_STONE.guardian, _STONE.session, _STONE.conversation, frozenset({shop}))
-        assert post.fetch(notes_reader, unknown.letter_id).envelope.answer_missing
+        assert post.letters.fetch(notes_reader, unknown.letter_id).envelope.answer_missing
         assert channel.bring(original.model_copy(update={"id": "missing", "topic": "missing"})).answer == "Nobody reads this topic."
         assert channel.bring(original.model_copy(update={"id": "follow", "topic": "follow", "answers": None})).status == "unread"
 
         incoming = channel.bring(original)
         assert incoming == channel.bring(original)
         assert incoming.letter_id is not None
-        envelope = post.take(_RIVER, incoming.letter_id).envelope
+        envelope = post.letters.take(_RIVER, incoming.letter_id).envelope
         assert envelope.authority == "owner_word"
         assert envelope.destination.repository == shop
         assert envelope.reply_to == "question"
@@ -283,7 +296,7 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         notes = channel.bring(original.model_copy(update={"id": "for-shop", "topic": "notes", "answers": None, "written_at": clock.now}))
         assert notes.letter_id is not None
         shop_reader = Reader(_STONE.guardian, _STONE.session, _STONE.conversation, frozenset({shop}))
-        letter = post.take(shop_reader, notes.letter_id)
+        letter = post.letters.take(shop_reader, notes.letter_id)
         assert letter.envelope.authority == "information"
         assert letter.envelope.what_comes_in == "code issues"
         assert letter.envelope.destination.repository == shop
@@ -294,7 +307,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
     clock = Clock()
     payload = b"attachment"
     manifest = Manifest(text="Work", parts=[Part(part_id="file", display_name="work.txt", size=len(payload), digest=sha256(payload).hexdigest())])
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         for name in ("slow", "fast"):
             set_test_topic(post, "example", Topic(id=name, name=name, purpose="follow"))
@@ -318,7 +331,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
         assert [entry.id for entry in post.queue.ready(channel.id)] == [slow.id]
         post.delivery.record(channel.id, slow.id, Result(status="retry", retry_at=clock.now + 4 * _DAY))
 
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         packs = tmp_path / ".legion/service/post"
         assert len(list(packs.glob("pack-*"))) == 1
         clock.now += 3 * _DAY - 30
@@ -334,7 +347,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
 
 def test_edit_replaces_waiting_topic_command_and_rechecks_messages(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         topic = Topic(id="one", name="First", purpose="follow", what_to_send="Builds")
         set_test_topic(post, "example", topic)
@@ -372,7 +385,7 @@ def test_empty_selections_and_lost_capability_stop_topics(tmp_path: Path) -> Non
     shop = tmp_path / "shop"
     shop.mkdir()
     guardians = {"river"}
-    with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardians.__contains__) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, guardian_exists=guardians.__contains__) as post:
         config = add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="any", name="Any", purpose="follow"))
         set_test_topic(post, "example", Topic(id="empty", name="None", purpose="follow", guardians=frozenset()))
@@ -389,7 +402,7 @@ def test_empty_selections_and_lost_capability_stop_topics(tmp_path: Path) -> Non
 
 
 def test_concurrent_repeats_save_one_receipt_and_all_destinations(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post, ThreadPoolExecutor(2) as workers:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post, ThreadPoolExecutor(2) as workers:
         add_channel(post, "example")
         for name in ("one", "two"):
             set_test_topic(post, "example", Topic(id=name, name=name, purpose="follow"))
@@ -413,22 +426,22 @@ def test_concurrent_repeats_save_one_receipt_and_all_destinations(tmp_path: Path
 
 
 def test_guardian_reply_uses_letters_without_routed_id_conflict(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
-        with post.upload(_STONE, Mailbox(guardian="river"), "letter", Manifest(text="How is the build?")) as sent:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        with post.letters.upload(_STONE, Mailbox(guardian="river"), "letter", Manifest(text="How is the build?")) as sent:
             pass
         assert sent.letter_id is not None
-        post.take(_RIVER, sent.letter_id)
+        post.letters.take(_RIVER, sent.letter_id)
         assert submit(post, _RIVER, "reply", reply_to=sent.letter_id).status == "no_way_back"
         assert submit(post, _RIVER, "reply").status == "nobody"
-        with post.upload(_RIVER, Mailbox(guardian="stone"), "reply", Manifest(text="It passed"), reply_to=sent.letter_id) as answer:
+        with post.letters.upload(_RIVER, Mailbox(guardian="stone"), "reply", Manifest(text="It passed"), reply_to=sent.letter_id) as answer:
             pass
         assert answer.letter_id is not None
-        assert post.fetch(_STONE, answer.letter_id).envelope.reply_session == _STONE.session
+        assert post.letters.fetch(_STONE, answer.letter_id).envelope.reply_session == _STONE.session
 
 
 def test_late_delivery_result_replaces_post_expiry(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
@@ -451,7 +464,7 @@ def test_only_channels_that_can_carry_the_manifest_get_an_entry(tmp_path: Path) 
             Part(part_id="file", display_name="work.ogg", size=len(payload), digest=sha256(payload).hexdigest(), type="audio/ogg", voice=True),
         ],
     )
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "files")
         config = add_channel(post, "text")
         post.channels.update_capabilities(config.id, Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"})))
@@ -467,7 +480,7 @@ def test_only_channels_that_can_carry_the_manifest_get_an_entry(tmp_path: Path) 
         assert post.queue.ready("text") == []
         question = TestChannel(post, "text").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=clock.now))
         assert question.letter_id
-        post.take(_RIVER, question.letter_id)
+        post.letters.take(_RIVER, question.letter_id)
         answer = submit(post, _RIVER, "answer", reply_to=question.letter_id, manifest=manifest, data=payload)
         assert answer.status == "no_way_back"
         assert answer.answer == "The reply topic cannot carry this message."
@@ -480,7 +493,7 @@ def test_only_channels_that_can_carry_the_manifest_get_an_entry(tmp_path: Path) 
 
 def test_delivery_results_after_edits_and_reused_ids_keep_the_latest_question(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         follow = Topic(id="follow", name="Follow", purpose="follow")
         set_test_topic(post, "example", follow)
@@ -501,12 +514,12 @@ def test_delivery_results_after_edits_and_reused_ids_keep_the_latest_question(tm
         incoming = OutsideMessage(id="reply", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="same")
         receipt = channel.bring(incoming)
         assert receipt.letter_id
-        assert post.fetch(_RIVER, receipt.letter_id).envelope.reply_to == "second"
+        assert post.letters.fetch(_RIVER, receipt.letter_id).envelope.reply_to == "second"
         clock.now += 3 * _DAY
         post.maintain()
         receipt = channel.bring(incoming.model_copy(update={"id": "after-retention"}))
         assert receipt.letter_id
-        assert post.fetch(_RIVER, receipt.letter_id).envelope.answer_missing
+        assert post.letters.fetch(_RIVER, receipt.letter_id).envelope.answer_missing
         assert submit(post, _RIVER, "second", manifest=Manifest(text="New content")).status == "accepted"
 
 
@@ -521,7 +534,7 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
             raise ValueError("linked profile")
         return True
 
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, guardian_exists=guardian_exists) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, guardian_exists=guardian_exists) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="repo", name="Repo", purpose="follow", repositories=frozenset({shop}), guardians=frozenset({"river"})))
         set_test_topic(post, "example", Topic(id="any", name="Any", purpose="follow"))
@@ -532,7 +545,7 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
         post.maintain()
         assert [row.topic for row in post.queue.ready("example")] == ["any"]
         assert [item.id for item in submit(post, _STONE, "other").topics] == ["any"]
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, guardian_exists=guardian_exists) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, guardian_exists=guardian_exists) as post:
         shop.mkdir()
         damaged = False
         assert [row.topic for row in post.queue.ready("example")] == ["repo", "any", "any"]
@@ -540,7 +553,7 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
 
 
 def test_topic_lines_of_a_busy_store_wait_no_longer_than_asked(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post, closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as other:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post, closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as other:
         other.execute("BEGIN EXCLUSIVE")
         started = time.monotonic()
         with pytest.raises(PostError):
@@ -556,13 +569,13 @@ def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path
         assert resume.wait(5)
         return True
 
-    with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post, ThreadPoolExecutor(2) as workers:
+    with open_test_post(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post, ThreadPoolExecutor(2) as workers:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         filters = workers.submit(post.topic_post.filters, _RIVER, None)
         try:
             assert checking.wait(5)
-            with post.upload(_STONE, Mailbox(guardian="river"), "letter", Manifest(text="Work")) as sent:
+            with post.letters.upload(_STONE, Mailbox(guardian="river"), "letter", Manifest(text="Work")) as sent:
                 pass
             assert sent.letter_id
         finally:
@@ -571,7 +584,7 @@ def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path
 
 
 def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         config = add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         add = post.queue.ready("example")[0]
@@ -609,7 +622,7 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
 
 def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         config = add_channel(post, "example")
         talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
         set_test_topic(post, "example", talk)
@@ -627,7 +640,7 @@ def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path
         clock.now += 10
         reply = channel.bring(late.model_copy(update={"id": "new", "place": "new-place", "written_at": clock.now, "answers": "7"}))
         assert reply.letter_id is not None
-        assert post.fetch(_STONE, reply.letter_id).envelope.answer_missing
+        assert post.letters.fetch(_STONE, reply.letter_id).envelope.answer_missing
 
 
 def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None:
@@ -642,7 +655,7 @@ def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None
         set_test_topic(post, "example", talk.model_copy(update={"name": "Chosen again"}))
         return False
 
-    with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", talk)
         TestChannel(post, "example").establish_topics()
@@ -653,14 +666,14 @@ def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None
 
 def test_outside_repeat_precedes_capability_checks_and_forwarded_text_is_information(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         config = add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         message = OutsideMessage(id="forward", topic="talk", writer="owner", place="paired", written_at=clock.now + 120, forwarded=True, sender="Reader")
         receipt = channel.bring(message)
         assert receipt.letter_id
-        letter = post.fetch(_RIVER, receipt.letter_id).envelope
+        letter = post.letters.fetch(_RIVER, receipt.letter_id).envelope
         assert (letter.source_name, letter.authority) == ("Reader", "information")
         set_test_channel(post, config.model_copy(update={"own_program": True}))
         post.channels.update_capabilities(config.id, Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"})))
@@ -675,7 +688,7 @@ def test_entries_ready_callback_sees_committed_queue(tmp_path: Path) -> None:
     def signal(channel: str) -> None:
         signals.append([entry.command for entry in post.queue.ready(channel)])
 
-    with MailStore(tmp_path, session_exists=lambda _: True, entries_ready=signal) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, entries_ready=signal) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         assert signals == [[Command(kind="topic_add", topic="one", name="One")]]
@@ -690,7 +703,7 @@ def test_entries_ready_callback_sees_committed_queue(tmp_path: Path) -> None:
 def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) -> None:
     clock = Clock()
     signals: list[str] = []
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=signals.append) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=signals.append) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         [entry] = post.queue.ready("example")
@@ -717,7 +730,7 @@ def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) 
 
 def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         for name in ("taken", "left"):
             set_test_topic(post, "example", Topic(id=name, name=name, purpose="follow"))
@@ -737,7 +750,7 @@ def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_
 
 def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()
@@ -754,7 +767,7 @@ def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path
 
 
 def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         add_channel(post, "example")
         topic = Topic(id="one", name="One", purpose="follow")
         set_test_topic(post, "example", topic)
@@ -770,7 +783,7 @@ def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Pat
 
 def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         TestChannel(post, "example").establish_topics()

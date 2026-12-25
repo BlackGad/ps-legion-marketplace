@@ -7,7 +7,6 @@ from legion.host._post_client import PostClient, post_http
 from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 
-
 MAIL_SECONDS = 0.5  # Longer than the service takes for its optional lines, so a slow one keeps the letters.
 
 

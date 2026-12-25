@@ -54,7 +54,7 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 ### Python app and CLI
 
-The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP door owns the live [Post](docs/design/post.md) store and workers. Local programs use their own Post keys, which the store keeps as fingerprints. The public address file can be replaced independently of private service state.
+The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP app owns the live [Post](docs/design/post.md#service-boundary-and-extension) store and workers. Local programs use their own Post keys, which the store keeps as fingerprints. The public address file can be replaced independently of private service state.
 
 The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI include `--home` for an alternate home and preserve an explicit `--home`. The CLI and the MCP server find the home with `checked_home` in `core/_home.py`.
 
@@ -68,7 +68,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |
-| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index. `Channels` manages channel configuration and pairing. `Topics` keeps topic settings and resolves their addresses. `Queue` orders outgoing entries, `Delivery` hands them over and records results, and `History` shows settled entries and resends failures. One place decides which letters need the owner. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
+| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 

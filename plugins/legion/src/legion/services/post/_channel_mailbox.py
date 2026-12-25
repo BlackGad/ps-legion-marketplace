@@ -2,7 +2,7 @@ import logging
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from pathlib import Path
 
 from legion.services.post._error import PostError
@@ -40,6 +40,15 @@ _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
 
 
 @dataclass(frozen=True)
+class SkillSource:
+    channel: str
+    revision: str
+
+
+type ChannelSource = ProgramGrant | SkillSource
+
+
+@dataclass(frozen=True)
 class Intake:
     prepared: PackManifest
     content: str
@@ -47,31 +56,20 @@ class Intake:
     choice: MenuChoice
 
 
+@dataclass(eq=False)
 class ChannelMailbox:
-    def __init__(
-        self,
-        index: MailIndex,
-        files: PackFiles,
-        topics: Topics,
-        clock: Callable[[], float],
-        notice: LetterNotice,
-        *,
-        messages_per_minute: int,
-        waiting_per_topic: int,
-    ) -> None:
-        self.index = index
-        self.files = files
-        self.topics = topics
-        self.clock = clock
-        self.notice = notice
-        self.messages_per_minute = messages_per_minute
-        self.waiting_per_topic = waiting_per_topic
+    index: MailIndex
+    files: PackFiles
+    topics: Topics
+    clock: Callable[[], float]
+    notice: LetterNotice
+    _: KW_ONLY
+    messages_per_minute: int
+    waiting_per_topic: int
 
     @contextmanager
-    def bring(
-        self, channel: str, message: OutsideMessage, manifest: Manifest, *, file_ids: list[str] | None = None, revision: str | None = None, grant: ProgramGrant | None = None
-    ) -> Iterator[Submission[OutsideReceipt]]:
-        intake = self.inspect(channel, message, manifest, file_ids, revision, grant)
+    def bring(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest, *, file_ids: tuple[str, ...] = ()) -> Iterator[Submission[OutsideReceipt]]:
+        intake = self._inspect(source, message, manifest, file_ids)
         if isinstance(intake, OutsideReceipt):
             yield Submission(Upload(None, manifest), receipt=intake)
             return
@@ -88,49 +86,49 @@ class ChannelMailbox:
                 measured = PackManifest.prepare(manifest)
                 self.files.write_manifest(stage.folder, measured.data)
                 pack = replace(stage, digest=measured.digest)
-            submission.receipt = self.accept(channel, message, manifest, pack, choice, intake.content, starting=intake.topic, revision=revision, grant=grant)
+            submission.receipt = self._accept(source, message, manifest, pack, choice, intake.content, starting=intake.topic)
 
-    def checked(self, db: sqlite3.Connection, channel: str, message: OutsideMessage | Refusal, revision: str | None, grant: ProgramGrant | None) -> Channel | None:
-        if grant is not None:
-            ProgramKeys.check(db, grant)
-        config = read_channel(db, channel)
-        if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
+    def _checked(self, db: sqlite3.Connection, source: ChannelSource, message: OutsideMessage | Refusal) -> Channel | None:
+        if isinstance(source, ProgramGrant):
+            ProgramKeys.check(db, source)
+        config = read_channel(db, source.channel)
+        if config is None or (isinstance(source, SkillSource) and (config.binding is None or source.revision != config.binding.revision)):
             raise PostError("Channel not found", code="missing")
         if config.writer != message.writer or config.place != message.place:
-            db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
+            db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [source.channel])
             return None
         return config
 
-    def refuse(self, channel: str, message: OutsideMessage | Refusal, revision: str, reason: str | None) -> OutsideReceipt:
+    def refuse(self, source: SkillSource, message: OutsideMessage | Refusal, reason: str | None) -> OutsideReceipt:
         with self.index.connection() as db:
-            paired = self.checked(db, channel, message, revision, None)
+            paired = self._checked(db, source, message)
             return OutsideReceipt(status="dropped", answer=reason if paired else None)
 
-    def inspect(self, channel: str, message: OutsideMessage, manifest: Manifest, file_ids: list[str] | None, revision: str | None, grant: ProgramGrant | None) -> Intake | OutsideReceipt:
+    def _inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest, file_ids: tuple[str, ...]) -> Intake | OutsideReceipt:
         with self.index.connection() as db:
-            config = self.checked(db, channel, message, revision, grant)
+            config = self._checked(db, source, message)
             if config is None:
                 return OutsideReceipt(status="dropped")
             prepared = PackManifest.prepare(manifest)
-            content = fingerprint(message.model_dump_json(), prepared.digest, *(file_ids or []))
-            item = self.topics.topic(db, channel, message.topic)
+            content = fingerprint(message.model_dump_json(), prepared.digest, *file_ids)
+            item = self.topics.topic(db, source.channel, message.topic)
             choice = MenuChoice(manifest) if file_ids else MenuChoice.read(config, message, manifest)
-            if prior := self.index.receipts.find(db, "channel", channel, message.id):
+            if prior := self.index.receipts.find(db, "channel", source.channel, message.id):
                 # A program still sends the whole multipart body.
-                if revision is not None:
-                    return self.repeat(prior, content)
+                if isinstance(source, SkillSource):
+                    return self._repeat(prior, content)
             else:
                 if file_ids and "files" not in config.capabilities.incoming:
                     raise PostError("This channel cannot receive files", code="forbidden")
-                self.check_message(db, config, message, manifest, self.clock(), item, choice)
+                self._check_message(db, config, message, manifest, self.clock(), item, choice)
             return Intake(prepared, content, item, choice)
 
-    def repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
+    def _repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
         return OutsideReceipt.model_validate_json(self.index.receipts.check("channel", prior, content))
 
-    def accept(
+    def _accept(
         self,
-        channel: str,
+        source: ChannelSource,
         message: OutsideMessage,
         manifest: Manifest,
         pack: StagedPack,
@@ -138,25 +136,24 @@ class ChannelMailbox:
         content: str,
         *,
         starting: SavedTopic | None,  # The topic when the message began to arrive.
-        revision: str | None = None,
-        grant: ProgramGrant | None = None,
     ) -> OutsideReceipt:
+        channel = source.channel
         addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
-            config = self.checked(db, channel, message, revision, grant)
+            config = self._checked(db, source, message)
             if config is None:
                 return OutsideReceipt(status="dropped")
             at = self.clock()
             if prior := self.index.receipts.find(db, "channel", channel, message.id):
-                return self.repeat(prior, content)
+                return self._repeat(prior, content)
             self.topics.refresh(db, addresses, channel=channel)
             item = self.topics.topic(db, channel, message.topic)
             current = MenuChoice.read(config, message, manifest)
-            self.check_message(db, config, message, manifest, at, item, current)
+            self._check_message(db, config, message, manifest, at, item, current)
             written = message.written_at
             if written > at:
                 written = at - CLOCK_SECONDS if config.own_program else at
-            quoted = self.quoted(db, channel, message)
+            quoted = self._quoted(db, channel, message)
             # A reply to Legion's answer from the menu is an ordinary message.
             answer = quoted if quoted is not None and quoted["kind"] != "answer" else None
             epoch = item.epoch if item is not None else None
@@ -174,7 +171,7 @@ class ChannelMailbox:
             else:
                 missing = message.answers is not None and quoted is None
                 seen_right = starting.orders_id if starting is not None else None
-                receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
+                receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
             # A repeated menu choice returns its receipt without starting another answer.
             saved = receipt.model_dump_json(exclude={"action", "epoch"})
             self.index.receipts.save(db, "channel", channel, message.id, content, saved)
@@ -188,7 +185,7 @@ class ChannelMailbox:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt
 
-    def check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, item: SavedTopic | None, choice: MenuChoice) -> None:
+    def _check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, item: SavedTopic | None, choice: MenuChoice) -> None:
         if config.own_program and message.written_at > at + CLOCK_SECONDS:
             raise PostError("The message time or topic is invalid")
         if (
@@ -212,7 +209,7 @@ class ChannelMailbox:
                 raise PostError("Wait for existing messages to be handled", code="backlog")
 
     @staticmethod
-    def quoted(db: sqlite3.Connection, channel: str, message: OutsideMessage) -> sqlite3.Row | None:
+    def _quoted(db: sqlite3.Connection, channel: str, message: OutsideMessage) -> sqlite3.Row | None:
         # The entry that the message answers, when Legion still knows it.
         if message.answers is None:
             return None
@@ -222,7 +219,7 @@ class ChannelMailbox:
             [channel, message.topic or "", message.answers],
         ).fetchone()
 
-    def deliver(
+    def _deliver(
         self,
         db: sqlite3.Connection,
         channel: str,
@@ -271,10 +268,3 @@ class ChannelMailbox:
             answer_missing=answer_missing,
         )
         return OutsideReceipt(status="accepted", letter_id=pack.id)
-
-    def dropped(self, channel: str) -> int:
-        with self.index.connection() as db:
-            row = db.execute("SELECT dropped FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
-            if row is None:
-                raise PostError("Channel not found", code="missing")
-            return row["dropped"]

@@ -170,8 +170,18 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
         assert selected.id == "claude-a"
         return 0
 
-    with terminal(monkeypatch, "\x1b[Ba\r", columns=columns, rows=30) as screen:
+    with terminal(monkeypatch, None, columns=columns, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def choose() -> None:
+            try:
+                eventually(lambda: session.id in screen.getvalue(), "Start shows the session", timeout=5)
+            finally:
+                pipe.send_text("\x1b[Ba\r")
+
+        choosing = driver.submit(choose)
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
+        choosing.result()
     assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
     assert "Continue on another account" in screen.getvalue()
 

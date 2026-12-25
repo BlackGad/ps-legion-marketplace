@@ -18,6 +18,7 @@ from legion.services.post._saved_topic import Addresses, SavedTopic
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_data import (
+    FailedMessage,
     Filters,
     FilterText,
     Message,
@@ -41,14 +42,16 @@ class TopicPost:
         repository = self.topics.repository(place)
         with self.index.connection(wait=wait) as db:
             topics = self.topics.saved(db)
-            return self.current(reader, repository, self.history.counts(db, reader.guardian), self.reachable(topics, self.topics.addresses_of(topics), reader, repository))
+            counts, recent = self.history.counts(db, reader.guardian), self.history.recent(db, reader.guardian)
+        return self.current(reader, repository, counts, self.reachable(topics, self.topics.addresses_of(topics), reader, repository), failures=self.history.failures(recent))
 
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.topics.repository(place)
         addresses = self.topics.addresses()
         with self.index.transaction() as db:
             topics = self.topics.refresh(db, addresses)
-            return self.current(reader, repository, self.history.counts(db, reader.guardian), self.reachable(topics, addresses, reader, repository))
+            counts, recent = self.history.counts(db, reader.guardian), self.history.recent(db, reader.guardian)
+        return self.current(reader, repository, counts, self.reachable(topics, addresses, reader, repository), failures=self.history.failures(recent))
 
     def reachable(self, topics: list[SavedTopic], addresses: Addresses, reader: Reader, repository: Path | None) -> list[SavedTopic]:
         return [
@@ -57,10 +60,11 @@ class TopicPost:
             if item.topic.purpose in {"talk", "follow"} and item.topic.allows(reader.guardian, repository) and item.active and item.usable(addresses, reader.guardian, repository)
         ]
 
-    def current(self, reader: Reader, repository: Path | None, counts: ReceiptCounts, topics: list[SavedTopic]) -> Filters:
+    def current(self, reader: Reader, repository: Path | None, counts: ReceiptCounts, topics: list[SavedTopic], *, failures: list[FailedMessage] | None = None) -> Filters:
         return Filters(
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
             texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
+            failures=failures,
             **counts,
         )
 

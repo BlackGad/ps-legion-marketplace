@@ -1,10 +1,13 @@
-from pydantic import BaseModel, ValidationError
+from collections.abc import Callable
+from pathlib import Path
+
+from pydantic import BaseModel, Field, TypeAdapter
 from starlette.requests import ClientDisconnect, Request
 
-from legion.services.post.letters import METADATA_LIMIT, PostError
+from legion.services.post.letters import METADATA_LIMIT, PostData, PostError
 
 
-async def read_metadata(request: Request) -> bytearray:
+async def read_json[T](request: Request, decode: Callable[[bytearray], T], message: str) -> T:
     body = bytearray()
     try:
         async for chunk in request.stream():
@@ -13,12 +16,23 @@ async def read_metadata(request: Request) -> bytearray:
             body.extend(chunk)
     except ClientDisconnect:
         raise PostError("Incomplete Post metadata") from None
-    return body
-
-
-async def read_post_data[T: BaseModel](request: Request, model: type[T]) -> T:
-    body = await read_metadata(request)
     try:
-        return model.model_validate_json(body, by_alias=True, by_name=False)
-    except ValidationError:
-        raise PostError("Send valid Post data") from None
+        return decode(body)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        raise PostError(message) from None
+
+
+async def read_post_data[T: BaseModel](request: Request, model: type[T], message: str = "Send valid Post data", *, empty_object: bool = False) -> T:
+    return await read_json(request, lambda body: model.model_validate_json(b"{}" if empty_object and not body else body, by_alias=True, by_name=False), message)
+
+
+async def read_place(request: Request) -> Path | None:
+    return await read_json(request, TypeAdapter(Path | None).validate_json, "Post needs a repository path or null")
+
+
+class PutBack(PostData):
+    taken_at: float = Field(strict=True, allow_inf_nan=False)
+
+
+class Finish(PostData):
+    note: str | None = None

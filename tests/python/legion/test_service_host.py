@@ -18,14 +18,11 @@ from filelock import FileLock
 from legion.core._launch_record import launch_path
 from legion.host.__main__ import main
 from legion.host._container import build_container
-from legion.host._door import make_app
-from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._letter_lines import LetterLines
 from legion.host._menu_replies import MenuReplies
-from legion.host._post_door import PostDoor
 from legion.host._post_maintenance import PostMaintenance
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
@@ -33,9 +30,11 @@ from legion.host._runner import Ready
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
+from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.stores import Stores
+from missing_safe import MissingSafe
+from post_fixtures import caller, mailbox, open_test_app
 from pydantic import SecretStr
-from post_fixtures import caller, mailbox
 
 
 class FakeRunner:
@@ -146,15 +145,17 @@ def test_unreadable_launch_note_leaves_healthy_calls_and_lines_alone(tmp_path: P
             assert await anext(stream) == "wake\n"
         lines.stop()
 
-    with ThreadPoolExecutor(max_workers=1) as workers:
-        door = PostDoor(stores, None, workers, notices=notices)
-        with monkeypatch.context() as patch:
-            patch.setattr(Path, "glob", unreadable_first)
-            assert door.caller.service_call(healthy.call_id) == healthy
-        skills = Mock(spec=SkillChannels)
-        skills.expire.side_effect = asyncio.CancelledError
-        maintenance = PostMaintenance(door, ProgramEvents(), Mock(spec=MenuReplies), skills)
-        asyncio.run(check_minute(maintenance))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "glob", unreadable_first)
+        assert GuardianCaller(stores.sessions, os.environ).service_call(healthy.call_id) == healthy
+    skills = Mock(spec=SkillChannels)
+    skills.expire.side_effect = asyncio.CancelledError
+
+    async def post_work_for_test[T](operation: Callable[[], T]) -> T:
+        return await asyncio.to_thread(operation)
+
+    maintenance = PostMaintenance(stores.home, notices, post_work_for_test, lambda: None, ProgramEvents(), Mock(spec=MenuReplies), skills)
+    asyncio.run(check_minute(maintenance))
 
 
 @pytest.fixture
@@ -179,9 +180,9 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert stat.S_IMODE(state.stat().st_mode) == 0o600
         shutdowns: list[bool] = []
         with (
-            ThreadPoolExecutor(max_workers=1) as workers,
+            open_test_app(publication, lambda: shutdowns.append(True), stores, None, safe=MissingSafe()) as app,
             TestClient(
-                make_app(publication, lambda: shutdowns.append(True), PostDoor(stores, None, workers, notices=PostNotices(stores.sessions, lambda *_: False)), safe=MissingSafe()),
+                app,
                 base_url="http://127.0.0.1:9090",
             ) as client,
         ):
@@ -301,8 +302,8 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
     stores = Stores(tmp_path)
-    with ThreadPoolExecutor(max_workers=1) as workers:
-        app = make_app(state, lambda: None, PostDoor(stores, None, workers, notices=PostNotices(stores.sessions, lambda *_: False)), safe=MissingSafe())
+    with open_test_app(state, lambda: None, stores, None, safe=MissingSafe()) as app:
+        assert app is not None
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False

@@ -19,7 +19,7 @@ from legion.services.post.letters import PostError
 
 
 class LocalGuard:
-    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor) -> None:
+    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None) -> None:
         self.app = app
         self.state = state
         self.programs = programs
@@ -51,9 +51,12 @@ class LocalGuard:
             await self.app(scope, receive, send)
             return
 
-        await self.program_call(scope, receive, send, supplied)
+        if self.programs is None:
+            await self.app(scope, receive, send)
+        else:
+            await self.program_call(self.programs, scope, receive, send, supplied)
 
-    async def program_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
+    async def program_call(self, programs: ProgramDoor, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
         started = False
 
         async def send_program(message: Message) -> None:
@@ -66,19 +69,19 @@ class LocalGuard:
         try:
             if len(supplied) != 1 or not supplied[0].startswith("Bearer ps-"):
                 raise PostError("Use the current program key", code="unauthorized")
-            keys = self.programs.post().keys
-            grant = await self.programs.work(partial(keys.authenticate, supplied[0]))
+            keys = programs.keys
+            grant = await programs.work(partial(keys.authenticate, supplied[0]))
             scope.setdefault("state", {})["program"] = grant
 
             async def call() -> None:
-                await self.programs.work(partial(keys.verify, grant))
+                await programs.work(partial(keys.verify, grant))
                 if scope["path"].endswith("/"):
                     await Response(status_code=404)(scope, receive, send_program)
                     return
                 await self.app(scope, receive, send_program)
 
             task = asyncio.create_task(call())
-            self.programs.calls[task] = grant
+            programs.calls[task] = grant
             try:
                 await task
             except asyncio.CancelledError:
@@ -92,7 +95,7 @@ class LocalGuard:
                 else:
                     raise
             finally:
-                self.programs.calls.pop(task, None)
+                programs.calls.pop(task, None)
         except PostError as error:
             if started:
                 return
