@@ -1,4 +1,5 @@
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import StringIO
@@ -202,9 +203,12 @@ def test_danger_box_lists_each_link_on_its_own_line(width: int) -> None:
 
 
 def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    next_row = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    deleted = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    store = SessionStore(tmp_path)
+    next_row, deleted, newest = (store.create_session("river", "codex", "codex-a", tmp_path) for _ in range(3))
+    # Sessions made in the same clock tick are ordered by their random IDs, so give each its own time.
+    for at, session in enumerate((next_row, deleted, newest), 1):
+        [record] = store.sessions_folder().joinpath(session.id).rglob(f"{session.conversations[0].id}.json")
+        os.utime(record, (at * 1000, at * 1000))
 
     def launch(session_id: str | None, _account: Agent | None) -> int:
         assert session_id == next_row.id
