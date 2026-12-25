@@ -18,9 +18,9 @@ from legion.services.stores import Stores
 @pytest.mark.parametrize(
     ("command", "boundary", "home_argument", "reply"),
     [
-        ("", "cli._start_page.launch_selected", "stores", 0),
-        ("--guardian sample --account codex-a", "cli._start_page.launch_selected", "stores", 0),
-        ("--session abcd", "cli._start_page.launch_selected", "stores", 0),
+        ("", "cli._session_launch.launch_selected", "stores", 0),
+        ("--guardian sample --account codex-a", "cli._session_launch.launch_selected", "stores", 0),
+        ("--session abcd", "cli._session_launch.launch_selected", "stores", 0),
         ("install --dry-run", "services.lifecycle._install_plan.plan", 0, Plan("install")),
         ("update --dry-run", "services.lifecycle._install_plan.plan", 0, Plan("update")),
         ("update --check --json", "services.installation._update.get_update", 1, Update("1", "2", True)),
