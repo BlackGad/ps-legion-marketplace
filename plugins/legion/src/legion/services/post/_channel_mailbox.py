@@ -32,7 +32,7 @@ from legion.services.post._topics import Topics
 from legion.services.post._upload import Upload
 from legion.services.post.skill import Refusal
 
-type LetterNotice = Callable[[Mailbox, str, str | None], object]
+type LetterNotice = Callable[[Mailbox, str, str | None], bool]  # Whether a session is open for the letter.
 
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
@@ -180,7 +180,10 @@ class ChannelMailbox:
             if row is not None:
                 letter = envelope(row)
                 try:
-                    self.notice(letter.destination, letter.source_session, letter.reply_session)
+                    found = self.notice(letter.destination, letter.source_session, letter.reply_session)
+                    if letter.destination.guardian is not None and not found:
+                        name = letter.destination.guardian.capitalize()
+                        receipt = receipt.model_copy(update={"answer": f"{name} is not open. Your message waits."})
                 except Exception:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt

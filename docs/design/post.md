@@ -269,11 +269,17 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, it tries an open line first, then the eligible conversations’ queue commands. A failed wake goes in the service log and the next eligible conversation can be tried.
 
-Claude Code opens a line with its Guardian call ID at session start and turn end. The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter. The hook wakes the session with a fixed pointer to Inbox. Claude Code limits each wait to 2,147,483 seconds.
+Claude Code opens a line with its Guardian call ID at session start and turn end. Copilot's extension uses the same waiting command and supplies Copilot's conversation ID so the command can check it against the launch. Both wake the session with the same pointer to Inbox. After a line ends, Copilot opens a new one when the session is idle again. After `/clear` that is after the next turn. Claude Code limits each wait to 2,147,483 seconds.
 
-The service checks once a minute for launches that have ended and closes their lines quietly. If the service goes away, the hook reconnects after a pause while its launch note still exists. The service forgets pending notices on restart. Saved letters remain available in Inbox and context.
+A busy Claude Code or Copilot session reads the first letter after its present step and later ones when its turn ends. Codex reads letters when its turn ends.
 
-Codex uses its queue command. Copilot reads letters on its next turn.
+A message from outside for a named Guardian without an open session is saved, and its receipt says “River is not open. Your message waits.” The channel shows that line to the writer.
+
+The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter.
+
+The service checks once a minute for launches that have ended and closes their lines quietly. If the service goes away, the waiting command reconnects after a pause while its launch note still exists. The service forgets pending notices on restart. Saved letters remain available in Inbox and context.
+
+Codex uses its queue command. If Copilot does not load the extension, it can read the letter on its next turn.
 
 If Post cannot find the message being answered, it delivers the letter as another message and sets `answer_missing`. A bare “yes” answers nothing. The session asks again and offers [one phrase for each action](#messages-from-outside). If Post still has the message and the topic has changed since, it tells the writer “This topic changed. Please send it again.”
 

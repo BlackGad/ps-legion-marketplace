@@ -15,6 +15,7 @@ from legion.core._launch_record import launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._process import end_tree
 from legion.core._stop_event import clear_stop, stop_all
+from legion.hook._hook import mode_text
 from legion.host._post_client import PostClient, post_http
 from legion.host._service_folder import ServiceFolder
 from legion.services.post.letters import Mailbox
@@ -69,7 +70,7 @@ def running_host(env: dict[str, str], *entry: str) -> Iterator[subprocess.Popen[
 
 
 @contextmanager
-def letter_hook(env: dict[str, str], launch_id: str = "", *, thread: str = "fixture-thread", **markers: str) -> Iterator[subprocess.Popen[str]]:
+def letter_hook(env: dict[str, str], launch_id: str = "", *, thread: str = "fixture-thread", session_field: str = "session_id", **markers: str) -> Iterator[subprocess.Popen[str]]:
     program = Path(sys.prefix) / ("Scripts/legion.exe" if sys.platform == "win32" else "bin/legion")
     with subprocess.Popen(
         [str(program), "--home", env["LEGION_HOME"], "_wait-letters"],
@@ -81,7 +82,7 @@ def letter_hook(env: dict[str, str], launch_id: str = "", *, thread: str = "fixt
     ) as process:
         try:
             assert process.stdin is not None
-            process.stdin.write(json.dumps({"hook_event_name": "Stop", "stop_hook_active": True, "session_id": thread}))
+            process.stdin.write(json.dumps({"hook_event_name": "Stop", "stop_hook_active": True, session_field: thread}))
             process.stdin.close()
             process.stdin = None
             yield process
@@ -98,9 +99,13 @@ def hook_ended(process: subprocess.Popen[str], code: int, stderr: str = "") -> N
 
 @pytest.mark.parametrize("pending", ["same", "taken", "alternate"])
 def test_letter_hook_replaces_the_old_line_and_only_reports_new_letters(service_env: dict[str, str], pending: str) -> None:
+    run_letter_probe(service_env, "exercise_letter_hook", pending)
+
+
+def run_letter_probe(service_env: dict[str, str], probe: str, *arguments: str) -> None:
     service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
     result = subprocess.run(
-        [python_executable(), "-c", "import os, sys; from test_service_host_process import exercise_letter_hook; exercise_letter_hook(dict(os.environ), sys.argv[1])", pending],
+        [python_executable(), "-c", f"import os, sys; from test_service_host_process import {probe}; {probe}(dict(os.environ), *sys.argv[1:])", *arguments],
         env=service_env,
         capture_output=True,
         text=True,
@@ -218,6 +223,30 @@ def test_letter_hook_rejects_an_inherited_launch_for_another_thread(service_env:
     publish_launch(tmp_path, replace(recipient, thread="fixture-thread"))
     with letter_hook(service_env, recipient.launch_id, thread="foreign-thread") as hook:
         hook_ended(hook, 0)
+
+
+def test_copilot_letter_waiter_accepts_the_thread_recorded_after_clear(service_env: dict[str, str]) -> None:
+    run_letter_probe(service_env, "exercise_copilot_clear")
+
+
+def exercise_copilot_clear(service_env: dict[str, str]) -> None:
+    if sys.platform == "win32":
+        service_env["__PYVENV_LAUNCHER__"] = sys.executable
+    tmp_path = Path(service_env["LEGION_HOME"])
+    repo = mailbox(tmp_path, "target")
+    session = SessionStore(tmp_path).create_session("keeper", "copilot", "fixture-account", repo)
+    recipient = caller(tmp_path, repo, session=session)
+    environment = service_env | {"LEGION_LAUNCH_ID": recipient.launch_id}
+    for source, thread in (("startup", "fixture-thread"), ("new", "cleared-thread")):
+        assert recipient.call_id in mode_text(environment, {"source": source, "sessionId": thread})
+
+    with letter_hook(service_env, recipient.launch_id, session_field="sessionId") as old:
+        hook_ended(old, 0)
+
+    source = caller(tmp_path, mailbox(tmp_path, "source", "sender"), guardian="sender")
+    with running_host(service_env), post_http(10) as http, letter_hook(service_env, recipient.launch_id, thread="cleared-thread", session_field="sessionId") as restarted:
+        PostClient(http, tmp_path, source).send(Mailbox(guardian="keeper"), "New letter", [], "new", None)
+        hook_ended(restarted, 2, "A letter arrived. Read it with inbox and take it before working.\n")
 
 
 def test_letter_hook_stops_retrying_when_its_launch_note_disappears(service_env: dict[str, str], tmp_path: Path) -> None:

@@ -146,7 +146,7 @@
         },
         "letterWake": {
           "default": false,
-          "description": "The tool opens a Post notice line through a background hook.",
+          "description": "The tool opens a Post notice line through a background hook or extension.",
           "type": "boolean"
         }
       },

@@ -38,6 +38,9 @@ def test_client_manifest_paths() -> None:
     assert codex["hooks"] == "./hooks/codex-hooks.json"
     assert copilot["skills"] == "skills/"
     assert copilot["hooks"] == "hooks/copilot-hooks.json"
+    assert copilot["extensions"] == "extensions/"
+    assert (PLUGIN / copilot["extensions"] / "legion-letters/extension.mjs").is_file()
+    assert all("extensions" not in manifest for manifest in (claude, codex))
 
 
 @pytest.mark.parametrize("folder", sorted(path for path in SKILLS.iterdir() if path.is_dir()), ids=lambda path: path.name)

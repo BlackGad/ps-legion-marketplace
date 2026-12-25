@@ -94,6 +94,8 @@ assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()
 assert (PLUGIN_ROOT / "hooks/session_start.py").is_file()
 assert (PLUGIN_ROOT / "hooks/hooks.json").is_file()
 assert (PLUGIN_ROOT / "hooks/codex-hooks.json").is_file()
+extensions = json.loads((PLUGIN_ROOT / "plugin.json").read_bytes())["extensions"]
+assert (PLUGIN_ROOT / extensions / "legion-letters/extension.mjs").is_file()
 _check_templates()
 import mcp.server
 """

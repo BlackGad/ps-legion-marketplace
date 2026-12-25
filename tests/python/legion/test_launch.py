@@ -506,6 +506,17 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
 
 
+@pytest.mark.integration
+def test_copilot_guardian_launch_enables_experimental_mode(tmp_path: Path) -> None:
+    record = tmp_path / "started.json"
+    tool = recording_cli(tmp_path / "bin", record)
+    save_agents(tmp_path, agent("copilot-a", tmp_path / "config", "copilot", str(tool)))
+    launch = guardian_launch(tmp_path, "copilot-a", [], tool="copilot")
+
+    assert start_launch(launch, stores=Stores(tmp_path)) == 0
+    assert json.loads(record.read_bytes())["argv"] == ["--experimental", "-i", "start overseer"]
+
+
 def test_help_lists_run_but_not_foundry(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--help"]) == 0
     commands = capsys.readouterr().out.partition("Start work:\n")[2]
