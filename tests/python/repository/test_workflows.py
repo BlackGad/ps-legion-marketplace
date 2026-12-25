@@ -316,7 +316,7 @@ def test_integration_process_matrix_and_gate() -> None:
     jobs = job_blocks(integration)
     process = jobs["process"]
     assert "os: [windows-2025, macos-15, ubuntu-24.04]" in process
-    assert "shard: [contained, dispatch, rest]" in process
+    assert "shard: [contained, dispatch, install, rest]" in process
     workers = re.findall(r"- \{os: ([\w.-]+), workers: (\d+)\}", process)
     assert workers == [("windows-2025", "4"), ("macos-15", "3"), ("ubuntu-24.04", "4")]
     assert "timeout-minutes: 25" in process
@@ -327,7 +327,7 @@ def test_integration_process_matrix_and_gate() -> None:
     assert "python-version: ${{ env.PYTHON_VERSION }}" in process
     assert "PROCESS_SHARD: ${{ matrix.shard }}" in process
     assert "PYTEST_WORKERS: ${{ matrix.workers }}" in process
-    assert "'rest' { ($contained + $dispatch) | ForEach-Object { \"--ignore=$_\" } }" in process
+    assert "'rest' { ($contained + $dispatch + $install) | ForEach-Object { \"--ignore=$_\" } }" in process
     selected = re.findall(r"'(tests/python/[\w/]+\.py)'", process)
     assert selected
     assert len(selected) == len(set(selected))
