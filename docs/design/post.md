@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel part. Their keys rest in the safe of the system. Owner messages through [channels](channels.md) use their existing path.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel part. Their named secrets rest in the system’s safe. Owner messages through [channels](channels.md) use their existing path.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -589,7 +589,7 @@ The skill decides the steps and Legion draws them. A secret field supplies the k
 
 | Call | What the owner sees |
 | --- | --- |
-| Ask | A field with a label and a help text. A secret stays hidden and goes into [the system's safe](#keys) |
+| Ask | A field with a label and a help text. A field with a secret name stays hidden. Post saves the answers together in [the system's safe](#keys) |
 | Show | Plain text, including a link |
 | Code | Six digits, shown as `482 913`. The code works once for ten minutes from the time it appears. Spaces do not matter |
 | Wait | "Waiting for the code…", until the part is done or the owner goes back |
@@ -622,7 +622,7 @@ sequenceDiagram
     K-->>L: account, person, place
     L->>O: Is this you?
     O->>L: yes
-    L->>P: save the token under a new reference in the safe
+    L->>P: save all named secrets under a new reference in the safe
     P->>P: commit the reference, person and place
     L->>O: What is it for?
 ```
@@ -853,7 +853,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Built** for own programs. For a skill, `SystemSafe` keeps the key through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
+**Built** for own programs. For a skill, `SystemSafe` keeps the channel’s named secrets together through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
 
 Every call from a program carries its key:
 
@@ -873,9 +873,9 @@ The key alone says which channel is calling. A name inside a message proves noth
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
 | `ps-` key of a program | No, it only checks it | A fingerprint in a dedicated column of the channel row. The key cannot be read back |
-| Key of a provider, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
+| Named provider secrets, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
 
-Legion keeps the provider key out of settings, state, logs and errors. It replaces the key in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its part. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
+Legion keeps provider secrets out of settings, state, logs and errors. It replaces each secret in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its part. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
 
 ### Changing a key
 
@@ -905,7 +905,7 @@ sequenceDiagram
 - The old key ends every open line and unfinished call that uses it. The channel is off until the program has the new key. Messages wait meanwhile.
 - Orders that came with the old key and are still open become information, because somebody else may have sent them. The topics keep their right to orders for new messages.
 - Topics, purposes, the menu and waiting messages stay.
-- For a channel from a skill, the owner gets a new key from the provider and enters it in `legion`. The channel pauses during pairing. Post accepts a key only for the same account. It saves the key under a new reference and commits the pairing before deleting the old key. If the commit fails, it deletes the new key. When pairing ends the channel resumes with the saved key.
+- For a channel from a skill, the owner enters every secret again. The channel pauses during pairing. Post accepts the replacement only for the same account. It saves all secrets under one new reference and switches to that reference before deleting the old one. If a secret is missing or refused, or the commit fails, the channel resumes with its previous secrets.
 - A program cannot change its own key, because then a stolen key could lock the owner out.
 
 ## Protecting the door
@@ -960,8 +960,8 @@ The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wire
 
 1. In `plugins/legion/skills/legion-<kind>/`, write `SKILL.md` for the Guardian. Explain formatting, file types, sizes and limits. Copy the [manifest example](#a-channel-from-a-skill) into `channel.json`. Match its ID to the folder suffix and set `part` to the name of a Python package in that folder.
 2. Import sibling modules relatively at package load time. Each load reads the sources afresh. In `__init__.py` export a no-argument `Part` implementing [ChannelPart](../../plugins/legion/src/legion/services/post/skill.py). Use cancellable async calls with network timeouts. Release resources in `close`. Handle errors in your own background tasks. Keep diagnostics and keys out of output and files. Raise `KeyRefusedError` for a refused key. Use `ChannelError` for a short explanation the owner can act on. Legion logs the channel ID and error class once until a read or send succeeds.
-3. In `pair(steps)`, await `steps.ask(label, help_text, secret=True)` for the key. You cannot ask again for a wrong token. Show the account with `steps.show(text)`. Use `steps.wait(text)` while waiting. Call `steps.code(instructions)` for six digits. Consider only new messages of exactly six digits after removing spaces. Confirm the matching message at the provider so it cannot arrive as a letter. If that also drops earlier messages, tell the writer to send them again. Return `Identity` with the stable account, address, writer ID, unique user name in `person`, place ID and received code. Legion checks the code and asks “Is this you?” Back discards the pairing. **No** starts a fresh session with a new code.
-4. A separate instance runs the channel. In `open(key, place, folder)` restore the cursor, mode and topic IDs from the private folder. Return `Incoming(message, text, files)` from `read()`, or `None` when idle. Use stable message IDs, provider times and Legion topic IDs. Omit `sender` only for the owner's own words. A null, blank or named sender and forwarded text count as information.
+3. In `pair(steps)`, await `steps.ask(label, help_text, secret_name="name")` once per named secret. Use a different name for each secret and end pairing if the provider refuses one. Show the account with `steps.show(text)`. Use `steps.wait(text)` while waiting. Call `steps.code(instructions)` for six digits. Consider only new messages of exactly six digits after removing spaces. Confirm the matching message at the provider so it cannot arrive as a letter. If that also drops earlier messages, tell the writer to send them again. Return `Identity` with the stable account, address, writer ID, unique user name in `person`, place ID and received code. Legion checks the code and asks “Is this you?” Back discards the pairing. **No** starts a fresh session with a new code.
+4. A separate instance runs the channel. In `open(secrets, place, folder)` read each secret by its name and restore the cursor, mode and topic IDs from the private folder. Return `Incoming(message, text, files)` from `read()`, or `None` when idle. Use stable message IDs, provider times and Legion topic IDs. Omit `sender` only for the owner's own words. A null, blank or named sender and forwarded text count as information.
    - Supply an `IncomingFile` for each file. Give its stable provider `file_id`, display name, type, voice flag and async generator function `download(block_bytes)`. Start downloading only when called. Yield blocks up to that size. Post skips strangers and repeats, and measures size and SHA-256 as it writes. Raise `FileUnavailableError` when the file is permanently unavailable.
    - For an edit or a known limit, return `Refusal(id, writer, place, reason)`. Post checks the writer and place. In `acknowledge`, send any `receipt.answer` before advancing the cursor. A drop or permanent refusal counts as read. Strangers get no answer. Keep the cursor on temporary failure.
 5. Reading and sending run together. Several `send(delivery)` calls can run at once, one per topic. Neither has a fixed deadline. Legion allows a minute each for `open` and `acknowledge` and two seconds for `close`. It waits for cancelled calls to finish. Return `retry` or `failed` for a problem with one entry. Raise when the connection or the key is gone. Legion then gives the running deliveries up to a minute to finish. If a part of the message is already there, return `failed` with its IDs. The next call reports the connection.

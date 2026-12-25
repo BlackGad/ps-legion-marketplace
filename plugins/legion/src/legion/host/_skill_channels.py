@@ -64,7 +64,7 @@ class SkillChannels:
     async def stop(self) -> None:
         tasks = [runner.task for runner in self.runners.values()] + [pairing.task for pairing in self.pairings.values()]
         for pairing in self.pairings.values():
-            pairing.key = ""
+            pairing.secrets.clear()
         self.runners.clear()
         self.pairings.clear()
         await asyncio.gather(*(stop_task(task) for task in tasks))
@@ -100,16 +100,16 @@ class SkillChannels:
                 await asyncio.gather(pairing.task, return_exceptions=True)
             else:
                 await stop_task(pairing.task)
-        pairing.key = ""
+        pairing.secrets.clear()
         if self.pairings.pop(pairing.page.session, None) and resume and pairing.request.replace and pairing.page.step != "error":
             self.launch(pairing.request.id)
 
-    def begin(self, data: PairRequest, kind: Kind, key: str = "") -> PairPage:
+    def begin(self, data: PairRequest, kind: Kind, secrets: dict[str, str] | None = None) -> PairPage:
         def failed(session: str) -> None:
             if data.replace and session in self.pairings:
                 self.launch(data.id)
 
-        pairing = Pairing(data, kind, self.clock, self.library, self.storage.safe, failed, key)
+        pairing = Pairing(data, kind, self.clock, self.library, self.storage.safe, failed, secrets)
         self.pairings[pairing.page.session] = pairing
         return pairing.page
 
@@ -137,8 +137,8 @@ class SkillChannels:
             pairing.answer(data.answer.get_secret_value())
         elif data.action == "again" and pairing.page.step == "confirm":
             del self.pairings[data.session]
-            key, pairing.key = pairing.key, ""
-            return self.begin(pairing.request, pairing.kind, key)
+            secrets, pairing.secrets = pairing.secrets, {}
+            return self.begin(pairing.request, pairing.kind, secrets)
         elif data.action == "confirm":
             return await self.confirm(pairing)
         return pairing.page
@@ -149,7 +149,7 @@ class SkillChannels:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
         pairing.page = PairPage(session=session)
-        pairing.task = asyncio.create_task(self.door.work(partial(self.storage.save, self.door.require_post().catalog, channel, pairing.key, pairing.request.replace)))
+        pairing.task = asyncio.create_task(self.door.work(partial(self.storage.save, self.door.require_post().catalog, channel, pairing.secrets, pairing.request.replace)))
         resume = pairing.request.replace
         try:
             await pairing.task
@@ -160,10 +160,10 @@ class SkillChannels:
         except PostError:
             raise
         except Exception as error:
-            raise PostError(problem(error, pairing.key)) from None
+            raise PostError(problem(error, pairing.secrets.values())) from None
         finally:
             if pairing.page.step != "locked":
-                pairing.key = ""
+                pairing.secrets.clear()
                 if self.pairings.pop(session, None) and resume:
                     self.launch(channel.id)
         logging.getLogger("legion.post").info("Channel paired")

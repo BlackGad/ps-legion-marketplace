@@ -20,46 +20,50 @@ from legion.services.post.skill import Steps
 
 
 class Pairing:
-    def __init__(self, request: PairRequest, kind: Kind, clock: Callable[[], float], library: SkillLibrary, safe: Safe, failed: Callable[[str], None], key: str = "") -> None:
+    def __init__(self, request: PairRequest, kind: Kind, clock: Callable[[], float], library: SkillLibrary, safe: Safe, failed: Callable[[str], None], secrets: dict[str, str] | None = None) -> None:
         self.kind = kind
         self.request = request.model_copy(update={"answer": None})
         self.page = PairPage(session=uuid4().hex)
         self.clock = clock
         self.expires = clock() + 600  # A code starts them again. A closed window ends here.
         self.pending: asyncio.Future[str] | None = None
-        self.key = key
+        self.secrets = secrets if secrets is not None else {}
         self.channel: Channel | None = None
         self.task = asyncio.create_task(self.run(library, safe, failed))
 
-    async def ask(self, label: str, help_text: str, *, secret: bool = False) -> str:
-        if secret and self.key:
-            return self.key
+    async def ask(self, label: str, help_text: str, *, secret_name: str | None = None) -> str:
+        if secret_name is not None:
+            if not secret_name.strip():
+                raise ValueError
+            if secret_name in self.secrets:
+                return self.secrets[secret_name]
         self.pending = asyncio.get_running_loop().create_future()
-        self.page = self.page.model_copy(update={"step": "ask", "label": plain(label, self.key), "text": plain(help_text, self.key), "secret": secret})
+        self.page = self.page.model_copy(update={"step": "ask", "label": plain(label, self.secrets.values()), "text": plain(help_text, self.secrets.values()), "secret": secret_name is not None})
         try:
-            return await self.pending
+            value = await self.pending
+            if secret_name is not None:
+                self.secrets[secret_name] = value
+            return value
         finally:
             self.pending = None
 
     def answer(self, value: str) -> None:
         if self.pending is None or self.pending.done() or self.page.step != "ask" or not value:
             raise PostError("This question has ended")
-        if self.page.secret:
-            self.key = value
         self.pending.set_result(value)
         self.page = self.page.model_copy(update={"step": "wait", "label": "", "text": "Checking…", "secret": False})
 
     def show(self, text: str) -> None:
-        self.page = self.page.model_copy(update={"shown": plain(text, self.key)})
+        self.page = self.page.model_copy(update={"shown": plain(text, self.secrets.values())})
 
     def code(self, instructions: str) -> str:
         self.expires = self.clock() + 600
         digits = f"{secrets.randbelow(1_000_000):06}"
-        self.page = self.page.model_copy(update={"code": f"{digits[:3]} {digits[3:]}", "instructions": plain(instructions, self.key)})
+        self.page = self.page.model_copy(update={"code": f"{digits[:3]} {digits[3:]}", "instructions": plain(instructions, self.secrets.values())})
         return digits
 
     def wait(self, text: str) -> None:
-        self.page = self.page.model_copy(update={"step": "wait", "text": plain(text, self.key)})
+        self.page = self.page.model_copy(update={"step": "wait", "text": plain(text, self.secrets.values())})
 
     async def run(self, library: SkillLibrary, safe: Safe, failed: Callable[[str], None]) -> None:
         try:
@@ -79,10 +83,11 @@ class Pairing:
             if self.clock() >= self.expires or not self.page.code or proof.code.replace(" ", "") != self.page.code.replace(" ", ""):
                 self.page = PairPage(session=self.page.session, step="error", text="The code is wrong or has expired. Start again.")
                 return
+            secrets_used = self.secrets.values()
             fields = [proof.account, proof.writer, proof.place]
-            if not self.key or any(not value.strip() or len(value) > 256 or one_line(value) != value or self.key in value for value in fields):
+            if not self.secrets or any(not value.strip() or len(value) > 256 or one_line(value) != value or any(secret in value for secret in secrets_used) for value in fields):
                 raise ValueError
-            binding = Binding(kind=self.kind.id, title=self.kind.name, account=proof.account, address=short_name(plain(proof.address, self.key)), reference=uuid4().hex, revision=uuid4().hex)
+            binding = Binding(kind=self.kind.id, title=self.kind.name, account=proof.account, address=short_name(plain(proof.address, secrets_used)), reference=uuid4().hex, revision=uuid4().hex)
             self.channel = Channel(
                 id=self.request.id,
                 name=self.request.name or self.request.id,
@@ -92,11 +97,11 @@ class Pairing:
                 capabilities=self.kind.capabilities,
                 mode="simple" if "simple" in self.kind.capabilities.modes else "topics",
             )
-            self.page = PairPage(session=self.page.session, step="confirm", address=binding.address, person=f"{short_name(plain(proof.person, self.key))} ({proof.writer})", place=proof.place)
+            self.page = PairPage(session=self.page.session, step="confirm", address=binding.address, person=f"{short_name(plain(proof.person, secrets_used))} ({proof.writer})", place=proof.place)
         except Exception as error:
-            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.key, pairing=not self.request.replace))
+            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.secrets.values(), pairing=not self.request.replace))
         finally:
             if self.channel is None:
-                self.key = ""
+                self.secrets.clear()
             if self.page.step == "error":
                 failed(self.page.session)

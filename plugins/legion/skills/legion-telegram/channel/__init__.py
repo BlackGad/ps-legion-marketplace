@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -18,6 +19,9 @@ from .sender import Sender
 from .state import Storage
 
 
+BOT_FIELD = "bot_token"
+
+
 class Part:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None, wait: Wait = asyncio.sleep) -> None:
         self.transport = transport
@@ -25,12 +29,12 @@ class Part:
         self.client: Client | None = None
 
     async def pair(self, steps: Steps) -> Identity:
-        key = await steps.ask("Bot token", "Make a bot with @BotFather in Telegram and paste its token here.", secret=True)
+        key = await steps.ask("Bot token", "Make a bot with @BotFather in Telegram and paste its token here.", secret_name=BOT_FIELD)
         self.client = Client(key, self.transport, self.wait)
         return await pair(self.client, steps)
 
-    async def open(self, key: str, place: str, folder: Path) -> None:
-        self.client = Client(key, self.transport, self.wait)
+    async def open(self, secrets: Mapping[str, str], place: str, folder: Path) -> None:
+        self.client = Client(secrets[BOT_FIELD], self.transport, self.wait)
         storage = Storage(folder, int(place))
         self.reader = Reader(self.client, storage)
         self.sender = Sender(self.client, storage)

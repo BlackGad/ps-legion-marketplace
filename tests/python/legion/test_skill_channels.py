@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_hex
@@ -59,6 +59,8 @@ service = pages.service
 
 BASE = "/post/owner/channels"
 PAIR = BASE + "/pairing"
+API_KEY = "api"
+SIGNING_KEY = "signing"
 
 
 class MemorySafe:
@@ -98,6 +100,8 @@ class MemorySafe:
 class Lantern:
     safe: MemorySafe = field(default_factory=MemorySafe)
     key: str = field(default_factory=lambda: token_hex(16), repr=False)
+    second: str = field(default="", repr=False)
+    opened_with: dict[str, str] = field(default_factory=dict, repr=False)
     account: str = "light"
     now: float = 1
     results: list[Result] = field(default_factory=list)
@@ -130,14 +134,19 @@ class Lamp:
         self.server = server
 
     async def pair(self, steps: Steps) -> Identity:
-        key = await steps.ask("Lantern key", "Paste the key", secret=True)
+        key = await steps.ask("Lantern key", "Paste the key", secret_name=API_KEY)
+        second = ""
+        if self.server.second:
+            second = await steps.ask("Lantern signing key", "Paste the signing key", secret_name=SIGNING_KEY)
+            if second != self.server.second:
+                raise KeyRefusedError
         if self.server.fault == "pair":
             raise ValueError("address/" + key)
         if self.server.fault == "pair-key":
             raise KeyRefusedError
         if self.server.fault == "busy":
             raise ChannelError("Another  program reads this bot. " + key)
-        steps.show("Lamp\x1b[1m " + key)
+        steps.show(f"Lamp\x1b[1m {key} {second}")
         expected = steps.code("Send this code")
         steps.wait("Waiting for the code")
         while True:
@@ -146,7 +155,9 @@ class Lamp:
             if self.server.fault == "bad-proof" or received.replace(" ", "") == expected:
                 return Identity(self.server.account, "@lamp", "one", self.server.person, "home", received)
 
-    async def open(self, key: str, place: str, folder: Path) -> None:
+    async def open(self, secrets: Mapping[str, str], place: str, folder: Path) -> None:
+        key = secrets[API_KEY]
+        self.server.opened_with = dict(secrets)
         self.server.opened += 1
         if self.server.fault == "busy":
             raise ChannelError("Another  program reads this bot. " + key)
@@ -376,6 +387,53 @@ def test_safe_restart_and_refusal(lantern: Lantern, app: FastAPI, state: Service
         eventually(lambda: "key was refused" in resumed.get(BASE).text, "refused", timeout=4)
 
 
+def test_two_secrets_pair_and_change_together(client: TestClient, lantern: Lantern) -> None:
+    lantern.second = token_hex(16)
+
+    def start(*, replace: bool, second: str | None) -> str:
+        session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": "fern", "replace": replace}).json()["session"]
+        for label, help_text, answer in (
+            ("Lantern key", "Paste the key", lantern.key),
+            ("Lantern signing key", "Paste the signing key", second),
+        ):
+            page = poll(client, session, "ask")
+            assert (page["label"], page["text"], page["secret"]) == (label, help_text, True)
+            if answer is None:
+                client.post(PAIR, json={"action": "cancel", "session": session}).raise_for_status()
+                break
+            client.post(PAIR, json={"action": "answer", "session": session, "answer": answer}).raise_for_status()
+        return session
+
+    def save(session: str) -> None:
+        page = eventually(lambda: page if (page := poll(client, session, "wait"))["code"] else {}, "code")
+        if any(value in str(page) for value in (lantern.key, lantern.second)):
+            pytest.fail("A provider secret escaped")
+        lantern.reply(page["code"])
+        assert poll(client, session, "confirm")["person"] == "Alex (one)"
+        assert client.post(PAIR, json={"action": "confirm", "session": session}).json()["step"] == "connected"
+        expected = {API_KEY: lantern.key, SIGNING_KEY: lantern.second}
+        eventually(lambda: lantern.opened_with == expected, "both secrets used to open")
+
+    save(start(replace=False, second=lantern.second))
+    lantern.key, lantern.second = token_hex(16), token_hex(16)
+    save(start(replace=True, second=lantern.second))
+    saved = lantern.safe.saved.copy()
+    lantern.key, lantern.second = token_hex(16), token_hex(16)
+    opened = lantern.opened
+    start(replace=True, second=None)
+    eventually(lambda: lantern.opened > opened, "old channel resumed")
+    if lantern.safe.saved != saved:
+        pytest.fail("The saved secrets changed before a complete replacement")
+    opened = lantern.opened
+    session = start(replace=True, second=token_hex(16))
+    assert "refused" in poll(client, session, "error")["text"]
+    eventually(lambda: lantern.opened > opened, "old channel resumed")
+    if lantern.safe.saved != saved:
+        pytest.fail("The saved secrets changed before a complete replacement")
+    if lantern.opened_with != json.loads(next(iter(saved.values()))):
+        pytest.fail("The channel reopened without its saved secrets")
+
+
 def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
     lantern.fault = "pair"
     page = begin(client, lantern)
@@ -394,7 +452,7 @@ def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pyte
     lantern.account = "light"
     session = confirm(client, lantern, replace=True)
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
-    if lantern.key not in lantern.safe.saved.values():
+    if not any(lantern.key in json.loads(value).values() for value in lantern.safe.saved.values()):
         pytest.fail("New key was not saved")
 
 

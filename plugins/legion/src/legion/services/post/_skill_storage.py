@@ -1,4 +1,6 @@
+import json
 import logging
+from collections.abc import Mapping
 import shutil
 from contextlib import suppress
 from pathlib import Path
@@ -9,6 +11,7 @@ from legion.services.post._error import PostError
 from legion.services.post._safe import Safe
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_data import Binding, Channel
+from legion.services.post.skill import KeyRefusedError
 
 CLEANUP_WARNING = "The key may still be in the safe, so stop it at the provider."
 
@@ -50,10 +53,22 @@ class SkillStorage:
         except Exception:
             return False
 
-    def save(self, catalog: TopicCatalog, channel: Channel, key: str, replace_key: bool) -> None:
+    def read(self, reference: str) -> dict[str, str]:
+        saved = self.safe.read(reference)
+        if not saved:
+            raise KeyRefusedError
+        try:
+            secrets = json.loads(saved)
+        except ValueError:
+            raise KeyRefusedError from None
+        if not isinstance(secrets, dict) or not secrets or any(not name.strip() or not isinstance(value, str) or not value for name, value in secrets.items()):
+            raise KeyRefusedError
+        return secrets
+
+    def save(self, catalog: TopicCatalog, channel: Channel, secrets: Mapping[str, str], replace_key: bool) -> None:
         binding = channel.binding
         assert binding
-        self.safe.save(binding.reference, key)
+        self.safe.save(binding.reference, json.dumps(dict(secrets)))
         try:
             previous = catalog.connect(channel, replace_key=replace_key)
         except Exception:
