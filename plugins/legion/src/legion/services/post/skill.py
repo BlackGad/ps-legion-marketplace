@@ -24,7 +24,7 @@ class FileUnavailableError(Exception):
     pass
 
 
-class KeyRefusedError(Exception):
+class KeyRefusedError(ChannelError):
     pass
 
 

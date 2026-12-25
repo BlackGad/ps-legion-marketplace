@@ -1,42 +1,37 @@
 # Telegram
 
-**Not built.** This page says what the skill `legion-telegram` brings to [Post](post.md) as [a channel from a skill](post.md#a-channel-from-a-skill). The general code of Legion contains nothing about Telegram. Today's Telegram channel is described in [Channels](channels.md).
+**Built and tested in memory.** The [Telegram package](../../plugins/legion/skills/legion-telegram/channel/) implements [a channel from a skill](post.md#a-channel-from-a-skill). Only the [tests](../../tests/python/legion/test_telegram_part.py) install the example manifest. The shipped skill still serves [Channels](channels.md). The Post menu entry and the Guardian's writing guide are **not built**.
 
-## What the skill brings
+## Pairing and reading
 
-| Point | For Telegram |
-| --- | --- |
-| Name and description | "Telegram", "A bot of yours. You talk to Legion from your phone" |
-| [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, and the address such as `@my_test_bot`. Then it shows a code, and the owner sends it to the bot |
-| [Capabilities](post.md#capabilities) | All of them |
-| Reading | Asks Telegram for new messages. Only one reader per bot is possible |
-| Sending | Text, pictures, voice and files, up to 50 MB from a bot |
-| How to write | The formatting that Telegram understands, how pictures, voice and files look there, and the limits below |
-| Emojis | Only those that Telegram allows as a reaction. A bot can put one on each message |
-| Commands | All of them |
+The example offers “Telegram” with the description “A bot of yours. You talk to Legion from your phone”. It declares all [capabilities](post.md#capabilities).
 
-## Rules
+- [Pairing](post.md#pairing) asks for a hidden token with “Make a bot with @BotFather in Telegram and paste its token here.” It calls `getMe` and shows the bot's name and address.
+- Only a person in a private chat can send the matching code. Telegram confirms the code and all earlier updates when the part asks for the next one. The bot asks the person to continue in Legion and send earlier messages again. Legion asks for confirmation. Changing the key uses the same steps.
+- Telegram permits one long poll per bot. Stop any other reader first, including a reader from [Channels](channels.md). Telegram keeps updates for a limited time while the service is off.
+- The part asks for messages and edits. It saves the next offset in the channel's private `state.json` as Post acknowledges each update. A permanent refusal or a drop counts as read. A temporary failure before acknowledgment leaves the update for another try.
+- Post checks the writer and chat. Strangers get no answer. Forwarded messages and messages sent through another bot count as information. Replies name the original message unless it opened a topic.
+- Service notes pass quietly. An edit gets “Send it as a new message.” Unsupported content and files known to exceed 20 MB get a refusal. The bot tries a Post answer once, as a reply in the same topic. A failed reply still counts as read.
+- The part brings text, the largest photo, documents, audio, video and voice. A caption supplies the text. Each album item arrives separately. Post uses the stable file ID and requests downloads only for files it needs.
 
-- Only a private chat between the owner and the bot can be paired. In a group, others could read what Legion sends. The part of the chat outside all topics counts as one topic.
-- A corrected message changes nothing in Legion. The part returns a refusal. Only the paired owner gets "Send it as a new message".
-- Connecting or changing the key confirms everything written to the bot before the code. The bot asks the owner to send earlier messages again.
-- A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault it is read again.
-- A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md).
-- Telegram gives a bot files up to 20 MB and takes files up to 50 MB. The part knows these limits. It brings a refusal for an oversized incoming file. For an oversized outgoing file it returns `failed` with `max_bytes` for the Guardian.
-- A text over 4,096 characters is split into several messages. The part records every message ID and does not repeat a partially sent text.
-- Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
+## Sending
+
+- The bot sends text first as MarkdownV2. It tries plain text once if Telegram cannot parse the formatting. Each piece fits 4,096 UTF-16 units. The part prefers a paragraph break, then a line break, then a space.
+- Each file follows separately without a caption. JPEG, PNG and WebP up to 10 MB go as photos. Ogg, MP3 and M4A voice notes go as voice. Telegram gets a refused photo or voice note as a document. Other files go as documents. A file over 50 MB fails the entire delivery before sending, with `max_bytes` for the Guardian.
+- A rate limit pauses the current piece for Telegram's requested delay. A connection failure before the first piece can retry. An uncertain delivery is `unconfirmed`. The part returns known message IDs and does not restart a partial delivery.
+- The bot asks Telegram to set one reaction. Telegram decides whether it is allowed.
 
 ## Commands
 
 | Command | What happens in Telegram |
 | --- | --- |
-| `mode_update` | `setMySettings` with `has_topics_enabled`. The owner does not open Telegram's own settings |
-| `topic_add`, `topic_update` | The topic is created or renamed. Telegram's own ID of the topic goes back to Post |
-| `topic_delete` | The topic and its messages stay in Telegram. Someone who writes there is told that nobody reads it |
-| `menu_update` | The list of commands of the bot changes |
+| `mode_update` | `setMySettings` switches topic mode and disables topic creation by users |
+| `topic_add`, `topic_update` | The bot creates or renames a topic. After simple mode it uses the old topic again, or makes a new one if Telegram no longer has it. A name is cut at 128 characters. The part saves Telegram's thread ID and returns it to Post on creation |
+| `topic_delete` | The topic and messages stay in Telegram. Post answers there that nobody reads it |
+| `menu_update` | The bot replaces the chat's commands. Post's menu names already fit. Telegram sends a tap as the text `/name`, and Post knows it |
 
-The name and picture of the bot belong to @BotFather. Legion does not change them.
+Outside all threads is the unnamed topic. Unknown threads and old threads in simple mode get “Nobody reads this topic.” The bot's name and picture stay with @BotFather.
 
-## To try first
+## Real bot checks still needed
 
-Try topic creation, renaming, switching the mode, emojis, file limits and recovery after a stop with a test bot before relying on them. Telegram does not say what a person sees of the old topics in simple mode.
+Before offering this channel, try the token format and account display, pairing, the menu, creating and renaming topics, switching modes, replies, reactions, file formats and limits, and recovery after a stop with a test bot. Check what remains visible and writable in simple mode, whether an answer in simple mode names a thread, whether old topics work again after simple mode, and whether topics are still there after the owner clears the chat.

@@ -1,7 +1,8 @@
-# The one HTTPS client: certificates from the operating system store, redirects followed only over https.
+# Clients use the operating system certificate store. Only follow redirects over HTTPS.
 
 import ssl
 from pathlib import Path
+from urllib.request import getproxies, proxy_bypass
 from typing import Optional
 
 import httpx
@@ -29,9 +30,20 @@ def _require_https(request: httpx.Request) -> None:
         raise HttpsError(f"refusing a URL that is not https: {request.url}")
 
 
+def system_certificates() -> ssl.SSLContext:
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+def system_proxy(host: str) -> Optional[str]:
+    # A client with its own transport does not look for the proxy itself.
+    proxies = getproxies()
+    proxy = None if proxy_bypass(host) else proxies.get("https") or proxies.get("all")
+    return f"http://{proxy}" if proxy and "://" not in proxy else proxy
+
+
 def https_client(timeout: float, transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
     return httpx.Client(
-        verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+        verify=system_certificates(),
         follow_redirects=True,
         timeout=timeout,
         transport=transport,

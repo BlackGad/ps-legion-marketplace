@@ -1,0 +1,610 @@
+import asyncio
+import io
+import json
+import logging
+import re
+import shutil
+from collections import deque
+from collections.abc import AsyncIterator
+from pathlib import Path
+from secrets import choice
+from string import ascii_letters
+from threading import Event
+from typing import Any, Literal
+
+import httpx
+import pytest
+import test_skill_channels
+from conftest import REPO
+from fastapi.testclient import TestClient
+from legion.host._door import make_app
+from legion.host._post_door import PostDoor
+from legion.host._service_state import ServiceState
+from legion.services.post import (
+    Command,
+    Entry,
+    MailStore,
+    Manifest,
+    OutsideReceipt,
+    Part,
+    Result,
+)
+from legion.services.post._skill_library import SkillLibrary
+from legion.services.post.skill import (
+    ChannelError,
+    ChannelPart,
+    Delivery,
+    FileUnavailableError,
+    Incoming,
+    KeyRefusedError,
+    Refusal,
+)
+from legion.services.stores import Stores
+from test_skill_channels import (
+    BASE,
+    PAIR,
+    MemorySafe,
+    poll,
+    talk,
+)
+from waiting import eventually
+
+state = test_skill_channels.state
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+class Telegram(httpx.AsyncBaseTransport):
+    def __init__(self) -> None:
+        self.key = str(42) + ":" + "".join(choice(ascii_letters) for _ in range(32))
+        self.calls: list[str] = []
+        self.updates: list[dict] = []
+        self.sent: list[dict] = []
+        self.uploads: list[bytes] = []
+        self.faults: deque[int | type[httpx.HTTPError]] = deque()
+        self.topics: dict[int, str] = {}
+        self.enabled = False
+        self.menu: list[dict] = []
+        self.waits: list[float] = []
+        self.files: dict[str, bytes] = {}
+        self.reactions: list[dict] = []
+        self.offset = 0
+        self.closed = 0
+        self.pause_download = False
+        self.downloading = Event()
+
+    async def wait(self, seconds: float) -> None:
+        self.waits.append(seconds)
+
+    async def aclose(self) -> None:
+        self.closed += 1
+
+    def add(self, number: int, **data: Any) -> None:
+        edited = data.pop("edited", False)
+        message = {"message_id": number, "date": 123, "from": {"id": 7, "first_name": "Alex", "username": "alex", "is_bot": False}, "chat": {"id": 9, "type": "private"}, **data}
+        self.updates.append({"update_id": number + 100, "edited_message" if edited else "message": message})
+
+    @staticmethod
+    async def body(request: httpx.Request) -> bytes:
+        if "multipart" not in request.headers.get("content-type", ""):
+            return await request.aread()
+        assert isinstance(request.stream, httpx.AsyncByteStream)
+        chunks = [chunk async for chunk in request.stream]
+        assert all(len(chunk) <= Delivery.block_bytes for chunk in chunks)
+        return b"".join(chunks)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.telegram.org"
+        assert request.url.scheme == "https"
+        method = request.url.path.split("/")[-1]
+        self.calls.append(method)
+        if request.url.path not in {"/bot" + self.key + "/" + method, "/file/bot" + self.key + "/" + method}:
+            return failure(401)
+        body = await self.body(request)
+        if self.faults and (fault := self.faults.popleft()):
+            if isinstance(fault, int):
+                response = failure(fault, str(request.url))
+                response.extensions["reason_phrase"] = str(request.url).encode()
+                return response
+            raise fault(str(request.url))
+        if request.method == "GET":
+            if self.pause_download:
+                self.downloading.set()
+                await asyncio.Future()
+            return httpx.Response(200, content=self.files[method]) if method in self.files else failure(404)
+        data: dict
+        if "multipart" in request.headers["content-type"]:
+            assert int(request.headers["content-length"]) == len(body)
+            self.uploads.append(body)
+            data = {key.decode(): int(value) for key, value in re.findall(rb'name="(chat_id|message_thread_id)"\r\n\r\n(-?\d+)', body)}
+            assert b"caption" not in body
+        else:
+            data = json.loads(body)
+        if method == "getMe":
+            return success({"id": 42, "username": "test_bot", "first_name": "Lamp", "is_bot": True})
+        if method == "getUpdates":
+            assert data["allowed_updates"] == ["message", "edited_message"]
+            self.offset = data["offset"]
+            self.updates[:] = [u for u in self.updates if u["update_id"] >= self.offset]
+            if not self.updates and data["timeout"]:
+                await asyncio.sleep(0.01)  # wait-ok: simulate an idle long poll
+            return success(self.updates[:100])
+        return self.dispatch(method, data)
+
+    def dispatch(self, method: str, data: dict) -> httpx.Response:
+        if method == "getFile":
+            return success({"file_path": data["file_id"]}) if data["file_id"] in self.files else failure(400)
+        if method == "setMySettings":
+            assert data["allows_users_to_create_topics"] is False
+            self.enabled = data["has_topics_enabled"]
+            return success(True)
+        if method == "setMyCommands":
+            assert data["scope"] == {"type": "chat", "chat_id": 9}
+            if len(data["commands"]) > 100 or any(not re.fullmatch("[a-z0-9_]{1,32}", item["command"]) or not 1 <= len(item["description"]) <= 256 for item in data["commands"]):
+                return failure(400)
+            self.menu = data["commands"]
+            return success(True)
+        assert str(data["chat_id"]) == "9"
+        if "message_thread_id" in data and (not self.enabled or data["message_thread_id"] not in self.topics):
+            return failure(400)
+        if method == "createForumTopic":
+            if not self.enabled or not 1 <= len(data["name"]) <= 128:
+                return failure(400)
+            thread = 20 + len(self.topics)
+            self.topics[thread] = data["name"]
+            return success({"message_thread_id": thread})
+        if method == "editForumTopic":
+            if self.topics[data["message_thread_id"]] == data["name"]:
+                return failure(400, "Bad Request: TOPIC_NOT_MODIFIED")
+            self.topics[data["message_thread_id"]] = data["name"]
+            return success(True)
+        if method == "setMessageReaction":
+            self.reactions.append(data)
+            return success(True)
+        assert method in {"sendMessage", "sendVoice", "sendPhoto", "sendDocument"}
+        if method == "sendMessage":
+            if not data["text"].strip() or len(data["text"].encode("utf-16-le")) > 8192:
+                return failure(400)
+            if data.get("parse_mode") == "MarkdownV2" and "!" in data["text"]:
+                return failure(400, "Bad Request: can't parse entities")
+        self.sent.append(data)
+        return success({"message_id": len(self.sent)})
+
+
+def success(result: object) -> httpx.Response:
+    return httpx.Response(200, json={"ok": True, "result": result})
+
+
+def failure(code: int, description: str = "Rejected") -> httpx.Response:
+    return httpx.Response(code, json={"ok": False, "error_code": code, "description": description, "parameters": {"retry_after": 3}})
+
+
+@pytest.fixture
+def bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Telegram:
+    server = Telegram()
+    monkeypatch.setitem(globals(), "server", server)
+    folder = tmp_path / "skills/legion-telegram"
+    shutil.copytree(REPO / "plugins/legion/skills/legion-telegram/channel", folder / "channel")
+    (folder / "SKILL.md").write_text("Telegram")
+    design = (REPO / "docs/design/post.md").read_text(encoding="utf-8")
+    (folder / "channel.json").write_text(design.split("### A channel from a skill")[1].split("```json")[1].split("```")[0])
+    with (folder / "channel/__init__.py").open("a") as stream:
+        stream.write("\nfrom functools import partial\nfrom test_telegram_part import server\nPart=partial(Part, transport=server, wait=server.wait)\n")
+    return server
+
+
+def load(tmp_path: Path) -> ChannelPart:
+    library = SkillLibrary(tmp_path)
+    return library.load(library.kinds()["telegram"])
+
+
+def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    safe = MemorySafe()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1) as mail, PostDoor.open(Stores(tmp_path), lambda: mail) as door:
+        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=safe)
+        with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+            session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
+            assert poll(client, session, "ask")["secret"]
+            client.post(PAIR, json={"action": "answer", "session": session, "answer": bot.key})
+            page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
+            assert "@test_bot" in page["shown"]
+            code = page["code"]
+            bot.add(1, text="written before")
+            bot.add(2, text=code, chat={"id": -3, "type": "group"})
+            bot.add(3, text=code, **{"from": {"id": 8, "is_bot": True}})
+            bot.add(4, text=code)
+            bot.add(5, text="later", chat={"id": -3, "type": "group"})
+            confirm = poll(client, session, "confirm")
+            assert confirm["person"] == "Alex @alex (7)"
+            assert confirm["place"] == "9"
+            assert bot.offset == 105
+            assert "again" in bot.sent[0]["text"]
+            assert client.post(PAIR, json={"action": "confirm", "session": session}).json()["step"] == "connected"
+            assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
+            eventually(lambda: bot.enabled, "topics", timeout=5)
+            talk(mail, "t")
+            eventually(lambda: bot.topics, "created", timeout=5)
+            bot.add(6, text="hello", message_thread_id=20)
+            eventually(mail.inbox_envelopes, "letter", timeout=5)
+            assert mail.channel.dropped("fern") == 1
+            mail.outgoing.send_test("fern", "t", "topics")
+            eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
+            assert bot.sent[-1]["message_thread_id"] == 20
+            bot.pause_download = True
+            bot.files["report"] = b"resume"
+            bot.add(7, document={"file_id": "report", "file_unique_id": "unique", "file_name": "report"}, message_thread_id=20)
+            eventually(bot.downloading.is_set, "started the file", timeout=5)
+            hidden(bot, caplog.text + str(page) + str(confirm) + client.get(BASE).text)
+        assert bot.closed == 2
+        bot.pause_download = False
+        with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as resumed:
+            eventually(lambda: bot.offset == 108, "confirmed both updates", timeout=5)
+            assert len(mail.inbox_envelopes()) == 2
+            assert bot.calls.count("report") == 2
+            assert not resumed.get(BASE).json()[0]["failed"]
+        assert bot.closed == 3
+        hidden(bot, caplog.text)
+
+
+def hidden(bot: Telegram, text: str) -> None:
+    if bot.key in text:
+        pytest.fail("Bot key escaped")
+
+
+def message(text: str) -> Delivery:
+    return Delivery(Entry(id="e", kind="message", topic=None), Manifest(text=text))
+
+
+async def test_restart(tmp_path: Path, bot: Telegram) -> None:
+    bot.add(1, text="one")
+    bot.add(2, text="two")
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    first = await part.read()
+    assert isinstance(first, Incoming)
+    assert first.text == "one"
+    await part.acknowledge(first.message, OutsideReceipt(status="accepted"))
+    second = await part.read()
+    assert isinstance(second, Incoming)
+    assert second.text == "two"
+    assert bot.calls.count("getUpdates") == 1
+    await part.close()
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    assert await part.read() == second
+    await part.acknowledge(second.message, OutsideReceipt(status="accepted"))
+    assert await part.read() is None
+    assert bot.offset == 103
+    await part.close()
+
+
+async def test_partial_delivery(opened: ChannelPart, bot: Telegram) -> None:
+    bot.faults.extend([0, 429, httpx.ReadError])
+    assert await opened.send(message("a" * 4097)) == Result(status="unconfirmed", message_ids=["1"])
+    assert bot.waits == [3]
+
+
+@pytest.fixture
+async def opened(tmp_path: Path, bot: Telegram) -> AsyncIterator[ChannelPart]:
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    try:
+        yield part
+    finally:
+        await part.close()
+
+
+def command(change: Command, provider: str | None = None) -> Delivery:
+    return Delivery(Entry(id="e", kind="command", topic=change.topic, provider_topic=provider, command=change))
+
+
+async def accept(part: ChannelPart) -> Incoming:
+    incoming = await part.read()
+    assert isinstance(incoming, Incoming)
+    await part.acknowledge(incoming.message, OutsideReceipt(status="accepted"))
+    return incoming
+
+
+async def test_topics_and_menu(tmp_path: Path, bot: Telegram) -> None:
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    add = command(Command(kind="topic_add", topic="work", name="Work"))
+    assert await part.send(add) == Result(status="retry")
+    assert not bot.calls
+    assert await part.send(command(Command(kind="mode_update", mode="topics"))) == Result(status="done")
+    menu = Command.model_validate({"kind": "menu_update", "items": [{"name": "first_1", "text": "Try this"}]})
+    results = await asyncio.gather(part.send(add), part.send(command(menu)))
+    assert results == [Result(status="done", topic_id="20"), Result(status="done")]
+    assert bot.menu == [{"command": "first_1", "description": "Try this"}]
+    await part.close()
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    assert await part.send(add) == results[0]
+    assert bot.calls.count("createForumTopic") == 1
+    assert await part.send(command(Command(kind="topic_update", topic="work", name="Later"), "20")) == Result(status="done")
+    assert bot.topics == {20: "Later"}
+    bot.add(1, text="/first_1", message_thread_id=20, reply_to_message={"message_id": 99, "forum_topic_created": {}})
+    bot.add(2, text="/missing", reply_to_message={"message_id": 12})
+    bot.add(3, text="unknown", message_thread_id=90)
+    bot.add(4, text="gone", message_thread_id=20)
+    choice = await accept(part)
+    assert choice.text == "/first_1"
+    assert choice.message.answers is None
+    assert choice.message.topic == "work"
+    unknown = await accept(part)
+    assert unknown.message.topic is None
+    assert unknown.text == "/missing"
+    assert unknown.message.answers == "12"
+    assert await part.send(command(Command(kind="topic_delete", topic="work"), "20")) == Result(status="done")
+    assert bot.topics == {20: "Later"}
+    await part.close()
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    refusal = await part.read()
+    assert isinstance(refusal, Refusal)
+    assert refusal == Refusal("3", "7", "9", "Nobody reads this topic.")
+    await part.acknowledge(refusal, OutsideReceipt(status="dropped", answer=refusal.reason))
+    removed = await part.read()
+    assert isinstance(removed, Incoming)
+    assert removed.message.topic == "work"
+    await part.acknowledge(removed.message, OutsideReceipt(status="unread", answer="Nobody reads this topic."))
+    assert bot.sent == [{"chat_id": 9, "message_thread_id": 20, "text": "Nobody reads this topic.", "reply_parameters": {"message_id": 4}}]
+    assert await part.read() is None
+    await part.close()
+    hidden(bot, await asyncio.to_thread((tmp_path / "state.json").read_text))
+
+
+async def test_topics_come_back(opened: ChannelPart, bot: Telegram) -> None:
+    async def switch(mode: Literal["simple", "topics"]) -> None:
+        assert await opened.send(command(Command(kind="mode_update", mode=mode))) == Result(status="done")
+
+    async def add(name: str) -> Result:
+        return await opened.send(command(Command(kind="topic_add", topic="work", name=name)))
+
+    await switch("topics")
+    first = await add("Work")
+    # The first answer was lost, and the owner renamed the topic meanwhile.
+    assert await add("Later") == first
+    assert bot.topics == {20: "Later"}
+    bot.faults.append(503)
+    assert await add("Later") == Result(status="retry")
+    await switch("simple")
+    await switch("topics")
+    assert await add("Later") == first
+    del bot.topics[20]
+    bot.topics[30] = "Other"
+    assert (await add("L" * 200)).topic_id == "21"
+    assert bot.topics[21] == "L" * 128
+
+
+async def test_mode_and_place(tmp_path: Path, bot: Telegram) -> None:
+    part = load(tmp_path)
+    await part.open(bot.key, "9", tmp_path)
+    add = command(Command(kind="topic_add", topic="work", name="Work"))
+    await part.send(command(Command(kind="mode_update", mode="topics")))
+    await part.send(add)
+    await part.close()
+    part = load(tmp_path)
+    await part.open(bot.key, "10", tmp_path)
+    assert await part.send(add) == Result(status="retry")
+    await part.send(command(Command(kind="mode_update", mode="simple")))
+    assert not bot.enabled
+    bot.add(1, text="old", message_thread_id=20, chat={"id": 10, "type": "private"})
+    assert await part.read() == Refusal("1", "7", "10", "Nobody reads this topic.")
+    await part.close()
+
+
+async def test_refusals_and_notes(opened: ChannelPart, bot: Telegram) -> None:
+    bot.add(1, forum_topic_created={})
+    bot.add(2, pinned_message={})
+    bot.add(3, edited=True, text="changed")
+    bot.add(4, document={"file_size": 20 * 1024**2 + 1})
+    bot.add(5, location={})
+    bot.add(6, poll={})
+    bot.add(7, document={"file_name": "odd"})
+    for number in range(3, 8):
+        refusal = await opened.read()
+        assert isinstance(refusal, Refusal)
+        assert refusal.id == str(number)
+        if number == 3:
+            assert "new message" in refusal.reason
+        if number == 4:
+            assert "20 MB" in refusal.reason
+        bot.faults.append(429)
+        await opened.acknowledge(refusal, OutsideReceipt(status="dropped", answer=refusal.reason))
+    assert bot.calls.count("sendMessage") == 5
+    assert not bot.waits
+    assert await opened.read() is None
+    assert bot.offset == 108
+
+
+async def test_forwarded(opened: ChannelPart, bot: Telegram) -> None:
+    bot.add(1, text="x", forward_origin={"sender_user": {"first_name": "Ada"}})
+    bot.add(2, text="y", forward_origin={"type": "hidden_user"})
+    bot.add(3, text="z", via_bot={"first_name": "Other"})
+    for name in ("Ada", "", "Other"):
+        incoming = await accept(opened)
+        assert incoming.message.sender == name
+        assert not incoming.message.own_word
+
+
+async def test_album_and_files(opened: ChannelPart, bot: Telegram) -> None:
+    large = {"file_id": "large", "file_unique_id": "stable", "width": 10, "height": 10}
+    small = {**large, "file_id": "small", "width": 1}
+    bot.files["large"] = b"0123456789"
+    bot.add(1, photo=[large, small], media_group_id="a", caption="first")
+    bot.add(2, photo=[small], media_group_id="a")
+    first = await opened.read()
+    assert isinstance(first, Incoming)
+    assert first.message.id == "1"
+    assert first.message.written_at == 123
+    assert first.text == "first"
+    assert bot.calls == ["getUpdates"]
+    [item] = first.files
+    assert item.file_id == "stable"
+    assert [block async for block in item.download(4)] == [b"0123", b"4567", b"89"]
+    await opened.acknowledge(first.message, OutsideReceipt(status="accepted"))
+    assert (await accept(opened)).message.id == "2"
+    assert bot.calls == ["getUpdates", "getFile", "large"]
+    for number, kind in enumerate(["voice", "video", "audio", "document"], 3):
+        bot.add(number, **{kind: {"file_id": "missing", "file_unique_id": kind, "file_size": 20 * 1024**2, "file_name": "test", "mime_type": "audio/ogg"}})
+        incoming = await opened.read()
+        assert isinstance(incoming, Incoming)
+        [item] = incoming.files
+        assert item.voice == (kind == "voice")
+        assert item.display_name == "test"
+        assert item.type == "audio/ogg"
+        with pytest.raises(FileUnavailableError):
+            await anext(item.download(4))
+        await opened.acknowledge(incoming.message, OutsideReceipt(status="dropped"))
+
+
+@pytest.mark.parametrize("prefix", ["one\n\n", "one\n", "one ", "a" * 4095, "🐈" * 2048], ids=["paragraph", "line", "space", "hard", "utf16"])
+async def test_splitting(opened: ChannelPart, bot: Telegram, prefix: str) -> None:
+    text = prefix + "🐈" * 2000 + "!" * 96
+    assert await opened.send(message(text)) == Result(status="arrived", message_ids=["1", "2"])
+    assert bot.calls == ["sendMessage"] * 3
+    assert bot.sent[0]["parse_mode"] == "MarkdownV2"
+    assert bot.sent[0]["text"] == prefix
+    assert bot.sent[1]["text"] == text[len(prefix) :]
+    assert "parse_mode" not in bot.sent[1]
+
+
+def file(mime: str, *, size: int = 3, voice: bool = False) -> Part:
+    return Part(part_id="f", display_name="test", type=mime, voice=voice, digest="0" * 64, size=size)
+
+
+@pytest.mark.parametrize(
+    ("mime", "voice", "method"),
+    [
+        ("image/jpeg", False, "sendPhoto"),
+        ("image/png", False, "sendPhoto"),
+        ("image/webp", False, "sendPhoto"),
+        ("audio/ogg", True, "sendVoice"),
+        ("audio/mpeg", True, "sendVoice"),
+        ("audio/mp4", True, "sendVoice"),
+        ("audio/wav", True, "sendDocument"),
+        ("audio/ogg", False, "sendDocument"),
+    ],
+)
+async def test_upload(opened: ChannelPart, bot: Telegram, mime: str, voice: bool, method: str) -> None:
+    delivery = Delivery(message("").entry, Manifest(text="hello", parts=[file(mime, voice=voice)]), {"f": io.BytesIO(b"abc")})
+    assert await opened.send(delivery) == Result(status="arrived", message_ids=["1", "2"])
+    assert bot.calls == ["sendMessage", method]
+    assert b"abc" in bot.uploads[0]
+
+
+async def test_upload_limits_and_repeat(opened: ChannelPart, bot: Telegram) -> None:
+    oversized = file("image/jpeg", size=50 * 1024**2 + 1)
+    assert await opened.send(Delivery(message("").entry, Manifest(text="stop", parts=[oversized]))) == Result(status="failed", reason="too_large", max_bytes=50 * 1024**2)
+    assert not bot.calls
+    payload = b"x" * (Delivery.block_bytes + 1)
+    bot.faults.extend([400, 429])
+    delivery = Delivery(message("").entry, Manifest(text="", parts=[file("image/png", size=len(payload))]), {"f": io.BytesIO(payload)})
+    assert await opened.send(delivery) == Result(status="arrived", message_ids=["1"])
+    assert bot.calls == ["sendPhoto", "sendDocument", "sendDocument"]
+    assert payload in bot.uploads[-1]
+    assert bot.waits == [3]
+
+
+async def test_blank_pieces(opened: ChannelPart) -> None:
+    assert await opened.send(message("a" * 4096 + "\n")) == Result(status="arrived", message_ids=["1"])
+
+
+async def test_reaction(opened: ChannelPart, bot: Telegram) -> None:
+    entry = Delivery(Entry(id="e", kind="reaction", topic=None, message="33", emoji="🌊"))
+    assert await opened.send(entry) == Result(status="done")
+    assert bot.reactions == [{"chat_id": 9, "message_id": 33, "reaction": [{"type": "emoji", "emoji": "🌊"}]}]
+    bot.faults.append(400)
+    assert await opened.send(entry) == Result(status="failed", reason="unsupported")
+
+
+async def test_errors(opened: ChannelPart, bot: Telegram, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    for fault in (401, 404, 409):
+        bot.faults.append(fault)
+        with pytest.raises(ChannelError if fault == 409 else KeyRefusedError) as caught:
+            await opened.read()
+        bot.faults.append(fault)
+        assert await opened.send(message("x")) == Result(status="retry")
+        if fault == 409:
+            assert str(caught.value) == "Another program already reads this bot. Stop it there first."
+        hidden(bot, repr(caught.value))
+    for fault, status in {
+        httpx.ConnectError: "retry",
+        httpx.ConnectTimeout: "retry",
+        httpx.ProxyError: "retry",
+        httpx.WriteError: "unconfirmed",
+        httpx.ReadTimeout: "unconfirmed",
+        500: "unconfirmed",
+        400: "failed",
+        403: "failed",
+    }.items():
+        bot.faults.append(fault)
+        result = await opened.send(message("x"))
+        assert result.status == status
+        hidden(bot, str(result))
+    for fault in (400, httpx.ConnectError, 503):
+        bot.faults.extend([0, fault])
+        result = await opened.send(message("x" * 4097))
+        assert result.message_ids == [str(len(bot.sent))]
+        assert result.status == ("unconfirmed" if fault == 503 else "failed")
+    bot.faults.extend([0, 401])
+    assert await opened.send(message("x" * 4097)) == Result(status="failed", reason="unavailable", message_ids=[str(len(bot.sent))])
+    for fault in (httpx.ReadTimeout, 503):
+        bot.faults.append(fault)
+        assert await opened.send(command(Command(kind="mode_update", mode="topics"))) == Result(status="retry")
+    await opened.send(command(Command(kind="mode_update", mode="topics")))
+    bot.faults.append(503)
+    assert (await opened.send(command(Command(kind="topic_add", topic="work", name="Work")))).status == "failed"
+    hidden(bot, caplog.text)
+
+
+async def test_token(tmp_path: Path, bot: Telegram) -> None:
+    for key in ("", "a", bot.key + "/", bot.key + " ", bot.key + "?", bot.key + "\n", bot.key + ":"):
+        with pytest.raises(KeyRefusedError):
+            await load(tmp_path).open(key, "9", tmp_path)
+    assert not bot.calls
+    part = load(tmp_path)
+    await part.open(bot.key + "a", "9", tmp_path)
+    with pytest.raises(KeyRefusedError):
+        await part.read()
+    await part.close()
+
+
+async def test_files_in_topic_and_photo_limit(opened: ChannelPart, bot: Telegram) -> None:
+    await opened.send(command(Command(kind="mode_update", mode="topics")))
+    await opened.send(command(Command(kind="topic_add", topic="work", name="Work")))
+    payload = b"x" * (10 * 1024**2 + 1)
+    first = file("image/png", size=len(payload))
+    second = file("audio/ogg", voice=True).model_copy(update={"part_id": "v"})
+    entry = Entry(id="m", kind="message", topic="work")
+    delivery = Delivery(entry, Manifest(text="hello", parts=[first, second]), {"f": io.BytesIO(payload), "v": io.BytesIO(b"ogg")})
+    assert await opened.send(delivery) == Result(status="arrived", message_ids=["1", "2", "3"])
+    assert bot.calls[-3:] == ["sendMessage", "sendDocument", "sendVoice"]
+    assert [data["message_thread_id"] for data in bot.sent] == [20] * 3
+
+
+async def test_download_failure_is_private(opened: ChannelPart, bot: Telegram, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    bot.files["photo"] = b"ok"
+    bot.add(1, document={"file_id": "photo", "file_unique_id": "stable"})
+    incoming = await opened.read()
+    assert isinstance(incoming, Incoming)
+    [item] = incoming.files
+    bot.faults.extend([0, httpx.ReadError])
+    with pytest.raises(Exception) as caught:
+        await anext(item.download(4))
+    hidden(bot, str(caught.value))
+    assert [chunk async for chunk in item.download(4)] == [b"ok"]
+    again = await opened.read()
+    assert isinstance(again, Incoming)
+    assert again.message == incoming.message
+    assert bot.calls.count("getUpdates") == 1
+    hidden(bot, caplog.text)

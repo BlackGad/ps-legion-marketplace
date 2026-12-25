@@ -167,8 +167,8 @@ class Lamp:
         self.server.reads += 1
         if self.server.fault == "recover" and self.server.reads != 3:
             raise ValueError
-        if self.server.fault == "bad-key" and any(d.manifest for d in self.server.sent):
-            raise KeyRefusedError
+        if self.server.fault in {"offline", "bad-key"} and any(d.manifest for d in self.server.sent):
+            raise KeyRefusedError if self.server.fault == "bad-key" else ValueError
         if self.server.fault == "slow":
             try:
                 await asyncio.Future()
@@ -185,12 +185,14 @@ class Lamp:
         self.server.sent.append(delivery)
         if self.server.fault == "wrong-result":
             return Result(status="done" if delivery.manifest else "arrived")
+        if self.server.fault in {"offline", "bad-key"} and delivery.manifest:
+            await asyncio.sleep(0.5)  # wait-ok: reading fails while this delivery runs
         if self.server.fault == "send-refused" and delivery.manifest:
             raise KeyRefusedError
         for stream in delivery.files.values():
             while chunk := await asyncio.to_thread(stream.read, delivery.block_bytes):
                 self.server.chunks.append(chunk)
-        if delivery.entry.kind == "message" and (self.server.fault in {"hang", "slow", "bad-key"} or delivery.entry.topic == "slow"):
+        if delivery.entry.kind == "message" and (self.server.fault in {"hang", "slow"} or delivery.entry.topic == "slow"):
             try:
                 await asyncio.Future()
             except asyncio.CancelledError:
@@ -217,12 +219,15 @@ def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
                 "id": "lantern",
                 "name": "Lantern",
                 "description": "A light",
-                "part": "lamp.py",
+                "part": "lamp",
                 "capabilities": {"toLegion": ["text", "files", "menu"], "fromLegion": ["text", "files", "emojis"], "modes": ["topics", "simple"]},
             }
         )
     )
-    (folder / "lamp.py").write_text("from test_skill_channels import Lamp, server\ndef Part(): return Lamp(server)\n")
+    package = folder / "lamp"
+    package.mkdir()
+    (package / "__init__.py").write_text("from .light import Part")
+    (package / "light.py").write_text("from test_skill_channels import Lamp, server\ndef Part(): return Lamp(server)\n")
     monkeypatch.setitem(globals(), "server", server)
     return server
 
@@ -623,7 +628,7 @@ def test_parallel_topics(client: TestClient, lantern: Lantern, app: FastAPI) -> 
     assert len([d for d in lantern.sent if d.manifest and d.entry.topic == "slow"]) == 1
 
 
-@pytest.mark.parametrize("fault", ["bad-key", "send-refused", "wrong-result"])
+@pytest.mark.parametrize("fault", ["send-refused", "wrong-result"])
 def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
     lantern.fault = fault
     connect(client, lantern)
@@ -635,8 +640,33 @@ def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI
         assert client.get(BASE).json()[0]["failed"][0]["kind"] == "command"
     else:
         eventually(lambda: "key was refused" in client.get(BASE).text, "refusal shown", timeout=4)
-    if fault == "bad-key":
-        assert "send" in lantern.cancelled
+
+
+@pytest.mark.parametrize("fault", ["offline", "bad-key"])
+def test_a_failed_read_lets_a_running_delivery_finish(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
+    lantern.fault = fault
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: [entry for entry in mail.outgoing.history("fern") if entry.kind == "message"], "delivered", timeout=6)
+    assert not client.get(BASE).json()[0]["unconfirmed"]
+
+
+def test_a_waiting_message_does_not_repeat_the_warning(client: TestClient, lantern: Lantern, app: FastAPI, caplog: pytest.LogCaptureFixture) -> None:
+    lantern.fault = "offline"
+    lantern.results = [Result(status="retry")] * 9
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    mail.outgoing.send_test("fern", None, "simple")
+
+    def tried_three_times() -> bool:
+        lantern.now += 1  # A retry is planned only after its attempt, so the clock runs while waiting.
+        return len(lantern.results) <= 6
+
+    eventually(tried_three_times, "tried", timeout=16)
+    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 1
 
 
 def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
@@ -928,3 +958,17 @@ def test_failed_change_resumes_and_absent_key_deletes(client: TestClient, lanter
     lantern.safe.saved.clear()
     assert client.request("DELETE", BASE + "/fern", json={"ends": []}).status_code == 204
     assert lantern.opened == 2
+
+
+def test_package_reloads_relative_imports(tmp_path: Path, lantern: Lantern) -> None:
+    library = SkillLibrary(tmp_path)
+    kind = library.kinds()["lantern"]
+    assert isinstance(library.load(kind), Lamp)
+    source = tmp_path / "skills/legion-lantern/lamp/light.py"
+    source.write_text(source.read_text().replace("Lamp(server)", "None"))
+    assert library.load(kind) is None
+    assert not lantern.safe.saved
+    manifest = source.parents[1] / "channel.json"
+    manifest.write_text(manifest.read_text().replace('"lamp"', '"lamp.py"'))
+    (manifest.parent / "lamp.py").write_text("raise AssertionError")
+    assert not library.kinds()

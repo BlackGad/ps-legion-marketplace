@@ -1,5 +1,7 @@
+import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from uuid import uuid4
 
 from pydantic import Field, field_validator
 
@@ -14,7 +16,7 @@ class Kind(PostData):
     name: str
     description: str
     capabilities: Capabilities
-    part: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*\.py$")
+    part: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
     @field_validator("name", "description")
     @classmethod
@@ -37,17 +39,26 @@ class SkillLibrary:
                 if folder.name != f"legion-{kind.id}" or not caps.modes or not (caps.incoming or caps.outgoing):
                     continue
                 skill_file(folder, "SKILL.md")
-                skill_file(folder, kind.part)
+                skill_file(folder / kind.part, "__init__.py")
                 found[kind.id] = kind
             except (ValueError, OSError):
                 continue
         return found
 
     def load(self, kind: Kind) -> ChannelPart:
-        path = skill_file(self.root / "skills" / f"legion-{kind.id}", kind.part)
-        spec = spec_from_file_location(f"legion_channel_{kind.id}", path)
+        folder = self.root / "skills" / f"legion-{kind.id}" / kind.part
+        path = skill_file(folder, "__init__.py")
+        name = f"legion_channel_{uuid4().hex}"
+        spec = spec_from_file_location(name, path, submodule_search_locations=[str(folder)])
         if spec is None or spec.loader is None:
             raise ImportError
         module = module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module.Part()
+        # Each load has its own name, so it reads the files anew. Relative imports find the package here.
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+            return module.Part()
+        finally:
+            for key in sys.modules.copy():
+                if key == name or key.startswith(name + "."):
+                    sys.modules.pop(key, None)
