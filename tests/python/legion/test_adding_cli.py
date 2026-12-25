@@ -1183,8 +1183,15 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
         start(Stores(tmp_path), request.model_copy(update={"id": "again", "resume": request.id}), fixture_caller(tmp_path))
 
 
-@pytest.mark.parametrize(("saved", "args"), [({}, []), ({"format": "compact"}, ["--compact"]), ({"format": "removed", "old_option": True}, [])])
-def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: dict[str, object], args: list[str]) -> None:
+@pytest.mark.parametrize(
+    ("saved", "damaged_schema", "args"),
+    [({}, False, []), ({"format": "compact"}, False, ["--compact"]), ({"format": "removed", "old_option": True}, False, []), ({"format": "compact"}, True, [])],
+)
+def test_fixture_plan_passes_dispatch_admission(
+    sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: dict[str, object], damaged_schema: bool, args: list[str]
+) -> None:
+    if damaged_schema:
+        (packaged_fixture / "plugins/legion/skills/legion-fixture/member.options.json").write_text("{", encoding="utf-8")
     program = tmp_path / "bin" / EXECUTABLE
     program.parent.mkdir()
     program.touch()

@@ -10,15 +10,18 @@ class MemberOptions(BaseModel):
     format: Literal["plain", "compact"] = Field("plain", title="Format", description="How the sample client prints its answer.")
 
 
-if __name__ == "__main__":
-    request = json.load(sys.stdin)
-    if request["call"] != "start":
-        sys.exit("expected a start call")
-    options = MemberOptions.model_validate(request["options"])
+def start(request: dict, options: MemberOptions) -> dict:
     run = request["run"]
     folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
     session = request["resume"]
     args = ["reopen", session] if session else ["work"]
     if options.format == "compact":
         args.append("--compact")
-    print(json.dumps({"args": [*args, "--brief", str(folder / "brief.md")], "stdin": "none", "fallback": "stdout", **({"session": session} if session else {})}))
+    return {"args": [*args, "--brief", str(folder / "brief.md")], "stdin": "none", "fallback": "stdout", **({"session": session} if session else {})}
+
+
+if __name__ == "__main__":
+    request = json.load(sys.stdin)
+    if request["call"] != "start":
+        sys.exit("expected a start call")
+    print(json.dumps(start(request, MemberOptions.model_validate(request["options"]))))

@@ -157,7 +157,12 @@ def _member_schemas(skills: Path) -> dict[Path, bytes]:
         options = runpy.run_path(str(script)).get("MemberOptions")
         if not isinstance(options, type) or not issubclass(options, BaseModel):
             raise TypeError(f"{script} needs a MemberOptions model")
-        outputs[output] = (json.dumps(options.model_json_schema(), ensure_ascii=False, indent=2) + "\n").encode()
+        schema = options.model_json_schema()
+        for name, field in schema["properties"].items():
+            default = field.get("default")
+            if not ((field.get("type") == "boolean" and isinstance(default, bool)) or (field.get("type") == "string" and isinstance(default, str) and default in field.get("enum", []))):
+                raise ValueError(f"{script}: member option {name!r} needs a default and must be a switch or an inline list of string choices")
+        outputs[output] = (json.dumps(schema, ensure_ascii=False, indent=2) + "\n").encode()
     return outputs
 
 

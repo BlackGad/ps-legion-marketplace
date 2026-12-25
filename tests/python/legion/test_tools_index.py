@@ -167,6 +167,25 @@ def test_invalid_hook_outputs_are_refused(generator: ModuleType, plugin: Path, m
 
 
 @pytest.mark.parametrize(
+    "field",
+    ['mode: Literal["plain", "compact"]', "mode: Mode = Mode.PLAIN"],
+)
+def test_generation_refuses_unsupported_member_options(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    script = plugin / "skills/legion-codex/member.py"
+    script.write_text(
+        "from enum import Enum\nfrom typing import Literal\nfrom pydantic import BaseModel\n"
+        'class Mode(str, Enum):\n    PLAIN = "plain"\n    COMPACT = "compact"\n'
+        f"class MemberOptions(BaseModel):\n    {field}\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(generator.main)
+    assert result.exit_code == 1
+    assert "member option 'mode'" in result.output
+    assert not (plugin / "tools.json").exists()
+
+
+@pytest.mark.parametrize(
     ("reference", "root_env"),
     [
         ("${OTHER_ROOT}/hooks/session_start.py", "CLAUDE_PLUGIN_ROOT"),

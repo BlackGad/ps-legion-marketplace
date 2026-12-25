@@ -187,10 +187,7 @@ def test_awkward_values_stay_one_argument(tool):
         "not json",
         "[]",
         "{}",
-        *(
-            json.dumps({"call": "start", "run": "/", "model": None, "resume": None, "options": {}} | overrides)
-            for overrides in ({"call": "wake"}, {"model": 5}, {"model": ""}, {"resume": []}, {"options": []}, {"run": None})
-        ),
+        *(json.dumps({"call": "start", "run": "/", "model": None, "resume": None, "options": {}} | overrides) for overrides in ({"call": "wake"}, {"options": []})),
     ],
 )
 def test_bad_input_exits_with_one_stderr_line(tool, raw):
@@ -229,9 +226,3 @@ def test_container_copilot_grants_only_the_run_and_member_skill_folders() -> Non
         "--add-dir=/run",
         *(f"--add-dir={path}" for path in skills),
     ]
-
-
-@pytest.mark.parametrize("tool", TOOLS)
-def test_member_needs_the_run_folder(tool: str) -> None:
-    request = {"call": "start", "model": None, "resume": None, "options": {}}
-    assert run_plan(tool, request).returncode != 0

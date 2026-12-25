@@ -19,13 +19,15 @@ def tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: 
 
     saved = (settings.tool_options or {}).get(role, {}).get(tool.id, {})
     options: dict[str, str | bool] = {}
-    for name, field in properties.items():
-        if not isinstance(field, dict):
-            continue
-        default = field.get("default")
-        choice = saved.get(name, default)
-        if field.get("type") == "boolean" and isinstance(default, bool):
-            options[name] = choice if isinstance(choice, bool) else default
-        elif field.get("type") == "string" and isinstance(default, str) and isinstance(allowed := field.get("enum"), list) and default in allowed:
-            options[name] = choice if isinstance(choice, str) and choice in allowed else default
+    try:
+        for name, field in properties.items():
+            default = field["default"]
+            choice = saved.get(name, default)
+            if field["type"] == "boolean":
+                options[name] = choice if isinstance(choice, bool) else default
+            else:
+                allowed = field["enum"]
+                options[name] = choice if isinstance(choice, str) and choice in allowed else default
+    except (KeyError, TypeError):
+        return {}
     return options

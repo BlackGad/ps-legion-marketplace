@@ -192,7 +192,10 @@ def selected_account(home: Path, id: str) -> Agent | None:
 
 
 def account_and_worker(home: Path, id: str) -> tuple[Agent, ResolvedWorker] | None:
-    settings = _settings_io.load(home)
+    return _account_and_worker(_settings_io.load(home), id)
+
+
+def _account_and_worker(settings: PersonalisationSettings, id: str) -> tuple[Agent, ResolvedWorker] | None:
     agent = next((agent for agent in settings.agents if agent.id == id), None)
     return (agent, resolve_worker(settings, agent.worker)) if agent is not None else None
 
@@ -852,10 +855,10 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
         with ExitStack() as staged:
             try:
                 settings = _settings_io.load(home)
-                agent = next((agent for agent in settings.agents if agent.id == request.account), None)
-                if agent is None:
+                selected = _account_and_worker(settings, request.account)
+                if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
-                worker = resolve_worker(settings, agent.worker)
+                agent, worker = selected
                 tool = get_tool(agent.tool)
                 if tool.member is None:
                     raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")

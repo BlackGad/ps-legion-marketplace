@@ -704,6 +704,7 @@ class Runner:
             member = json.loads(
                 self.run(
                     [str(self.uv), "run", "--project", str(plugin), "--frozen", "--quiet", "python", "-I", "-X", "utf8", str(plugin / "skills/legion-codex/member.py")],
+                    env={**self.env, "UV_PROJECT_ENVIRONMENT": str(self.work / "python-env")},
                     answers=request,
                 )
             )["args"]
