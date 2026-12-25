@@ -15,7 +15,7 @@ from starlette.types import (
 from legion.host._post_refusal import post_refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
-from legion.services.post import PostError
+from legion.services.post.letters import PostError
 
 
 class LocalGuard:

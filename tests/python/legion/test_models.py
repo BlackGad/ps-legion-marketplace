@@ -22,7 +22,7 @@ from legion.core._settings_models import (
     ssh_alias,
 )
 from legion.core._validate import check_text, problem_line, read_channel
-from legion.services.post._skill_library import SkillLibrary
+from legion.services.post.channels import SkillLibrary
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"

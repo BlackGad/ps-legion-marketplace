@@ -39,17 +39,17 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import (
     CapabilitySwitch,
     ChannelChange,
     ChannelEnds,
     ChannelOverview,
     Mode,
-    PostError,
     TopicCatalog,
     TopicChange,
     TopicStatus,
 )
+from legion.services.post.letters import PostError
 
 _KEY_STATES = {"connected": "works", "waiting": "waiting for the program", "expired": "expired, change the key", "off": "no key"}
 
@@ -239,8 +239,8 @@ class ChannelPage:
                 kind = next((item for item in self.client.kinds() if item.id == channel.kind), None)
                 if not kind:
                     return PageStep("Install the channel skill")
-                changed = PairPageFlow(self.client, kind, color=self.color).show(channel.id, channel.channel.name, replace=True)
-                return PageStep("Key changed" if changed else "")
+                page = PairPageFlow(self.client, kind, color=self.color).show(channel.id, channel.channel.name, replace=True)
+                return PageStep(page.text or "Key changed") if page else PageStep()
             access = self.client.replace_key(channel.id)
         except PostError as error:
             return PageStep(str(error))

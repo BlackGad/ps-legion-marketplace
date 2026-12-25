@@ -11,7 +11,7 @@ from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
-from legion.services.post import Mailbox, PostError
+from legion.services.post.letters import Mailbox, PostError
 from legion.mcp import _inbox_tools
 from legion.mcp.server import call
 from post_fixtures import caller, mailbox

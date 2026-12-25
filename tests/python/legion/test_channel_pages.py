@@ -23,15 +23,15 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import (
     Capabilities,
     ChannelOverview,
-    MailStore,
     Mode,
     Pick,
     Topic,
     TopicChange,
 )
+from legion.services.post.letters import MailStore
 from legion.services.stores import Stores
 from post_fixtures import mailbox
 from prompt_toolkit.application import get_app_session

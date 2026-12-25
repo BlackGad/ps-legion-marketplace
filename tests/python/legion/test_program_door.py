@@ -21,19 +21,19 @@ from legion.host._post_notices import PostNotices
 from legion.host._post_summary import mail_summary
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
-from legion.services.post import (
+from legion.services.post.channels import (
     Capabilities,
     Channel,
+    Message as PostMessage,
+    Topic,
+    TopicStatus,
+)
+from legion.services.post.letters import (
     MailStore,
     Manifest,
     Part,
     PostError,
     Reader,
-    Topic,
-    TopicStatus,
-)
-from legion.services.post import (
-    Message as PostMessage,
 )
 from legion.services.stores import Stores
 from missing_safe import MissingSafe

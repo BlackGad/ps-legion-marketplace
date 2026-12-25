@@ -38,14 +38,14 @@ from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import (
     ChannelOverview,
+    orders_count_note,
     Pick,
-    PostError,
     TopicChange,
     TopicStatus,
-    orders_count_note,
 )
+from legion.services.post.letters import PostError
 
 _TEXTS = {
     "what_to_send": ("What to send", "Only messages that fit are sent. Empty means everything."),

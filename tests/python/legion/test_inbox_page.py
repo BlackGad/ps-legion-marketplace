@@ -23,16 +23,17 @@ from legion.host._service_state import ServiceState
 from legion.mcp.server import call
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import OutsideMessage, Topic
+from legion.services.post.letters import (
+    InboxListing,
+    InboxRequest,
+    InboxRow,
     Mailbox,
     MailStore,
     Manifest,
-    OutsideMessage,
     PostError,
     Reader,
-    Topic,
 )
-from legion.services.post._inbox_models import InboxListing, InboxRequest, InboxRow
 from legion.services.stores import Stores
 from post_fixtures import caller, mailbox
 from prompt_toolkit.application import get_app_session
@@ -315,7 +316,7 @@ def test_topic_letter_is_visible_on_pages_and_in_json(
     repo = inbox.client.home / "project"
     repo.mkdir()
     post.catalog.save_topic("example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
-    channel = TestChannel(post.channel, "example")
+    channel = TestChannel(post, "example")
     channel.establish_topics()
     message = OutsideMessage(id="reports-1", topic="bug", writer="owner", place="paired", sender="Site forms", written_at=datetime.now(UTC).timestamp())
     letter = channel.bring(message, Manifest(text="Search\tresults\u00a0are missing 👩\u200d💻."))

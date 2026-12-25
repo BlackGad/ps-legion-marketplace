@@ -14,8 +14,7 @@ from legion.console._page import Page, confirm_danger
 from legion.core import _settings_io
 from legion.core._settings_models import MAX_FINISHED_LETTER_DAYS
 from legion.host._post_client import PostClient
-from legion.services.post import PostError
-from legion.services.post._inbox_models import ExpiringLetters, InboxRequest
+from legion.services.post.letters import ExpiringLetters, InboxRequest, PostError
 
 _WRONG = f"Type a whole number of days from 1 to {MAX_FINISHED_LETTER_DAYS}."
 

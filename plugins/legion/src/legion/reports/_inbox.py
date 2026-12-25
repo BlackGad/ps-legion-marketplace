@@ -5,8 +5,7 @@ from legion.reports._inbox_view import guardian_names, inbox_view
 from legion.reports._report import Reading, report_errors
 from legion.console import View
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import PostError
-from legion.services.post._inbox_models import InboxListing
+from legion.services.post.letters import InboxListing, PostError
 
 
 class InboxReport:

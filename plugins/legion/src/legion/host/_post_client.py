@@ -23,26 +23,22 @@ from legion.host._post_refusal import (
 )
 from legion.host._post_submission import PostSubmission, TopicSubmission
 from legion.host._service_folder import ServiceFolder
-from legion.services.post import (
+from legion.services.post.channels import Filters, OrderAnswer, SendReceipt
+from legion.services.post.letters import (
+    BLOCK_BYTES,
     Envelope,
-    Filters,
-    Letter,
-    Mailbox,
-    MailView,
-    Manifest,
-    OrderAnswer,
-    Part,
-    PostError,
-    SendReceipt,
-)
-from legion.services.post._inbox_models import (
     ExpiringLetters,
     InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRequest,
+    Letter,
+    Mailbox,
+    MailView,
+    Manifest,
+    Part,
+    PostError,
 )
-from legion.services.post._manifest import BLOCK_BYTES
 from legion.services.sessions._session import CALL_ID_PATTERN
 
 LETTERS = "/post/letters"

@@ -5,7 +5,8 @@ from contextlib import contextmanager
 from keyring.backend import KeyringBackend
 from keyring.errors import KeyringLocked
 
-from legion.services.post._safe import SafeLockedError, SafeMissingError
+from legion.services.post.channels import SafeLockedError, SafeMissingError
+from legion.services.post.letters import PostError
 
 # Name the system's own safe. Keyring could otherwise pick a plugin that writes a plain file.
 if sys.platform == "win32":
@@ -19,12 +20,14 @@ USER = "legion"
 
 
 @contextmanager
-def safe_errors() -> Iterator[None]:
+def safe_errors(*, writing: bool = False) -> Iterator[None]:
     try:
         yield
     except KeyringLocked:
         raise SafeLockedError from None
     except Exception:
+        if writing:
+            raise PostError("The safe did not accept the key.") from None
         raise SafeMissingError from None
 
 
@@ -39,7 +42,7 @@ class SystemSafe:
         return f"Legion channel {reference}"
 
     def save(self, reference: str, key: str) -> None:
-        with safe_errors():
+        with safe_errors(writing=True):
             self.backend.set_password(self.name(reference), USER, key)
 
     def read(self, reference: str) -> str | None:

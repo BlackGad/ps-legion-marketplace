@@ -1,8 +1,7 @@
 from pydantic import BaseModel, ValidationError
 from starlette.requests import ClientDisconnect, Request
 
-from legion.services.post import PostError
-from legion.services.post._manifest import METADATA_LIMIT
+from legion.services.post.letters import METADATA_LIMIT, PostError
 
 
 async def read_metadata(request: Request) -> bytearray:

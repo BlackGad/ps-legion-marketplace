@@ -1,5 +1,6 @@
 import asyncio
-from collections.abc import Coroutine
+import re
+from collections.abc import Collection, Coroutine
 from contextlib import suppress
 from typing import Any
 
@@ -13,11 +14,18 @@ REFUSED = "The key was refused. Change the key."
 FAILED = "The channel could not connect. Try again."
 
 
-def plain(text: str, key: str) -> str:
-    return one_line(text.replace(key, "[hidden]") if key else text)[:500]
+def hide_secrets(text: str, secrets: Collection[str]) -> str:
+    if not secrets:
+        return text
+    pattern = "|".join(re.escape(value) for value in sorted(secrets, key=len, reverse=True))
+    return re.sub(pattern, "[hidden]", text)
 
 
-def problem(error: Exception, key: str = "", *, pairing: bool = False) -> str:
+def plain(text: str, secrets: Collection[str]) -> str:
+    return one_line(hide_secrets(text, secrets))[:500]
+
+
+def problem(error: Exception, secrets: Collection[str] = (), *, pairing: bool = False) -> str:
     # Never include provider diagnostics. Even a request address can contain the key.
     if isinstance(error, SafeMissingError):
         return NO_SAFE
@@ -26,7 +34,7 @@ def problem(error: Exception, key: str = "", *, pairing: bool = False) -> str:
     if isinstance(error, KeyRefusedError):
         return "The key was refused. Start again with a different key." if pairing else REFUSED
     if isinstance(error, ChannelError):
-        return plain(str(error), key) or FAILED
+        return plain(str(error), secrets) or FAILED
     return FAILED
 
 

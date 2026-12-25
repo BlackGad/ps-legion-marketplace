@@ -12,9 +12,8 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
 from legion.reports._channel_view import CAPABILITY_GROUPS
-from legion.services.post import PostError
-from legion.services.post._pair_data import PairPage
-from legion.services.post._skill_library import Kind
+from legion.services.post.channels import Kind, PairPage
+from legion.services.post.letters import PostError
 
 
 class PairPageFlow:
@@ -23,7 +22,7 @@ class PairPageFlow:
         self.kind = kind
         self.color = color
 
-    def show(self, channel: str, name: str, *, replace: bool = False) -> bool:
+    def show(self, channel: str, name: str, *, replace: bool = False) -> PairPage | None:
         page = self.client.pair(action="start", id=channel, name=name, kind=self.kind.id, replace=replace)
         title = Section(("Change the key / " if replace else "Connect a channel / ") + self.kind.name)
         pause = ["The channel pauses while you change the key."] if replace else []
@@ -35,7 +34,7 @@ class PairPageFlow:
                     view = View([title, Lines([*pause, page.shown, page.text]), Section(page.label)])
                     answer = Page(view, color=self.color).read(secret=page.secret)
                     if not answer:
-                        return False
+                        return None
                     page = self.client.pair(action="answer", session=page.session, answer=answer)
                     del answer
                 elif page.step == "confirm":
@@ -46,14 +45,14 @@ class PairPageFlow:
                     ]
                     choice = Page(view, [ActionGroup(actions, "Is this you?")], color=self.color).choose(first=False)
                     if not choice:
-                        return False
+                        return None
                     page = self.client.pair(action=choice() or "cancel", session=page.session)
                 else:
                     changed = self.wait(title, page)
                     if not changed:
-                        return False
+                        return None
                     page = changed
-            return True
+            return page
         finally:
             if page.step != "connected":
                 with suppress(PostError):

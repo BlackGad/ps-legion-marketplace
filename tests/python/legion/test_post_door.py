@@ -28,19 +28,21 @@ from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import (
     Capabilities,
     Channel,
-    Mailbox,
-    MailStore,
-    Manifest,
     OutsideMessage,
-    PostError,
-    Reader,
     Result,
     Topic,
 )
-from legion.services.post._error import PostCode
+from legion.services.post.letters import (
+    Mailbox,
+    MailStore,
+    Manifest,
+    PostCode,
+    PostError,
+    Reader,
+)
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores

@@ -91,17 +91,20 @@ from legion.services.lifecycle import (
     _targets,
     _uninstall,
 )
-from legion.services.post import (
+from legion.services.post.channels import (
+    Binding,
     Capabilities,
     Channel,
+    Result as DeliveryResult,
+    Topic,
+)
+from legion.services.post.letters import (
     Mailbox,
     MailStore,
     Manifest,
     Reader,
-    Topic,
+    STORE_FORMAT,
 )
-from legion.services.post import Result as DeliveryResult
-from legion.services.post._store_format import STORE_FORMAT
 from legion.services.workers import _container
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
@@ -1543,7 +1546,8 @@ def test_update_ignores_the_format_of_the_only_plugin_copy_being_replaced(lifecy
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("skill_channel", [False, True])
+def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, skill_channel: bool) -> None:
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     marker = lifecycle.source / "plugins/legion/post-format.txt"
@@ -1554,10 +1558,12 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: str(STORE_FORMAT).encode("ascii"))
     with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
-        post.catalog.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps))
+        binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first") if skill_channel else None
+        post.catalog.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding))
 
     output = lifecycle.invoke("update", "--yes").output
     ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")
+    assert ("Stop their old keys at the provider." in output) == skill_channel
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

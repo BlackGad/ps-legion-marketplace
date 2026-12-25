@@ -18,23 +18,23 @@ from legion.mcp._paging import (
 from legion.mcp._progress import progress_sender
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder
-from legion.services.post import (
-    Envelope,
+from legion.services.post.channels import (
     Filters,
-    Letter,
-    Mailbox,
     OrderAnswer,
-    PostError,
     ReceiptFields,
     SendReceipt,
 )
-from legion.services.post._inbox_models import (
-    REVISION_PATTERN,
+from legion.services.post.letters import (
+    Envelope,
     InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRequest,
     InboxSelection,
+    Letter,
+    Mailbox,
+    PostError,
+    REVISION_PATTERN,
 )
 from legion.services.repository._repository import require_launch
 

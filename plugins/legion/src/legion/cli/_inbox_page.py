@@ -34,17 +34,17 @@ from legion.core._text import safe_text
 from legion.host._post_client import PostClient
 from legion.host._post_refusal import PostRefusalError
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import PostError
-from legion.services.post._inbox import finished_matches
-from legion.services.post._inbox_models import (
+from legion.services.post.letters import (
+    finished_matches,
     InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRequest,
     InboxRow,
     InboxSelection,
+    Part,
+    PostError,
 )
-from legion.services.post._part import Part
 
 type InboxMutation = Literal["give", "put_back", "delete"]
 

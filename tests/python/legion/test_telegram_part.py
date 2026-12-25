@@ -20,20 +20,19 @@ from fastapi.testclient import TestClient
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
+from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
-from legion.services.post import (
-    Command,
+from legion.services.post.channels import (
     Entry,
-    MailStore,
-    Manifest,
     OutsideReceipt,
-    Part,
     Result,
+    SkillLibrary,
 )
-from legion.services.post._skill_library import SkillLibrary
+from legion.services.post.letters import MailStore, Manifest, Part
 from legion.services.post.skill import (
     ChannelError,
     ChannelPart,
+    Command,
     Delivery,
     FileUnavailableError,
     Incoming,
@@ -208,8 +207,12 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
     caplog.set_level(logging.DEBUG)
     safe = MemorySafe()
     stores = Stores(tmp_path)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1) as mail, PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door:
-        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=safe)
+    events = ProgramEvents()
+    with (
+        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
+        PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+    ):
+        app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=safe)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
             assert poll(client, session, "ask")["secret"]
@@ -267,7 +270,7 @@ async def test_restart(tmp_path: Path, bot: Telegram) -> None:
     bot.add(1, text="one")
     bot.add(2, text="two")
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     first = await part.read()
     assert isinstance(first, Incoming)
     assert first.text == "one"
@@ -278,7 +281,7 @@ async def test_restart(tmp_path: Path, bot: Telegram) -> None:
     assert bot.calls.count("getUpdates") == 1
     await part.close()
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     assert await part.read() == second
     await part.acknowledge(second.message, OutsideReceipt(status="accepted"))
     assert await part.read() is None
@@ -295,7 +298,7 @@ async def test_partial_delivery(opened: ChannelPart, bot: Telegram) -> None:
 @pytest.fixture
 async def opened(tmp_path: Path, bot: Telegram) -> AsyncIterator[ChannelPart]:
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     try:
         yield part
     finally:
@@ -315,7 +318,7 @@ async def accept(part: ChannelPart) -> Incoming:
 
 async def test_topics_and_menu(tmp_path: Path, bot: Telegram) -> None:
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     add = command(Command(kind="topic_add", topic="work", name="Work"))
     assert await part.send(add) == Result(status="retry")
     assert not bot.calls
@@ -326,7 +329,7 @@ async def test_topics_and_menu(tmp_path: Path, bot: Telegram) -> None:
     assert bot.menu == [{"command": "first_1", "description": "Try this"}]
     await part.close()
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     assert await part.send(add) == results[0]
     assert bot.calls.count("createForumTopic") == 1
     assert await part.send(command(Command(kind="topic_update", topic="work", name="Later"), "20")) == Result(status="done")
@@ -347,7 +350,7 @@ async def test_topics_and_menu(tmp_path: Path, bot: Telegram) -> None:
     assert bot.topics == {20: "Later"}
     await part.close()
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     refusal = await part.read()
     assert isinstance(refusal, Refusal)
     assert refusal == Refusal("3", "7", "9", "Nobody reads this topic.")
@@ -387,13 +390,13 @@ async def test_topics_come_back(opened: ChannelPart, bot: Telegram) -> None:
 
 async def test_mode_and_place(tmp_path: Path, bot: Telegram) -> None:
     part = load(tmp_path)
-    await part.open(bot.key, "9", tmp_path)
+    await part.open({"bot_token": bot.key}, "9", tmp_path)
     add = command(Command(kind="topic_add", topic="work", name="Work"))
     await part.send(command(Command(kind="mode_update", mode="topics")))
     await part.send(add)
     await part.close()
     part = load(tmp_path)
-    await part.open(bot.key, "10", tmp_path)
+    await part.open({"bot_token": bot.key}, "10", tmp_path)
     assert await part.send(add) == Result(status="retry")
     await part.send(command(Command(kind="mode_update", mode="simple")))
     assert not bot.enabled
@@ -571,10 +574,10 @@ async def test_errors(opened: ChannelPart, bot: Telegram, caplog: pytest.LogCapt
 async def test_token(tmp_path: Path, bot: Telegram) -> None:
     for key in ("", "a", bot.key + "/", bot.key + " ", bot.key + "?", bot.key + "\n", bot.key + ":"):
         with pytest.raises(KeyRefusedError):
-            await load(tmp_path).open(key, "9", tmp_path)
+            await load(tmp_path).open({"bot_token": key}, "9", tmp_path)
     assert not bot.calls
     part = load(tmp_path)
-    await part.open(bot.key + "a", "9", tmp_path)
+    await part.open({"bot_token": bot.key + "a"}, "9", tmp_path)
     with pytest.raises(KeyRefusedError):
         await part.read()
     await part.close()

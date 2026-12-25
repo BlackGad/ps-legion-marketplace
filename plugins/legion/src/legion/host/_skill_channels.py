@@ -9,29 +9,36 @@ from fastapi import FastAPI, Request
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.host._post_door import PostDoor
 from legion.host._post_metadata import read_post_data
-from legion.services.post import PostError, ReportAction
-from legion.services.post._pair_data import PairPage, PairRequest
-from legion.services.post._pairing import Pairing
-from legion.services.post._skill_calls import problem
-from legion.services.post._topic_data import Binding
-from legion.services.post._safe import SafeLockedError
-from legion.services.post._skill_storage import CLEANUP_WARNING, SkillStorage
-from legion.services.post._skill_library import Kind, SkillLibrary
-from legion.services.post._skill_runner import SkillRunner
+from legion.services.post.channels import (
+    Binding,
+    CLEANUP_WARNING,
+    Kind,
+    Pairing,
+    PairPage,
+    PairRequest,
+    problem,
+    ReportAction,
+    SafeLockedError,
+    SkillLibrary,
+    SkillRunner,
+    SkillStorage,
+)
+from legion.services.post.letters import PostError
 
 
-async def stop_task(task: asyncio.Task[None]) -> None:
+async def stop_task(task: asyncio.Task[bool | None]) -> None:
     if not task.cancelling():
         task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
 
 class SkillChannels:
-    def __init__(self, door: PostDoor, replies: MenuReplies, library: SkillLibrary, storage: SkillStorage, clock: Callable[[], float] = monotonic) -> None:
+    def __init__(self, door: PostDoor, replies: MenuReplies, library: SkillLibrary, storage: SkillStorage, change: Callable[[str], asyncio.Event], clock: Callable[[], float] = monotonic) -> None:
         self.door = door
         self.replies = replies
         self.library = library
         self.storage = storage
+        self.change = change
         self.clock = clock
         self.pairings: dict[str, Pairing] = {}
         self.runners: dict[str, SkillRunner] = {}
@@ -52,7 +59,7 @@ class SkillChannels:
                     self.launch(channel.id)
 
     def launch(self, channel: str) -> None:
-        self.runners[channel] = SkillRunner(self.door.require_post(), channel, self.library, self.storage, self.answer, self.door.work)
+        self.runners[channel] = SkillRunner(self.door.require_post(), channel, self.library, self.storage, self.answer, self.door.work, self.change)
 
     def answer(self, channel: str, topic: str | None, epoch: str | None, action: ReportAction) -> None:
         self.replies.ask(MenuQuestion(channel, topic, epoch, action))
@@ -64,7 +71,7 @@ class SkillChannels:
     async def stop(self) -> None:
         tasks = [runner.task for runner in self.runners.values()] + [pairing.task for pairing in self.pairings.values()]
         for pairing in self.pairings.values():
-            pairing.key = ""
+            pairing.secrets.clear()
         self.runners.clear()
         self.pairings.clear()
         await asyncio.gather(*(stop_task(task) for task in tasks))
@@ -100,16 +107,16 @@ class SkillChannels:
                 await asyncio.gather(pairing.task, return_exceptions=True)
             else:
                 await stop_task(pairing.task)
-        pairing.key = ""
+        pairing.secrets.clear()
         if self.pairings.pop(pairing.page.session, None) and resume and pairing.request.replace and pairing.page.step != "error":
             self.launch(pairing.request.id)
 
-    def begin(self, data: PairRequest, kind: Kind, key: str = "") -> PairPage:
+    def begin(self, data: PairRequest, kind: Kind, secrets: dict[str, str] | None = None) -> PairPage:
         def failed(session: str) -> None:
             if data.replace and session in self.pairings:
                 self.launch(data.id)
 
-        pairing = Pairing(data, kind, self.clock, self.library, self.storage.safe, failed, key)
+        pairing = Pairing(data, kind, self.clock, self.library, self.storage.safe, failed, secrets)
         self.pairings[pairing.page.session] = pairing
         return pairing.page
 
@@ -137,8 +144,8 @@ class SkillChannels:
             pairing.answer(data.answer.get_secret_value())
         elif data.action == "again" and pairing.page.step == "confirm":
             del self.pairings[data.session]
-            key, pairing.key = pairing.key, ""
-            return self.begin(pairing.request, pairing.kind, key)
+            secrets, pairing.secrets = pairing.secrets, {}
+            return self.begin(pairing.request, pairing.kind, secrets)
         elif data.action == "confirm":
             return await self.confirm(pairing)
         return pairing.page
@@ -149,10 +156,11 @@ class SkillChannels:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
         pairing.page = PairPage(session=session)
-        pairing.task = asyncio.create_task(self.door.work(partial(self.storage.save, self.door.require_post().catalog, channel, pairing.key, pairing.request.replace)))
+        save = partial(self.storage.save, self.door.require_post().catalog, channel, pairing.secrets.copy(), pairing.request.replace)
+        pairing.task = asyncio.create_task(self.door.work(save))
         resume = pairing.request.replace
         try:
-            await pairing.task
+            removed = await pairing.task
             resume = True
         except SafeLockedError as error:
             pairing.page = PairPage(session=session, step="locked", text=problem(error))
@@ -160,11 +168,11 @@ class SkillChannels:
         except PostError:
             raise
         except Exception as error:
-            raise PostError(problem(error, pairing.key)) from None
+            raise PostError(problem(error, pairing.secrets.values())) from None
         finally:
             if pairing.page.step != "locked":
-                pairing.key = ""
+                pairing.secrets.clear()
                 if self.pairings.pop(session, None) and resume:
                     self.launch(channel.id)
         logging.getLogger("legion.post").info("Channel paired")
-        return PairPage(session=session, step="connected")
+        return PairPage(session=session, step="connected", text="" if removed else CLEANUP_WARNING)

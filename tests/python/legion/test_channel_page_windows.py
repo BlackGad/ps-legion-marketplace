@@ -10,12 +10,8 @@ from fastapi.testclient import TestClient
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
-    Channel,
-    MailStore,
-    PostError,
-    Topic,
-)
+from legion.services.post.channels import Channel, Topic
+from legion.services.post.letters import MailStore, PostError
 from post_fixtures import mailbox
 from test_channel_pages import (
     DOWN,

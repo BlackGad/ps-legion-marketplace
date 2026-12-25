@@ -20,9 +20,9 @@ from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
-from legion.services.post._safe import Safe
-from legion.services.post._system_safe import SystemSafe
-from legion.services.post import Post, register_post
+from legion.host._system_safe import SystemSafe
+from legion.services.post.channels import Safe
+from legion.services.post.letters import Post, register_post
 from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 

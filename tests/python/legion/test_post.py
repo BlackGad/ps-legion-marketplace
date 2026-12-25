@@ -15,9 +15,12 @@ from uuid import uuid4
 import pytest
 from legion.core._home import settings_path
 from legion.core._plugin import PLUGIN_ROOT
-from legion.services.post import (
-    Capabilities,
-    Channel,
+from legion.services.post.channels import Capabilities, Channel
+from legion.services.post.letters import (
+    FORMAT_FILE,
+    Inbox,
+    InboxRequest,
+    InboxSelection,
     Mailbox,
     MailStore,
     Manifest,
@@ -26,10 +29,8 @@ from legion.services.post import (
     PostError,
     Reader,
     register_post,
+    STORE_FORMAT,
 )
-from legion.services.post._inbox import Inbox
-from legion.services.post._inbox_models import InboxRequest, InboxSelection
-from legion.services.post._store_format import FORMAT_FILE, STORE_FORMAT
 from ps.di import DI
 from pydantic import ValidationError
 

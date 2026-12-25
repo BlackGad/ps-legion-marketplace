@@ -4,8 +4,7 @@ from collections.abc import Iterator
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from legion.services.post._attachment import Attachment
-from legion.services.post._manifest import BLOCK_BYTES
+from legion.services.post.letters import Attachment, BLOCK_BYTES
 
 _MEDIA_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})")

@@ -18,16 +18,18 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
 from legion.services.sessions._session_store import SessionStore
-from legion.services.post import (
+from legion.services.post.channels import (
     Capabilities,
     Channel,
+    OutsideMessage,
+    Result,
+    Topic,
+)
+from legion.services.post.letters import (
     Mailbox,
     MailStore,
     Manifest,
-    OutsideMessage,
     Reader,
-    Result,
-    Topic,
 )
 from post_fixtures import CALL_HEADER, caller, mailbox
 from test_post_topics import TestChannel, add_channel
@@ -95,7 +97,7 @@ def text_only_channel(post: MailStore) -> None:
 
 def establish(post: MailStore, *channels: str) -> None:
     for channel in channels:
-        TestChannel(post.channel, channel).establish_topics()
+        TestChannel(post, channel).establish_topics()
 
 
 def text_ids(listing: dict[str, Any], *wanted: str) -> list[str]:
@@ -216,7 +218,7 @@ def test_a_name_from_a_topic_stays_one_quoted_line(post: MailStore, session: Ses
     post.catalog.save_topic("example", Topic(id="talk", name=name, purpose="talk", guardians=frozenset({"keeper"})))
     establish(post, "example")
     message = OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock(), sender="Reader\x01\u202e" + "y" * 200)
-    TestChannel(post.channel, "example").bring(message)
+    TestChannel(post, "example").bring(message)
 
     context = session.context_with("Can you look?")
     [line] = [line for line in context.splitlines() if "Can you look?" in line]
@@ -262,7 +264,7 @@ def test_a_reply_after_a_changed_list_is_retried_unchanged(post: MailStore, sess
     add_channel(post, "example")
     post.catalog.save_topic("example", Topic(id="talk", name="talk", purpose="talk", guardians=frozenset({"keeper"})))
     establish(post, "example")
-    letter = TestChannel(post.channel, "example").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock())).letter_id
+    letter = TestChannel(post, "example").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock())).letter_id
     assert letter is not None
     session.data("inbox_write", action="take", letter_id=letter)
     filters: Callable[..., Any] = post.topics.filters
@@ -315,18 +317,16 @@ def test_topics_that_are_slow_or_fail_do_not_hide_the_letters(post: MailStore, s
         release.set()
 
 
-@pytest.mark.parametrize("slow", ["caller", "topics"])
-def test_a_slower_first_answer_still_brings_the_topics(post: MailStore, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+def test_a_slow_check_of_the_caller_leaves_the_topics_their_time(post: MailStore, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     add_channel(post, "example")
     add_topics(post, ("example", "broken", BROKEN))
-    target, name = (SessionStore, "read") if slow == "caller" else (post.topics, "preview")
-    real: Callable[..., Any] = getattr(target, name)
+    read = SessionStore.read
 
     def late(*arguments: Any) -> Any:
-        sleep(0.15)  # wait-ok: a cold disk or a busy computer
-        return real(*arguments)
+        sleep(0.4)  # wait-ok: longer than the topics may take
+        return read(*arguments)
 
-    monkeypatch.setattr(target, name, late)
+    monkeypatch.setattr(SessionStore, "read", late)
     assert BROKEN in summary_with_a_letter(post, client, session, None)
 
 

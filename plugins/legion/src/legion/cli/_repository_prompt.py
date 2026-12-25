@@ -13,7 +13,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._place import repository_root
-from legion.services.post import PostError
+from legion.services.post.letters import PostError
 
 
 class RepositoryPrompt:

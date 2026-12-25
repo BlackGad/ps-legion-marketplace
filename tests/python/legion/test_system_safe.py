@@ -5,8 +5,9 @@ import sys
 import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import InitError, KeyringLocked, PasswordDeleteError
-from legion.services.post._safe import SafeLockedError, SafeMissingError
-from legion.services.post._system_safe import SystemSafe
+from legion.host._system_safe import SystemSafe
+from legion.services.post.channels import SafeLockedError, SafeMissingError
+from legion.services.post.letters import PostError
 
 
 if sys.platform != "win32":
@@ -50,16 +51,24 @@ def test_a_locked_and_a_missing_safe_are_told_apart(fault: Exception, expected: 
     backend = Backend()
     backend.fault = fault
     safe = SystemSafe(backend)
-    for action in (lambda: safe.save("one", "key"), lambda: safe.read("one"), lambda: safe.delete("one")):
+    for action in (lambda: safe.read("one"), lambda: safe.delete("one")):
         with pytest.raises(expected) as caught:
             action()
         assert "secret" not in str(caught.value)
 
 
+def test_a_failed_write_says_the_safe_refused_the_key() -> None:
+    backend = Backend()
+    safe = SystemSafe(backend)
+    backend.fault = OSError("provider details")
+    with pytest.raises(PostError, match=r"^The safe did not accept the key\.$"):
+        safe.save("one", "key")
+
+
 _USE_THE_SAFE = """
 from uuid import uuid4
 
-from legion.services.post._system_safe import SystemSafe
+from legion.host._system_safe import SystemSafe
 
 safe = SystemSafe()
 reference = uuid4().hex

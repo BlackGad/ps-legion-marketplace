@@ -10,7 +10,7 @@ from types import FrameType
 from typing import Optional
 
 import uvicorn
-from legion.services.post._safe import Safe
+from legion.services.post.channels import Safe
 
 from legion.core._service_contract import LOOPBACK, SHUTDOWN_SECONDS
 from legion.host._door import make_app

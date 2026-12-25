@@ -1,7 +1,11 @@
 from collections.abc import Iterator
 
-from legion.services.post import Part, Result
-from legion.services.post.skill import ChannelError, Delivery
+from legion.services.post.skill import (
+    ChannelError,
+    Delivery,
+    Part,
+    Result,
+)
 
 from .client import (
     MB,

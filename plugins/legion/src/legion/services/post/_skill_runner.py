@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
 
@@ -28,10 +28,11 @@ type MenuAnswer = Callable[[str, str | None, str | None, ReportAction], None]
 
 
 class SkillRunner:
-    def __init__(self, post: Post, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work) -> None:
+    def __init__(self, post: Post, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work, change: Callable[[str], asyncio.Event]) -> None:
         self.post = post
         self.channel = channel
         self.work = work
+        self.change = change
         self.library = library
         self.storage = storage
         self.answer = answer
@@ -45,7 +46,7 @@ class SkillRunner:
     async def run(self) -> None:
         self.delay = 1
         while True:
-            key = ""
+            secrets: dict[str, str] = {}
             try:
                 await self.work(partial(self.post.outgoing.interrupted, self.channel))
                 channel = await self.work(partial(self.post.catalog.configuration, self.channel))
@@ -61,43 +62,46 @@ class SkillRunner:
                     self.state = "Choose a supported mode"
                     await asyncio.sleep(2)
                     continue
-                key = await asyncio.to_thread(self.storage.safe.read, channel.binding.reference) or ""
-                if not key:
-                    raise KeyRefusedError
+                secrets = await asyncio.to_thread(self.storage.read, channel.binding.reference)
                 self.inbox = SkillInbox(self.post.channel, config, self.work)
-                await self.connect(kind, key, config.place or "")
+                await self.connect(kind, secrets, config.place or "")
             except Exception as error:
-                state = problem(error, key)
+                state = problem(error, secrets.values())
                 if self.state != state:
                     logging.getLogger("legion.post").warning("Channel %s: %s", self.channel, type(error).__name__)
                     self.state = state
                 if isinstance(error, KeyRefusedError) or (isinstance(error, PostError) and error.code == "missing"):
                     return
-            finally:
-                key = ""
             await asyncio.sleep(self.delay)
             self.delay = min(60, self.delay * 2)
 
-    async def connect(self, kind: Kind, key: str, place: str) -> None:
+    async def connect(self, kind: Kind, secrets: Mapping[str, str], place: str) -> None:
         folder = await self.work(partial(self.storage.folder, self.channel))
         part = await self.work(partial(self.library.load, kind))
         try:
-            await call_part(part.open(key, place, folder), seconds=60)
-            await self.serve(part, key)
+            await call_part(part.open(secrets, place, folder), seconds=60)
+            await self.serve(part, secrets)
         finally:
             await close_part(part)
 
-    async def serve(self, part: ChannelPart, key: str) -> None:
-        reading = asyncio.create_task(self.receive(part, key))
+    async def serve(self, part: ChannelPart, secrets: Mapping[str, str]) -> None:
+        reading = asyncio.create_task(self.receive(part, secrets))
         sending: dict[str | None, asyncio.Task[None]] = {}
         try:
             while True:
+                # Subscribe before reading so a write during the scan wakes us too.
+                change = self.change(self.channel)
                 entries = await self.work(partial(self.post.outgoing.ready, self.channel))
                 for entry in entries:
                     if entry.topic not in sending:
                         sending[entry.topic] = asyncio.create_task(self.send(part, entry))
-                done, _ = await asyncio.wait([reading, *sending.values()], timeout=1, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
+                wake = asyncio.create_task(change.wait())
+                try:
+                    done, _ = await asyncio.wait([wake, reading, *sending.values()], return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    wake.cancel()
+                    await asyncio.gather(wake, return_exceptions=True)
+                for task in done - {wake}:
                     task.result()
                 sending = {topic: task for topic, task in sending.items() if task not in done}
         except Exception:
@@ -136,7 +140,7 @@ class SkillRunner:
         streams = {item.part_id: files.enter_context(pack.open_part(index, item).stream) for index, item in enumerate(pack.manifest.parts)}
         return Delivery(entry, pack.manifest, streams)
 
-    async def receive(self, part: ChannelPart, key: str) -> None:
+    async def receive(self, part: ChannelPart, secrets: Mapping[str, str]) -> None:
         while True:
             incoming = await call_part(part.read())
             self.healthy()
@@ -145,7 +149,7 @@ class SkillRunner:
                 continue
             while True:
                 try:
-                    receipt = await self.inbox.bring(incoming, key)
+                    receipt = await self.inbox.bring(incoming, secrets.values())
                     break
                 except PostError as error:
                     if error.code != "rate":

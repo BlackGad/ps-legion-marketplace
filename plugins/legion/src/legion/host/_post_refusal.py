@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
 
-from legion.services.post._error import PostCode, PostError
+from legion.services.post.letters import PostCode, PostError
 
 POST_STATUSES: dict[PostCode, int] = {
     "invalid": 400,

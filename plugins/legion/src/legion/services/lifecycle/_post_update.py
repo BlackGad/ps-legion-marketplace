@@ -10,10 +10,15 @@ from legion.core import _http
 from legion.core._home import same_path
 from legion.services.lifecycle._errors import LifecycleError
 from legion.services.lifecycle._targets import LEGION_PATH, MarketplaceOrigin
-from legion.services.post._error import PostError
-from legion.services.post._pack_files import POST_FOLDER
-from legion.services.post._store_format import FORMAT_FILE, parse_format, read_plugin_format
-from legion.services.post._store_summary import check_store_format, store_recovery
+from legion.services.post.letters import (
+    check_store_format,
+    FORMAT_FILE,
+    parse_format,
+    POST_FOLDER,
+    PostError,
+    read_plugin_format,
+    store_recovery,
+)
 
 
 def _read_format(source: Path | MarketplaceOrigin) -> int | None:

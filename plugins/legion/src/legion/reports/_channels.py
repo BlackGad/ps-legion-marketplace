@@ -15,7 +15,8 @@ from legion.core._validate import problem_line
 from legion.host._channel_client import ChannelClient
 from legion.host._service_folder import ServiceFolder
 from legion.services.channels._status import ChannelStatus, channel_status, channel_token_warnings
-from legion.services.post import ChannelOverview, PostError
+from legion.services.post.channels import ChannelOverview
+from legion.services.post.letters import PostError
 from legion.services.status._settings import settings_status
 from legion.services.stores import Stores
 
