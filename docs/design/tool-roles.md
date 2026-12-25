@@ -215,7 +215,7 @@ sequenceDiagram
 - The letter is saved before the call. A wake that fails is noted in the service log and not repeated.
 - The tool decides when a busy window reads the message: after the present step or at the end of the turn.
 
-How a tool is woken is private to its skill, and the skill's own references describe it. This document asks only for the result:
+How a tool is woken is private to its skill, and the design of each tool describes it: [Claude Code](claude-code.md#waking), [Codex](codex.md#waking), [Copilot CLI](copilot-cli.md#waking). This document asks only for the result:
 
 - The message reaches the chat with this ID and no other window.
 - A member never gets it.

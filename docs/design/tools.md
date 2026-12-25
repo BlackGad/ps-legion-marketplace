@@ -861,6 +861,7 @@ shipped catalog and wheel.
 
 | File | Where |
 | --- | --- |
+| `docs/design/<tool>.md` | How the tool does each thing that Legion needs, in the order of [Claude Code](claude-code.md) |
 | [docs/reference.md](../reference.md) | Install, account and plugin links under [Prerequisites and CLI guides](../reference.md#prerequisites-and-cli-guides), a [Skills](../reference.md#skills) row, and the sentences with `can take over later` (O), `lists the supported coding CLIs` and `Outstanding waits or results` (O, with turn end). |
 | [AI.md](../../AI.md) | The `Register accounts for` bullet; the turn-end hook list (O, with turn end). |
 | [DESIGN.md](../../DESIGN.md) | The tool list under [The idea](../../DESIGN.md#the-idea); [Session-start hook](../../DESIGN.md#session-start-hook) (with a hook) and [Turn-end hook](../../DESIGN.md#turn-end-hook) (with turn end). |
@@ -870,6 +871,8 @@ shipped catalog and wheel.
 
 - [Tool roles, scripts and options](tool-roles.md) for the approved role
   sections, script calls and options.
+- How each supported tool does it: [Claude Code](claude-code.md),
+  [Codex](codex.md) and [Copilot CLI](copilot-cli.md).
 - [The member boundary](members.md) for what a member may reach.
 - [Channels and Guardian messages](channels.md) for channel references per
   tool.
