@@ -123,7 +123,7 @@ class ChannelMailbox:
             answer = quoted if quoted is not None and quoted["purpose"] != "answer" else None
             epoch = item.epoch if item is not None else None
             moved = item is not None and (answer["epoch"] != epoch if answer is not None else written < item.changed_at)
-            if current != choice or written < current.changed_at:
+            if current != choice or current.gone or written < current.changed_at:
                 receipt = _CHANGED
             elif item is None and message.topic is not None:
                 receipt = _UNREAD
@@ -154,7 +154,7 @@ class ChannelMailbox:
             not config.capabilities.incoming
             or not carries(config.capabilities.incoming, manifest)
             # What goes on as a letter is checked like typed text.
-            or (choice.report is None and not carries(config.capabilities.incoming, choice.manifest))
+            or (choice.report is None and not choice.gone and not carries(config.capabilities.incoming, choice.manifest))
             or (config.mode == "simple" and message.topic is not None)
             or (message.menu is not None and not config.has_menu)
         ):

@@ -180,7 +180,7 @@ def test_a_followed_place_without_one_repository_leaves_the_letter_in_the_inbox(
     assert (letter.destination.guardian, letter.destination.repository, letter.authority) == (None, None, "information")
 
 
-@pytest.mark.parametrize(("extra", "text"), [({"menu": "unknown"}, "/unknown"), ({"text": "/unknown"}, "/unknown"), ({"text": "/status now"}, "/status now")])
+@pytest.mark.parametrize(("extra", "text"), [({"text": "/unknown"}, "/unknown"), ({"text": "/status now"}, "/status now")])
 def test_an_unknown_command_is_an_ordinary_message(door: Door, tmp_path: Path, extra: dict[str, str], text: str) -> None:
     owner, _, store = door
     access = connect(owner)
@@ -190,6 +190,15 @@ def test_an_unknown_command_is_an_ordinary_message(door: Door, tmp_path: Path, e
 
     [(letter, saved)] = letters(store)
     assert (saved, letter.authority) == (text, "owner_word")
+
+
+def test_a_choice_that_the_menu_no_longer_has_reaches_nobody(door: Door, tmp_path: Path) -> None:
+    owner, _, store = door
+    access = connect(owner)
+    places(owner, tmp_path, access)
+
+    assert send(owner, access, "one", topic="talk", menu="gone")["status"] == "changed"
+    assert letters(store) == []
 
 
 def test_a_channel_without_a_menu_takes_no_choice_and_shows_none(door: Door, tmp_path: Path) -> None:
@@ -376,9 +385,8 @@ def test_a_choice_that_goes_on_as_text_needs_text_to_legion(door: Door) -> None:
     settle(owner, access)
     review(owner, access, text="Review.")
 
-    for command in ["review", "unknown"]:
-        fields = {"id": command, "topic": "talk", "written_at": 1000, "menu": command, "manifest": {"text": ""}}
-        assert owner.post("/channel/letters", files={"metadata": (None, json.dumps(fields))}, headers=access).status_code == 403
+    fields = {"id": "one", "topic": "talk", "written_at": 1000, "menu": "review", "manifest": {"text": ""}}
+    assert owner.post("/channel/letters", files={"metadata": (None, json.dumps(fields))}, headers=access).status_code == 403
 
     assert letters(store) == []
     assert send(owner, access, "report", topic="talk", menu="status")["status"] == "accepted"

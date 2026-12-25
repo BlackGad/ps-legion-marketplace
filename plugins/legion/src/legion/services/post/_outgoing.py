@@ -436,7 +436,7 @@ class Outgoing:
                    LEFT JOIN letters ON letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
                    WHERE entries.guardian = ? AND entries.emoji IS NOT NULL AND entries.settled IS NOT NULL
                      AND COALESCE(entries.failure, '') != ? AND COALESCE(json_extract(entries.result, '$.status'), 'failed') = 'failed'
-                   ORDER BY entries.settled DESC""",
+                   ORDER BY entries.settled DESC LIMIT 5""",
                 [guardian, REPLACED],
             )
             return [FailedEmoji.model_validate(dict(row)) for row in rows]

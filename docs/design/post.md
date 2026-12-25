@@ -779,7 +779,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
 - `status`, `limits` and `inbox` are reserved words. They always mean their own action.
-- A typed command alone in a message, such as `/status`, is the same as a choice. A command that the menu lacks, and is not reserved, is an ordinary message. What goes on as text needs `text` to Legion, like typed text.
+- A typed command alone in a message, such as `/status`, is the same as a choice. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
 - A choice written before its item last got another command, action or text is answered as for a changed topic, also when the item changes while the message arrives. A new description changes nothing.
 - Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
