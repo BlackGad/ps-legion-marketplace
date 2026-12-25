@@ -10,7 +10,7 @@ from typing import cast
 import pytest
 from cli_runner import run, terminal
 from legion.cli._limits_view import remaining_capacity_cell
-from legion.cli._start_page import start_page
+from legion.cli._page_builders import start_page
 from legion.cli._status_page import StatusPage
 from legion.cli.reports._status import StatusReport as StatusPageReport
 from legion.console import (
@@ -80,7 +80,7 @@ def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: 
     assert len(warnings) == 12
 
     with terminal(monkeypatch, "\x1b[A\r", columns=100, rows=24) as screen:
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0).show() == 0
     output = screen.getvalue()
     for label in ("Sessions", session.id, "Legion views", "Exit"):
         assert label in output
@@ -148,7 +148,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
         ),
     )
     with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
@@ -171,7 +171,7 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
         return 0
 
     with terminal(monkeypatch, "\x1b[Ba\r", columns=columns, rows=30) as screen:
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
     assert "Continue on another account" in screen.getvalue()
 
@@ -215,7 +215,7 @@ def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_pa
         return 0
 
     with terminal(monkeypatch, "\x1b[B\x1b[Bxyes\r\r", rows=30):
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert list((SessionStore(tmp_path).sessions_folder() / deleted.id).iterdir()) == []
 
 
@@ -231,7 +231,7 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
         return 0
 
     with terminal(monkeypatch, "prx\x1b[B\x1b[B" + keys + "\r", rows=24, columns=100) as screen:
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert "[P] Unpin" in screen.getvalue()
     assert selected == [first.id]
     assert SessionStore(tmp_path).read(first.id).pinned == pinned
@@ -242,7 +242,7 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="Old title"))
     with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")).show() == 0
     assert "Rename session" in screen.getvalue()
     assert "Old title" in screen.getvalue()
     assert SessionStore(tmp_path).read(entry.id).title == expected
@@ -266,7 +266,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
 
     exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
     with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")).show() == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
     assert read_guardian_launch(tmp_path, launch_id) is not None
@@ -345,7 +345,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
                 pipe.send_text("\x1b[A\x1b[A\r\x03")
 
         checking = driver.submit(check)
-        assert start_page(Stores(home), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(home), "legion", no_color=True, launch=lambda _session, _account: 0).show() == 0
         checking.result()
 
 
@@ -361,7 +361,7 @@ def test_stopped_service_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tm
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_count)
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0).show() == 0
         checking.result()
 
 
@@ -383,7 +383,7 @@ def test_failed_preview_keeps_the_start_page_usable(monkeypatch: pytest.MonkeyPa
                 pipe.send_text("\x1b[A\r")
 
         checking = driver.submit(exit_after_failure)
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0).show() == 0
         checking.result()
 
     assert "Legion views" in screen.getvalue()

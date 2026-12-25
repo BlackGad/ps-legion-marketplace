@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._inbox_page import InboxPage
 from legion.cli._options_page import OptionsPage
-from legion.cli._start_page import start_page
+from legion.cli._page_builders import start_page
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.host._door import make_app
@@ -461,7 +461,7 @@ def test_start_page_opens_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
                 pipe.send_text(ESC + "\r")
 
         checking = driver.submit(walk)
-        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0) == 0
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show() == 0
         checking.result()
 
 
