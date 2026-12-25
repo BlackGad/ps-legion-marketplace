@@ -9,7 +9,7 @@ from typing import Protocol
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
-from legion.host._menu_replies import MenuReplies
+from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_post_data
@@ -98,7 +98,7 @@ class ProgramDoor:
         assert receipt is not None
         assert receipt.receipt is not None
         if receipt.receipt.action is not None:
-            self.replies.start(grant.channel, topic, receipt.receipt.action)
+            self.replies.ask(MenuQuestion(grant.channel, topic, receipt.receipt.epoch, receipt.receipt.action))
         return receipt.receipt
 
     async def ready(self, request: Request) -> list[dict[str, object]]:

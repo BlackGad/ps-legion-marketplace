@@ -687,7 +687,7 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
-In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender`, `forwarded` and `menu`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it. `forwarded: true` marks text that was passed on, or a writer that the program does not know. Both make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender`, `forwarded` and `menu`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. All of these make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
@@ -722,9 +722,10 @@ A Guardian can put an emoji on a message instead of writing one, for example ðŸ‘
 ```
 
 - Which emojis exist is a matter of the channel. If it does not know one, it answers `failed` with the reason, and the Guardian can write a message.
+- An emoji is one word or name without spaces.
 - A new emoji of the same Guardian on the same message replaces a waiting one.
 - The Guardian uses `react` of `inbox_write` on a letter it can read. An emoji goes back the [way a reply goes](#the-way-back), so only a letter from a talk topic can get one. A channel without `emojis` gets one sentence that tells the Guardian to write instead.
-- `done` ends the entry. A failed one counts among the failed messages of the Guardian. Its page does not send it again.
+- `done` ends the entry. A failed one counts among the failed messages of the Guardian, and the Guardian's [context](guardians.md#what-is-in-it) names the letter and the reason. Its page does not send it again.
 - An emoji from the owner reaches nobody and never counts as a yes.
 
 #### Commands for a channel
@@ -747,7 +748,7 @@ A program gets the owner's changes as entries too:
 
 - A channel gets topic commands with topics mode, `mode_update` with both modes and `menu_update` with a menu.
 - A command names the wanted state, so a repeat does no harm. When Post refuses the result of a `topic_add`, the topic exists already. Read the entry again: it is now a `topic_update`. A newer change of the same thing replaces a command that still waits.
-- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
+- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it. A menu sent again is the present list.
 - Messages for a new topic wait until its `topic_add` is done.
 - A channel carries out one command for a topic, records the result and then asks for the next one.
 - The answer to `topic_add` can carry the channelâ€™s own ID, even after a rename or removal. Post uses it to update or delete that topic. Pairing a new place clears the old IDs and adds the topics there.
@@ -778,16 +779,20 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
 - `status`, `limits` and `inbox` are reserved words. They always mean their own action.
-- A typed command alone in a message, such as `/status`, is the same as a choice. A command that the menu lacks, and is not reserved, is an ordinary message.
+- A typed command alone in a message, such as `/status`, is the same as a choice. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
+- A choice written before its item last got another command, action or text is answered as for a changed topic, also when the item changes while the message arrives. A new description changes nothing.
 - Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
-- A Message item without a prepared text sends the command itself.
+- A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
+- The answer leaves out paths, commands to type and technical errors.
+- Legion reads the answers one after another. Those that still wait when the service stops are dropped.
+- A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
 - For a Guardian, a message counts the same as text that the owner types in that topic, not more.
 - In a topic without a Guardian the prepared text goes to a mailbox, as information. This is the mailbox of the topic's repository. If the topic has no repository or several, the letter waits in the [Inbox](console.md#interactive-pages) without an address, and the owner gives it to a Guardian. A topic without a purpose, or a stopped one, carries no prepared text, and the writer is told that nobody reads it.
 - A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
 - A command has up to 32 small letters, digits or underscores.
-- The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it.
+- The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it. When a channel gets its menu back, it gets the present list, also an empty one.
 
 #### Results and message IDs
 
@@ -890,7 +895,7 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | --- | --- |
 | `GET /post/owner/channels` | List channels and their state |
 | `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
-| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, `capability` (`group`, `value`, `on`) or `menu` (`command` with `add`, `remove`, `rename`, `description`, `action` or `text`). `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
+| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
 | `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409 |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |

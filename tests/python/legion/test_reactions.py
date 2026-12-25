@@ -10,6 +10,7 @@ import test_post_door
 from fastapi.testclient import TestClient
 from legion.core._launch_record import LAUNCH_ID
 from legion.host._health import Health
+from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp import _inbox_tools
@@ -17,6 +18,7 @@ from legion.mcp.server import call
 from post_fixtures import LETTERS, caller, mailbox
 from pydantic import SecretStr
 from test_post_door import proof
+from waiting import eventually
 
 app = test_post_door.app
 client = test_post_door.client
@@ -85,6 +87,63 @@ def test_an_emoji_the_channel_does_not_know_reaches_the_guardian_as_failed(clien
     [failed] = client.get(_OWNER).json()[0]["failed"]
     assert failed["failure"] == "The channel does not support this entry"
     assert client.post(f"{_OWNER}/fern/entries/{entry['id']}/resend").status_code == 409
+
+
+def summary(client: TestClient, headers: dict[str, str]) -> str:
+    def complete() -> list[str]:
+        text = client.post("/post/summary", content="null", headers=headers).json()
+        return [] if TOPICS_LATE in text else [text]
+
+    return eventually(complete, "a summary with its topic lines", timeout=10)[0]
+
+
+def test_only_the_guardian_that_put_a_failed_emoji_reads_the_letter_and_why(client: TestClient, keeper: dict[str, str], tmp_path: Path) -> None:
+    other = proof(caller(tmp_path, mailbox(tmp_path, "second", "other"), guardian="other"))
+    access = connect(client)
+    letter = arrive(client, access)
+    assert react(client, keeper, letter, "a_very_long_custom_emoji_name_of_this_channel").status_code == 204
+    [entry] = client.get(_ENTRIES, headers=access).json()
+
+    report(client, access, entry["id"], "failed", reason="unsupported")
+
+    line = f"Emoji a_very_long_custom_emoji_name_of_this_channel on letter {letter} failed: The channel does not support this entry."
+    assert line in summary(client, keeper)
+    assert "Emoji" not in summary(client, other)
+
+
+def test_a_failed_emoji_without_a_reason_is_a_whole_sentence(client: TestClient, keeper: dict[str, str]) -> None:
+    access = connect(client)
+    letter = arrive(client, access)
+    assert react(client, keeper, letter, "🦄").status_code == 204
+    [entry] = client.get(_ENTRIES, headers=access).json()
+
+    report(client, access, entry["id"], "failed")
+
+    assert f"Emoji 🦄 on letter {letter} failed." in summary(client, keeper)
+
+
+def test_an_emoji_that_legion_gave_up_is_named_and_a_replaced_one_is_not(client: TestClient, keeper: dict[str, str]) -> None:
+    access = connect(client)
+    letter = arrive(client, access)
+    assert react(client, keeper, letter, "old").status_code == 204
+    assert react(client, keeper, letter, "new").status_code == 204
+    change = {"purpose": "talk", "guardians": {"action": "only", "value": "other"}}
+    assert client.patch(f"{_OWNER}/fern/topics", json=change).status_code == 204
+    assert client.get(_ENTRIES, headers=access).json() == []
+
+    text = summary(client, keeper)
+
+    assert f"Emoji new on letter {letter} failed: The topic changed." in text
+    assert "Emoji old" not in text
+
+
+@pytest.mark.parametrize("emojis", [True, False])
+def test_the_react_hint_comes_only_with_a_letter_that_can_take_an_emoji(client: TestClient, keeper: dict[str, str], emojis: bool) -> None:
+    hint = "`react` of `inbox_write`"
+    assert hint not in summary(client, keeper)
+    arrive(client, connect(client, emojis=emojis))
+
+    assert (hint in summary(client, keeper)) is emojis
 
 
 @pytest.mark.parametrize(

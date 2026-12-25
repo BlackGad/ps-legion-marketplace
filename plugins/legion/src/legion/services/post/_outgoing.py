@@ -28,6 +28,7 @@ from legion.services.post._topic_data import (
     Channel,
     Command,
     Entry,
+    FailedEmoji,
     Mode,
     ReadyEntry,
     Result,
@@ -140,8 +141,8 @@ class Outgoing:
             self.fail(db, row["id"], at, "The channel cannot carry this command")
             return False
         if row["purpose"] == "answer":
-            # An answer to the menu goes back to its place, whatever that place is used for.
-            if config is None or "text" not in config.capabilities.outgoing or (row["topic"] and target is None):
+            # An answer to the menu goes back to its place, whatever that place is used for, while that is unchanged.
+            if config is None or not config.has_menu or (target.epoch if target is not None else None) != row["epoch"]:
                 self.fail(db, row["id"], at, "The channel cannot carry this message")
                 return False
             return not row["topic"] or (target is not None and target.established)
@@ -372,28 +373,32 @@ class Outgoing:
             raise PostError("Choose the latest failed command", code="conflict")
         command = Command.model_validate_json(row["command"])
         topic = self.catalog.topic(db, channel, command.topic)
-        if not self.command_allowed(self.catalog.channel(db, channel), command, topic):
+        config = self.catalog.channel(db, channel)
+        if config is None or not self.command_allowed(config, command, topic):
             raise PostError("The channel cannot carry this command")
+        if command.kind == "menu_update":
+            command = command.model_copy(update={"items": config.shown_menu})
         provider_id = row["provider_id"]
         if command.kind == "topic_add" and topic is not None and topic.established:
             command = command.model_copy(update={"kind": "topic_update"})
             provider_id = topic.provider_id
         queue_command(db, channel, command, self.clock(), provider_id=provider_id)
 
-    def send_answer(self, channel: str, topic: str | None, text: str) -> None:
-        # Queue Legion's own answer to a choice from the menu, for the place of the choice.
+    def send_answer(self, channel: str, topic: str | None, epoch: str | None, text: str) -> None:
+        # Queue Legion's own answer to a choice from the menu, for the place of the choice while it is unchanged.
         with stage_pack(self.files, PackManifest.prepare(Manifest(text=text))) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
                 config = self.catalog.channel(db, channel)
-                if config is None or "text" not in config.capabilities.outgoing or (topic is not None and self.catalog.topic(db, channel, topic) is None):
+                target = self.catalog.topic(db, channel, topic)
+                if config is None or not config.has_menu or (target.epoch if target is not None else None) != epoch:
                     return
                 self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
                 at = self.clock()
                 db.execute(
-                    "INSERT INTO entries(id, channel, topic, pack, purpose, way_back, needs_text, needs_files, created, due) VALUES (?, ?, ?, ?, 'answer', 0, 1, 0, ?, ?)",
-                    [uuid4().hex, channel, topic or "", pack.id, at, at],
+                    "INSERT INTO entries(id, channel, topic, pack, purpose, way_back, epoch, needs_text, needs_files, created, due) VALUES (?, ?, ?, ?, 'answer', 0, ?, 1, 0, ?, ?)",
+                    [uuid4().hex, channel, topic or "", pack.id, epoch, at, at],
                 )
         self.catalog.signal(channel)
 
@@ -422,6 +427,19 @@ class Outgoing:
                 # The way back checks only that the topic is unchanged, not who sends or about what.
                 queue_message(db, target, pack, None, None, self.clock(), manifest=manifest, way_back=True, message_id=None)
         self.catalog.signal(channel)
+
+    def failed_emojis(self, guardian: str, wait: float) -> list[FailedEmoji]:
+        # The same entries that `counts` calls failed.
+        with self.index.connection(wait=wait) as db:
+            rows = db.execute(
+                """SELECT letters.letter_id, entries.emoji, entries.failure AS reason FROM entries
+                   LEFT JOIN letters ON letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
+                   WHERE entries.guardian = ? AND entries.emoji IS NOT NULL AND entries.settled IS NOT NULL
+                     AND COALESCE(entries.failure, '') != ? AND COALESCE(json_extract(entries.result, '$.status'), 'failed') = 'failed'
+                   ORDER BY entries.settled DESC LIMIT 5""",
+                [guardian, REPLACED],
+            )
+            return [FailedEmoji.model_validate(dict(row)) for row in rows]
 
     def pending(self, channel: str) -> list[Entry]:
         with self.index.connection() as db:

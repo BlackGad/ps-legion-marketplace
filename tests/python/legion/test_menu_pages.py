@@ -47,7 +47,7 @@ def items(channels: ChannelClient) -> list[MenuItem]:
 
 
 def add(channels: ChannelClient, command: str, **change: str) -> None:
-    channels.change("fern", ChannelChange(menu=MenuChange.model_validate({"command": command, "add": True, "description": "Review", **change})))
+    channels.change("fern", ChannelChange(menu=MenuChange.model_validate({"id": command, "command": command, "add": True, "description": "Review", **change})))
 
 
 def test_owner_adds_an_item_and_writes_its_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -67,7 +67,7 @@ def test_owner_adds_an_item_and_writes_its_text(monkeypatch: pytest.MonkeyPatch,
     output = drive(monkeypatch, tmp_path, write)
 
     assert "Fern / menu" in output
-    assert items(channels) == [MenuItem(command="review", description="Check the pull requests", action="message", text="Look at them all.")]
+    assert [(item.command, item.description, item.action, item.text) for item in items(channels)] == [("review", "Check the pull requests", "message", "Look at them all.")]
 
 
 def test_a_reserved_command_has_its_own_action_and_no_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -108,12 +108,12 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
 
     def change(screen: Screen) -> None:
         screen.step(_OPEN, "Delete this menu item")
-        channels.change("fern", ChannelChange(menu=MenuChange(command="review", text="From the other window.")))
+        channels.change("fern", ChannelChange(menu=MenuChange(id="review", text="From the other window.")))
         screen.step(DOWN + ENTER, "Description")
         screen.step(" again" + ENTER, "Review again")
         [item] = items(channels)
         assert (item.description, item.text) == ("Review again", "From the other window.")
-        channels.change("fern", ChannelChange(menu=MenuChange(command="review", remove=True)))
+        channels.change("fern", ChannelChange(menu=MenuChange(id="review", remove=True)))
         screen.step(ENTER, "Description")
         # The field keeps what was typed, and the way back says it again.
         screen.step(" more" + ENTER, "This menu item was deleted.")
@@ -135,3 +135,44 @@ def test_a_channel_without_a_menu_shows_no_section(monkeypatch: pytest.MonkeyPat
     output = drive(monkeypatch, tmp_path, look)
 
     assert "Add a menu item" not in output
+
+
+@pytest.mark.parametrize(("keys", "seen"), [(DOWN + ENTER, "Description"), (DOWN * 3 + ENTER, "Sent in your name")])
+def test_a_stale_window_changes_the_item_that_it_shows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, keys: str, seen: str) -> None:
+    connect(channels, client)
+    add(channels, "review")
+
+    def change(screen: Screen) -> None:
+        screen.step(_OPEN, "Delete this menu item")
+        channels.change("fern", ChannelChange(menu=MenuChange(id="review", command="reviewer")))
+        channels.change("fern", ChannelChange(menu=MenuChange(id="other", add=True, command="review", description="Another")))
+        screen.step(keys, seen)
+        if seen == "Description":
+            screen.step(" x" + ENTER, "Delete this menu item")
+        else:
+            screen.step(" x" + ESC, "Save the changes?")
+            screen.step(ENTER, "Delete this menu item")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, change)
+
+    [mine, other] = items(channels)
+    assert (mine.command, mine.description if seen == "Description" else mine.text) == ("reviewer", "Review x" if seen == "Description" else " x")
+    assert (other.command, other.description, other.text) == ("review", "Another", "")
+
+
+def test_a_confirmed_delete_does_not_take_the_replacement(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    connect(channels, client)
+    add(channels, "review")
+
+    def change(screen: Screen) -> None:
+        screen.step(_OPEN, "Delete this menu item")
+        screen.step(DOWN * 4 + ENTER, "Delete this menu item?")
+        channels.change("fern", ChannelChange(menu=MenuChange(id="review", remove=True)))
+        channels.change("fern", ChannelChange(menu=MenuChange(id="other", add=True, command="review", description="Another")))
+        screen.step("yes" + ENTER, "This menu item was deleted.")
+        screen.press(ESC + ESC)
+
+    drive(monkeypatch, tmp_path, change)
+
+    assert [item.id for item in items(channels)] == ["other"]

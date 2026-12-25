@@ -78,7 +78,7 @@ class ChannelMailbox:
             yield Submission(Upload(None, prepared.manifest), receipt=OutsideReceipt(status="dropped"))
             return
         # A repeat is judged by what the program sent, whatever the owner prepared since.
-        with stage_pack(self.files, PackManifest.prepare(choice.manifest)) as pack:
+        with stage_pack(self.files, prepared if choice.manifest is manifest else PackManifest.prepare(choice.manifest)) as pack:
             submission = Submission[OutsideReceipt](pack.upload)
             yield submission
             pack.upload.complete()
@@ -113,15 +113,29 @@ class ChannelMailbox:
                 return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=letter_id)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
-            self.check_message(db, config, message, manifest, at, item, choice)
-            if choice.report is not None and (message.topic is None or item is not None):
-                receipt = OutsideReceipt(status="accepted", action=choice.report)
+            current = MenuChoice.read(config, message, manifest)
+            self.check_message(db, config, message, manifest, at, item, current)
+            written = message.written_at
+            if written > at:
+                written = at - 60 if config.own_program else at
+            quoted = self.quoted(db, channel, message)
+            # A reply to Legion's answer from the menu is an ordinary message.
+            answer = quoted if quoted is not None and quoted["purpose"] != "answer" else None
+            epoch = item.epoch if item is not None else None
+            moved = item is not None and (answer["epoch"] != epoch if answer is not None else written < item.changed_at)
+            if current != choice or current.gone or written < current.changed_at:
+                receipt = _CHANGED
+            elif item is None and message.topic is not None:
+                receipt = _UNREAD
+            elif starting_epoch != epoch or moved:
+                receipt = _CHANGED
+            elif current.report is not None:
+                receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
             elif item is None:
                 receipt = _UNREAD
-            elif starting_epoch != item.epoch:
-                receipt = _CHANGED
             else:
-                receipt = self.deliver(db, channel, message, choice, pack, at, addresses, item)
+                missing = message.answers is not None and quoted is None
+                receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, answer=answer, answer_missing=missing)
             self.index.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
@@ -139,6 +153,8 @@ class ChannelMailbox:
         if (
             not config.capabilities.incoming
             or not carries(config.capabilities.incoming, manifest)
+            # What goes on as a letter is checked like typed text.
+            or (choice.report is None and not choice.gone and not carries(config.capabilities.incoming, choice.manifest))
             or (config.mode == "simple" and message.topic is not None)
             or (message.menu is not None and not config.has_menu)
         ):
@@ -146,7 +162,7 @@ class ChannelMailbox:
         recent = self.index.receipts.count_since(db, source(config.id), at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
-        if item is not None and choice.report is None and self.catalog.active(item) and (item.topic.purpose != "follow" or choice.prepared):
+        if item is not None and choice.report is None and self.catalog.active(item) and (item.topic.purpose != "follow" or choice.item_message):
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",
                 [config.id, item.topic.id],
@@ -154,24 +170,34 @@ class ChannelMailbox:
             if waiting >= self.waiting_per_topic:
                 raise PostError("Wait for existing messages to be handled", code="rate")
 
-    def deliver(self, db: sqlite3.Connection, channel: str, message: OutsideMessage, choice: MenuChoice, pack: StagedPack, at: float, addresses: Addresses, item: SavedTopic) -> OutsideReceipt:
+    @staticmethod
+    def quoted(db: sqlite3.Connection, channel: str, message: OutsideMessage) -> sqlite3.Row | None:
+        # The entry that the message answers, when Legion still knows it.
+        if message.answers is None:
+            return None
+        return db.execute(
+            """SELECT entries.* FROM message_ids JOIN entries ON entries.id = message_ids.entry
+               WHERE message_ids.channel = ? AND message_ids.topic = ? AND message_ids.id = ?""",
+            [channel, message.topic or "", message.answers],
+        ).fetchone()
+
+    def deliver(
+        self,
+        db: sqlite3.Connection,
+        channel: str,
+        message: OutsideMessage,
+        choice: MenuChoice,
+        pack: StagedPack,
+        at: float,
+        addresses: Addresses,
+        item: SavedTopic,
+        *,
+        answer: sqlite3.Row | None,
+        answer_missing: bool,
+    ) -> OutsideReceipt:
         manifest = choice.manifest
-        answer = None
-        if message.answers is not None:
-            answer = db.execute(
-                """SELECT entries.* FROM message_ids JOIN entries ON entries.id = message_ids.entry
-                   WHERE message_ids.channel = ? AND message_ids.topic = ? AND message_ids.id = ?""",
-                [channel, message.topic or "", message.answers],
-            ).fetchone()
-            if answer is not None and answer["epoch"] != item.epoch:
-                return _CHANGED
-        written = message.written_at
-        if written > at:
-            written = at - 60 if item.channel.own_program else at
-        if answer is None and written < item.changed_at:
-            return _CHANGED
         follow = item.topic.purpose == "follow"
-        if not self.catalog.active(item) or not self.catalog.usable(item, addresses) or (follow and not choice.prepared):
+        if not self.catalog.active(item) or not self.catalog.usable(item, addresses) or (follow and not choice.item_message):
             return _UNREAD
         repositories = item.topic.repositories or frozenset()
         # With none or several the letter has no address, and the owner gives it to a Guardian.
@@ -182,9 +208,7 @@ class ChannelMailbox:
         guardian = next(iter(item.topic.guardians or ()), None) if talk else None
         destination = Mailbox(guardian=guardian, repository=repository)
         self.files.publish(pack.folder, pack.id)
-        # Only the owner writes without a sender. A blank name is somebody whose name is unknown.
-        own_text = not message.forwarded and message.sender is None
-        owner_word = talk and own_text and (bool(manifest.text.strip()) or any(part.voice for part in manifest.parts))
+        owner_word = talk and message.own_word and (bool(manifest.text.strip()) or any(part.voice for part in manifest.parts))
         insert_letter(
             db,
             letter_id=pack.id,
@@ -201,7 +225,7 @@ class ChannelMailbox:
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
             owner_word=owner_word,
-            answer_missing=message.answers is not None and answer is None,
+            answer_missing=answer_missing,
         )
         return OutsideReceipt(status="accepted", letter_id=pack.id)
 
