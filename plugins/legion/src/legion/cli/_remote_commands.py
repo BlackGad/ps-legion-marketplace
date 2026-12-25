@@ -1,5 +1,3 @@
-from collections.abc import Callable
-
 import click
 
 from legion.cli._command_context import owner_hint, report_lines
@@ -33,17 +31,11 @@ def remote_deploy(context: click.Context, alias: str, tool: tuple[str, ...], ref
     context.exit(_worker_deploy.remote_deploy(context.meta["session_home"], alias, list(tool), ref, yes=yes, legion=owner_hint(context), approval=approval))
 
 
-def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> None:
-    from legion.core._settings_io import SettingsError
-    from legion.services.workers import WorkerError
-
-    report_lines(context, change, (WorkerError, SettingsError, ValueError, OSError))
-
-
 @remote.command("remove", help="Remove an SSH enrollment from local settings")
 @click.argument("alias")
 @click.pass_context
 def remote_remove(context: click.Context, alias: str) -> None:
-    from legion.services.workers import _setup
+    from legion.core._settings_io import SettingsError
+    from legion.services.workers import WorkerError, _setup
 
-    _report_worker(context, lambda: _setup.remove(context.meta["session_home"], alias))
+    report_lines(context, lambda: _setup.remove(context.meta["session_home"], alias), (WorkerError, SettingsError, ValueError, OSError))

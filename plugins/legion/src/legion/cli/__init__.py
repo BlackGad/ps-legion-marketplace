@@ -118,6 +118,8 @@ class _LegionGroup(click.Group):
 @no_color_option
 @click.pass_context
 def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
+    from legion.core._launch_record import is_member
+
     if no_color:
         context.color = False
     # A pipe on Windows defaults to the ANSI code page; messages carry any text.
@@ -125,7 +127,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     command = context.invoked_subcommand
-    if _is_member() and command not in _MEMBER_COMMANDS:
+    if is_member(os.environ) and command not in _MEMBER_COMMANDS:
         _refuse_member(context)
     context.meta["explicit_home"] = home
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
@@ -136,12 +138,6 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         from legion.services.launch._request import LaunchRequest
 
         report_overseer(context, LaunchRequest(Path.cwd()), show_start=True)
-
-
-def _is_member() -> bool:
-    from legion.core._launch_record import is_member
-
-    return is_member(os.environ)
 
 
 def _refuse_member(context: click.Context) -> None:

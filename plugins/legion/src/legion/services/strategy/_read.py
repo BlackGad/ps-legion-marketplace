@@ -277,16 +277,12 @@ class _Reader:
         return rows
 
 
-def _loaded(milestone: Milestone) -> list[Task]:
-    return milestone.tasks or []
-
-
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
     reader = _Reader(repo, state)
     heads, order = reader.goals()
     goals = [reader.with_children(goal) for goal in heads]
     milestones = [milestone for goal in goals for milestone in goal.milestones or []]
-    counts = {"goal": len(goals), "milestone": len(milestones), "task": sum(len(_loaded(milestone)) for milestone in milestones)}
+    counts = {"goal": len(goals), "milestone": len(milestones), "task": sum(len(milestone.tasks or []) for milestone in milestones)}
     closed = reader.closed("goals") if all_items else []
     return GoalList(tags={}, interrupted=None, goals=goals, goal_order=order, counts=counts, closed=closed, problems=reader.problems)
 
@@ -327,7 +323,7 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     now = current(milestones)
     queues = _queues(milestones, goal.milestone_order or [])
     shown = [milestone.model_copy(update={"queue": queues[milestone.id], **({} if milestone is now else {"tasks": None, "task_order": None})}) for milestone in milestones]
-    counts = {"milestone": len(shown), "task": sum(len(_loaded(milestone)) for milestone in shown)}
+    counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
     return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
 
 

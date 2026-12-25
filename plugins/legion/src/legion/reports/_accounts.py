@@ -1,6 +1,11 @@
 from pathlib import Path
 
-from legion.console import Cell, ListPiece, Section, View
+from legion.console import (
+    Cell,
+    ListPiece,
+    Section,
+    View,
+)
 from legion.core._output import no_accounts
 from legion.reports._name_cells import account_cell, account_tools
 from legion.reports._report import Reading, report_errors

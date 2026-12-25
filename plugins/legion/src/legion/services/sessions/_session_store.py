@@ -90,7 +90,7 @@ class SessionStore:
                 continue
             session = Session(session_id, guardian, datetime.now(UTC))
             try:
-                self._write_session(session, verify=None)
+                self._write_session(session)
                 conversation = self.create_conversation(session_id, tool, account, folder, open_chat=open_chat, thread=thread)
                 return replace(session, conversations=[conversation])
             except (OSError, ValueError):
@@ -98,7 +98,7 @@ class SessionStore:
                 raise
         raise ValueError("no short session IDs available")
 
-    def _save_session(self, session: Session, *, previous: bytes) -> None:
+    def _write_session(self, session: Session, *, previous: bytes | None = None) -> None:
         path = self._record_path(session.id, "session.json")
 
         def unchanged() -> bool:
@@ -106,10 +106,6 @@ class SessionStore:
                 return path.read_bytes() == previous
             return False
 
-        self._write_session(session, verify=unchanged)
-
-    def _write_session(self, session: Session, *, verify: Callable[[], bool] | None) -> None:
-        path = self._record_path(session.id, "session.json")
         if not path.parent.is_dir():
             raise ValueError(f"session {session.id} is missing")
         data = {
@@ -120,7 +116,7 @@ class SessionStore:
             "title_by_owner": session.title_by_owner,
             "pinned": session.pinned,
         }
-        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
+        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=unchanged if previous is not None else None)
 
     def edit_session(self, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
         while True:
@@ -129,7 +125,7 @@ class SessionStore:
             if updated == snapshot.session:
                 return None
             try:
-                retry_busy(partial(self._save_session, updated, previous=snapshot.data))
+                retry_busy(partial(self._write_session, updated, previous=snapshot.data))
             except FileChangedError:
                 continue
             return updated
@@ -254,7 +250,7 @@ class SessionStore:
         with suppress(FileNotFoundError):
             path = self._conversation_path(session_id, conversation.id)
             if Conversation.read(path) == conversation:
-                path.unlink(missing_ok=True)
+                self._conversation_path(session_id, conversation.id).unlink(missing_ok=True)
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
         if session_id and conversation_id:
@@ -303,9 +299,14 @@ class SessionStore:
     def read_handoff(self, session_id: str) -> SessionHandoff:
         path = self._handoff_path(session_id)
 
+        def read() -> bytes:
+            self._check_handoff_file(path)
+            with path.open("rb") as stream:
+                return stream.read(_HANDOFF_MAX_BYTES + 1)
+
         text = None
         try:
-            data = self._read_handoff_bytes(session_id, limit=_HANDOFF_MAX_BYTES + 1)
+            data = retry_busy(read)
             text = data.decode("utf-8")
             _check_size(data)
             if not text:
@@ -354,13 +355,3 @@ class SessionStore:
         except (OSError, ValueError):
             raise ValueError(f"Could not save the handoff at {path}. Check that the session folder and file are writable and free of links.") from None
         return {HANDOFF_FILE: text_tag(text)}
-
-    def _read_handoff_bytes(self, session_id: str, *, limit: int = -1) -> bytes:
-        path = self._handoff_path(session_id)
-
-        def read() -> bytes:
-            self._check_handoff_file(path)
-            with path.open("rb") as stream:
-                return stream.read(limit)
-
-        return retry_busy(read)
