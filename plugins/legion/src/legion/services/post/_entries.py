@@ -1,4 +1,6 @@
+import logging
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
@@ -31,34 +33,23 @@ class NewEntry:
 
 
 class Entries:
+    def __init__(self, ready: Callable[[str], None]) -> None:
+        self._ready = ready
+
+    def signal(self, channel: str) -> None:
+        try:
+            self._ready(channel)
+        except Exception:
+            logging.getLogger("legion.post").warning("Post could not signal waiting entries")
+
     def insert(self, db: sqlite3.Connection, entry: NewEntry) -> str:
         entry_id = uuid4().hex
         db.execute(
             """INSERT INTO entries(id, kind, channel, topic, pack, guardian, session, repository, purpose,
                    text_id, message_id, epoch, needs_text, needs_files, command, emoji, reacts_to, provider_id, created, due)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            [
-                entry_id,
-                entry.kind,
-                entry.channel,
-                entry.topic,
-                entry.pack,
-                entry.guardian,
-                entry.session,
-                entry.repository,
-                entry.purpose,
-                entry.text_id,
-                entry.message_id,
-                entry.epoch,
-                entry.needs_text,
-                entry.needs_files,
-                entry.command.model_dump_json() if entry.command is not None else None,
-                entry.emoji,
-                entry.reacts_to,
-                entry.provider_id,
-                entry.at,
-                entry.at,
-            ],
+               VALUES (:id, :kind, :channel, :topic, :pack, :guardian, :session, :repository, :purpose,
+                   :text_id, :message_id, :epoch, :needs_text, :needs_files, :command, :emoji, :reacts_to, :provider_id, :at, :at)""",
+            vars(entry) | {"id": entry_id, "command": entry.command.model_dump_json() if entry.command is not None else None},
         )
         return entry_id
 
@@ -71,3 +62,12 @@ class Entries:
             [at, channel, topic, command.kind == "menu_update"],
         )
         self.insert(db, NewEntry(kind="command", channel=channel, topic=topic, command=command, provider_id=provider_id, at=at))
+
+    @staticmethod
+    def fail(db: sqlite3.Connection, entry_id: str, now: float, code: str) -> None:
+        # What the program already took may have arrived, so it is not called failed.
+        db.execute(
+            """UPDATE entries SET settled = ?, outcome = CASE WHEN handed THEN 'unconfirmed' ELSE 'failed' END,
+                   result_data = NULL, failure_code = ? WHERE id = ? AND settled IS NULL""",
+            [now, code, entry_id],
+        )

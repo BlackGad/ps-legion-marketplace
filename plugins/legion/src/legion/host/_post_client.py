@@ -167,11 +167,11 @@ class PostClient:
 
     def send_topics(
         self,
-        version: str,
         text: str,
         files: list[Path],
         message_id: str | None,
         *,
+        version: str | None = None,
         repository: Path | None = None,
         text_ids: frozenset[str] = frozenset(),
         reply_to: str | None = None,

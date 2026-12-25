@@ -18,6 +18,7 @@ from test_post_topics import (
     add_channel,
     submit,
 )
+from post_fixtures import set_test_topic
 
 
 def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(tmp_path: Path) -> None:
@@ -26,7 +27,7 @@ def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.catalog.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         channel.establish_topics()
         letter_id = send(post, sender=stone, destination=Mailbox(guardian="river"))
@@ -34,8 +35,8 @@ def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(
         reply_id = send(post, sender=river, destination=Mailbox(guardian="stone"), reply_to=letter_id)
 
         assert submit(post, river, letter_id).status == "accepted"
-        [entry] = post.outgoing.ready("example")
-        post.outgoing.record("example", entry.id, Result(status="arrived", message_ids=["remote-message"]))
+        [entry] = post.queue.ready("example")
+        post.delivery.record("example", entry.id, Result(status="arrived", message_ids=["remote-message"]))
         quote = channel.bring(OutsideMessage(id="quote", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="remote-message"))
         assert quote.letter_id is not None
         assert post.inbox_letter(quote.letter_id).envelope.reply_to == letter_id
@@ -50,7 +51,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
     clock = Clock()
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
-        post.catalog.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
         channel = TestChannel(post, "example")
         channel.establish_topics()
         message = OutsideMessage(id="from-outside", topic="talk", writer="owner", place="paired", written_at=clock.now)

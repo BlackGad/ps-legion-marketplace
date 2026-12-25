@@ -48,8 +48,8 @@ class SkillRunner:
         while True:
             secrets: dict[str, str] = {}
             try:
-                await self.work(partial(self.post.outgoing.interrupted, self.channel))
-                channel = await self.work(partial(self.post.catalog.configuration, self.channel))
+                await self.work(partial(self.post.delivery.interrupted, self.channel))
+                channel = await self.work(partial(self.post.channels.configuration, self.channel))
                 assert channel.binding
                 kinds = await self.work(self.library.kinds)
                 kind = kinds.get(channel.binding.kind)
@@ -57,7 +57,7 @@ class SkillRunner:
                     self.state = "Install the channel skill"
                     await asyncio.sleep(2)
                     continue
-                config = await self.work(partial(self.post.catalog.update_capabilities, self.channel, kind.capabilities))
+                config = await self.work(partial(self.post.channels.update_capabilities, self.channel, kind.capabilities))
                 if config.mode not in kind.capabilities.modes:
                     self.state = "Choose a supported mode"
                     await asyncio.sleep(2)
@@ -91,7 +91,7 @@ class SkillRunner:
             while True:
                 # Subscribe before reading so a write during the scan wakes us too.
                 change = self.change(self.channel)
-                entries = await self.work(partial(self.post.outgoing.ready, self.channel))
+                entries = await self.work(partial(self.post.queue.ready, self.channel))
                 for entry in entries:
                     if entry.topic not in sending:
                         sending[entry.topic] = asyncio.create_task(self.send(part, entry))
@@ -114,21 +114,21 @@ class SkillRunner:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self.work(partial(self.post.outgoing.interrupted, self.channel))
+            await self.work(partial(self.post.delivery.interrupted, self.channel))
 
     async def send(self, part: ChannelPart, entry: Entry) -> None:
-        outgoing = self.post.outgoing
+        sender = self.post.delivery
         with ExitStack() as files:
             try:
                 delivery = await self.work(partial(self.prepare, entry, files))
                 if entry.kind == "message":
-                    await self.work(partial(outgoing.hand_over, self.channel, entry.id))
+                    await self.work(partial(sender.hand_over, self.channel, entry.id))
             except PostError:
                 # Only this entry waits, for example for a file that Legion cannot read now.
-                await self.work(partial(outgoing.record, self.channel, entry.id, Result(status="retry")))
+                await self.work(partial(sender.record, self.channel, entry.id, Result(status="retry")))
                 return
             result = await call_part(part.send(delivery))
-        await self.work(partial(outgoing.record, self.channel, entry.id, result))
+        await self.work(partial(sender.record, self.channel, entry.id, result))
         if result.status != "retry":
             self.healthy()
 
@@ -136,7 +136,7 @@ class SkillRunner:
         entry = entry.model_copy(update={"sender_session": None})
         if entry.kind != "message":
             return Delivery(entry)
-        pack = self.post.outgoing.pack(self.channel, entry.id, hand_over=False)
+        pack = self.post.delivery.pack(self.channel, entry.id, hand_over=False)
         streams = {item.part_id: files.enter_context(pack.open_part(index, item).stream) for index, item in enumerate(pack.manifest.parts)}
         return Delivery(entry, pack.manifest, streams)
 

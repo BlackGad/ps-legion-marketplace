@@ -1,15 +1,81 @@
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.post.channels import (
+    Binding,
+    Channel,
+    Pick,
+    Topic,
+    TopicChange,
+)
+from legion.services.post.letters import Post
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_store import SessionStore
+
+
+def set_test_channel(post: Post, channel: Channel) -> None:
+    # Supply a channel configuration for tests that do not pair a skill or run a program.
+    with post.channels.index.transaction() as db:
+        db.execute("INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [channel.id, channel.model_dump_json()])
+
+
+def replace_test_pairing(post: Post, channel: Channel) -> None:
+    current = post.channels.configuration(channel.id)
+    binding = current.binding or Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
+    if current.binding is None:
+        set_test_channel(post, current.model_copy(update={"binding": binding}))
+    post.channels.connect(channel.model_copy(update={"binding": binding}), replace_key=True)
+
+
+def set_test_topic(post: Post, channel: str, topic: Topic) -> None:
+    current = next((item for item in post.topics.saved_topics(channel) if item.id == topic.id), None)
+    guardians = topic.guardians
+    repositories = topic.repositories
+    same_purpose = current is not None and current.purpose == topic.purpose
+    previous_guardians = current.guardians if current is not None and same_purpose else frozenset() if topic.purpose == "talk" else None
+    previous_repositories = current.repositories if current is not None and same_purpose else frozenset() if topic.purpose == "leave" else None
+    single = topic.purpose != "follow"
+    guardian_picks = picks(previous_guardians, guardians, single=single)
+    repository_picks = picks(None if previous_repositories is None else frozenset(map(str, previous_repositories)), None if repositories is None else frozenset(map(str, repositories)), single=single)
+    changes = TopicChange(
+        name=topic.name,
+        purpose=topic.purpose,
+        guardians=next(guardian_picks, None),
+        repositories=next(repository_picks, None),
+        what_to_send=topic.what_to_send or "",
+        what_comes_in=topic.what_comes_in or "",
+    )
+    post.topics.change_topic(channel, topic.id, changes)
+    for pick in guardian_picks:
+        post.topics.change_topic(channel, topic.id, TopicChange(guardians=pick))
+    for pick in repository_picks:
+        post.topics.change_topic(channel, topic.id, TopicChange(repositories=pick))
+
+
+def picks(previous: frozenset[str] | None, selected: frozenset[str] | None, *, single: bool) -> Iterator[Pick]:
+    if previous == selected:
+        return
+    if selected is None:
+        yield Pick(action="any")
+        return
+    if single and selected:
+        yield Pick(action="only", value=next(iter(selected)))
+        return
+    if previous is None and not selected:
+        yield Pick(action="add", value="fixture")
+        previous = frozenset({"fixture"})
+    for value in sorted(selected - (previous or frozenset())):
+        yield Pick(action="add", value=value)
+    for value in sorted((previous or frozenset()) - selected):
+        yield Pick(action="remove", value=value)
 
 
 def mailbox(home: Path, name: str, guardian: str = "keeper") -> Path:

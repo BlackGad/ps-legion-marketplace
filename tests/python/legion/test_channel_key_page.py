@@ -38,6 +38,7 @@ from test_channel_pages import (
 )
 from vt_screen import shown
 from waiting import eventually
+from post_fixtures import set_test_topic
 
 __all__ = ["app", "channels", "client", "notices", "service", "state", "store"]
 
@@ -152,7 +153,7 @@ def test_the_key_stays_reachable_in_a_small_window(monkeypatch: pytest.MonkeyPat
 def test_a_long_red_box_scrolls_and_still_takes_yes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client, mode="topics")
     for number in range(8):
-        store.catalog.save_topic("fern", Topic(id=f"t{number}", name=f"topic-{number}", purpose="follow"))
+        set_test_topic(store, "fern", Topic(id=f"t{number}", name=f"topic-{number}", purpose="follow"))
     size = [30, 8]
 
     def act(screen: Screen) -> None:

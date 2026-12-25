@@ -39,6 +39,7 @@ from legion.services.stores import Stores
 from missing_safe import MissingSafe
 from pydantic import SecretStr
 from starlette.types import Message
+from post_fixtures import set_test_topic
 
 _OWNER = "/post/owner/channels"
 _SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}}
@@ -140,7 +141,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
         if stored != digest or len(matches) != 1 or saved.count(digest.encode()) != 1:
             pytest.fail("program key fingerprint was not stored in exactly one place")
         assert store.keys.status(config.id).issued == first.issued == now
-        assert store.catalog.configuration(config.id) == config
+        assert store.channels.configuration(config.id) == config
         now += 600
         with pytest.raises(PostError, match="Use the current program key"):
             store.keys.authenticate(auth(first.value)["Authorization"])
@@ -584,13 +585,13 @@ def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(do
 def queued_files(door: tuple[TestClient, FastAPI, MailStore]) -> tuple[str, str]:
     owner, _, store = door
     key = create(owner, _SETTINGS_SIMPLE)
-    store.catalog.save_topic("bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
+    set_test_topic(store, "bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
     reader = Reader("keeper", "session", "conversation")
-    filters = store.topics.filters(reader, None)
+    filters = store.topic_post.filters(reader, None)
     files = {"file": ("one-note.txt", b"first"), "file-one": ("note.txt", b"second"), "FILE": ("one-NOTE.TXT", b"third")}
     manifest = Manifest(text="Updates", parts=[Part(part_id=part_id, display_name=name, size=len(data), digest=sha256(data).hexdigest()) for part_id, (name, data) in files.items()])
     message = PostMessage(id="updates", version=filters.version, text_ids=frozenset({filters.texts[0].id}))
-    with store.topics.send(reader, message, manifest) as sent:
+    with store.topic_post.send(reader, message, manifest) as sent:
         for part_id, (_, data) in files.items():
             sent.upload.start(part_id)
             sent.upload.write(data)
@@ -668,9 +669,9 @@ def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastA
 def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestClient, FastAPI, MailStore], monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
     owner, _, store = door
     create(owner, _SETTINGS)
-    assert store.catalog.configuration("bridge").mode == "topics"
-    store.catalog.save_topic("bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
-    read = store.catalog.topic_statuses
+    assert store.channels.configuration("bridge").mode == "topics"
+    set_test_topic(store, "bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
+    read = store.topics.topic_statuses
 
     def changed_meanwhile(channel: str) -> list[TopicStatus]:
         # Another window changes the mode directly before or after the topics are read.
@@ -678,7 +679,7 @@ def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestC
         assert owner.patch(f"{_OWNER}/bridge", json={"mode": "simple", "ends": ["talk"]}).status_code in (204, 409)
         return early if moment == "after" else read(channel)
 
-    monkeypatch.setattr(store.catalog, "topic_statuses", changed_meanwhile)
+    monkeypatch.setattr(store.topics, "topic_statuses", changed_meanwhile)
     [shown] = owner.get(_OWNER).json()
     [topic] = [item for item in shown["topics"] if item["id"] is None]
 

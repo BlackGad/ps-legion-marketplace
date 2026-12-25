@@ -14,7 +14,6 @@ from legion.services.post.channels import (
     Entry,
     MenuAction,
     Topic,
-    TopicCatalog,
     TopicStatus,
 )
 from legion.services.sessions._session import activity_text
@@ -201,7 +200,7 @@ def capability_group[T](capabilities: Capabilities, switch: Callable[[Capability
 
 
 def carried_purposes(channel: ChannelOverview) -> list[str]:
-    return [purpose for purpose in PURPOSES if TopicCatalog.supports(channel.channel, purpose)]
+    return [purpose for purpose in PURPOSES if channel.channel.supports(purpose)]
 
 
 def link_facts(channel: ChannelOverview, topics: list[TopicStatus], names: dict[str, str]) -> dict[str, Cell]:

@@ -35,7 +35,7 @@ from legion.services.post.letters import (
     Reader,
 )
 from legion.services.stores import Stores
-from post_fixtures import caller, mailbox
+from post_fixtures import caller, mailbox, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_post import part, send
@@ -315,7 +315,7 @@ def test_topic_letter_is_visible_on_pages_and_in_json(
     add_channel(post, "example")
     repo = inbox.client.home / "project"
     repo.mkdir()
-    post.catalog.save_topic("example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
+    set_test_topic(post, "example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
     channel = TestChannel(post, "example")
     channel.establish_topics()
     message = OutsideMessage(id="reports-1", topic="bug", writer="owner", place="paired", sender="Site forms", written_at=datetime.now(UTC).timestamp())

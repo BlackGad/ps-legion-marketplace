@@ -82,7 +82,7 @@ class Inbox:
             other_count=other_count,
             keep_days=self.post.finished_days(),
             read_at=read_at if owner else None,
-            outgoing_count=self.post.outgoing.waiting_count(read_at) if owner and query.action == "list" else 0,
+            outgoing_count=self.post.queue.waiting_count(read_at) if owner and query.action == "list" else 0,
         )
 
     def current(self, letter_id: str) -> InboxRow | None:

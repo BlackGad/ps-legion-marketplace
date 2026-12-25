@@ -1,4 +1,5 @@
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ from pydantic import (
 
 from legion.core._home import same_path
 from legion.services.post._clean_text import one_line, short_name
-from legion.services.post._receipts import RECEIPT_SECONDS
+from legion.services.post._error import PostError
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
@@ -104,6 +105,22 @@ class Channel(PostData):
     def shown_menu(self) -> list[ProgramMenuItem]:
         return [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu] if self.has_menu else []
 
+    def validate_configuration(self, *, check_mode: bool = True) -> None:
+        if not self.capabilities.modes or not (self.capabilities.incoming or self.capabilities.outgoing):
+            raise PostError("A channel needs a direction and mode")
+        if check_mode and self.mode not in self.capabilities.modes:
+            raise PostError("The channel cannot use that mode")
+
+    def supports(self, purpose: str) -> bool:
+        caps = self.capabilities
+        if self.mode not in caps.modes:
+            return False
+        if purpose == "talk":
+            return bool(caps.incoming and caps.outgoing)
+        if purpose == "follow":
+            return bool(caps.outgoing)
+        return bool(caps.incoming)
+
 
 class Topic(PostData):
     id: str | None = None
@@ -116,6 +133,16 @@ class Topic(PostData):
 
     def allows(self, guardian: str, repository: Path | None) -> bool:
         return (self.guardians is None or guardian in self.guardians) and (self.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.repositories)))
+
+    def validate_purpose(self) -> None:
+        guardians = self.guardians
+        repositories = self.repositories
+        if self.purpose == "talk" and (guardians is None or len(guardians) > 1 or (repositories is not None and len(repositories) > 1) or self.what_to_send or self.what_comes_in):
+            raise PostError("A talk topic needs one Guardian and any or one repository")
+        if self.purpose == "follow" and self.what_comes_in:
+            raise PostError("A follow topic cannot take messages in")
+        if self.purpose == "leave" and (guardians is not None or repositories is None or len(repositories) > 1 or self.what_to_send):
+            raise PostError("A repository topic needs one repository")
 
 
 class OrderConsent(PostData):
@@ -144,16 +171,10 @@ class FilterText(PostData):
     text: Annotated[str, AfterValidator(one_line)]
 
 
-class SizeLimit(PostData):
-    channel: str
-    max_bytes: int
-
-
 class Filters(PostData):
     texts: list[FilterText]
     failed: int = 0
     unconfirmed: int = 0
-    size_limits: list[SizeLimit] = []
     # Last, so a list read in pages gives its version at the end.
     version: str
 
@@ -167,9 +188,15 @@ class FailedEmoji(PostData):
 class Message(PostData):
     id: str = Field(min_length=1, max_length=256)
     repository: Path | None = None
-    version: str
+    version: str | None = None
     text_ids: frozenset[str] = frozenset()
     reply_to: str | None = None
+
+    @model_validator(mode="after")
+    def version_for_news(self) -> "Message":
+        if self.reply_to is None and self.version is None:
+            raise ValueError("A new topic message needs the list version")
+        return self
 
 
 class ReceiptFields(PostData):
@@ -180,7 +207,6 @@ class ReceiptFields(PostData):
     answer: str | None = None
     failed: int = 0
     unconfirmed: int = 0
-    size_limits: list[SizeLimit] = []
 
 
 class SendReceipt(ReceiptFields):
@@ -231,7 +257,6 @@ class Result(PostData):
     message_ids: list[str] = Field(default_factory=list)
     retry_at: FiniteFloat | None = None
     topic_id: str | None = None
-    max_bytes: int | None = Field(default=None, gt=0)
     reason: Literal["unavailable", "unsupported", "too_large", "rejected"] | None = None
 
 
@@ -264,6 +289,12 @@ class ChannelEnds:
     def ids(self) -> frozenset[str | None]:
         return frozenset(topic.id for topic in [*self.deleted, *self.stopped])
 
+    @classmethod
+    def between(cls, old: Channel, new: Channel, topics: Sequence[Topic]) -> "ChannelEnds":
+        deleted = [topic for topic in topics if topic.id is not None] if old.mode != "simple" and new.mode == "simple" else []
+        stopped = [topic for topic in topics if (new.mode == "topics" or topic.id is None) and topic.purpose and old.supports(topic.purpose) and not new.supports(topic.purpose)]
+        return cls(deleted, stopped)
+
 
 @dataclass(frozen=True)
 class ReadyEntry:
@@ -271,30 +302,10 @@ class ReadyEntry:
     due: float
 
 
-@dataclass(frozen=True)
-class SavedTopic:
-    channel: Channel
-    topic: Topic
-    revision: str
-    epoch: str
-    changed_at: float
-    text_id: str | None
-    last_session: str | None
-    established: bool
-    provider_id: str | None
-    orders_id: str | None  # The right to give orders, when the owner allowed it.
-    orders_at: float | None
-
-    def order_right(self, seen: str | None, stated: float, arrived: float, menu_changed: float) -> str | None:
-        # The right that the owner's word is an order under, only when it was surely written under it.
-        # `seen` is the right when the message began to arrive. Clocks differ, so a stated time counts
-        # earlier by the difference allowed. A time further ahead than that tells nothing.
-        if self.orders_id is None or self.orders_at is None or self.orders_id != seen or stated > arrived + CLOCK_SECONDS:
-            return None
-        sent = min(stated, arrived)
-        surely_new = sent > orders_cutoff(self.orders_at) and sent - CLOCK_SECONDS > max(menu_changed, arrived - RECEIPT_SECONDS)
-        return self.orders_id if surely_new else None
-
-    @property
-    def ref(self) -> TopicRef:
-        return TopicRef(channel=self.channel.id, id=self.topic.id, name=self.topic.name)
+class TopicStatus(Topic):
+    stopped: bool
+    reason: str | None
+    command_waiting: bool
+    orders: bool = False  # The owner can give orders here.
+    orders_at: float | None = None  # When the owner allowed it.
+    revision: str = ""  # Changes with anything that the owner is shown before allowing orders.

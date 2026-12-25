@@ -384,7 +384,7 @@ class PostDoor:
             if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
                 return InboxChanged(changed=post.inbox_delete_finished(query.oldest, query.read_at))
             if owner and action == "delete_outgoing" and query.read_at is not None:
-                return InboxChanged(changed=post.outgoing.discard_waiting(query.read_at))
+                return InboxChanged(changed=post.queue.discard_waiting(query.read_at))
             if action == "open" and query.letter_id:
                 return inbox.open(query.letter_id)
             if action in ("give", "put_back", "delete") and query.selection:
@@ -421,7 +421,7 @@ class PostDoor:
 
         def read() -> Filters:
             self.recheck(launch)
-            return self.require_post().topics.filters(self.reader(launch), place)
+            return self.require_post().topic_post.filters(self.reader(launch), place)
 
         return await self.work(read)
 
@@ -432,7 +432,7 @@ class PostDoor:
         @contextmanager
         def begin(body: TopicSubmission) -> Iterator[Upload]:
             nonlocal submitted
-            with self.require_post().topics.send(self.reader(launch), body, body.manifest) as submitted:
+            with self.require_post().topic_post.send(self.reader(launch), body, body.manifest) as submitted:
                 yield submitted.upload
 
         await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.recheck, launch))

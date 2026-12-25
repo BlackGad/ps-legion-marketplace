@@ -33,7 +33,7 @@ from legion.services.post.channels import (
 )
 from legion.services.post.letters import MailStore
 from legion.services.stores import Stores
-from post_fixtures import mailbox
+from post_fixtures import mailbox, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -126,7 +126,7 @@ def found(channels: ChannelClient, channel: str = "fern") -> ChannelOverview:
 
 def save_topic(home: Path, topic: Topic) -> None:
     with MailStore(home, session_exists=lambda _: True) as post:
-        post.catalog.save_topic("fern", topic)
+        set_test_topic(post, "fern", topic)
 
 
 def play(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, columns: int = 100, rows: int = 60) -> str:

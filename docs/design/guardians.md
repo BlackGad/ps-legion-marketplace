@@ -237,7 +237,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
 | Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `handoff_session` |
-| Own mail | Unfinished letters of this session, new Guardian letters and letters held by other sessions, in that order. Each group shows up to five and a count for the rest. Other holders show their last activity. The owner attention line shows the number and IDs. The number of failed and unconfirmed messages of this Guardian to topics |
+| Own mail | Unfinished letters of this session, new Guardian letters and letters held by other sessions, in that order. Each group shows up to five and a count for the rest. Other holders show their last activity. The owner attention line shows the number and IDs. The number of failed and unconfirmed messages of this Guardian to topics. Known reasons for failed files, grouped by channel |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |
 | What to send | Up to five topics that ask for something: ID and quoted text, cut at 120 characters. The [version of the list](post.md#what-to-send-and-its-id) when all are shown in full. If Post is not in time, a hint to read `inbox` instead |

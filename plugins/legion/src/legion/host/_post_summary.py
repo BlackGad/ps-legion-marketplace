@@ -42,14 +42,14 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
             lines.append(f"{preview(letter, reader)} · {letter.taken_guardian}, session {holder} · {last_activity(sessions, holder)}")
     if others.count > 5:
         lines.append(f"{others.count - 5} more taken by other sessions.")
-    emojis = {channel.id for channel in post.catalog.channel_list() if "emojis" in channel.capabilities.outgoing}
+    emojis = {channel.id for channel in post.channels.channel_list() if "emojis" in channel.capabilities.outgoing}
     if any(letter.source_channel in emojis for letter in [*own.letters, *new.letters]):
         lines.append(REACT_HINT)
     return "\n".join(lines)
 
 
 def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: float) -> str:
-    current = post.topics.preview(reader, repository, wait)
+    current = post.topic_post.preview(reader, repository, wait)
     lines = []
     if current.texts:
         if repository is None:
@@ -65,12 +65,13 @@ def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: flo
             lines.append(f"Topic list version: {current.version}")
     if current.failed or current.unconfirmed:
         line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
-        for limit in current.size_limits:
-            line += f" Channel {limit.channel} reported a limit of {limit.max_bytes} bytes."
-        for failed in post.outgoing.failed_emojis(reader.guardian, wait) if current.failed else []:
-            letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
-            reason = f": {failed.reason}" if failed.reason else ""
-            line += f" Emoji {failed.emoji} on {letter} failed{reason}."
+        if current.failed:
+            for failed in post.history.failed_emojis(reader.guardian, wait):
+                letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
+                reason = f": {failed.reason}" if failed.reason else ""
+                line += f" Emoji {failed.emoji} on {letter} failed{reason}."
+            for channel, reasons in sorted(post.history.failed_files(reader.guardian, wait).items()):
+                line += "".join(f" Channel {channel}: {reason}." for reason in sorted(reasons))
         lines.append(line)
     return "\n".join(lines)
 

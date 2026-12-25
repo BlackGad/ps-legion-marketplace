@@ -31,6 +31,7 @@ from test_program_door import (
     switch,
 )
 from waiting import eventually
+from post_fixtures import set_test_channel
 
 clock = test_program_door.clock
 door = test_program_door.door
@@ -464,7 +465,7 @@ def test_an_answer_is_dropped_when_its_place_changed_while_it_was_read(door: Doo
     # Answers are read one after another, so the first is judged when the second is read.
     assert next_read.wait(10)  # wait-ok: the worker goes on
 
-    entries = [*store.outgoing.pending("bridge"), *store.outgoing.history("bridge")]
+    entries = [*store.queue.pending("bridge"), *store.history.settled("bridge")]
     assert [entry for entry in entries if entry.kind == "message" and entry.topic == "talk"] == []
 
 
@@ -474,11 +475,11 @@ def test_a_queued_answer_is_not_offered_when_its_place_changed(door: Door, tmp_p
     access = connect(owner)
     places(owner, tmp_path, access)
     send(owner, access, "one", topic="talk", menu="inbox")
-    eventually(lambda: store.outgoing.pending("bridge"), "the queued answer", timeout=10)
+    eventually(lambda: store.queue.pending("bridge"), "the queued answer", timeout=10)
 
     change(owner)
 
-    assert [entry for entry in store.outgoing.ready("bridge") if entry.kind == "message"] == []
+    assert [entry for entry in store.queue.ready("bridge") if entry.kind == "message"] == []
 
 
 def test_a_report_tap_from_before_a_topic_change_is_refused(door: Door, tmp_path: Path, clock: list[float]) -> None:
@@ -497,8 +498,8 @@ def test_a_reply_to_an_answer_is_an_ordinary_message(door: Door, tmp_path: Path)
     access = connect(owner)
     places(owner, tmp_path, access)
     guardian = Reader("keeper", "guardian-session", "conversation")
-    message = PostMessage(id="news", version=store.topics.filters(guardian, None).version)
-    with store.topics.send(guardian, message, Manifest(text="News")):
+    message = PostMessage(id="news", version=store.topic_post.filters(guardian, None).version)
+    with store.topic_post.send(guardian, message, Manifest(text="News")):
         pass
     for entry in owner.get(_ENTRIES, headers=access).json():
         assert owner.post(f"{_ENTRIES}/{entry['id']}/result", headers=access, json={"status": "arrived"}).status_code == 204
@@ -524,7 +525,7 @@ def test_waiting_questions_are_read_one_at_a_time_and_dropped_on_stop() -> None:
         assert release.wait(10)  # wait-ok: the test releases it
         return action
 
-    sent = SimpleNamespace(outgoing=SimpleNamespace(send_answer=lambda *_: finished.set()))
+    sent = SimpleNamespace(queue=SimpleNamespace(send_answer=lambda *_: finished.set()))
     replies = MenuReplies(lambda: cast(Post, sent), answer)
     replies.start()
     for action in ("status", "limits", "inbox"):
@@ -570,10 +571,10 @@ def test_a_failed_menu_sent_again_is_the_present_one(door: Door) -> None:
     [update] = owner.get(_ENTRIES, headers=access).json()
     assert owner.post(f"{_ENTRIES}/{update['id']}/result", headers=access, json={"status": "failed", "reason": "rejected"}).status_code == 204
     # The program moves to a new place, where an empty menu queues nothing.
-    moved: Channel = store.catalog.configuration("bridge").model_copy(update={"menu": [], "place": "elsewhere"})
-    store.catalog.save_channel(moved)
-    [failed] = [entry for entry in store.outgoing.history("bridge") if entry.command is not None and entry.command.kind == "menu_update"]
+    moved: Channel = store.channels.configuration("bridge").model_copy(update={"menu": [], "place": "elsewhere"})
+    set_test_channel(store, moved)
+    [failed] = [entry for entry in store.history.settled("bridge") if entry.command is not None and entry.command.kind == "menu_update"]
 
-    store.outgoing.resend("bridge", failed.id)
+    store.history.resend("bridge", failed.id)
 
     assert items_sent(owner, access) == [[]]

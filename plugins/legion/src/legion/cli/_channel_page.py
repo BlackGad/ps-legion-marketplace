@@ -45,7 +45,6 @@ from legion.services.post.channels import (
     ChannelEnds,
     ChannelOverview,
     Mode,
-    TopicCatalog,
     TopicChange,
     TopicStatus,
 )
@@ -193,8 +192,8 @@ class ChannelPage:
             old = channel.channel
             try:
                 new = change.apply(old)
-                TopicCatalog.validate_channel(new)
-                ends = TopicCatalog.ends(old, new, channel.topics)
+                new.validate_configuration()
+                ends = ChannelEnds.between(old, new, channel.topics)
                 if ends.ids and not self._confirm_ends(channel, new.mode, ends, note):
                     return PageStep()
                 self.client.change(channel_id, change.model_copy(update={"ends": ends.ids}))

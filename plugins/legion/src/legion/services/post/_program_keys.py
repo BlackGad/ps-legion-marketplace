@@ -8,8 +8,7 @@ from secrets import compare_digest, token_urlsafe
 from typing import Literal
 
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, drop_orders
-from legion.services.post._topic_catalog import TopicCatalog
+from legion.services.post._mail_index import MailIndex, drop_orders, read_channel
 from legion.services.post._topic_data import Channel
 
 KEY_LIFETIME = 600
@@ -37,9 +36,8 @@ class KeyStatus:
 
 
 class ProgramKeys:
-    def __init__(self, index: MailIndex, catalog: TopicCatalog, clock: Callable[[], float]) -> None:
+    def __init__(self, index: MailIndex, clock: Callable[[], float]) -> None:
         self.index = index
-        self.catalog = catalog
         self.clock = clock
 
     def issue(self, channel: str, *, create: Channel | None = None) -> IssuedKey:
@@ -47,11 +45,11 @@ class ProgramKeys:
         fingerprint = sha256(key.encode("ascii")).hexdigest()
         with self.index.transaction() as db:
             if create is not None:
-                self.catalog.validate_channel(create)
+                create.validate_configuration()
                 if db.execute("SELECT 1 FROM channels WHERE id = ?", [channel]).fetchone():
                     raise PostError("Choose a new channel ID", code="conflict")
                 db.execute("INSERT INTO channels(id, data) VALUES (?, ?)", [channel, create.model_dump_json()])
-            config = self.catalog.channel(db, channel)
+            config = read_channel(db, channel)
             if config is None or not config.own_program:
                 raise PostError("Choose an own program channel", code="missing")
             previous = db.execute("SELECT program_key_hash FROM channels WHERE id = ?", [channel]).fetchone()[0]

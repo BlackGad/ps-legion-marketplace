@@ -12,9 +12,10 @@ from legion.services.post._inbox_index import (
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
+from legion.services.post._saved_topic import SavedTopic
 from legion.services.post._store_format import STORE_FORMAT
 from legion.services.post._store_summary import SUMMARY_SCHEMA, StoreSummary, store_recovery
-from legion.services.post._topic_data import SavedTopic
+from legion.services.post._topic_data import Channel
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
 BUSY_SECONDS = 5.0
@@ -136,6 +137,11 @@ def insert_letter(
             answer_missing,
         ],
     )
+
+
+def read_channel(db: sqlite3.Connection, channel: str) -> Channel | None:
+    row = db.execute("SELECT data FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
+    return Channel.model_validate_json(row["data"]) if row is not None else None
 
 
 def drop_orders(db: sqlite3.Connection, channel: str) -> None:

@@ -52,7 +52,7 @@ class SkillChannels:
 
     async def start(self) -> None:
         if self.door.available:
-            channels = await self.door.work(self.door.require_post().catalog.channel_list)
+            channels = await self.door.work(self.door.require_post().channels.channel_list)
             await self.door.work(partial(self.storage.clean_folders, {channel.id for channel in channels if channel.binding}))
             for channel in channels:
                 if channel.binding:
@@ -122,14 +122,14 @@ class SkillChannels:
 
     async def pair(self, request: Request) -> PairPage:
         data = await read_post_data(request, PairRequest)
-        catalog = self.door.require_post().catalog
+        channels = self.door.require_post().channels
         await self.expire()
         if data.action == "start":
             kinds = await self.door.work(self.library.kinds)
             kind = kinds.get(data.kind)
             if not kind or not data.id:
                 raise PostError("Choose a channel kind and ID")
-            await self.door.work(partial(catalog.check_pairing, data.id, data.kind, replace_key=data.replace))
+            await self.door.work(partial(channels.check_pairing, data.id, data.kind, replace_key=data.replace))
             if data.replace:
                 await self.pause(data.id)
             return self.begin(data, kind)
@@ -156,7 +156,7 @@ class SkillChannels:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
         pairing.page = PairPage(session=session)
-        save = partial(self.storage.save, self.door.require_post().catalog, channel, pairing.secrets.copy(), pairing.request.replace)
+        save = partial(self.storage.save, self.door.require_post().channels, channel, pairing.secrets.copy(), pairing.request.replace)
         pairing.task = asyncio.create_task(self.door.work(save))
         resume = pairing.request.replace
         try:

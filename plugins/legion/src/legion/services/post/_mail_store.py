@@ -13,9 +13,12 @@ from legion.core._home import resolve_directory
 from legion.core._settings_io import finished_letter_days
 from legion.services.post._attachment import Attachment
 from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
+from legion.services.post._channels import Channels
+from legion.services.post._delivery import Delivery
 from legion.services.post._entries import Entries
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError, storage_error
+from legion.services.post._history import History
 from legion.services.post._inbox_models import (
     ATTENTION_SECONDS,
     ExpiringLetters,
@@ -28,16 +31,16 @@ from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._order_rights import OrderRights
-from legion.services.post._outgoing import Outgoing
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._post import Post
 from legion.services.post._program_keys import ProgramKeys
+from legion.services.post._queue import Queue
 from legion.services.post._reactions import Reactions
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import Receipts, fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
-from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
+from legion.services.post._topics import Topics
 from legion.services.post._upload import Upload
 
 # Maintenance deletes this many at a time, so a long backlog leaves room for other calls.
@@ -78,14 +81,17 @@ class MailStore:
             self._files = PackFiles(home)
             self._index = MailIndex(self._files.index(), Receipts(clock), has_packs=PackFiles.has_packs(self._files.root))
             self._files.recover(self._index.letter_ids())
-            entries = Entries()
-            self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready, entries)
-            self.keys = ProgramKeys(self._index, self.catalog, clock)
-            self.orders = OrderRights(self._index, self.catalog, clock)
-            self.outgoing = Outgoing(self._index, self._files, self.catalog, clock, entries)
-            self.reactions = Reactions(self._index, self.catalog, clock, entries)
-            self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing, entries)
-            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
+            entries = Entries(entries_ready)
+            self.topics = Topics(self._index, clock, guardian_exists, repository_root, entries)
+            self.channels = Channels(self._index, self.topics, clock, entries)
+            self.keys = ProgramKeys(self._index, clock)
+            self.orders = OrderRights(self._index, self.topics, clock)
+            self.queue = Queue(self._index, self._files, self.topics, clock, entries)
+            self.delivery = Delivery(self._index, self._files, self.topics, self.queue, clock, entries)
+            self.history = History(self._index, self.topics, self.queue, clock, entries)
+            self.reactions = Reactions(self._index, self.topics, clock, entries)
+            self.topic_post = TopicPost(self._index, self._files, self.topics, clock, self.history, entries)
+            self.channel = ChannelMailbox(self._index, self._files, self.topics, clock, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
             self.maintain()
         except OSError as error:
             raise storage_error(error) from None
@@ -102,7 +108,7 @@ class MailStore:
 
     def maintain(self) -> None:
         if self.available:
-            self.outgoing.maintain()
+            self.queue.maintain()
             self._files.retry_released(CLEANUP_BATCH)
             for letter_id in self._index.clean(self._finished_cutoff, CLEANUP_BATCH):
                 self._files.release(letter_id)

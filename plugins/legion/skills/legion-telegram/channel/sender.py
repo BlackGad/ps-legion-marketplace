@@ -82,7 +82,7 @@ class Sender:
         manifest = delivery.manifest
         assert manifest
         if any(item.size > 50 * MB for item in manifest.parts):
-            return Result(status="failed", reason="too_large", max_bytes=50 * MB)
+            return Result(status="failed", reason="too_large")
         fields = {"chat_id": self.chat}
         topic = delivery.entry.topic
         if topic is not None:
