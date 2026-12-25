@@ -575,7 +575,7 @@ from legion.host._post_notices import PostNotices
 from legion.host._server import ServerRunner
 from legion.host._system_safe import SystemSafe
 from legion.host._service_folder import ServiceFolder
-from legion.services.post.letters import MailStore
+from post_fixtures import open_test_post
 from legion.services.stores import Stores
 
 
@@ -587,7 +587,7 @@ def wake(_launch, _pointer, home, _warn):
 
 home = Path(os.environ["LEGION_HOME"])
 stores = Stores(home)
-post = partial(MailStore, home, session_exists=stores.sessions.session_exists)
+post = partial(open_test_post, home, session_exists=stores.sessions.session_exists)
 runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), notices=PostNotices(stores.sessions, wake)), safe=SystemSafe())
 result = Host(ServiceFolder(home), runner).run(pid=os.getpid(), version="1.2.3")
 raise SystemExit(result.code)

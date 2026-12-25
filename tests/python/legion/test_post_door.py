@@ -3,6 +3,7 @@ import hashlib
 import json
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,7 +20,6 @@ from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.host._door import make_app
-from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._post_door import PostDoor
@@ -37,21 +37,23 @@ from legion.services.post.channels import (
 )
 from legion.services.post.letters import (
     Mailbox,
-    MailStore,
     Manifest,
     PostCode,
     PostError,
+    PostServices,
     Reader,
 )
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
+from missing_safe import MissingSafe
 from post_fixtures import (
     CALL_HEADER,
     LETTERS,
     PARTS,
     caller,
     mailbox,
+    open_test_post,
     pack,
     set_test_channel,
     set_test_topic,
@@ -83,7 +85,10 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         return True
 
     post_notices = PostNotices(stores.sessions, wake)
-    with MailStore(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail, PostDoor.open(stores, lambda: mail, notices=post_notices) as post:
+    with (
+        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
+        PostDoor.open(stores, lambda: nullcontext(mail), notices=post_notices) as post,
+    ):
         app = make_app(state, lambda: None, post, safe=MissingSafe())
         app.state.mail = mail
         yield app
@@ -490,13 +495,13 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
     repo = mailbox(tmp_path, "repo")
     stores = Stores(tmp_path)
     stopped = []
-    with MailStore(tmp_path, session_exists=stores.sessions.session_exists):
+    with open_test_post(tmp_path, session_exists=stores.sessions.session_exists):
         pass
     root = tmp_path / ".legion/service/post"
     (root / f"pack-{'a' * 32}").mkdir()
     (root / "index.sqlite3").write_bytes(b"damaged index")
     with (
-        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, lambda *_: False)) as post,
+        PostDoor.open(stores, lambda: open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, lambda *_: False)) as post,
         TestClient(make_app(state, lambda: stopped.append(True), post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
     ):
         response = client.get(LETTERS, headers=proof(caller(tmp_path, repo)))
@@ -635,7 +640,7 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         return len(tried) == 2
 
     with (
-        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake)) as post,
+        PostDoor.open(stores, lambda: open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake)) as post,
         TestClient(make_app(state, lambda: None, post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200
@@ -665,7 +670,7 @@ def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClien
 def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
     repo = mailbox(tmp_path, "repo")
     headers = proof(caller(tmp_path, repo))
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
     set_test_channel(post, Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
     set_test_topic(post, "chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
@@ -731,12 +736,12 @@ def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_
 def test_context_bounds_inbox_ids_and_keeps_the_guardians_mail(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
     home = mailbox(tmp_path, "repo")
     launch = caller(tmp_path, home)
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     sender = Reader("sender", "send-session", "send-chat")
     ids = []
     for number in range(8):
         guardian = "keeper" if number == 0 else "gone"
-        with post.upload(sender, Mailbox(guardian=guardian), str(number), Manifest(text=f"Fixture {number}")) as saved:
+        with post.letters.upload(sender, Mailbox(guardian=guardian), str(number), Manifest(text=f"Fixture {number}")) as saved:
             pass
         assert saved.letter_id
         ids.append(saved.letter_id)
@@ -752,11 +757,11 @@ def test_context_bounds_inbox_ids_and_keeps_the_guardians_mail(tmp_path: Path, c
 
 def test_slow_attention_check_does_not_hide_own_mail(tmp_path: Path, client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     launch = caller(tmp_path, mailbox(tmp_path, "repo"))
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     sender = Reader("sender", "send-session", "send-chat")
-    with post.upload(sender, Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
+    with post.letters.upload(sender, Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
         pass
-    with post.upload(sender, Mailbox(guardian="gone"), "other", Manifest(text="Needs attention")):
+    with post.letters.upload(sender, Mailbox(guardian="gone"), "other", Manifest(text="Needs attention")):
         pass
     release = Event()
     profile = GuardianStore.guardian_profile
@@ -777,8 +782,8 @@ def test_slow_attention_check_does_not_hide_own_mail(tmp_path: Path, client: Tes
 
 def test_slow_topic_lines_are_left_out_after_a_quarter_of_a_second(tmp_path: Path, client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     launch = caller(tmp_path, mailbox(tmp_path, "repo"))
-    post: MailStore = app.state.mail
-    with post.upload(Reader("sender", "send-session", "send-chat"), Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
+    post: PostServices = app.state.mail
+    with post.letters.upload(Reader("sender", "send-session", "send-chat"), Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
         pass
     set_test_channel(post, Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))))
     set_test_topic(post, "chat", Topic(id="news", name="News", purpose="follow", guardians=frozenset({"keeper"})))
@@ -823,7 +828,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     repo = mailbox(tmp_path, "repo")
     launch = caller(tmp_path, repo)
     caller(tmp_path, repo)
-    post: MailStore = app.state.mail
+    post: PostServices = app.state.mail
     set_test_channel(
         post,
         Channel(
@@ -850,7 +855,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     assert launch.session_id is not None
     assert launch.conversation_id is not None
     reader = Reader("keeper", launch.session_id, launch.conversation_id)
-    assert post.waiting(reader)[0].source_name == "Owner Name"
+    assert post.letters.waiting(reader)[0].source_name == "Owner Name"
     assert "Owner Name" in client.post("/post/summary", headers=proof(launch), content="null").json()
     eventually(lambda: notices == [launch], "the session that asked to be woken")
 
@@ -862,7 +867,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
 
 def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     keeper = proof(caller(tmp_path, mailbox(tmp_path, "keeper-repo")))
-    store: MailStore = app.state.mail
+    store: PostServices = app.state.mail
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
     set_test_channel(store, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
     set_test_topic(store, "fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))

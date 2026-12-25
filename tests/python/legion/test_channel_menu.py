@@ -13,14 +13,15 @@ from fastapi.testclient import TestClient
 from legion.core._home import settings_path
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.services import limits as limit_service
-from legion.services.post.channels import Channel, Message as PostMessage, OutsideMessage
+from legion.services.post.channels import Channel, OutsideMessage
+from legion.services.post.channels import Message as PostMessage
 from legion.services.post.letters import (
     Envelope,
-    MailStore,
     Manifest,
-    Post,
+    PostServices,
     Reader,
 )
+from post_fixtures import set_test_channel
 from test_program_door import (
     _OWNER,
     _SETTINGS,
@@ -31,7 +32,6 @@ from test_program_door import (
     switch,
 )
 from waiting import eventually
-from post_fixtures import set_test_channel
 
 clock = test_program_door.clock
 door = test_program_door.door
@@ -39,7 +39,7 @@ door = test_program_door.door
 _WITH_MENU = {**_SETTINGS, "capabilities": {"toLegion": ["text", "files", "menu"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}}
 _ENTRIES = "/channel/entries"
 
-Door = tuple[TestClient, FastAPI, MailStore]
+Door = tuple[TestClient, FastAPI, PostServices]
 
 
 def change_menu(owner: TestClient, item: str, **change: object) -> int:
@@ -91,8 +91,8 @@ def answers(owner: TestClient, access: dict[str, str], count: int = 1) -> list[d
     return result
 
 
-def letters(store: MailStore) -> list[tuple[Envelope, str]]:
-    return [(letter, store.inbox_letter(letter.letter_id).manifest.text) for letter in store.inbox_envelopes()]
+def letters(store: PostServices) -> list[tuple[Envelope, str]]:
+    return [(letter, store.inbox.letter(letter.letter_id).manifest.text) for letter in store.inbox.envelopes()]
 
 
 @pytest.mark.parametrize("topic", ["talk", "follow", "leave", None])
@@ -526,7 +526,7 @@ def test_waiting_questions_are_read_one_at_a_time_and_dropped_on_stop() -> None:
         return action
 
     sent = SimpleNamespace(queue=SimpleNamespace(send_answer=lambda *_: finished.set()))
-    replies = MenuReplies(lambda: cast(Post, sent), answer)
+    replies = MenuReplies(lambda: cast(PostServices, sent), answer)
     replies.start()
     for action in ("status", "limits", "inbox"):
         replies.ask(MenuQuestion("bridge", None, None, action))

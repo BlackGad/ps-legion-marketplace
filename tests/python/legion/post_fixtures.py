@@ -1,9 +1,11 @@
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from time import time
 from uuid import uuid4
 
+from legion.core._home import resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian_store import GuardianStore
@@ -14,20 +16,45 @@ from legion.services.post.channels import (
     Topic,
     TopicChange,
 )
-from legion.services.post.letters import Post
+from legion.services.post.letters import Mailbox, PostServices, open_post
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_store import SessionStore
 
 
-def set_test_channel(post: Post, channel: Channel) -> None:
+def open_test_post(
+    home: Path,
+    *,
+    session_exists: Callable[[str], bool],
+    clock: Callable[[], float] = time,
+    guardian_exists: Callable[[str], bool] = lambda _: True,
+    repository_root: Callable[[Path], Path] = resolve_directory,
+    letter_notice: Callable[[Mailbox, str, str | None], object] = lambda *_: None,
+    entries_ready: Callable[[str], None] = lambda _: None,
+    messages_per_minute: int = 60,
+    waiting_per_topic: int = 1000,
+):
+    return open_post(
+        home,
+        session_exists=session_exists,
+        clock=clock,
+        guardian_exists=guardian_exists,
+        repository_root=repository_root,
+        letter_notice=letter_notice,
+        entries_ready=entries_ready,
+        messages_per_minute=messages_per_minute,
+        waiting_per_topic=waiting_per_topic,
+    )
+
+
+def set_test_channel(post: PostServices, channel: Channel) -> None:
     # Supply a channel configuration for tests that do not pair a skill or run a program.
     with post.channels.index.transaction() as db:
         db.execute("INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [channel.id, channel.model_dump_json()])
 
 
-def replace_test_pairing(post: Post, channel: Channel) -> None:
+def replace_test_pairing(post: PostServices, channel: Channel) -> None:
     current = post.channels.configuration(channel.id)
     binding = current.binding or Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
     if current.binding is None:
@@ -35,7 +62,7 @@ def replace_test_pairing(post: Post, channel: Channel) -> None:
     post.channels.connect(channel.model_copy(update={"binding": binding}), replace_key=True)
 
 
-def set_test_topic(post: Post, channel: str, topic: Topic) -> None:
+def set_test_topic(post: PostServices, channel: str, topic: Topic) -> None:
     current = next((item for item in post.topics.saved_topics(channel) if item.id == topic.id), None)
     guardians = topic.guardians
     repositories = topic.repositories

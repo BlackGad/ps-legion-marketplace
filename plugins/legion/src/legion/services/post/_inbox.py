@@ -14,19 +14,22 @@ from legion.services.post._inbox_models import (
     InboxRow,
 )
 from legion.services.post._mailbox import Mailbox
-from legion.services.post._post import Post
+from legion.services.post._owner_inbox import OwnerInbox
+from legion.services.post._queue import Queue
 from legion.services.sessions._session import activity_text
 
 
 class Inbox:
     def __init__(
         self,
-        post: Post,
+        post: OwnerInbox,
+        queue: Queue,
         known: Callable[[Mailbox], bool],
         activity: Callable[[str], datetime | None],
         clock: Callable[[], float] = time,
     ) -> None:
         self.post = post
+        self.queue = queue
         self.known = known
         self.activity = activity
         self.clock = clock
@@ -58,7 +61,7 @@ class Inbox:
 
     def list(self, query: InboxRequest, *, owner: bool = True) -> InboxListing:
         read_at = self.clock()
-        envelopes = self.post.inbox_envelopes(finished=query.action == "finished")
+        envelopes = self.post.envelopes(finished=query.action == "finished")
         if query.action == "finished":
             envelopes = [letter for letter in envelopes if letter.done_at is not None and letter.done_at <= read_at]
             now = datetime.fromtimestamp(read_at, UTC)
@@ -82,19 +85,19 @@ class Inbox:
             other_count=other_count,
             keep_days=self.post.finished_days(),
             read_at=read_at if owner else None,
-            outgoing_count=self.post.queue.waiting_count(read_at) if owner and query.action == "list" else 0,
+            outgoing_count=self.queue.waiting_count(read_at) if owner and query.action == "list" else 0,
         )
 
     def current(self, letter_id: str) -> InboxRow | None:
-        return next(self.rows(self.post.inbox_envelopes(letter_id=letter_id)), None)
+        return next(self.rows(self.post.envelopes(letter_id=letter_id)), None)
 
     def open(self, letter_id: str) -> InboxLetter:
-        letter = self.post.inbox_letter(letter_id)
+        letter = self.post.letter(letter_id)
         row = next(self.rows([letter.envelope]))
         return InboxLetter(
             row=row,
             manifest=letter.manifest,
-            replies=list(self.rows(self.post.inbox_envelopes(reply_to=letter_id))),
+            replies=list(self.rows(self.post.envelopes(reply_to=letter_id))),
             what_comes_in=letter.envelope.what_comes_in,
         )
 

@@ -5,7 +5,7 @@ from pathlib import Path
 from legion.core._home import resolve_directory
 from legion.services.post.letters import (
     Envelope,
-    Post,
+    PostServices,
     Reader,
     short_name,
 )
@@ -19,11 +19,11 @@ REACT_HINT = "`react` of `inbox_write` puts an emoji on a channel letter instead
 TOPICS_LATE = "Topics were not read in time. Read `inbox` topics before deciding that none fits."
 
 
-def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
+def mail_summary(post: PostServices, sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
     if repository is not None:
         repository = resolve_directory(repository)
         reader = replace(reader, repositories=frozenset({repository}))
-    groups = post.mail_groups(reader, repository)
+    groups = post.letters.mail_groups(reader, repository)
     own, new, others = groups["own"], groups["new"], groups["others"]
 
     lines = [] if repository is not None else [LETTER_RULE]
@@ -48,7 +48,7 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
     return "\n".join(lines)
 
 
-def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: float) -> str:
+def topic_summary(post: PostServices, reader: Reader, repository: Path | None, wait: float) -> str:
     current = post.topic_post.preview(reader, repository, wait)
     lines = []
     if current.texts:

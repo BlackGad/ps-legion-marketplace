@@ -1,6 +1,5 @@
 import sqlite3
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 
 from legion.services.post._entries import Entries, NewEntry
@@ -179,12 +178,9 @@ class Queue:
                     ready.setdefault(channel, set()).add(ReadyEntry(row["id"], row["due"]))
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
-            packs = db.execute("SELECT id FROM outgoing_packs WHERE NOT EXISTS (SELECT 1 FROM entries WHERE pack = outgoing_packs.id)").fetchall()
-            for row in packs:
-                pack = row["id"]
-                with suppress(OSError, PostError):
-                    self.files.discard(pack)
-                    db.execute("DELETE FROM outgoing_packs WHERE id = ?", [pack])
+            packs = db.execute("DELETE FROM outgoing_packs WHERE NOT EXISTS (SELECT 1 FROM entries WHERE pack = outgoing_packs.id) RETURNING id").fetchall()
+        for row in packs:
+            self.files.release(row["id"])
         previous = self._ready_entries
         self._ready_entries = ready
         for channel in ready.keys() | previous.keys():

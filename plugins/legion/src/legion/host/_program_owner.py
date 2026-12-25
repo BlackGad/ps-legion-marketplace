@@ -6,10 +6,10 @@ from functools import partial
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
 
-from legion.host._skill_channels import SkillChannels
 from legion.host._post_metadata import read_post_data
 from legion.host._program_data import NewProgram, TestMessage
 from legion.host._program_door import ProgramDoor
+from legion.host._skill_channels import SkillChannels
 from legion.services.post.channels import (
     Channel,
     ChannelChange,
@@ -19,11 +19,11 @@ from legion.services.post.channels import (
     OrderConsent,
     TopicChange,
 )
-from legion.services.post.letters import Post, PostError
+from legion.services.post.letters import PostError, PostServices
 
 
 class ProgramOwner:
-    def __init__(self, post: Callable[[], Post], door: ProgramDoor, address: str, skills: SkillChannels) -> None:
+    def __init__(self, post: Callable[[], PostServices], door: ProgramDoor, address: str, skills: SkillChannels) -> None:
         self.skills = skills
         self.post = post
         self.door = door

@@ -43,8 +43,8 @@ from legion.services.post.letters import (
     Letter,
     Mailbox,
     MailView,
-    Post,
     PostError,
+    PostServices,
     Reader,
     Submission,
     Upload,
@@ -70,7 +70,7 @@ async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
 
 
 class PostDoor:
-    def __init__(self, stores: Stores, post: Post | None, workers: Executor, *, notices: PostNotices, startup_error: str | None = None) -> None:
+    def __init__(self, stores: Stores, post: PostServices | None, workers: Executor, *, notices: PostNotices, startup_error: str | None = None) -> None:
         self.stores = stores
         self.post = post
         self.workers = workers
@@ -80,7 +80,7 @@ class PostDoor:
 
     @classmethod
     @contextmanager
-    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, notices: PostNotices) -> Iterator[Self]:
+    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[PostServices]], *, notices: PostNotices) -> Iterator[Self]:
         with ExitStack() as resources:
             startup_error = None
             try:
@@ -94,7 +94,7 @@ class PostDoor:
 
     @property
     def available(self) -> bool:
-        return self.post is not None and self.post.available
+        return self.post is not None and self.post.index.available
 
     def mount(self, app: FastAPI) -> None:
         app.add_api_route("/post/filters", self.filters, methods=["POST"])
@@ -179,8 +179,8 @@ class PostDoor:
             raise PostError("Post could not read the session's repositories", code="unavailable") from None
         return Reader(launch.guardian, launch.session_id, launch.conversation_id, repositories)
 
-    def require_post(self) -> Post:
-        if self.post is None or not self.post.available:
+    def require_post(self) -> PostServices:
+        if self.post is None or not self.post.index.available:
             raise PostError(self.startup_error or "Post storage is unavailable", code="unavailable")
         return self.post
 
@@ -191,7 +191,7 @@ class PostDoor:
         post = self.require_post()
 
         def waiting() -> bool:
-            return bool(post.waiting(self.reader(launch), limit=1, view="waiting"))
+            return bool(post.letters.waiting(self.reader(launch), limit=1, view="waiting"))
 
         stream = self.notices.lines.stream(launch, partial(self.work, waiting))
         return StreamingResponse(stream, media_type="text/plain", headers={"Cache-Control": "no-store"})
@@ -205,7 +205,7 @@ class PostDoor:
             nonlocal destination
             destination = submission.destination.known(self.stores.guardians)
             reader = self.reader(launch)
-            return post.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
+            return post.letters.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
         form = PostForm(request, PostSubmission, begin)
         upload = await form.parse(self.work, partial(self.recheck, launch))
@@ -235,7 +235,7 @@ class PostDoor:
         lookup = asyncio.create_task(before(deadline, lambda: topic_summary(post, reader, repository, _OPTIONAL_SECONDS)))
         try:
             summary = await self.work(partial(mail_summary, post, self.stores.sessions, reader, repository))
-            attention = await before(deadline, lambda: post.inbox_ids(self.known_inbox_address)) if repository is None else None
+            attention = await before(deadline, lambda: post.inbox.ids(self.known_inbox_address)) if repository is None else None
             topics = await lookup
         finally:
             lookup.cancel()
@@ -261,14 +261,14 @@ class PostDoor:
             view = request.query_params.get("view", "all")
             if view not in {"all", "waiting", "taken", "others"}:
                 raise PostError("Choose waiting, taken or others")
-            return self.require_post().waiting(reader, after=int(after), limit=int(limit), view=cast(MailView, view))
+            return self.require_post().letters.waiting(reader, after=int(after), limit=int(limit), view=cast(MailView, view))
 
         return await self.work(read)
 
     async def fetch(self, request: Request, letter_id: str) -> Letter:
         def read() -> Letter:
             reader = self.read_as(request)
-            return self.require_post().fetch(reader, letter_id)
+            return self.require_post().letters.fetch(reader, letter_id)
 
         return await self.work(read)
 
@@ -277,7 +277,7 @@ class PostDoor:
 
             def open_file() -> PostFile:
                 reader = self.read_as(request)
-                attachment = self.require_post().attachment(reader, letter_id, part_id)
+                attachment = self.require_post().letters.attachment(reader, letter_id, part_id)
                 resources.callback(attachment.stream.close)
                 return PostFile(attachment, request.headers.getlist("range"))
 
@@ -288,7 +288,7 @@ class PostDoor:
     async def take(self, request: Request, letter_id: str) -> Letter:
         def claim() -> Letter:
             reader = self.read_as(request)
-            return self.require_post().take(reader, letter_id)
+            return self.require_post().letters.take(reader, letter_id)
 
         return await self.work(claim)
 
@@ -307,7 +307,7 @@ class PostDoor:
     async def react(self, request: Request, letter_id: str) -> Response:
         reader = await self.work(partial(self.read_as, request))
         data = await read_post_data(request, Reaction)
-        await self.work(lambda: self.require_post().react(reader, letter_id, data.emoji))
+        await self.work(lambda: self.require_post().letters.react(reader, letter_id, data.emoji))
         return Response(status_code=204)
 
     async def put_back(self, request: Request, letter_id: str) -> Envelope:
@@ -322,7 +322,7 @@ class PostDoor:
                 raise ValueError
         except (ValueError, RecursionError, OverflowError):
             raise PostError("Post needs the taken_at from the letter") from None
-        return await self.work(lambda: self.require_post().put_back(reader, letter_id, at))
+        return await self.work(lambda: self.require_post().letters.put_back(reader, letter_id, at))
 
     async def finish(self, request: Request, letter_id: str) -> Envelope:
         reader = await self.work(partial(self.read_as, request))
@@ -338,7 +338,7 @@ class PostDoor:
                 note.encode("utf-8")
         except (ValueError, RecursionError):
             raise PostError("Post needs a JSON note or an empty body") from None
-        return await self.work(lambda: self.require_post().finish(reader, letter_id, note))
+        return await self.work(lambda: self.require_post().letters.finish(reader, letter_id, note))
 
     def known_inbox_address(self, mailbox: Mailbox) -> bool:
         try:
@@ -348,14 +348,14 @@ class PostDoor:
         except (OSError, ValueError):
             return False
 
-    def inbox(self, post: Post) -> Inbox:
+    def inbox(self, post: PostServices) -> Inbox:
         def activity(session: str) -> datetime | None:
             try:
                 return self.stores.sessions.read(session).last_activity
             except (OSError, ValueError):
                 return None
 
-        return Inbox(post, self.known_inbox_address, activity)
+        return Inbox(post.inbox, post.queue, self.known_inbox_address, activity)
 
     async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         return await self.inbox_request(request, owner=True)
@@ -376,13 +376,13 @@ class PostDoor:
         def perform() -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters:
             action = query.action
             if owner and action == "count":
-                return InboxListing(letters=[], total=post.inbox_ids(self.known_inbox_address).count)
+                return InboxListing(letters=[], total=post.inbox.ids(self.known_inbox_address).count)
             if action in ("list", "finished") or (owner and action == "all"):
                 return inbox.list(query, owner=owner)
             if owner and action == "expiring" and query.days is not None:
-                return post.inbox_expiring(query.days)
+                return post.inbox.expiring(query.days)
             if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
-                return InboxChanged(changed=post.inbox_delete_finished(query.oldest, query.read_at))
+                return InboxChanged(changed=post.inbox.delete_finished(query.oldest, query.read_at))
             if owner and action == "delete_outgoing" and query.read_at is not None:
                 return InboxChanged(changed=post.queue.discard_waiting(query.read_at))
             if action == "open" and query.letter_id:
@@ -391,7 +391,7 @@ class PostDoor:
                 destination = None
                 if action == "give":
                     destination = Mailbox(guardian=query.guardian).known(self.stores.guardians)
-                changed = post.inbox_change(query.selection, action, destination.guardian if destination else None)
+                changed = post.inbox.change(query.selection, action, destination.guardian if destination else None)
                 current = inbox.current(query.selection.letter_id) if action != "delete" or not changed else None
                 if changed and current is not None:
                     self.notices.start(current.destination, "", None)
@@ -406,7 +406,7 @@ class PostDoor:
             with ExitStack() as resources:
 
                 def open_inbox_file() -> PostFile:
-                    attachment = post.inbox_attachment(letter_id, part_id)
+                    attachment = post.inbox.attachment(letter_id, part_id)
                     resources.callback(attachment.stream.close)
                     return PostFile(attachment, request.headers.getlist("range"))
 

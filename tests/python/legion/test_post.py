@@ -18,22 +18,19 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.services.post.channels import Capabilities, Channel
 from legion.services.post.letters import (
     FORMAT_FILE,
+    STORE_FORMAT,
     Inbox,
     InboxRequest,
     InboxSelection,
     Mailbox,
-    MailStore,
     Manifest,
     Part,
-    Post,
     PostError,
+    PostServices,
     Reader,
-    register_post,
-    STORE_FORMAT,
 )
-from ps.di import DI
+from post_fixtures import open_test_post, set_test_channel
 from pydantic import ValidationError
-from post_fixtures import set_test_channel
 
 _DAY = 24 * 60 * 60
 _SENDER = Reader("sender", "1000", "sender-chat")
@@ -59,7 +56,7 @@ def part(data: bytes, identifier: str = "file") -> Part:
 
 
 def send(
-    post: Post,
+    post: PostServices,
     message_id: str = "message",
     *,
     sender: Reader = _SENDER,
@@ -68,7 +65,7 @@ def send(
     chunks: Iterable[bytes] = (),
     reply_to: str | None = None,
 ) -> str:
-    with post.upload(sender, destination, message_id, manifest or Manifest(text="Work"), reply_to=reply_to) as upload:
+    with post.letters.upload(sender, destination, message_id, manifest or Manifest(text="Work"), reply_to=reply_to) as upload:
         if manifest is not None and manifest.parts:
             upload.start(manifest.parts[0].part_id)
             for chunk in chunks:
@@ -85,13 +82,13 @@ def default_settings(home: Path) -> None:
 
 def test_two_sessions_take_in_one_write_and_holder_can_finish(tmp_path: Path) -> None:
     ready = Barrier(2, timeout=10)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=Clock()) as post, ThreadPoolExecutor(2) as workers:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=Clock()) as post, ThreadPoolExecutor(2) as workers:
         letter = send(post)
 
         def take(reader: Reader) -> Reader | PostError:
             ready.wait()
             try:
-                assert post.take(reader, letter).envelope.taken_session == reader.session
+                assert post.letters.take(reader, letter).envelope.taken_session == reader.session
             except PostError as error:
                 return error
             return reader
@@ -103,37 +100,37 @@ def test_two_sessions_take_in_one_write_and_holder_can_finish(tmp_path: Path) ->
         assert winner.session in str(loser)
         other = _SECOND if winner == _FIRST else _FIRST
         with pytest.raises(PostError, match=winner.session):
-            post.finish(other, letter)
-        settled = post.finish(winner, letter, "Work complete")
+            post.letters.finish(other, letter)
+        settled = post.letters.finish(winner, letter, "Work complete")
         assert settled.state == "done"
         assert settled.note == "Work complete"
         assert settled.taken_conversation == winner.conversation
-        assert post.finish(winner, letter, "Different note") == settled
+        assert post.letters.finish(winner, letter, "Different note") == settled
 
 
 def test_restart_preserves_new_taken_and_done_and_expires_only_done(tmp_path: Path) -> None:
     clock = Clock()
     present = {_FIRST.session, _SECOND.session}
     default_settings(tmp_path)
-    with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=present.__contains__, clock=clock) as post:
         new, taken, done = [send(post, message) for message in ("new", "taken", "done")]
-        original = post.take(_FIRST, taken)
-        post.take(_FIRST, done)
-        post.finish(_FIRST, done, "Complete")
+        original = post.letters.take(_FIRST, taken)
+        post.letters.take(_FIRST, done)
+        post.letters.finish(_FIRST, done, "Complete")
 
-    with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=present.__contains__, clock=clock) as post:
         resumed = Reader(_FIRST.guardian, _FIRST.session, "resumed-chat")
-        assert [(item.letter_id, item.state) for item in post.waiting(resumed)] == [(new, "new"), (taken, "taken")]
-        assert post.take(resumed, taken) == original
-        assert post.fetch(resumed, done).envelope.note == "Complete"
+        assert [(item.letter_id, item.state) for item in post.letters.waiting(resumed)] == [(new, "new"), (taken, "taken")]
+        assert post.letters.take(resumed, taken) == original
+        assert post.letters.fetch(resumed, done).envelope.note == "Complete"
         clock.now += 3 * _DAY - 1
-        assert post.fetch(resumed, done).envelope.state == "done"
+        assert post.letters.fetch(resumed, done).envelope.state == "done"
         clock.now += 1
         with pytest.raises(PostError, match="not found"):
-            post.fetch(resumed, done)
+            post.letters.fetch(resumed, done)
         post.maintain()
         assert not (storage(tmp_path) / f"pack-{done}").exists()
-        assert [item.letter_id for item in post.waiting(resumed)] == [new, taken]
+        assert [item.letter_id for item in post.letters.waiting(resumed)] == [new, taken]
         assert send(post, "done") != done
 
 
@@ -143,41 +140,41 @@ def test_put_back_and_deleted_session_release_without_wait(tmp_path: Path) -> No
     first = Reader(_FIRST.guardian, _FIRST.session, _FIRST.conversation, frozenset({repository}))
     second = Reader("other", _SECOND.session, _SECOND.conversation, frozenset({repository}))
     clock = Clock()
-    with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=present.__contains__, clock=clock) as post:
         letter = send(post, destination=Mailbox(repository=repository))
-        post.take(first, letter)
-        assert [item.letter_id for item in post.waiting(_SECOND)] == [letter]
+        post.letters.take(first, letter)
+        assert [item.letter_id for item in post.letters.waiting(_SECOND)] == [letter]
         with pytest.raises(PostError, match="Read the place for this letter first"):
-            post.fetch(_SECOND, letter)
+            post.letters.fetch(_SECOND, letter)
         with pytest.raises(PostError, match=first.session):
-            post.put_back(second, letter, clock.now)
+            post.letters.put_back(second, letter, clock.now)
         before = clock.now
-        assert post.put_back(_SECOND, letter, before).state == "new"
+        assert post.letters.put_back(_SECOND, letter, before).state == "new"
         clock.now += 1
-        taken = post.take(second, letter).envelope
-        assert post.put_back(first, letter, before) == taken
+        taken = post.letters.take(second, letter).envelope
+        assert post.letters.put_back(first, letter, before) == taken
         assert taken.taken_guardian == second.guardian
         present.remove(second.session)
-        assert post.fetch(first, letter).envelope.state == "new"
-        assert post.take(first, letter).envelope.taken_session == first.session
+        assert post.letters.fetch(first, letter).envelope.state == "new"
+        assert post.letters.take(first, letter).envelope.taken_session == first.session
 
 
 def test_mailbox_label_paging_and_several_taken_letters(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         labelled = send(post, "labelled", destination=Mailbox(guardian="keeper", repository=tmp_path))
         plain = send(post, "plain")
-        assert post.waiting(_SENDER) == []
-        (first,) = post.waiting(_FIRST, limit=1)
+        assert post.letters.waiting(_SENDER) == []
+        (first,) = post.letters.waiting(_FIRST, limit=1)
         assert first.letter_id == labelled
         assert first.destination.repository == tmp_path.resolve()
-        assert [item.letter_id for item in post.waiting(_FIRST, after=first.sequence)] == [plain]
-        assert post.take(_FIRST, labelled).envelope.state == post.take(_FIRST, plain).envelope.state == "taken"
+        assert [item.letter_id for item in post.letters.waiting(_FIRST, after=first.sequence)] == [plain]
+        assert post.letters.take(_FIRST, labelled).envelope.state == post.letters.take(_FIRST, plain).envelope.state == "taken"
 
 
 def test_repeat_checks_content_and_reuses_receipt_across_sender_sessions(tmp_path: Path) -> None:
     original = Manifest(text="See cid:file", parts=[part(b"abc")])
     changed = Manifest(text="See cid:file", parts=[part(b"xyz")])
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post, manifest=original, chunks=[b"abc"])
         sender = Reader(_SENDER.guardian, _SECOND.session, _SECOND.conversation)
         assert send(post, sender=sender, manifest=original, chunks=[b"a", b"bc"]) == letter
@@ -187,7 +184,7 @@ def test_repeat_checks_content_and_reuses_receipt_across_sender_sessions(tmp_pat
             send(post, manifest=original, chunks=[b"xyz"])
         with pytest.raises(PostError, match="different letter"):
             send(post, destination=Mailbox(guardian="other"), manifest=original, chunks=[b"abc"])
-        (envelope,) = post.waiting(_FIRST)
+        (envelope,) = post.letters.waiting(_FIRST)
         assert envelope.letter_id == letter
         assert envelope.source_session == _SENDER.session
 
@@ -200,7 +197,7 @@ def test_simultaneous_sends_publish_one_receipt(tmp_path: Path) -> None:
         ready.wait()
         yield b"abc"
 
-    with MailStore(tmp_path, session_exists=lambda _: True) as post, ThreadPoolExecutor(2) as workers:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post, ThreadPoolExecutor(2) as workers:
         a, b = workers.map(lambda _: send(post, manifest=manifest, chunks=chunks()), range(2))
         assert a == b
         assert list(storage(tmp_path).glob("pack-*")) == [storage(tmp_path) / f"pack-{a}"]
@@ -208,25 +205,25 @@ def test_simultaneous_sends_publish_one_receipt(tmp_path: Path) -> None:
 
 
 def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
         sender = Mailbox(guardian=_SENDER.guardian)
         with pytest.raises(PostError, match="Take this letter first"):
             send(post, sender=_FIRST, destination=sender, reply_to=letter)
-        taken_at = post.take(_FIRST, letter).envelope.taken_at
+        taken_at = post.letters.take(_FIRST, letter).envelope.taken_at
         assert taken_at is not None
         with pytest.raises(PostError, match=_FIRST.session):
             send(post, sender=_SECOND, destination=sender, reply_to=letter)
         with pytest.raises(PostError, match="original sender"):
             send(post, sender=_FIRST, reply_to=letter)
-        with pytest.raises(PostError, match="no longer holds"), post.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
-            post.put_back(_SECOND, letter, taken_at)
-        post.take(_FIRST, letter)
+        with pytest.raises(PostError, match="no longer holds"), post.letters.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
+            post.letters.put_back(_SECOND, letter, taken_at)
+        post.letters.take(_FIRST, letter)
         answer = send(post, sender=_FIRST, destination=sender, reply_to=letter)
-        reply = post.fetch(_SENDER, answer).envelope
+        reply = post.letters.fetch(_SENDER, answer).envelope
         assert reply.reply_to == letter
         assert reply.reply_session == _SENDER.session
-        post.finish(_FIRST, letter)
+        post.letters.finish(_FIRST, letter)
         with pytest.raises(PostError, match=r"This letter is done\. Send a new letter instead\."):
             send(post, "another-answer", sender=_FIRST, destination=sender, reply_to=letter)
 
@@ -234,23 +231,23 @@ def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path
 @pytest.mark.parametrize("data", [b"a", b"abd", b"abcd"])
 def test_rejects_bad_bytes_and_removes_stage(tmp_path: Path, data: bytes) -> None:
     manifest = Manifest(text="Work", parts=[part(b"abc")])
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         with pytest.raises(PostError, match=r"declared size|does not match"):
             send(post, manifest=manifest, chunks=[data])
-        assert post.waiting(_FIRST) == []
+        assert post.letters.waiting(_FIRST) == []
         assert not list(storage(tmp_path).glob("stage-*"))
 
 
 def test_files_stay_out_of_sql_and_damage_is_reported(tmp_path: Path) -> None:
     data = b"private attachment"
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post, manifest=Manifest(text="See cid:file", parts=[part(data)]), chunks=[data])
-        with post.attachment(_FIRST, letter, "file").stream as stream:
+        with post.letters.attachment(_FIRST, letter, "file").stream as stream:
             assert stream.read() == data
         assert data not in (storage(tmp_path) / "index.sqlite3").read_bytes()
         (storage(tmp_path) / f"pack-{letter}/part-0").write_bytes(b"x")
         with pytest.raises(PostError, match="damaged attachment"):
-            post.attachment(_FIRST, letter, "file")
+            post.letters.attachment(_FIRST, letter, "file")
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -284,12 +281,12 @@ def test_restart_cleans_unaccepted_packs(tmp_path: Path, published: bool, monkey
         yield b"bc"
 
     monkeypatch.setattr(Path, "rename", publish)
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         send(post, manifest=Manifest(text="Work", parts=[part(b"abc")]), chunks=chunks())
     unrelated = target / f"pack-{uuid4().hex}"
     unrelated.mkdir()
-    with MailStore(snapshot, session_exists=lambda _: True) as post:
-        assert post.waiting(_FIRST) == []
+    with open_test_post(snapshot, session_exists=lambda _: True) as post:
+        assert post.letters.waiting(_FIRST) == []
         assert not list(target.glob("*-*"))
         assert send(post)
 
@@ -303,11 +300,11 @@ def test_disk_full_refuses_and_cleans_up(tmp_path: Path, monkeypatch: pytest.Mon
         sync(descriptor)
 
     monkeypatch.setattr(os, "fsync", full)
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         with pytest.raises(PostError, match="storage is full") as refused:
             send(post, manifest=Manifest(text="Work", parts=[part(b"abc")]), chunks=[b"abc"])
         assert refused.value.code == "full"
-        assert post.waiting(_FIRST) == []
+        assert post.letters.waiting(_FIRST) == []
         assert not list(storage(tmp_path).glob("stage-*"))
         assert send(post)
 
@@ -315,10 +312,10 @@ def test_disk_full_refuses_and_cleans_up(tmp_path: Path, monkeypatch: pytest.Mon
 def test_maintenance_retries_a_file_that_is_held_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = Clock()
     default_settings(tmp_path)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         letter = send(post)
-        post.take(_FIRST, letter)
-        post.finish(_FIRST, letter)
+        post.letters.take(_FIRST, letter)
+        post.letters.finish(_FIRST, letter)
         manifest = storage(tmp_path) / f"pack-{letter}/manifest.json"
         unlink = Path.unlink
 
@@ -333,9 +330,9 @@ def test_maintenance_retries_a_file_that_is_held_open(tmp_path: Path, monkeypatc
             post.maintain()
             assert send(post) != letter
             with pytest.raises(PostError, match="not found"):
-                post.fetch(_FIRST, letter)
+                post.letters.fetch(_FIRST, letter)
             assert manifest.exists()
-        post.waiting(_FIRST)
+        post.letters.waiting(_FIRST)
         assert manifest.exists()
         post.maintain()
         assert not manifest.parent.exists()
@@ -351,7 +348,7 @@ def test_maintenance_retries_a_file_that_is_held_open(tmp_path: Path, monkeypatc
     ],
 )
 def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str, message: str) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
     root = storage(tmp_path)
     index = root / "index.sqlite3"
@@ -366,12 +363,13 @@ def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str
             else:
                 db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
     with pytest.raises(PostError, match=message):
-        MailStore(tmp_path, session_exists=lambda _: True)
+        with open_test_post(tmp_path, session_exists=lambda _: True):
+            pass
     assert (root / f"pack-{letter}/manifest.json").is_file()
 
 
 def test_post_store_format_fingerprints_the_written_schema(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True), closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db:
+    with open_test_post(tmp_path, session_exists=lambda _: True), closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         statements = [row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name")]
     _, _, fingerprint = (PLUGIN_ROOT / FORMAT_FILE).read_text(encoding="ascii").partition("\n")
@@ -381,44 +379,42 @@ def test_post_store_format_fingerprints_the_written_schema(tmp_path: Path) -> No
 
 
 def test_post_uses_the_version_to_reopen_a_compatible_index(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
         db.execute("CREATE INDEX extra ON letters(source)")
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
-        assert post.fetch(_FIRST, letter).envelope.letter_id == letter
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        assert post.letters.fetch(_FIRST, letter).envelope.letter_id == letter
 
 
 def test_post_starts_fresh_after_a_format_change_without_pending_mail(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
-        post.take(_FIRST, letter)
-        post.finish(_FIRST, letter)
+        post.letters.take(_FIRST, letter)
+        post.letters.finish(_FIRST, letter)
         set_test_channel(post, Channel(id="demo", name="Demo", mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))))
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
         db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
     pack = storage(tmp_path) / f"pack-{letter}"
     assert pack.is_dir()
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
-        assert not post.inbox_envelopes(finished=True)
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        assert not post.inbox.envelopes(finished=True)
         assert not post.channels.channel_list()
         assert not pack.exists()
         assert send(post) != letter
 
 
-def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> None:
-    with DI() as container:
-        register_post(container, tmp_path, lambda _: True)
-        assert not storage(tmp_path).exists()
-        storage(tmp_path).mkdir(parents=True, mode=0o700)
-        with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
-            db.execute("CREATE TABLE older (id INTEGER)")
-            db.execute("PRAGMA user_version = 2")
-        post = container.require(Post)
-        assert container.require(Post) is post
+def test_empty_index_initializes_when_opened(tmp_path: Path) -> None:
+    opening = open_test_post(tmp_path, session_exists=lambda _: True)
+    assert not storage(tmp_path).exists()
+    storage(tmp_path).mkdir(parents=True, mode=0o700)
+    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
+        db.execute("CREATE TABLE older (id INTEGER)")
+        db.execute("PRAGMA user_version = 2")
+    with opening as post:
         assert send(post)
     with pytest.raises(PostError, match="unavailable"):
-        post.waiting(_FIRST)
+        post.letters.waiting(_FIRST)
 
 
 def make_format_two_index(home: Path) -> Path:
@@ -465,13 +461,14 @@ def test_post_opens_only_an_empty_format_two_store(tmp_path: Path, empty: bool) 
                 ["a" * 32],
             )
         with pytest.raises(PostError, match="This version of Legion cannot open the letter store"):
-            MailStore(tmp_path, session_exists=lambda _: True)
+            with open_test_post(tmp_path, session_exists=lambda _: True):
+                pass
         with closing(sqlite3.connect(index)) as db:
             assert db.execute("SELECT count(*) FROM letters").fetchone()[0] == 1
         return
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
-        assert [item.letter_id for item in post.waiting(_FIRST)] == [letter]
+        assert [item.letter_id for item in post.letters.waiting(_FIRST)] == [letter]
 
 
 @pytest.mark.parametrize(
@@ -487,7 +484,7 @@ def test_post_opens_only_an_empty_format_two_store(tmp_path: Path, empty: bool) 
 )
 def test_entries_reject_inconsistent_rows(tmp_path: Path, kind: str, pack: str | None, outcome: str, settled: int | None, superseded: str | None, failure: str | None) -> None:
     with (
-        MailStore(tmp_path, session_exists=lambda _: True),
+        open_test_post(tmp_path, session_exists=lambda _: True),
         closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db,
         pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"),
     ):
@@ -499,24 +496,25 @@ def test_entries_reject_inconsistent_rows(tmp_path: Path, kind: str, pack: str |
 
 
 def test_post_recovers_when_index_becomes_readable_again(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
         index = storage(tmp_path) / "index.sqlite3"
         moved = index.rename(index.with_suffix(".away"))
         with pytest.raises(PostError, match="Post storage is unavailable"):
-            post.waiting(_FIRST)
+            post.letters.waiting(_FIRST)
         moved.rename(index)
-        assert [item.letter_id for item in post.waiting(_FIRST)] == [letter]
+        assert [item.letter_id for item in post.letters.waiting(_FIRST)] == [letter]
 
 
 def test_unsafe_index_is_refused_and_names_and_text_are_display_only(tmp_path: Path) -> None:
-    with MailStore(tmp_path, session_exists=lambda _: True):
+    with open_test_post(tmp_path, session_exists=lambda _: True):
         pass
     outside = tmp_path / "outside"
     outside.write_bytes(b"keep")
     os.link(outside, storage(tmp_path) / "index.sqlite3-journal")
     with pytest.raises(PostError, match="unsafe file"):
-        MailStore(tmp_path, session_exists=lambda _: True)
+        with open_test_post(tmp_path, session_exists=lambda _: True):
+            pass
     assert outside.read_bytes() == b"keep"
     attachment = Part(part_id="file", display_name="../folder\\file:\x7f" + "x" * 256, size=0, digest=part(b"").digest)
     assert attachment.display_name == ".._folder_file__" + "x" * 256
@@ -529,10 +527,10 @@ def test_unsafe_index_is_refused_and_names_and_text_are_display_only(tmp_path: P
 def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> None:
     clock = Clock()
     clock.now += 10 * _DAY
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         waiting = send(post, "waiting")
         taken = send(post, "taken")
-        post.take(_FIRST, taken)
+        post.letters.take(_FIRST, taken)
         unaddressed = send(post, "unaddressed", destination=Mailbox())
         disappeared = send(post, "deleted-recipient", destination=Mailbox(guardian="moss"))
         gone_folder = send(post, "deleted-folder", destination=Mailbox(repository=tmp_path / "gone"))
@@ -542,7 +540,7 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
         def known(destination: Mailbox) -> bool:
             return destination.guardian == "keeper"
 
-        inbox = Inbox(post, known, lambda _: datetime.fromtimestamp(clock.now - 2 * _DAY, UTC), clock)
+        inbox = Inbox(post.inbox, post.queue, known, lambda _: datetime.fromtimestamp(clock.now - 2 * _DAY, UTC), clock)
         attention = inbox.list(InboxRequest(action="list"))
         expected = {
             waiting: "Waiting since yesterday",
@@ -552,7 +550,7 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
             gone_folder: "gone is deleted",
         }
         assert {row.letter_id: row.reason for row in attention.letters} == expected
-        preview = post.inbox_ids(known)
+        preview = post.inbox.ids(known)
         assert preview.count == attention.total
         assert preview.ids == list(reversed(expected))
         assert attention.other_count == 1
@@ -562,69 +560,69 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
 def test_inbox_changes_hold_the_revision_and_preserve_repeat_addresses(tmp_path: Path) -> None:
     clock = Clock()
     original = Mailbox(guardian="keeper", repository=tmp_path)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         letter_id = send(post, destination=original)
-        new = post.inbox_letter(letter_id).envelope
-        taken = post.take(_FIRST, letter_id).envelope
+        new = post.inbox.letter(letter_id).envelope
+        taken = post.letters.take(_FIRST, letter_id).envelope
         stale = InboxSelection(letter_id=letter_id, revision=new.revision)
-        assert post.inbox_change(stale, "delete") is False
+        assert post.inbox.change(stale, "delete") is False
 
         clock.now += _DAY
-        inbox = Inbox(post, lambda _: True, lambda _: None, clock)
-        post.put_back(_FIRST, letter_id, taken.taken_at or 0)
-        assert post.inbox_letter(letter_id).envelope.revision == new.revision
+        inbox = Inbox(post.inbox, post.queue, lambda _: True, lambda _: None, clock)
+        post.letters.put_back(_FIRST, letter_id, taken.taken_at or 0)
+        assert post.inbox.letter(letter_id).envelope.revision == new.revision
         assert inbox.list(InboxRequest(action="list")).letters == []
         clock.now += _DAY
         assert [row.letter_id for row in inbox.list(InboxRequest(action="list")).letters] == [letter_id]
-        current = post.inbox_letter(letter_id).envelope
+        current = post.inbox.letter(letter_id).envelope
         latest = InboxSelection(letter_id=letter_id, revision=current.revision)
-        assert post.inbox_change(latest, "give", "moss")
-        moved = post.inbox_letter(letter_id).envelope
+        assert post.inbox.change(latest, "give", "moss")
+        moved = post.inbox.letter(letter_id).envelope
         assert (moved.state, moved.source, moved.destination.guardian) == ("new", Mailbox(guardian="sender"), "moss")
         assert moved.authority == "information"
         assert moved.destination.repository == tmp_path
         assert not inbox.list(InboxRequest(action="list")).letters
         assert send(post, destination=original) == letter_id
-        assert post.inbox_change(InboxSelection(letter_id=letter_id, revision=moved.revision), "delete")
+        assert post.inbox.change(InboxSelection(letter_id=letter_id, revision=moved.revision), "delete")
         assert not (storage(tmp_path) / f"pack-{letter_id}").exists()
 
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as reopened:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as reopened:
         assert send(reopened, destination=original) == letter_id
-        assert not reopened.inbox_envelopes()
+        assert not reopened.inbox.envelopes()
         clock.now += 3 * _DAY
         assert send(reopened, destination=original) != letter_id
 
 
 def test_finished_deletion_skips_gone_and_later_letters(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         ids = [send(post, f"message-{number}") for number in range(3)]
         for identifier in ids[:2]:
-            post.take(_FIRST, identifier)
-            post.finish(_FIRST, identifier, "Done")
-        page = Inbox(post, lambda _: True, lambda _: None, clock).list(InboxRequest(action="finished"))
+            post.letters.take(_FIRST, identifier)
+            post.letters.finish(_FIRST, identifier, "Done")
+        page = Inbox(post.inbox, post.queue, lambda _: True, lambda _: None, clock).list(InboxRequest(action="finished"))
         assert page.read_at is not None
         assert page.finished_bytes == 8
         gone = page.letters[1]
-        assert post.inbox_change(InboxSelection(letter_id=gone.letter_id, revision=gone.revision), "delete")
+        assert post.inbox.change(InboxSelection(letter_id=gone.letter_id, revision=gone.revision), "delete")
         clock.now += 1
-        post.take(_FIRST, ids[2])
-        post.finish(_FIRST, ids[2])
-        assert post.inbox_delete_finished(0, page.read_at)
-        assert [row.letter_id for row in post.inbox_envelopes(finished=True)] == [ids[2]]
+        post.letters.take(_FIRST, ids[2])
+        post.letters.finish(_FIRST, ids[2])
+        assert post.inbox.delete_finished(0, page.read_at)
+        assert [row.letter_id for row in post.inbox.envelopes(finished=True)] == [ids[2]]
 
 
 def test_guardian_inbox_lists_stop_at_one_hundred_and_report_the_total(tmp_path: Path) -> None:
     clock = Clock()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         ids = [send(post, f"message-{i}") for i in range(101)]
-        inbox = Inbox(post, lambda _: False, lambda _: None, clock)
+        inbox = Inbox(post.inbox, post.queue, lambda _: False, lambda _: None, clock)
         waiting = inbox.list(InboxRequest(action="list"), owner=False)
         assert waiting.total == len(ids)
         assert [row.letter_id for row in waiting.letters] == ids[:100]
         for letter_id in ids:
-            post.take(_FIRST, letter_id)
-            post.finish(_FIRST, letter_id)
+            post.letters.take(_FIRST, letter_id)
+            post.letters.finish(_FIRST, letter_id)
         finished = inbox.list(InboxRequest(action="finished"), owner=False)
         assert finished.total == len(ids)
         assert len(finished.letters) == 100

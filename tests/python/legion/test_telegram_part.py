@@ -6,6 +6,7 @@ import re
 import shutil
 from collections import deque
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from pathlib import Path
 from secrets import choice
 from string import ascii_letters
@@ -28,7 +29,7 @@ from legion.services.post.channels import (
     Result,
     SkillLibrary,
 )
-from legion.services.post.letters import MailStore, Manifest, Part
+from legion.services.post.letters import Manifest, Part
 from legion.services.post.skill import (
     ChannelError,
     ChannelPart,
@@ -40,6 +41,7 @@ from legion.services.post.skill import (
     Refusal,
 )
 from legion.services.stores import Stores
+from post_fixtures import open_test_post
 from test_skill_channels import (
     BASE,
     PAIR,
@@ -209,8 +211,8 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
     stores = Stores(tmp_path)
     events = ProgramEvents()
     with (
-        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
-        PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+        open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
+        PostDoor.open(stores, lambda: nullcontext(mail), notices=PostNotices(stores.sessions, lambda *_: False)) as door,
     ):
         app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=safe)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
@@ -236,7 +238,7 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             talk(mail, "t")
             eventually(lambda: bot.topics, "created", timeout=5)
             bot.add(6, text="hello", message_thread_id=20)
-            eventually(mail.inbox_envelopes, "letter", timeout=5)
+            eventually(mail.inbox.envelopes, "letter", timeout=5)
             assert mail.channel.dropped("fern") == 1
             mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
@@ -250,7 +252,7 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
         bot.pause_download = False
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as resumed:
             eventually(lambda: bot.offset == 108, "confirmed both updates", timeout=5)
-            assert len(mail.inbox_envelopes()) == 2
+            assert len(mail.inbox.envelopes()) == 2
             assert bot.calls.count("report") == 2
             assert not resumed.get(BASE).json()[0]["failed"]
         assert bot.closed == 3

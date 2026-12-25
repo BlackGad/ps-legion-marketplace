@@ -23,8 +23,8 @@ from legion.services.post.channels import (
     Result,
 )
 from legion.services.post.letters import (
-    Post,
     PostError,
+    PostServices,
     Submission,
     Upload,
     Work,
@@ -32,7 +32,7 @@ from legion.services.post.letters import (
 
 
 class ProgramDoor:
-    def __init__(self, post: Callable[[], Post], work: Work, notifications: ProgramEvents, replies: MenuReplies) -> None:
+    def __init__(self, post: Callable[[], PostServices], work: Work, notifications: ProgramEvents, replies: MenuReplies) -> None:
         self.post = post
         self.work = work
         self.notifications = notifications

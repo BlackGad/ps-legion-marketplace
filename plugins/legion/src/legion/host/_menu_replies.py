@@ -5,7 +5,7 @@ from queue import SimpleQueue
 from threading import Event, Thread
 
 from legion.services.post.channels import ReportAction
-from legion.services.post.letters import Post
+from legion.services.post.letters import PostServices
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,7 @@ class MenuQuestion:
 class MenuReplies:
     # Answers choices from the menu after the program's call has ended, one after another, because reading takes a moment.
 
-    def __init__(self, post: Callable[[], Post], answer: Callable[[ReportAction], str]) -> None:
+    def __init__(self, post: Callable[[], PostServices], answer: Callable[[ReportAction], str]) -> None:
         self.post = post
         self.answer = answer
         self.waiting: SimpleQueue[MenuQuestion | None] = SimpleQueue()

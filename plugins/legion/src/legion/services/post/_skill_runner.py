@@ -5,11 +5,11 @@ from contextlib import ExitStack
 from functools import partial
 
 from legion.services.post._error import PostError
-from legion.services.post._skill_inbox import SkillInbox
-from legion.services.post._post import Post
-from legion.services.post._skill_storage import SkillStorage
+from legion.services.post._post_services import PostServices
 from legion.services.post._skill_calls import call_part, close_part, problem
+from legion.services.post._skill_inbox import SkillInbox
 from legion.services.post._skill_library import Kind, SkillLibrary
+from legion.services.post._skill_storage import SkillStorage
 from legion.services.post._submission import Work
 from legion.services.post._topic_data import (
     Entry,
@@ -28,7 +28,7 @@ type MenuAnswer = Callable[[str, str | None, str | None, ReportAction], None]
 
 
 class SkillRunner:
-    def __init__(self, post: Post, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work, change: Callable[[str], asyncio.Event]) -> None:
+    def __init__(self, post: PostServices, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work, change: Callable[[str], asyncio.Event]) -> None:
         self.post = post
         self.channel = channel
         self.work = work

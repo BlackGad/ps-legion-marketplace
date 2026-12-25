@@ -1,8 +1,9 @@
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from functools import partial
-from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from time import time
 from typing import Optional
 
 from ps.di import DI
@@ -22,7 +23,7 @@ from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.host._system_safe import SystemSafe
 from legion.services.post.channels import Safe
-from legion.services.post.letters import Post, register_post
+from legion.services.post.letters import open_post
 from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
@@ -32,25 +33,22 @@ def build_container(home: Path) -> DI:
     container.register(ServiceFolder).factory(ServiceFolder, home)
     container.register(Stores).factory(Stores, home)
 
-    @contextmanager
-    def open_post(entries_ready: Callable[[str], None], notices: PostNotices) -> Iterator[Post]:
-        with DI() as resources:
-            stores = container.require(Stores)
-            register_post(
-                resources,
-                home,
-                stores.sessions.session_exists,
-                guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
-                repository_root=partial(repository_root, home=home),
-                letter_notice=notices.start,
-                entries_ready=entries_ready,
-            )
-            yield resources.require(Post)
-
     def open_door(entries_ready: Callable[[str], None]) -> AbstractContextManager[PostDoor]:
         stores = container.require(Stores)
         notices = PostNotices(stores.sessions, nudge)
-        return PostDoor.open(stores, lambda: open_post(entries_ready, notices), notices=notices)
+        factory = partial(
+            open_post,
+            home,
+            session_exists=stores.sessions.session_exists,
+            clock=time,
+            guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
+            repository_root=partial(repository_root, home=home),
+            letter_notice=notices.start,
+            entries_ready=entries_ready,
+            messages_per_minute=60,
+            waiting_per_topic=1000,
+        )
+        return PostDoor.open(stores, factory, notices=notices)
 
     container.register(Safe).factory(SystemSafe)
     container.register(Runner).factory(ServerRunner, open_door, safe=container.require(Safe))

@@ -1,5 +1,6 @@
+import json
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -170,7 +171,8 @@ def envelope(row: sqlite3.Row) -> Envelope:
 
 
 class MailIndex:
-    def __init__(self, path: Path, receipts: Receipts, *, has_packs: bool) -> None:
+    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], *, has_packs: bool) -> None:
+        self.session_exists = session_exists
         self.receipts = receipts
         self.uri = f"{path.as_uri()}?mode=rw"
         self.available = True
@@ -265,15 +267,15 @@ class MailIndex:
             self.receipts.prune(db, limit)
             return self.inbox.expire(db, cutoff(), limit)
 
-    def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView) -> list[sqlite3.Row]:
+    def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView, *, repair: bool = False) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (
+                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (NOT :repair OR state = 'taken') AND (
                        (:view IN ('all', 'taken') AND taken_session = :session)
-                    OR (:view IN ('all', 'waiting') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
+                    OR (:view IN ('all', 'waiting') AND (:repair OR :view = 'all' OR state = 'new') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
                     OR (:view IN ('all', 'others') AND taken_guardian = :guardian AND taken_session <> :session)
                 ) ORDER BY sequence LIMIT :limit""",
-                {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit},
+                {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit, "repair": repair},
             ).fetchall()
 
     def letter_ids(self) -> set[str]:
@@ -301,9 +303,28 @@ class MailIndex:
             [at, letter_id, guardian, taken_at],
         )
 
-    def release_missing(self, letter_id: str, session: str) -> None:
+    def _exists(self, session: str) -> bool:
+        try:
+            return self.session_exists(session)
+        except OSError as error:
+            raise storage_error(error) from None
+        except ValueError:
+            raise PostError("Post could not check the letter's session", code="unavailable") from None
+
+    def release_deleted(self, rows: Iterable[sqlite3.Row]) -> bool:
+        sessions = {row["taken_session"] for row in rows if row["state"] == "taken"}
+        deleted = [session for session in sessions if not self._exists(session)]
+        if deleted:
+            with self.connection() as db:
+                db.execute(f"{RESET_LETTER} WHERE state = 'taken' AND taken_session IN (SELECT value FROM json_each(?))", [json.dumps(deleted)])
+        return bool(deleted)
+
+    def current(self, row: sqlite3.Row) -> sqlite3.Row | None:
+        if row["state"] != "taken" or self._exists(row["taken_session"]):
+            return row
         with self.connection() as db:
-            db.execute(f"{RESET_LETTER} WHERE letter_id = ? AND state = 'taken' AND taken_session = ?", [letter_id, session])
+            db.execute(f"{RESET_LETTER} WHERE letter_id = ? AND state = 'taken' AND taken_session = ?", [row["letter_id"], row["taken_session"]])
+        return self.lookup(row["letter_id"])
 
     def finish(self, letter_id: str, guardian: str, session: str, at: float, note: str | None) -> sqlite3.Row | None:
         return self.update_letter(
