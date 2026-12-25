@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
 
+import httpx
 import pytest
 import test_post_door
 from cli_runner import run, terminal
@@ -250,6 +251,26 @@ def test_open_warns_for_each_file_and_clears_the_previous_copy(monkeypatch: pyte
     assert second.parent == first.parent
     assert second.read_bytes() == payload
     assert not first.exists()
+
+
+def test_inbox_shows_post_refusal_and_only_offers_start_when_stopped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state: ServiceState) -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"code": "unavailable", "detail": "Post storage is unavailable"})
+
+    folder = ServiceFolder(tmp_path)
+    folder.publish(state)
+    start = Mock()
+    with httpx.Client(transport=httpx.MockTransport(refuse)) as http:
+        page = InboxPage(PostClient(http, tmp_path), GuardianStore(tmp_path), Mock(spec=InboxFiles), start, color=False)
+        with folder.acquire(), terminal(monkeypatch, ESC, rows=24) as screen:
+            page.show()
+        assert "Post storage is unavailable" in screen.getvalue()
+        assert "Start the Legion service" not in screen.getvalue()
+
+        with terminal(monkeypatch, ESC, rows=24) as screen:
+            page.show()
+        assert "Start the Legion service" in screen.getvalue()
+    start.assert_not_called()
 
 
 def test_stopped_inbox_explains_login_registration_before_starting(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

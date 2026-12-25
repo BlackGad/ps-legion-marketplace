@@ -3,7 +3,7 @@ from functools import partial
 from secrets import compare_digest
 
 from starlette.datastructures import Headers
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 from starlette.types import (
     ASGIApp,
     Message,
@@ -12,6 +12,7 @@ from starlette.types import (
     Send,
 )
 
+from legion.host._post_refusal import post_refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
 from legion.services.post import PostError
@@ -45,7 +46,7 @@ class LocalGuard:
             owner_call = path == "/post/owner/inbox" or path == "/post/owner/channels" or path.startswith("/post/owner/channels/")
             if owner_call and "legion-call-id" in headers:
                 log_refusal(403)
-                await JSONResponse({"detail": "Use an owner call"}, status_code=403)(scope, receive, send)
+                await post_refusal(PostError("Use an owner call", code="forbidden"))(scope, receive, send)
                 return
             await self.app(scope, receive, send)
             return
@@ -85,7 +86,7 @@ class LocalGuard:
                 if current is not None and current.cancelling():
                     raise
                 if not started:
-                    await JSONResponse({"detail": "Use the current program key"}, status_code=401)(scope, receive, send_program)
+                    await post_refusal(PostError("Use the current program key", code="unauthorized"))(scope, receive, send_program)
                 elif scope["path"] == "/channel/events":
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
                 else:
@@ -95,5 +96,4 @@ class LocalGuard:
         except PostError as error:
             if started:
                 return
-            status = 401 if error.code == "unauthorized" else 503
-            await JSONResponse({"detail": str(error)}, status_code=status)(scope, receive, send_program)
+            await post_refusal(error)(scope, receive, send_program)

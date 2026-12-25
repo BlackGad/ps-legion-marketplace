@@ -99,7 +99,9 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     key = create(owner, _SETTINGS_SIMPLE)
     access = auth(key)
     assert owner.get(_OWNER).json()[0]["state"] == "waiting"
-    assert owner.get("/channel").status_code == 401
+    refused = owner.get("/channel")
+    assert refused.status_code == 401
+    assert refused.json() == {"code": "unauthorized", "detail": "Use the current program key"}
     assert owner.get("/channel", headers=access).json()["id"] == "bridge"
     assert owner.get(_OWNER).json()[0]["state"] == "connected"
     assert owner.get(_OWNER, headers=access).status_code == 403
@@ -372,6 +374,7 @@ def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, Fa
     assert repeat.json()["status"] == "unread"
     limited = owner.post("/channel/letters", files={"metadata": (None, metadata("message-over-limit")["metadata"])}, headers=access)
     assert limited.status_code == 429
+    assert limited.json() == {"code": "rate", "detail": "Wait before sending more messages"}
     peer = auth(create(owner, _SETTINGS_SIMPLE, "peer"))
     assert owner.post("/channel/letters", files={"metadata": (None, metadata("first")["metadata"])}, headers=peer).json()["status"] == "unread"
 
@@ -387,7 +390,9 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
 
     first = bring("message-1", "first").json()
     assert first["status"] == "accepted"
-    assert bring("message-2", "first").status_code == 429
+    refused = bring("message-2", "first")
+    assert refused.status_code == 429
+    assert refused.json() == {"code": "backlog", "detail": "Wait for existing messages to be handled"}
     assert bring("message-3", "second").json()["status"] == "accepted"
     reader = Reader("keeper", "session", "conversation")
     store.take(reader, first["letter_id"])
@@ -654,7 +659,7 @@ def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastA
     access = auth(create(owner, _SETTINGS_SIMPLE))
     response = owner.post("/channel/letters", files={"metadata": (None, body)}, headers=access)
     assert response.status_code == 400
-    assert response.json() == {"detail": "Invalid Post metadata"}
+    assert response.json() == {"code": "invalid", "detail": "Invalid Post metadata"}
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])

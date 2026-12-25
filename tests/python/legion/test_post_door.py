@@ -21,8 +21,10 @@ from legion.core._place import find_place
 from legion.host._door import make_app
 from missing_safe import MissingSafe
 from legion.host._health import Health
+from legion.host._post_client import PostClient
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
+from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
@@ -32,10 +34,12 @@ from legion.services.post import (
     MailStore,
     Manifest,
     OutsideMessage,
+    PostError,
     Reader,
     Result,
     Topic,
 )
+from legion.services.post._error import PostCode
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -87,6 +91,68 @@ def client(app: FastAPI, state: ServiceState) -> Iterator[TestClient]:
 
 def proof(launch: GuardianLaunch) -> dict[str, str]:
     return {CALL_HEADER: launch.call_id}
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "sentence"),
+    [
+        ("invalid", 400, "Invalid Post metadata"),
+        ("missing", 404, "Letter not found"),
+        ("conflict", 409, "Take the letter first"),
+        ("full", 507, "Post storage is full"),
+        ("unavailable", 503, "Post storage is unavailable"),
+        ("unauthorized", 401, "Use the current program key"),
+        ("forbidden", 403, "The Guardian session was removed."),
+        ("rate", 429, "Wait before sending more messages"),
+        ("backlog", 429, "Wait for existing messages to be handled"),
+    ],
+)
+def test_post_refusal_round_trip(app: FastAPI, client: TestClient, tmp_path: Path, code: PostCode, status: int, sentence: str) -> None:
+    @app.get("/post/test-refusal")
+    def refuse() -> None:
+        raise PostError(sentence, code=code)
+
+    with client.stream("GET", "/post/test-refusal") as response:
+        assert response.status_code == status
+        with pytest.raises(PostError) as caught:
+            PostClient(client, tmp_path).checked_response(response)
+    assert str(caught.value) == sentence
+    assert caught.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "sentence"),
+    [
+        (403, b'{"detail":"Forbidden"}', "Post needs a verified Guardian session"),
+        (400, b'{"code":"invalid","detail":"Foreign text","extra":true}', "Post is unavailable"),
+        (400, b"<html>Broken answer</html>", "Post is unavailable"),
+        (400, b'["Broken answer"]', "Post is unavailable"),
+        (400, b'{"code":"other","detail":"Unknown code"}', "Post is unavailable"),
+        (400, b'{"code":"forbidden","detail":"Wrong status"}', "Post is unavailable"),
+        (400, b'{"code":"invalid","detail":"' + b"x" * 4096 + b'"}', "Post is unavailable"),
+    ],
+)
+def test_unrecognized_post_refusal_uses_a_general_sentence(client: TestClient, tmp_path: Path, status: int, body: bytes, sentence: str) -> None:
+    response = httpx.Response(status, content=body)
+    with pytest.raises(PostError) as caught:
+        PostClient(client, tmp_path).checked_response(response)
+    assert str(caught.value) == sentence
+
+
+def test_interrupted_post_refusal_preserves_send_retry_advice(tmp_path: Path, state: ServiceState) -> None:
+    def body() -> Iterator[bytes]:
+        yield b'{"code":"invalid",'
+        raise httpx.ReadError("Connection closed while reading the body")
+
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, content=body())
+
+    folder = ServiceFolder(tmp_path)
+    folder.publish(state)
+    with folder.acquire(), httpx.Client(transport=httpx.MockTransport(refuse)) as http, pytest.raises(PostError) as caught:
+        PostClient(http, tmp_path).send(Mailbox(guardian="keeper"), "Hello", [], "fixture-id", None)
+
+    assert str(caught.value) == "Post did not answer. To retry, send the same letter with the same message_id."
 
 
 def test_open_chat_takes_guardian_mail_with_a_repository_label(tmp_path: Path, client: TestClient) -> None:
@@ -171,7 +237,12 @@ def test_repository_mail_requires_a_completed_read_and_deleted_session_releases_
     assert release.json()["state"] == "new"
     assert client.post(f"{letter}/take", headers=proof(second)).json()["envelope"]["taken_session"] == second.session_id
     sessions.delete(second.session_id)
-    assert client.get(LETTERS, headers=proof(second)).status_code == 403
+    removed = client.get(LETTERS, headers=proof(second))
+    assert removed.status_code == 403
+    with pytest.raises(PostError) as caught:
+        PostClient(client, tmp_path).checked_response(removed)
+    assert str(caught.value) == "The Guardian session was removed."
+    assert caught.value.code == "forbidden"
     resumed = caller(tmp_path, repo, session=sessions.read(first.session_id))
     reads = Reads(sessions, resumed)
     reads.record(place.key, "read-tag", reads.generation, repository=place.main)
@@ -404,7 +475,7 @@ def test_streamed_metadata_stops_at_the_budget(tmp_path: Path, app: FastAPI, sta
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=f"http://{state.address}") as door:
             response = await door.post(path, headers=headers, content=body())
             assert response.status_code == 400
-            assert response.json() == {"detail": "Post metadata exceeds 64 MiB"}
+            assert response.json() == {"code": "invalid", "detail": "Post metadata exceeds 64 MiB"}
 
     asyncio.run(check())
 
