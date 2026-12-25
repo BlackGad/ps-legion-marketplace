@@ -5,9 +5,8 @@ from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from legion.services.post._attachment import Attachment
+from legion.services.post._manifest import BLOCK_BYTES
 
-
-_BLOCK_BYTES = 128 * 1024
 _MEDIA_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})")
 
@@ -46,7 +45,7 @@ class PostFile(StreamingResponse):
         if length:
             self.stream.seek(start)
             while length:
-                chunk = self.stream.read(min(length, _BLOCK_BYTES))
+                chunk = self.stream.read(min(length, BLOCK_BYTES))
                 if not chunk:
                     raise OSError("Post attachment became unreadable")
                 length -= len(chunk)

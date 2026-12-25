@@ -11,7 +11,12 @@ from legion.core._home import same_path
 from legion.services.post._channel_change import ChannelChange
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders
-from legion.services.post._safe import Safe
+from legion.services.post._safe import (
+    MissingSafe,
+    Safe,
+    SafeLockedError,
+    SafeMissingError,
+)
 from legion.services.post._topic_change import TopicChange
 from legion.services.post._topic_data import (
     Channel,
@@ -322,18 +327,20 @@ class TopicCatalog:
             db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
         self.signal(channel)
 
-    def remove_channel(self, channel: str, agreed: frozenset[str | None], *, safe: Safe | None = None) -> None:
+    def remove_channel(self, channel: str, agreed: frozenset[str | None], *, safe: Safe | None = None) -> str | None:
         # `agreed` names the topics that the owner saw: nothing is removed when there are more now.
         with self.index.transaction() as db:
             used = frozenset(item.topic.id for item in self.topics(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
             self._agreed(used, agreed)
             config = self.channel(db, channel)
-            if config and config.binding:
-                if safe is None:
-                    raise PostError("This channel needs the safe")
-                safe.delete(config.binding.reference)
             db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0 WHERE id = ?", [channel])
             db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0", [channel])
+        if config and config.binding:
+            try:
+                (safe or MissingSafe()).delete(config.binding.reference)
+            except (SafeLockedError, SafeMissingError):
+                return "The key may still be in the safe, so stop it at the provider."
+        return None
 
     @staticmethod
     def supports(channel: Channel, purpose: str) -> bool:

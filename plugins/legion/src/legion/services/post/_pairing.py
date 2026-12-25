@@ -9,7 +9,7 @@ from legion.services.post._pair_data import PairPage, PairRequest
 from legion.services.post._safe import Safe, SafeLockedError
 from legion.services.post._skill_calls import (
     LOCKED,
-    bounded,
+    call_part,
     close_part,
     problem,
 )
@@ -50,9 +50,11 @@ class Pairing:
     def show(self, text: str) -> None:
         self.page = self.page.model_copy(update={"shown": self.plain(text)})
 
-    def code(self, instructions: str) -> None:
+    def code(self, instructions: str) -> str:
         self.expires = self.clock() + 600
-        self.page = self.page.model_copy(update={"code": secrets.token_hex(5), "instructions": self.plain(instructions)})
+        digits = f"{secrets.randbelow(1_000_000):06}"
+        self.page = self.page.model_copy(update={"code": f"{digits[:3]} {digits[3:]}", "instructions": self.plain(instructions)})
+        return digits
 
     def wait(self, text: str) -> None:
         self.page = self.page.model_copy(update={"step": "wait", "text": self.plain(text)})
@@ -69,10 +71,10 @@ class Pairing:
                     await asyncio.sleep(2)
             part = await asyncio.to_thread(library.load, self.kind)
             try:
-                proof = await bounded(part.pair(Steps(self.ask, self.show, self.code, self.wait)), 1200)
+                proof = await call_part(part.pair(Steps(self.ask, self.show, self.code, self.wait)), 1200)
             finally:
                 await close_part(part)
-            if self.clock() >= self.expires or not self.page.code or proof.code != self.page.code:
+            if self.clock() >= self.expires or not self.page.code or proof.code.replace(" ", "") != self.page.code.replace(" ", ""):
                 self.page = PairPage(session=self.page.session, step="error", text="The code is wrong or has expired. Start again.")
                 return
             fields = [proof.account, proof.address, proof.writer, proof.person, proof.place]

@@ -266,10 +266,10 @@ class ChannelPage:
             if not confirm_danger(box, color=self.color, note=note):
                 return PageStep()
             try:
-                self.client.remove(channel_id, frozenset(topic.id for topic in used))
+                warning = self.client.remove(channel_id, frozenset(topic.id for topic in used))
             except PostError as error:
                 if error.code != "conflict":
                     return PageStep(str(error))
                 note = str(error)
                 continue
-            return PageStep("Deleted the channel", left=True)
+            return PageStep(warning or "Deleted the channel", left=True)

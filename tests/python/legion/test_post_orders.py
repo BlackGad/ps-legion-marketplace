@@ -271,6 +271,10 @@ def _pair_again(orders: Orders, _: Path) -> None:
     orders.post.catalog.save_channel(config.model_copy(update={"writer": "another"}))
 
 
+def _remove_channel(orders: Orders, _: Path) -> None:
+    assert orders.post.catalog.remove_channel(orders.id, frozenset({"talk"})) is None
+
+
 def _switch_text_back(orders: Orders, on: bool) -> None:
     for value in ("files", "text"):
         switch = CapabilitySwitch(group="outgoing", value=value, on=on)
@@ -284,7 +288,7 @@ ENDS: dict[str, Act] = {
     "pairing": _pair_again,
     "capability": lambda orders, _: _switch_text_back(orders, False),
     "topic removed": lambda orders, _: orders.post.catalog.remove_topic(orders.id, "talk"),
-    "channel removed": lambda orders, _: orders.post.catalog.remove_channel(orders.id, frozenset({"talk"})),
+    "channel removed": _remove_channel,
     "simple mode": lambda orders, _: orders.post.catalog.change_channel(orders.id, ChannelChange(mode="simple", ends=frozenset({"talk"}))),
     "switched off": lambda orders, _: orders.post.orders.withdraw(orders.id, "talk"),
 }

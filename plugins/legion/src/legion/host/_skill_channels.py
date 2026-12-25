@@ -52,7 +52,7 @@ class SkillChannels:
                     self.launch(channel)
 
     def launch(self, channel: Channel) -> None:
-        self.runners[channel.id] = SkillRunner(self.door.require_post(), channel, self.library, self.safe, self.root, self.answer)
+        self.runners[channel.id] = SkillRunner(self.door.require_post(), channel, self.library, self.safe, self.root, self.answer, self.door.work)
 
     def answer(self, channel: str, topic: str | None, epoch: str | None, action: ReportAction) -> None:
         self.replies.ask(MenuQuestion(channel, topic, epoch, action))

@@ -28,7 +28,7 @@ def consume(task: asyncio.Task[Any]) -> None:
         task.exception()
 
 
-async def bounded[T](operation: Coroutine[Any, Any, T], seconds: float = 60) -> T:
+async def call_part[T](operation: Coroutine[Any, Any, T], seconds: float | None = None) -> T:
     task = asyncio.create_task(operation)
     try:
         done, _ = await asyncio.wait([task], timeout=seconds)
@@ -46,4 +46,4 @@ async def bounded[T](operation: Coroutine[Any, Any, T], seconds: float = 60) -> 
 async def close_part(part: ChannelPart) -> None:
     # Cleanup must not replace a key refusal or undo cancellation.
     with suppress(Exception):
-        await bounded(part.close(), 2)
+        await call_part(part.close(), 2)

@@ -1,11 +1,11 @@
 # The part supplied by an installed channel skill.
 
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, ClassVar, Protocol
 
-from legion.services.post._manifest import Manifest
+from legion.services.post._manifest import BLOCK_BYTES, Manifest
 from legion.services.post._topic_data import (
     Entry,
     OutsideMessage,
@@ -36,7 +36,7 @@ class Ask(Protocol):
 class Steps:
     ask: Ask
     show: Callable[[str], None]
-    code: Callable[[str], None]
+    code: Callable[[str], str]
     wait: Callable[[str], None]
 
 
@@ -44,14 +44,15 @@ class Steps:
 class Incoming:
     message: OutsideMessage
     manifest: Manifest
-    files: dict[str, bytes] = field(default_factory=dict, repr=False)
+    files: dict[str, Callable[[int], AsyncGenerator[bytes]]] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
 class Delivery:
+    block_bytes: ClassVar[int] = BLOCK_BYTES
     entry: Entry
     manifest: Manifest | None = None
-    files: dict[str, bytes] = field(default_factory=dict, repr=False)
+    files: dict[str, BinaryIO] = field(default_factory=dict, repr=False)
 
 
 class ChannelPart(Protocol):

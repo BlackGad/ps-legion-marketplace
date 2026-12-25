@@ -10,6 +10,7 @@ from pydantic import (
 from legion.services.post._clean_text import printable
 from legion.services.post._part import Part
 
+BLOCK_BYTES = 128 * 1024
 METADATA_LIMIT = 64 * 1024**2
 
 

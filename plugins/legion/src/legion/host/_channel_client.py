@@ -60,9 +60,9 @@ class ChannelClient:
         with self.client.request("POST", f"{CHANNELS}/{channel}/key") as response:
             return ProgramAccess.model_validate_json(response.read())
 
-    def remove(self, channel: str, ends: frozenset[str | None]) -> None:
-        with self.client.request("DELETE", f"{CHANNELS}/{channel}", content=Ends(ends=ends).model_dump_json().encode()):
-            pass
+    def remove(self, channel: str, ends: frozenset[str | None]) -> str | None:
+        with self.client.request("DELETE", f"{CHANNELS}/{channel}", content=Ends(ends=ends).model_dump_json().encode()) as response:
+            return response.json()["warning"] if response.read() else None
 
     def change_topic(self, channel: str, topic: str | None, change: TopicChange) -> None:
         with self.client.request("PATCH", f"{CHANNELS}/{channel}/topics", params=_topic(topic), content=change.model_dump_json().encode()):

@@ -3,7 +3,7 @@ from contextlib import nullcontext
 import hashlib
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_hex
@@ -29,7 +29,7 @@ from legion.services.post import (
     Result,
     Topic,
 )
-from legion.services.post._safe import SafeLockedError
+from legion.services.post._safe import SafeLockedError, SafeMissingError
 from legion.services.post._skill_library import SkillLibrary
 from legion.services.post.skill import (
     Delivery,
@@ -54,6 +54,7 @@ class MemorySafe:
     def __init__(self) -> None:
         self.saved: dict[str, str] = {}
         self.locked = False
+        self.missing = False
 
     def read(self, reference: str) -> str | None:
         if self.locked:
@@ -66,6 +67,10 @@ class MemorySafe:
         self.saved[reference] = key
 
     def delete(self, reference: str) -> None:
+        if self.missing:
+            raise SafeMissingError
+        if self.locked:
+            raise SafeLockedError
         del self.saved[reference]
 
 
@@ -79,6 +84,9 @@ class Lantern:
     code: asyncio.Future[str] = field(init=False, repr=False)
     incoming: list[Incoming] = field(default_factory=list)
     seen: list[str] = field(default_factory=list)
+    answers: list[str | None] = field(default_factory=list)
+    chunks: list[bytes] = field(default_factory=list)
+    cancelled: set[str] = field(default_factory=set)
     sent: list[Delivery] = field(default_factory=list)
     opened: int = 0
     fault: str = ""
@@ -102,10 +110,13 @@ class Lamp:
         if self.server.fault == "pair":
             raise ValueError("address/" + key)
         steps.show("Lamp\x1b[1m " + key)
-        steps.code("Send this code")
+        expected = steps.code("Send this code")
         steps.wait("Waiting for the code")
-        self.server.code = asyncio.get_running_loop().create_future()
-        return Identity(self.server.account, "@lamp", "one", "Alex", "home", await self.server.code)
+        while True:
+            self.server.code = asyncio.get_running_loop().create_future()
+            received = await self.server.code
+            if self.server.fault == "bad-proof" or received.replace(" ", "") == expected:
+                return Identity(self.server.account, "@lamp", "one", "Alex", "home", received)
 
     async def open(self, key: str, place: str, folder: Path) -> None:
         self.server.opened += 1
@@ -113,8 +124,7 @@ class Lamp:
             await asyncio.Future()
         if self.server.fault == "refused":
             raise KeyRefusedError(key)
-        if self.server.fault == "open":
-            self.server.fault = ""
+        if self.server.fault == "open" and self.server.opened <= 2:
             raise ValueError("address/" + key)
         self.server.folder = folder
         (folder / "cursor").write_text("0")
@@ -123,18 +133,28 @@ class Lamp:
         pass
 
     async def read(self) -> Incoming | None:
+        if self.server.fault == "slow":
+            try:
+                await asyncio.Future()
+            finally:
+                self.server.cancelled.add("read")
         return self.server.incoming[0] if self.server.incoming else None
 
     async def acknowledge(self, message: OutsideMessage, receipt: OutsideReceipt) -> None:
+        self.server.answers.append(receipt.answer)
         self.server.seen.append(receipt.status)
         self.server.incoming.pop(0)
 
     async def send(self, delivery: Delivery) -> Result:
         self.server.sent.append(delivery)
-        if delivery.entry.kind == "message" and self.server.fault == "hang":
+        for stream in delivery.files.values():
+            while chunk := await asyncio.to_thread(stream.read, delivery.block_bytes):
+                self.server.chunks.append(chunk)
+        if delivery.entry.kind == "message" and self.server.fault in {"hang", "slow"}:
             try:
                 await asyncio.Future()
             except asyncio.CancelledError:
+                self.server.cancelled.add("send")
                 return Result(status="arrived")
         if delivery.entry.kind == "message":
             if self.server.results:
@@ -245,10 +265,22 @@ def test_pairing_requires_its_own_live_code_and_yes(client: TestClient, lantern:
         if case == "other":
             session = begin(client, lantern, channel="elm")["session"]
             client.post(PAIR, json={"action": "cancel", "session": page["session"]})
+        lantern.fault = "bad-proof"
         lantern.reply("invalid" if case == "wrong" else page["code"])
         poll(client, session, "error")
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_error
     assert not lantern.safe.saved
+    assert not client.get(BASE).json()
+
+
+def test_pairing_skips_strangers_and_ignores_spaces(client: TestClient, lantern: Lantern) -> None:
+    page = begin(client, lantern)
+    assert re.fullmatch(r"[0-9]{3} [0-9]{3}", page["code"])
+    first = lantern.code
+    lantern.reply("hello")
+    eventually(lambda: lantern.code is not first, "still listening", timeout=4)
+    lantern.reply(" ".join(page["code"]))
+    assert poll(client, page["session"], "confirm")["person"] == "Alex (one)"
     assert not client.get(BASE).json()
 
 
@@ -259,12 +291,12 @@ def test_pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channels: Channe
         screen.step(pages.ENTER, "Lantern")
         screen.step(pages.ENTER + pages.ENTER + "fern" + pages.ENTER + pages.DOWN + pages.ENTER, "Paste the key")
         screen.step(lantern.key + pages.ENTER, "Send this code")
-        lantern.reply(re.findall(r"[0-9a-f]{10}", screen.output.getvalue())[-1])
+        lantern.reply(re.findall(r"[0-9]{3} [0-9]{3}", screen.output.getvalue())[-1])
         screen.see("Is this you?")
         screen.step(pages.DOWN + pages.ENTER, "Send this code")
         assert not channels.channels()
         assert not lantern.safe.saved
-        lantern.reply(re.findall(r"[0-9a-f]{10}", screen.output.getvalue())[-1])
+        lantern.reply(re.findall(r"[0-9]{3} [0-9]{3}", screen.output.getvalue())[-1])
         screen.see("Is this you?")
         screen.step(pages.ENTER, "What is it for?")
         screen.step(pages.ESC, "Connected fern")
@@ -299,8 +331,10 @@ def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pyte
     check_hidden(lantern, str(page))
     lantern.fault = "open"
     connect(client, lantern)
-    eventually(lambda: lantern.opened == 2, "retry", timeout=5)
+    eventually(lambda: lantern.opened == 3, "retry", timeout=6)
     check_hidden(lantern, caplog.text + client.get(BASE).text)
+    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 1
+    assert "address/" not in caplog.text
     lantern.account = "other"
     lantern.key = token_hex(16)
     session = confirm(client, lantern, replace=True)
@@ -314,6 +348,8 @@ def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pyte
 
 
 def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    # The file contains this same run of bytes and must arrive unchanged.
+    lantern.key = "x" * 32
     connect(client, lantern)
     mail: MailStore = app.state.mail
     path = BASE + "/fern"
@@ -321,11 +357,21 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     assert client.patch(path, json={"mode": "topics"}).is_success
     mail.catalog.save_topic("fern", Topic(id="t", name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     assert client.patch(path, json={"menu": {"id": "a", "add": True, "command": "hello", "description": "Hi", "text": "Hi"}}).is_success
-    part = Part(part_id="f", display_name="note", size=1, digest=hashlib.sha256(b"x").hexdigest())
-    item = Incoming(OutsideMessage(id="a", writer="one", place="home", topic="t", written_at=time() + 500), Manifest(text="Hi", parts=[part]), {"f": b"x"})
+    downloads = []
+    payload = b"x" * (128 * 1024 + 1)
+
+    async def download(size: int) -> AsyncGenerator[bytes]:
+        downloads.append(size)
+        for offset in range(0, len(payload), size):
+            yield payload[offset : offset + size]
+
+    part = Part(part_id="f", display_name="note", size=len(payload), digest=hashlib.sha256(payload).hexdigest())
+    item = Incoming(OutsideMessage(id="a", writer="one", place="home", topic="t", written_at=time() + 500), Manifest(text="Hi", parts=[part]), {"f": download})
     lantern.incoming.extend([Incoming(item.message.model_copy(update={key: "stranger"}), item.manifest, item.files) for key in ("writer", "place")] + [item, item])
     eventually(lambda: len(lantern.seen) == 4, "read", timeout=5)
     assert lantern.seen == ["dropped", "dropped", "accepted", "accepted"]
+    assert downloads == [128 * 1024]
+    assert lantern.answers == [None] * 4
     assert mail.channel.dropped("fern") == 2
     reader = Reader("stone", "session", "chat")
     [letter] = mail.waiting(reader)
@@ -334,9 +380,10 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     message = Message(id="reply", version=mail.topics.filters(reader, None).version, reply_to=letter.letter_id)
     with mail.topics.send(reader, message, item.manifest) as outgoing:
         outgoing.upload.start("f")
-        outgoing.upload.write(b"x")
+        outgoing.upload.write(payload)
         outgoing.upload.end()
-    eventually(lambda: any(d.files == item.files for d in lantern.sent), "file reply", timeout=5)
+    eventually(lambda: any(d.files and d.files["f"].closed for d in lantern.sent), "file reply", timeout=5)
+    assert lantern.chunks == [payload[:-1], payload[-1:]]
     mail.react(reader, letter.letter_id, "👍")
     eventually(lambda: any(d.entry.emoji for d in lantern.sent), "emoji", timeout=5)
     assert {d.entry.command.kind for d in lantern.sent if d.entry.command} == {"mode_update", "topic_add", "menu_update"}
@@ -344,10 +391,65 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     mail.outgoing.send_test("fern", "t", "topics")
     eventually(lambda: any(d.manifest and not d.files for d in lantern.sent), "hung delivery", timeout=5)
     assert client.request("DELETE", path, json={"ends": ["t"]}).is_success
+    assert lantern.cancelled == {"send"}
     assert not lantern.safe.saved
     assert lantern.folder
     assert not lantern.folder.exists()
     assert not client.get(BASE).json()
+
+
+@pytest.mark.parametrize("failure", ["missing", "locked"])
+def test_delete_without_safe(client: TestClient, channels: ChannelClient, lantern: Lantern, failure: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    connect(client, lantern)
+    setattr(lantern.safe, failure, True)
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _: nullcontext(client))
+    screen = pages.play(monkeypatch, tmp_path, pages.ENTER + pages.UP * 2 + pages.ENTER + "yes" + pages.ENTER + pages.ESC)
+    assert "The key may still be in the safe, so stop it at the provider." in screen
+    assert not channels.channels()
+
+
+def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    message = OutsideMessage(id="one", writer="one", place="home", written_at=lantern.now)
+    lantern.incoming.extend(
+        [
+            Incoming(message.model_copy(update={"topic": "unknown", "writer": "other"}), Manifest(text="Hello")),
+            Incoming(message.model_copy(update={"topic": "unknown"}), Manifest(text="Hello")),
+            Incoming(message.model_copy(update={"sender": "x" * 257}), Manifest(text="Hello")),
+            Incoming(message, Manifest(text="Hello " + lantern.key)),
+            Incoming(message, Manifest(text="different")),
+        ]
+    )
+    eventually(lambda: len(lantern.seen) == 5, "receipts", timeout=5)
+    assert lantern.seen == ["dropped", "dropped", "dropped", "accepted", "dropped"]
+    assert lantern.answers[0] is None
+    assert lantern.answers[3] is None
+    for index in (1, 2, 4):
+        assert lantern.answers[index]
+    [letter] = mail.inbox_envelopes()
+    check_hidden(lantern, letter.first_line)
+    assert letter.first_line == "Hello [hidden]"
+
+
+def test_slow_read_and_send_survive_a_minute(client: TestClient, lantern: Lantern, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    lantern.fault = "slow"
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: any(d.manifest for d in lantern.sent), "sending", timeout=5)
+    loop = lantern.code.get_loop()
+    clock = loop.time
+    monkeypatch.setattr(loop, "time", lambda: clock() + 65)
+    lantern.key = token_hex(16)
+    session = confirm(client, lantern, replace=True)
+    assert "could not connect" not in client.get(BASE).text
+    assert not lantern.cancelled
+    lantern.fault = ""
+    assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
+    eventually(lambda: lantern.cancelled == {"read", "send"}, "old calls cancelled", timeout=4)
 
 
 def test_locked_at_confirmation(client: TestClient, lantern: Lantern) -> None:

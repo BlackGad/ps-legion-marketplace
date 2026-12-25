@@ -61,6 +61,9 @@ class ChannelMailbox:
 
     @contextmanager
     def bring(self, channel: str, message: OutsideMessage, manifest: Manifest, *, revision: str | None = None, grant: ProgramGrant | None = None) -> Iterator[Submission[OutsideReceipt]]:
+        prepared = PackManifest.prepare(manifest)
+        content = fingerprint(message.model_dump_json(), prepared.digest)
+        receipt = None
         with self.index.connection() as db:
             if grant is not None:
                 ProgramKeys.check(db, grant)
@@ -71,19 +74,26 @@ class ChannelMailbox:
             choice = MenuChoice.read(config, message, manifest)
             if config.writer != message.writer or config.place != message.place:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
-                config = None
-            elif self.index.receipts.find(db, source(channel), message.id) is None:
+                receipt = OutsideReceipt(status="dropped")
+            elif prior := self.index.receipts.find(db, source(channel), message.id):
+                # A skill can skip downloading a repeat. A program still sends its multipart body.
+                if revision is not None:
+                    receipt = self.repeat(prior, content)
+            else:
                 self.check_message(db, config, message, manifest, self.clock(), item, choice)
-        prepared = PackManifest.prepare(manifest)
-        if config is None:
-            yield Submission(Upload(None, prepared.manifest), receipt=OutsideReceipt(status="dropped"))
+        if receipt is not None:
+            yield Submission(Upload(None, prepared.manifest), receipt=receipt)
             return
         # A repeat is judged by what the program sent, whatever the owner prepared since.
         with stage_pack(self.files, prepared if choice.manifest is manifest else PackManifest.prepare(choice.manifest)) as pack:
             submission = Submission[OutsideReceipt](pack.upload)
             yield submission
             pack.upload.complete()
-            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting=item, revision=revision, grant=grant)
+            submission.receipt = self.accept(channel, message, manifest, pack, choice, content, starting=item, revision=revision, grant=grant)
+
+    def repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
+        status = self.index.receipts.check(prior, content)["status"]
+        return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=prior["letter_id"])
 
     def accept(
         self,
@@ -92,7 +102,7 @@ class ChannelMailbox:
         manifest: Manifest,
         pack: StagedPack,
         choice: MenuChoice,
-        sent: str,
+        content: str,
         *,
         starting: SavedTopic | None,  # The topic when the message began to arrive.
         revision: str | None = None,
@@ -109,10 +119,8 @@ class ChannelMailbox:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ?", [channel])
                 return OutsideReceipt(status="dropped")
             at = self.clock()
-            content = fingerprint(message.model_dump_json(), sent)
             if prior := self.index.receipts.find(db, source(channel), message.id):
-                status, letter_id = self.index.receipts.check(prior, content)["status"], prior["letter_id"]
-                return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=letter_id)
+                return self.repeat(prior, content)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
             current = MenuChoice.read(config, message, manifest)

@@ -4,7 +4,6 @@ import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from functools import partial
-from typing import Protocol
 
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
@@ -27,10 +26,7 @@ from legion.services.post import (
     Upload,
 )
 from legion.services.post._program_keys import ProgramGrant
-
-
-class Work(Protocol):
-    async def __call__[T](self, operation: Callable[[], T]) -> T: ...
+from legion.services.post._submission import Work
 
 
 class ProgramDoor:

@@ -7,8 +7,6 @@ from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
 
 from legion.host._skill_channels import SkillChannels
-from legion.services.post._skill_calls import problem
-from legion.services.post._safe import SafeLockedError, SafeMissingError
 from legion.host._post_metadata import read_post_data
 from legion.host._program_data import NewProgram, TestMessage
 from legion.host._program_door import ProgramDoor
@@ -106,16 +104,16 @@ class ProgramOwner:
         data = await read_post_data(request, Ends)
         loop = asyncio.get_running_loop()
 
-        def remove_channel() -> None:
-            try:
-                self.post().catalog.remove_channel(channel, data.ends, safe=self.skills.safe)
-            except (SafeLockedError, SafeMissingError) as error:
-                raise PostError(problem(error)) from None
+        def remove_channel() -> str | None:
+            warning = self.post().catalog.remove_channel(channel, data.ends, safe=self.skills.safe)
             loop.call_soon_threadsafe(self.door.revoke, channel)
             logging.getLogger("legion.post").info("Channel removed")
+            return warning
 
-        await self.door.work(remove_channel)
+        warning = await self.door.work(remove_channel)
         await self.skills.remove(channel)
+        if warning:
+            return JSONResponse({"warning": warning})
         return Response(status_code=204)
 
     async def change_topic(self, request: Request, channel: str) -> Response:
