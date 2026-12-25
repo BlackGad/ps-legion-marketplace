@@ -1,12 +1,16 @@
 import os
+import subprocess
 import sys
-from uuid import uuid4
 
 import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import InitError, KeyringLocked, PasswordDeleteError
 from legion.services.post._safe import SafeLockedError, SafeMissingError
 from legion.services.post._system_safe import SystemSafe
+
+
+if sys.platform != "win32":
+    import pwd
 
 
 class Backend(KeyringBackend):
@@ -52,19 +56,30 @@ def test_a_locked_and_a_missing_safe_are_told_apart(fault: Exception, expected: 
         assert "secret" not in str(caught.value)
 
 
+_USE_THE_SAFE = """
+from uuid import uuid4
+
+from legion.services.post._system_safe import SystemSafe
+
+safe = SystemSafe()
+reference = uuid4().hex
+assert safe.read(reference) is None
+try:
+    safe.save(reference, "42:made-up_Key")
+    assert safe.read(reference) == "42:made-up_Key"
+finally:
+    safe.delete(reference)
+assert safe.read(reference) is None
+"""
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(not os.environ.get("CI"), reason="uses the safe of this computer")
 def test_the_safe_of_the_system() -> None:
-    safe = SystemSafe()
-    reference = uuid4().hex
+    # The tests change the home folder. A Mac finds its keychain only in the real one, and otherwise opens a window.
+    environment = {**os.environ, "HOME": pwd.getpwuid(os.getuid()).pw_dir} if sys.platform != "win32" else None
+    result = subprocess.run([sys.executable, "-c", _USE_THE_SAFE], check=False, env=environment, capture_output=True, text=True, timeout=60)
     if sys.platform.startswith("linux"):
-        with pytest.raises(SafeMissingError):
-            safe.read(reference)
-        return
-    try:
-        assert safe.read(reference) is None
-        safe.save(reference, "42:made-up_Key")
-        assert safe.read(reference) == "42:made-up_Key"
-    finally:
-        safe.delete(reference)
-    assert safe.read(reference) is None
+        assert "SafeMissingError" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
