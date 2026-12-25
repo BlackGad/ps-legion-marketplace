@@ -69,7 +69,7 @@ def call_id(home: Path) -> str:
         ("codex", "", f"{SILENT}{WAKE}.{CODEX_APPROVE}"),
         ("codex", "saved-thread", f"{SILENT}{WAKE}.{CODEX_APPROVE}"),
         ("claude", "planned-thread", f"{SILENT}{WAKE}."),
-        ("copilot", "", f"{SILENT}."),
+        ("copilot", "", f"{SILENT}{WAKE}."),
     ],
 )
 def test_a_session_whose_start_hook_has_not_checked_in_asks_the_agent_to_tell_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, thread: str, sentence: str) -> None:

@@ -14,4 +14,6 @@ For interactive launches, use the [launcher guide](../../legion-personalisation/
 
 ## Keep the session responsive
 
+Legion opens Copilot Guardian sessions with experimental mode so the letter extension can wake them. If Copilot asks to launch the extension, ask the owner to approve it. If it is unavailable, check Inbox on the next turn.
+
 When Copilot gives no completion notice for the result, follow [legion-overseer](../../legion-overseer/SKILL.md) for the bounded foreground wait.

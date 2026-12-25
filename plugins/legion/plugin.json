@@ -4,5 +4,6 @@
   "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod.",
   "skills": "skills/",
   "hooks": "hooks/copilot-hooks.json",
+  "extensions": "extensions/",
   "mcpServers": "./.mcp.json"
 }
