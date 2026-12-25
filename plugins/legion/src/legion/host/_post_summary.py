@@ -61,6 +61,8 @@ def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: flo
             lines.append(f"Topic list version: {current.version}")
     if current.failed or current.unconfirmed:
         line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
+        for limit in current.size_limits:
+            line += f" Channel {limit.channel} reported a limit of {limit.max_bytes} bytes."
         for failed in post.outgoing.failed_emojis(reader.guardian, wait) if current.failed else []:
             letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
             reason = f": {failed.reason}" if failed.reason else ""

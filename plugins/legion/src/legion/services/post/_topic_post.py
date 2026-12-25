@@ -27,12 +27,14 @@ from legion.services.post._topic_data import (
     SavedTopic,
     SendReceipt,
     SkippedTopic,
+    SizeLimit,
 )
 
 
 class ReceiptCounts(TypedDict):
     failed: int
     unconfirmed: int
+    size_limits: list[SizeLimit]
 
 
 class TopicPost:
@@ -72,6 +74,7 @@ class TopicPost:
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
             texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
             **self.outgoing.counts(db, reader.guardian),
+            size_limits=self.outgoing.size_limits(db, reader.guardian),
         )
 
     @contextmanager
@@ -102,7 +105,7 @@ class TopicPost:
             topics = self.catalog.refresh(db, addresses)
             reachable = self.reachable(topics, addresses, reader, repository)
             current = self.current(db, reader, repository, reachable)
-            counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
+            counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed, "size_limits": current.size_limits}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
                 if message.reply_to is None:
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."

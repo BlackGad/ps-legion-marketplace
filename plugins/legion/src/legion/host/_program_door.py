@@ -85,7 +85,7 @@ class ProgramDoor:
         def begin(data: ProgramMessage) -> Iterator[Upload]:
             nonlocal receipt, topic
             topic = data.topic
-            message = OutsideMessage.model_validate(data.model_dump(exclude={"manifest"}))
+            message = OutsideMessage.model_validate(data.model_dump(exclude={"manifest"}, exclude_unset=True))
             with post.channel.bring(grant.channel, message, data.manifest, grant=grant) as receipt:
                 yield receipt.upload
 

@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    field_validator,
     model_validator,
 )
 
@@ -130,10 +131,16 @@ class FilterText(PostData):
     text: Annotated[str, AfterValidator(one_line)]
 
 
+class SizeLimit(PostData):
+    channel: str
+    max_bytes: int
+
+
 class Filters(PostData):
     texts: list[FilterText]
     failed: int = 0
     unconfirmed: int = 0
+    size_limits: list[SizeLimit] = []
     # Last, so a list read in pages gives its version at the end.
     version: str
 
@@ -160,6 +167,7 @@ class ReceiptFields(PostData):
     answer: str | None = None
     failed: int = 0
     unconfirmed: int = 0
+    size_limits: list[SizeLimit] = []
 
 
 class SendReceipt(ReceiptFields):
@@ -176,6 +184,12 @@ class OutsideMessage(PostData):
     written_at: FiniteFloat
     answers: str | None = None
     menu: str | None = None  # The command that was chosen from the menu.
+
+    @field_validator("sender")
+    @classmethod
+    def unknown_writer(cls, value: str | None) -> str:
+        # Only an omitted sender keeps the default None.
+        return value or ""
 
     @property
     def own_word(self) -> bool:
@@ -204,6 +218,7 @@ class Result(PostData):
     message_ids: list[str] = Field(default_factory=list)
     retry_at: FiniteFloat | None = None
     topic_id: str | None = None
+    max_bytes: int | None = Field(default=None, gt=0)
     reason: Literal["unavailable", "unsupported", "too_large", "rejected"] | None = None
 
 
