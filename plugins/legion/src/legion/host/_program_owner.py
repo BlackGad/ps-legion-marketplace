@@ -102,16 +102,10 @@ class ProgramOwner:
 
     async def remove(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, Ends)
-        loop = asyncio.get_running_loop()
-
-        def remove_channel() -> str | None:
-            warning = self.post().catalog.remove_channel(channel, data.ends, safe=self.skills.safe)
-            loop.call_soon_threadsafe(self.door.revoke, channel)
-            logging.getLogger("legion.post").info("Channel removed")
-            return warning
-
-        warning = await self.door.work(remove_channel)
-        await self.skills.remove(channel)
+        binding = await self.door.work(partial(self.post().catalog.remove_channel, channel, data.ends))
+        self.door.revoke(channel)
+        warning = await self.skills.remove(channel, binding) if binding else None
+        logging.getLogger("legion.post").info("Channel removed")
         if warning:
             return JSONResponse({"warning": warning})
         return Response(status_code=204)

@@ -3,8 +3,9 @@ from collections.abc import Coroutine
 from contextlib import suppress
 from typing import Any
 
+from legion.services.post._clean_text import one_line
 from legion.services.post._safe import SafeLockedError, SafeMissingError
-from legion.services.post.skill import ChannelPart, KeyRefusedError
+from legion.services.post.skill import ChannelError, ChannelPart, KeyRefusedError
 
 NO_SAFE = "This channel needs a safe. This computer has no safe that Legion can use."
 LOCKED = "Waiting for the safe"
@@ -12,20 +13,21 @@ REFUSED = "The key was refused. Change the key."
 FAILED = "The channel could not connect. Try again."
 
 
-def problem(error: Exception) -> str:
+def plain(text: str, key: str) -> str:
+    return one_line(text.replace(key, "[hidden]") if key else text)[:500]
+
+
+def problem(error: Exception, key: str = "", *, pairing: bool = False) -> str:
     # Never include provider diagnostics. Even a request address can contain the key.
     if isinstance(error, SafeMissingError):
         return NO_SAFE
     if isinstance(error, SafeLockedError):
         return LOCKED
     if isinstance(error, KeyRefusedError):
-        return REFUSED
+        return "The key was refused. Start again with a different key." if pairing else REFUSED
+    if isinstance(error, ChannelError):
+        return plain(str(error), key) or FAILED
     return FAILED
-
-
-def consume(task: asyncio.Task[Any]) -> None:
-    if not task.cancelled():
-        task.exception()
 
 
 async def call_part[T](operation: Coroutine[Any, Any, T], seconds: float | None = None) -> T:
@@ -40,7 +42,7 @@ async def call_part[T](operation: Coroutine[Any, Any, T], seconds: float | None 
     finally:
         if not task.done():
             task.cancel()
-        task.add_done_callback(consume)
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def close_part(part: ChannelPart) -> None:

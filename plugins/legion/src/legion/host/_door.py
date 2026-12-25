@@ -1,7 +1,8 @@
 from collections.abc import Callable
 from time import monotonic
 from legion.host._skill_channels import SkillChannels
-from legion.services.post._safe import Safe, MissingSafe
+from legion.services.post._safe import Safe
+from legion.services.post._skill_storage import SkillStorage
 from legion.services.post._skill_library import SkillLibrary
 
 from fastapi import FastAPI, Response
@@ -26,7 +27,7 @@ def make_app(
     events: ProgramEvents | None = None,
     *,
     library: SkillLibrary | None = None,
-    safe: Safe | None = None,
+    safe: Safe,
     clock: Callable[[], float] = monotonic,
 ) -> FastAPI:
     events = events if events is not None else ProgramEvents()
@@ -36,7 +37,7 @@ def make_app(
 
     replies = MenuReplies(post.require_post, MenuAnswers(post.stores, letters).text)
     programs = ProgramDoor(post.require_post, post.work, events, replies)
-    skills = SkillChannels(post, replies, library or SkillLibrary(), safe or MissingSafe(), clock)
+    skills = SkillChannels(post, replies, library or SkillLibrary(), SkillStorage(post.stores.home, safe), clock)
     app = FastAPI(
         lifespan=PostMaintenance(post, events, replies, skills).lifespan,
         openapi_url=None,

@@ -26,17 +26,17 @@ class PairPageFlow:
     def show(self, channel: str, name: str, *, replace: bool = False) -> bool:
         page = self.client.pair(action="start", id=channel, name=name, kind=self.kind.id, replace=replace)
         title = Section(("Change the key / " if replace else "Connect a channel / ") + self.kind.name)
-        session = page.session
+        pause = ["The channel pauses while you change the key."] if replace else []
         try:
             while page.step != "connected":
                 if page.step == "error":
                     raise PostError(page.text)
                 if page.step == "ask":
-                    view = View([title, Lines([page.shown, page.text]), Section(page.label)])
+                    view = View([title, Lines([*pause, page.shown, page.text]), Section(page.label)])
                     answer = Page(view, color=self.color).read(secret=page.secret)
                     if not answer:
                         return False
-                    page = self.client.pair(action="answer", session=session, answer=answer)
+                    page = self.client.pair(action="answer", session=page.session, answer=answer)
                     del answer
                 elif page.step == "confirm":
                     view = View([title, Facts({"Account": page.address, "Code sent by": page.person, "Place": page.place}, indent="  ")])
@@ -47,7 +47,7 @@ class PairPageFlow:
                     choice = Page(view, [ActionGroup(actions, "Is this you?")], color=self.color).choose(first=False)
                     if not choice:
                         return False
-                    page = self.client.pair(action=choice() or "cancel", session=session)
+                    page = self.client.pair(action=choice() or "cancel", session=page.session)
                 else:
                     changed = self.wait(title, page)
                     if not changed:
@@ -57,7 +57,7 @@ class PairPageFlow:
         finally:
             if page.step != "connected":
                 with suppress(PostError):
-                    self.client.pair(action="cancel", session=session)
+                    self.client.pair(action="cancel", session=page.session)
 
     def wait(self, title: Section, page: PairPage) -> PairPage | None:
         result = None

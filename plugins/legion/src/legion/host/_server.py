@@ -22,7 +22,7 @@ from legion.host._uvicorn_server import Server
 
 
 class ServerRunner:
-    def __init__(self, open_door: Callable[[Callable[[str], None]], AbstractContextManager[PostDoor]], safe: Safe | None = None) -> None:
+    def __init__(self, open_door: Callable[[Callable[[str], None]], AbstractContextManager[PostDoor]], safe: Safe) -> None:
         self.safe = safe
         self.open_door = open_door
         self.server: Optional[Server] = None

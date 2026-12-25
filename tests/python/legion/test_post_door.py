@@ -19,6 +19,7 @@ from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.host._door import make_app
+from legion.services.post._safe import MissingSafe
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
@@ -73,7 +74,7 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         return True
 
     with MailStore(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=PostNotices(stores.sessions, wake).start) as mail, PostDoor.open(stores, lambda: mail, wake=wake) as post:
-        app = make_app(state, lambda: None, post)
+        app = make_app(state, lambda: None, post, safe=MissingSafe())
         app.state.mail = mail
         yield app
 
@@ -419,7 +420,7 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
     (root / "index.sqlite3").write_bytes(b"damaged index")
     with (
         PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists)) as post,
-        TestClient(make_app(state, lambda: stopped.append(True), post), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
+        TestClient(make_app(state, lambda: stopped.append(True), post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
     ):
         assert client.get(LETTERS, headers=proof(caller(tmp_path, repo))).status_code == 503
         assert client.get("/status").json()["post_available"] is False
@@ -547,7 +548,7 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
 
     with (
         PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), wake=wake) as post,
-        TestClient(make_app(state, lambda: None, post), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
+        TestClient(make_app(state, lambda: None, post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200
         eventually(lambda: len(tried) == 2, "the second wake attempt")

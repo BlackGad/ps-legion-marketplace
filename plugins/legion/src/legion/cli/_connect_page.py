@@ -46,7 +46,7 @@ class ConnectPage:
         kinds = self.client.kinds()
         if not kinds:
             return self.identity(None)
-        actions = [Action(kind.id, Cell(kind.name), partial(self.identity, kind), [Cell(kind.description)]) for kind in kinds]
+        actions = [Action(f"skill:{kind.id}", Cell(kind.name), partial(self.identity, kind), [Cell(kind.description)]) for kind in kinds]
         actions.append(Action("own", Cell("Own program"), partial(self.identity, None), [Cell("Any program on this computer that calls Legion")]))
         choice = Page(View([Section("Connect a channel")]), [ActionGroup(actions)], color=self.color).choose(first=False)
         return (choice() or "") if choice else ""

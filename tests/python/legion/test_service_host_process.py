@@ -354,6 +354,7 @@ from threading import Event
 from legion.host._host import Host
 from legion.host._post_door import PostDoor
 from legion.host._server import ServerRunner
+from legion.services.post._safe import MissingSafe
 from legion.host._service_folder import ServiceFolder
 from legion.services.post import MailStore
 from legion.services.stores import Stores
@@ -368,7 +369,7 @@ def wake(_launch, _pointer, home, _warn):
 home = Path(os.environ["LEGION_HOME"])
 stores = Stores(home)
 post = partial(MailStore, home, session_exists=stores.sessions.session_exists)
-runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), wake=wake))
+runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), wake=wake), safe=MissingSafe())
 result = Host(ServiceFolder(home), runner).run(pid=os.getpid(), version="1.2.3")
 raise SystemExit(result.code)
 """

@@ -17,7 +17,7 @@ class PairRequest(PostData):
 
 class PairPage(PostData):
     session: str
-    step: Literal["ask", "wait", "locked", "confirm", "connected", "closed", "error"] = "wait"
+    step: Literal["ask", "wait", "locked", "confirm", "connected", "error"] = "wait"
     text: str = ""
     label: str = ""
     secret: bool = False

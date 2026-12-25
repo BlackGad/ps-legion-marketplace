@@ -3,6 +3,11 @@ from contextlib import nullcontext
 import hashlib
 import json
 import re
+import shutil
+import secrets
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,12 +34,16 @@ from legion.services.post import (
     Result,
     Topic,
 )
-from legion.services.post._safe import SafeLockedError, SafeMissingError
+from legion.services.post._safe import MissingSafe, SafeLockedError, SafeMissingError
 from legion.services.post._skill_library import SkillLibrary
 from legion.services.post.skill import (
     Delivery,
     Identity,
     Incoming,
+    IncomingFile,
+    Refusal,
+    FileUnavailableError,
+    ChannelError,
     Steps,
     KeyRefusedError,
 )
@@ -55,6 +64,10 @@ class MemorySafe:
         self.saved: dict[str, str] = {}
         self.locked = False
         self.missing = False
+        self.broken = False
+        self.saving = Event()
+        self.release = Event()
+        self.release.set()
 
     def read(self, reference: str) -> str | None:
         if self.locked:
@@ -64,6 +77,9 @@ class MemorySafe:
     def save(self, reference: str, key: str) -> None:
         if self.locked:
             raise SafeLockedError
+        self.saving.set()
+        if not self.release.wait(5):
+            raise TimeoutError
         self.saved[reference] = key
 
     def delete(self, reference: str) -> None:
@@ -71,7 +87,9 @@ class MemorySafe:
             raise SafeMissingError
         if self.locked:
             raise SafeLockedError
-        del self.saved[reference]
+        if self.broken:
+            raise OSError
+        self.saved.pop(reference, None)
 
 
 @dataclass
@@ -82,7 +100,7 @@ class Lantern:
     now: float = 1
     results: list[Result] = field(default_factory=list)
     code: asyncio.Future[str] = field(init=False, repr=False)
-    incoming: list[Incoming] = field(default_factory=list)
+    incoming: list[Incoming | Refusal] = field(default_factory=list)
     seen: list[str] = field(default_factory=list)
     answers: list[str | None] = field(default_factory=list)
     chunks: list[bytes] = field(default_factory=list)
@@ -90,6 +108,10 @@ class Lantern:
     sent: list[Delivery] = field(default_factory=list)
     opened: int = 0
     fault: str = ""
+    person: str = "Alex"
+    reads: int = 0
+    closing: Event = field(default_factory=Event)
+    resume: Event = field(default_factory=Event)
     folder: Path | None = None
 
     def reply(self, code: str) -> None:
@@ -109,6 +131,10 @@ class Lamp:
         key = await steps.ask("Lantern key", "Paste the key", secret=True)
         if self.server.fault == "pair":
             raise ValueError("address/" + key)
+        if self.server.fault == "pair-key":
+            raise KeyRefusedError
+        if self.server.fault == "busy":
+            raise ChannelError("Another  program reads this bot. " + key)
         steps.show("Lamp\x1b[1m " + key)
         expected = steps.code("Send this code")
         steps.wait("Waiting for the code")
@@ -116,10 +142,12 @@ class Lamp:
             self.server.code = asyncio.get_running_loop().create_future()
             received = await self.server.code
             if self.server.fault == "bad-proof" or received.replace(" ", "") == expected:
-                return Identity(self.server.account, "@lamp", "one", "Alex", "home", received)
+                return Identity(self.server.account, "@lamp", "one", self.server.person, "home", received)
 
     async def open(self, key: str, place: str, folder: Path) -> None:
         self.server.opened += 1
+        if self.server.fault == "busy":
+            raise ChannelError("Another  program reads this bot. " + key)
         if self.server.fault == "hang-open":
             await asyncio.Future()
         if self.server.fault == "refused":
@@ -130,9 +158,16 @@ class Lamp:
         (folder / "cursor").write_text("0")
 
     async def close(self) -> None:
-        pass
+        if self.server.fault == "delayed-close":
+            self.server.closing.set()
+            await asyncio.to_thread(self.server.resume.wait, 5)
 
-    async def read(self) -> Incoming | None:
+    async def read(self) -> Incoming | Refusal | None:
+        self.server.reads += 1
+        if self.server.fault == "recover" and self.server.reads != 3:
+            raise ValueError
+        if self.server.fault == "bad-key" and any(d.manifest for d in self.server.sent):
+            raise KeyRefusedError
         if self.server.fault == "slow":
             try:
                 await asyncio.Future()
@@ -140,17 +175,21 @@ class Lamp:
                 self.server.cancelled.add("read")
         return self.server.incoming[0] if self.server.incoming else None
 
-    async def acknowledge(self, message: OutsideMessage, receipt: OutsideReceipt) -> None:
+    async def acknowledge(self, message: OutsideMessage | Refusal, receipt: OutsideReceipt) -> None:
         self.server.answers.append(receipt.answer)
         self.server.seen.append(receipt.status)
         self.server.incoming.pop(0)
 
     async def send(self, delivery: Delivery) -> Result:
         self.server.sent.append(delivery)
+        if self.server.fault == "wrong-result":
+            return Result(status="done" if delivery.manifest else "arrived")
+        if self.server.fault == "send-refused" and delivery.manifest:
+            raise KeyRefusedError
         for stream in delivery.files.values():
             while chunk := await asyncio.to_thread(stream.read, delivery.block_bytes):
                 self.server.chunks.append(chunk)
-        if delivery.entry.kind == "message" and self.server.fault in {"hang", "slow"}:
+        if delivery.entry.kind == "message" and (self.server.fault in {"hang", "slow", "bad-key"} or delivery.entry.topic == "slow"):
             try:
                 await asyncio.Future()
             except asyncio.CancelledError:
@@ -207,7 +246,7 @@ def begin(client: TestClient, lantern: Lantern, *, replace: bool = False, channe
     session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": channel, "replace": replace}).json()["session"]
     assert poll(client, session, "ask")["secret"]
     client.post(PAIR, json={"action": "answer", "session": session, "answer": lantern.key})
-    if lantern.fault == "pair":
+    if lantern.fault in {"pair", "pair-key", "busy"}:
         return poll(client, session, "error")
     page = poll(client, session, "wait")
     if not page["code"]:
@@ -239,7 +278,7 @@ def test_missing_safe_and_old_skill(tmp_path: Path, state: ServiceState, lantern
     assert list(SkillLibrary(tmp_path).kinds()) == ["lantern"]
     assert not lantern.safe.saved
     with MailStore(tmp_path, session_exists=lambda _: True) as mail, PostDoor.open(Stores(tmp_path), lambda: mail) as door:
-        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path))
+        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=MissingSafe())
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             assert client.get(BASE + "/kinds", headers={"legion-call-id": "guardian"}).status_code == 403
             assert client.post(PAIR, headers={"legion-call-id": "guardian"}, json={"action": "start"}).status_code == 403
@@ -266,7 +305,7 @@ def test_pairing_requires_its_own_live_code_and_yes(client: TestClient, lantern:
             session = begin(client, lantern, channel="elm")["session"]
             client.post(PAIR, json={"action": "cancel", "session": page["session"]})
         lantern.fault = "bad-proof"
-        lantern.reply("invalid" if case == "wrong" else page["code"])
+        lantern.reply("invalid" if case == "wrong" or page["code"] == poll(client, session, "wait")["code"] else page["code"])
         poll(client, session, "error")
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_error
     assert not lantern.safe.saved
@@ -366,26 +405,35 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
             yield payload[offset : offset + size]
 
     part = Part(part_id="f", display_name="note", size=len(payload), digest=hashlib.sha256(payload).hexdigest())
-    item = Incoming(OutsideMessage(id="a", writer="one", place="home", topic="t", written_at=time() + 500), Manifest(text="Hi", parts=[part]), {"f": download})
-    lantern.incoming.extend([Incoming(item.message.model_copy(update={key: "stranger"}), item.manifest, item.files) for key in ("writer", "place")] + [item, item])
+    item = Incoming(OutsideMessage(id="a", writer="one", place="home", topic="t", written_at=time() + 500), "Hi", [IncomingFile("remote-id", "note" * 100, download)])
+    lantern.incoming.extend([Incoming(item.message.model_copy(update={key: "stranger"}), item.text, item.files) for key in ("writer", "place")] + [item, item])
     eventually(lambda: len(lantern.seen) == 4, "read", timeout=5)
     assert lantern.seen == ["dropped", "dropped", "accepted", "accepted"]
     assert downloads == [128 * 1024]
     assert lantern.answers == [None] * 4
+    lantern.incoming.append(Incoming(item.message, item.text, [IncomingFile("other-id", "note", download)]))
+    eventually(lambda: len(lantern.seen) == 5, "different file refused", timeout=4)
+    assert lantern.seen[-1] == "dropped"
+    assert len(downloads) == 1
     assert mail.channel.dropped("fern") == 2
     reader = Reader("stone", "session", "chat")
     [letter] = mail.waiting(reader)
     assert letter.authority == "owner_word"
-    mail.take(reader, letter.letter_id)
+    stored = mail.take(reader, letter.letter_id).manifest.parts[0]
+    assert stored.size == len(payload)
+    assert stored.digest == part.digest
+    assert stored.display_name
+    assert len(stored.display_name) <= 256
     message = Message(id="reply", version=mail.topics.filters(reader, None).version, reply_to=letter.letter_id)
-    with mail.topics.send(reader, message, item.manifest) as outgoing:
+    with mail.topics.send(reader, message, Manifest(text="Hi", parts=[part])) as outgoing:
         outgoing.upload.start("f")
         outgoing.upload.write(payload)
         outgoing.upload.end()
     eventually(lambda: any(d.files and d.files["f"].closed for d in lantern.sent), "file reply", timeout=5)
     assert lantern.chunks == [payload[:-1], payload[-1:]]
+    lantern.fault = "wrong-result"
     mail.react(reader, letter.letter_id, "👍")
-    eventually(lambda: any(d.entry.emoji for d in lantern.sent), "emoji", timeout=5)
+    eventually(lambda: any(item["kind"] == "reaction" for item in client.get(BASE).json()[0]["failed"]), "failed emoji", timeout=5)
     assert {d.entry.command.kind for d in lantern.sent if d.entry.command} == {"mode_update", "topic_add", "menu_update"}
     lantern.fault = "hang"
     mail.outgoing.send_test("fern", "t", "topics")
@@ -398,7 +446,7 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     assert not client.get(BASE).json()
 
 
-@pytest.mark.parametrize("failure", ["missing", "locked"])
+@pytest.mark.parametrize("failure", ["missing", "locked", "broken"])
 def test_delete_without_safe(client: TestClient, channels: ChannelClient, lantern: Lantern, failure: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     connect(client, lantern)
     setattr(lantern.safe, failure, True)
@@ -415,11 +463,11 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
     message = OutsideMessage(id="one", writer="one", place="home", written_at=lantern.now)
     lantern.incoming.extend(
         [
-            Incoming(message.model_copy(update={"topic": "unknown", "writer": "other"}), Manifest(text="Hello")),
-            Incoming(message.model_copy(update={"topic": "unknown"}), Manifest(text="Hello")),
-            Incoming(message.model_copy(update={"sender": "x" * 257}), Manifest(text="Hello")),
-            Incoming(message, Manifest(text="Hello " + lantern.key)),
-            Incoming(message, Manifest(text="different")),
+            Incoming(message.model_copy(update={"topic": "unknown", "writer": "other"}), "Hello"),
+            Incoming(message.model_copy(update={"topic": "unknown"}), "Hello"),
+            Incoming(message.model_copy(update={"sender": "x" * 257}), "Hello"),
+            Incoming(message, "Hello " + lantern.key),
+            Incoming(message, "different"),
         ]
     )
     eventually(lambda: len(lantern.seen) == 5, "receipts", timeout=5)
@@ -446,7 +494,7 @@ def test_slow_read_and_send_survive_a_minute(client: TestClient, lantern: Lanter
     lantern.key = token_hex(16)
     session = confirm(client, lantern, replace=True)
     assert "could not connect" not in client.get(BASE).text
-    assert not lantern.cancelled
+    assert lantern.cancelled == {"read", "send"}
     lantern.fault = ""
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
     eventually(lambda: lantern.cancelled == {"read", "send"}, "old calls cancelled", timeout=4)
@@ -471,7 +519,7 @@ def test_orders_and_menu_on_replacement(client: TestClient, lantern: Lantern, ap
     [topic] = mail.catalog.topic_statuses("fern")
     mail.orders.allow("fern", None, topic.revision)
     lantern.now += 100
-    lantern.incoming.append(Incoming(OutsideMessage(id="choice", menu="hello", writer="one", place="home", written_at=lantern.now), Manifest(text="")))
+    lantern.incoming.append(Incoming(OutsideMessage(id="choice", menu="hello", writer="one", place="home", written_at=lantern.now), ""))
     eventually(lambda: lantern.seen, "read menu choice", timeout=4)
     [letter] = mail.inbox_envelopes()
     assert letter.first_line == "Ready"
@@ -517,9 +565,351 @@ def test_temporary_refusal_keeps_the_cursor(client: TestClient, lantern: Lantern
     mail: MailStore = app.state.mail
     mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     for name in ("one", "two"):
-        lantern.incoming.append(Incoming(OutsideMessage(id=name, writer="one", place="home", written_at=lantern.now), Manifest(text=name)))
-    eventually(lambda: "could not connect" in client.get(BASE).text, "waiting to retry", timeout=5)
+        lantern.incoming.append(Incoming(OutsideMessage(id=name, writer="one", place="home", written_at=lantern.now), name))
+    eventually(lambda: lantern.seen, "first message", timeout=4)
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: any(d.manifest for d in lantern.sent), "sending continues", timeout=4)
+    assert lantern.opened == 1
     assert lantern.seen == ["accepted"]
     lantern.now += 61
     eventually(lambda: len(lantern.seen) == 2, "message retried", timeout=5)
     assert len(mail.inbox_envelopes()) == 2
+
+
+def talk(mail: MailStore, topic: str | None = None) -> None:
+    mail.catalog.save_topic("fern", Topic(id=topic, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+
+
+@pytest.mark.parametrize("sender", [None, "", "Alex"])
+def test_explicit_sender_is_information(client: TestClient, lantern: Lantern, app: FastAPI, sender: str | None) -> None:
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    message = OutsideMessage(id="one", writer="one", place="home", written_at=1, sender=sender)
+    lantern.incoming.append(Incoming(message, "/status"))
+    eventually(lambda: lantern.seen, "read", timeout=4)
+    [letter] = mail.inbox_envelopes()
+    assert letter.authority == "information"
+
+
+def test_full_topic_does_not_block_another(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    mail.channel.waiting_per_topic = 1
+    mail.channel.messages_per_minute = 60
+    assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
+    for topic in ("a", "b"):
+        talk(mail, topic)
+    for index, topic in enumerate(["a", "a", "b"]):
+        lantern.incoming.append(Incoming(OutsideMessage(id=str(index), topic=topic, writer="one", place="home", written_at=1), topic))
+    eventually(lambda: len(lantern.seen) == 3, "read past full topic", timeout=4)
+    assert lantern.answers == [None, "Wait for existing messages to be handled", None]
+    assert lantern.opened == 1
+
+
+def test_parallel_topics(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
+    for topic in ("slow", "fast"):
+        talk(mail, topic)
+    eventually(lambda: not mail.outgoing.pending("fern"), "created topics", timeout=5)
+    mail.outgoing.send_test("fern", "slow", "topics")
+    eventually(lambda: any(d.manifest and d.entry.topic == "slow" for d in lantern.sent), "first send started", timeout=4)
+    for topic in ("slow", "fast"):
+        mail.outgoing.send_test("fern", topic, "topics")
+    eventually(lambda: any(d.manifest and d.entry.topic == "fast" for d in lantern.sent), "other topic sent", timeout=4)
+    assert len([d for d in lantern.sent if d.manifest and d.entry.topic == "slow"]) == 1
+
+
+@pytest.mark.parametrize("fault", ["bad-key", "send-refused", "wrong-result"])
+def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
+    lantern.fault = fault
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: client.get(BASE).json()[0]["unconfirmed"], "uncertain message", timeout=5)
+    if fault == "wrong-result":
+        assert client.get(BASE).json()[0]["failed"][0]["kind"] == "command"
+    else:
+        eventually(lambda: "key was refused" in client.get(BASE).text, "refusal shown", timeout=4)
+    if fault == "bad-key":
+        assert "send" in lantern.cancelled
+
+
+def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
+    lantern.fault = "recover"
+    connect(client, lantern)
+    eventually(lambda: lantern.opened >= 4, "short retry after good read", timeout=6)
+    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 2
+
+
+def test_again_rotates_session(client: TestClient, lantern: Lantern, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(secrets, "randbelow", lambda _: 123456)
+    old = confirm(client, lantern)
+    new = client.post(PAIR, json={"action": "again", "session": old}).json()["session"]
+    assert new != old
+    page = eventually(lambda: value if (value := poll(client, new, "wait"))["code"] else {}, "new code", timeout=4)
+    lantern.reply(page["code"])
+    poll(client, new, "confirm")
+    assert client.post(PAIR, json={"action": "confirm", "session": old}).is_error
+    lantern.now += 600
+    assert client.post(PAIR, json={"action": "confirm", "session": new}).is_error
+    assert not lantern.safe.saved
+
+
+def test_used_id_refused_before_key(client: TestClient, lantern: Lantern) -> None:
+    connect(client, lantern)
+    for removed in (False, True):
+        if removed:
+            assert client.request("DELETE", BASE + "/fern", json={"ends": []}).is_success
+        assert client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern"}).status_code == 409
+
+
+def test_names_and_code_lifetime(client: TestClient, lantern: Lantern) -> None:
+    lantern.person = "  Alex  Smith " + "a" * 300
+    session = client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern"}).json()["session"]
+    poll(client, session, "ask")
+    lantern.now += 1201
+    response = client.post(PAIR, json={"action": "answer", "session": session, "answer": lantern.key})
+    assert response.is_success
+    page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
+    lantern.reply(page["code"])
+    person = poll(client, session, "confirm")["person"]
+    assert person.startswith("Alex Smith ")
+    assert len(person) <= 126
+
+
+def test_cancel_change_resumes_same_folder(client: TestClient, lantern: Lantern) -> None:
+    connect(client, lantern)
+    folder = eventually(lambda: lantern.folder, "opened", timeout=4)
+    assert folder is not None
+    assert folder.name == "fern"
+    session = begin(client, lantern, replace=True)["session"]
+    client.post(PAIR, json={"action": "cancel", "session": session})
+    eventually(lambda: lantern.opened == 2, "old key resumed", timeout=4)
+    assert lantern.folder == folder
+
+
+def test_refusals(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+
+    async def gone(_size: int) -> AsyncGenerator[bytes]:
+        yield b"first"
+        raise FileUnavailableError
+
+    message = OutsideMessage(id="edited", writer="one", place="home", written_at=1)
+    lantern.incoming.extend(
+        [
+            Refusal(id="edited", writer="other" * 60, place="home", reason="Edited"),
+            Refusal(id="edited", writer="one", place="home", reason="Send it as a new message"),
+            Incoming(message, "", [IncomingFile("f", "gone", gone)]),
+            Incoming(message, "ok"),
+        ]
+    )
+    eventually(lambda: len(lantern.seen) == 4, "permanent refusals", timeout=4)
+    assert lantern.answers == [None, "Send it as a new message", "This file is no longer available.", None]
+    assert len(mail.inbox_envelopes()) == 1
+    assert mail.channel.dropped("fern") == 1
+    assert lantern.opened == 1
+
+
+def test_provider_errors(client: TestClient, lantern: Lantern) -> None:
+    lantern.fault = "pair-key"
+    assert begin(client, lantern)["text"] == "The key was refused. Start again with a different key."
+    lantern.fault = "busy"
+    reason = "Another program reads this bot. [hidden]"
+    assert begin(client, lantern)["text"] == reason
+    lantern.fault = ""
+    session = confirm(client, lantern)
+    lantern.fault = "busy"
+    client.post(PAIR, json={"action": "confirm", "session": session})
+    eventually(lambda: reason in client.get(BASE).text, "running reason", timeout=4)
+
+
+def test_metadata_budget(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    message = OutsideMessage(id="big", writer="one", place="home", written_at=1)
+    lantern.incoming.append(Incoming(message, "a" * (64 * 1024**2)))
+    eventually(lambda: lantern.seen, "answered", timeout=8)
+    assert lantern.answers[0]
+    assert not mail.inbox_envelopes()
+
+
+def test_failed_commit_keeps_old_key(client: TestClient, lantern: Lantern, tmp_path: Path) -> None:
+    connect(client, lantern)
+    old = dict(lantern.safe.saved)
+    lantern.key = token_hex(16)
+    session = confirm(client, lantern, replace=True)
+    database = next(tmp_path.rglob("index.sqlite3"))
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TRIGGER refuse BEFORE UPDATE OF data ON channels BEGIN SELECT RAISE(ABORT,'failed'); END")
+    assert client.post(PAIR, json={"action": "confirm", "session": session}).is_error
+    if lantern.safe.saved != old:
+        pytest.fail("The old key was lost or a new one remains")
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER refuse")
+    session = confirm(client, lantern, replace=True)
+    assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
+    if len(lantern.safe.saved) != 1 or not old.keys().isdisjoint(lantern.safe.saved):
+        pytest.fail("The key reference was not replaced")
+
+
+def test_saving_leaves_service_and_database_free(client: TestClient, lantern: Lantern) -> None:
+
+    session = confirm(client, lantern)
+    lantern.safe.release.clear()
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        confirmation = workers.submit(client.post, PAIR, json={"action": "confirm", "session": session})
+        try:
+            assert lantern.safe.saving.wait(3)
+            assert workers.submit(client.get, "/status").result(timeout=2).is_success
+            assert workers.submit(client.post, PAIR, json={"action": "confirm", "session": session}).result(timeout=2).is_error
+            created = workers.submit(client.post, BASE, json={"id": "other", "mode": "simple", "capabilities": {"toLegion": ["text"], "modes": ["simple"]}})
+            assert created.result(timeout=2).is_success
+        finally:
+            lantern.safe.release.set()
+        assert confirmation.result().is_success
+
+
+def test_delete_stops_before_cleanup(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    lantern.fault = "slow"
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: any(d.manifest for d in lantern.sent), "handed", timeout=4)
+    lantern.safe.broken = True
+    response = client.request("DELETE", BASE + "/fern", json={"ends": [None]})
+    assert response.json()["warning"]
+    assert lantern.cancelled == {"read", "send"}
+    assert lantern.folder
+    assert not lantern.folder.exists()
+
+
+def test_orphan_removed_at_start(app: FastAPI, state: ServiceState, lantern: Lantern) -> None:
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+        connect(client, lantern)
+        folder = eventually(lambda: lantern.folder, "opened", timeout=4)
+    assert folder is not None
+    orphan = folder.parent / "orphan"
+    orphan.mkdir()
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}):
+        assert not orphan.exists()
+        assert folder.exists()
+
+
+def test_skill_and_mode_recovery(app: FastAPI, state: ServiceState, lantern: Lantern, tmp_path: Path) -> None:
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+        connect(client, lantern)
+        assert client.patch(BASE + "/fern", json={"name": "My lamp"}).is_success
+    path = tmp_path / "skills" / "legion-lantern" / "channel.json"
+    kind = json.loads(path.read_text())
+    path.unlink()
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+        eventually(lambda: "Install the channel skill" in client.get(BASE).text, "missing", timeout=4)
+        kind["capabilities"]["modes"] = ["topics"]
+        path.write_text(json.dumps(kind))
+        eventually(lambda: "Choose a supported mode" in client.get(BASE).text, "unsupported mode", timeout=5)
+        session = confirm(client, lantern, replace=True)
+        assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
+        assert "My lamp" in client.get(BASE).text
+        assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
+        eventually(lambda: client.get(BASE).json()[0]["state"] == "connected", "resumed", timeout=5)
+
+
+def test_replacement_waits_for_close(client: TestClient, lantern: Lantern) -> None:
+    connect(client, lantern)
+    eventually(lambda: lantern.folder, "running", timeout=4)
+    lantern.fault = "delayed-close"
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        request = {"action": "start", "id": "fern", "kind": "lantern", "replace": True}
+        first = workers.submit(client.post, PAIR, json=request)
+        try:
+            assert lantern.closing.wait(3)
+            second = workers.submit(client.post, PAIR, json=request)
+            assert client.get("/status").is_success
+            assert not first.done()
+            assert not second.done()
+        finally:
+            lantern.fault = ""
+            lantern.resume.set()
+        sessions = [response.result().json()["session"] for response in [first, second]]
+    for session in sessions:
+        client.post(PAIR, json={"action": "cancel", "session": session})
+    eventually(lambda: lantern.opened == 2, "resumed once", timeout=4)
+
+
+def test_cleanup_warning_and_retry(app: FastAPI, state: ServiceState, lantern: Lantern, monkeypatch: pytest.MonkeyPatch) -> None:
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+        connect(client, lantern)
+        folder = eventually(lambda: lantern.folder, "opened", timeout=4)
+        assert folder
+
+        def busy(path: Path) -> None:
+            assert path == folder
+            raise PermissionError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(shutil, "rmtree", busy)
+            assert client.request("DELETE", BASE + "/fern", json={"ends": []}).json()["warning"]
+        assert not lantern.safe.saved
+        assert folder.exists()
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}):
+        assert not folder.exists()
+
+
+def test_own_kind_has_its_own_action(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channels: ChannelClient, client: TestClient) -> None:
+    folder = tmp_path / "skills" / "legion-own"
+    (tmp_path / "skills" / "legion-lantern").rename(folder)
+    path = folder / "channel.json"
+    path.write_text(path.read_text().replace('"lantern"', '"own"'))
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _: nullcontext(client))
+
+    def act(screen: pages.Screen) -> None:
+        screen.step(pages.ENTER, "Own program")
+        screen.step(pages.ENTER, "Connect a channel / Lantern")
+        screen.press(pages.ESC * 2)
+
+    pages.drive(monkeypatch, tmp_path, act)
+    assert not channels.channels()
+
+
+def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
+    connect(client, lantern)
+    session = begin(client, lantern, replace=True)["session"]
+    mail: MailStore = app.state.mail
+    talk(mail)
+    reader = Reader("stone", "session", "chat")
+    manifest = Manifest(text="test", parts=[Part(part_id=name, display_name=name, size=1, digest=hashlib.sha256(b"a").hexdigest()) for name in ("a", "b")])
+    message = Message(id="files", version=mail.topics.filters(reader, None).version)
+    with mail.topics.send(reader, message, manifest) as sending:
+        for name in ("a", "b"):
+            sending.upload.start(name)
+            sending.upload.write(b"a")
+            sending.upload.end()
+    file = next(tmp_path.rglob("part-1"))
+    file.unlink()
+    client.post(PAIR, json={"action": "cancel", "session": session})
+    eventually(lambda: "could not connect" in client.get(BASE).text, "damaged file", timeout=5)
+    assert not client.get(BASE).json()[0]["unconfirmed"]
+    file.write_bytes(b"a")
+    eventually(lambda: lantern.chunks == [b"a", b"a"], "retried after repair", timeout=6)
+
+
+def test_failed_change_resumes_and_absent_key_deletes(client: TestClient, lantern: Lantern) -> None:
+    connect(client, lantern)
+    eventually(lambda: lantern.folder, "running", timeout=4)
+    lantern.fault = "pair"
+    failed = begin(client, lantern, replace=True)
+    check_hidden(lantern, str(failed))
+    eventually(lambda: lantern.opened == 2, "resumed after failed change", timeout=4)
+    client.post(PAIR, json={"action": "cancel", "session": failed["session"]})
+    lantern.safe.saved.clear()
+    assert client.request("DELETE", BASE + "/fern", json={"ends": []}).status_code == 204
+    assert lantern.opened == 2

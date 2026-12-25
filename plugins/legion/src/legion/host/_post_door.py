@@ -116,7 +116,7 @@ class PostDoor:
     @staticmethod
     async def refused(_request: Request, error: Exception) -> JSONResponse:
         assert isinstance(error, PostError)
-        status = {"invalid": 400, "missing": 404, "conflict": 409, "full": 507, "unavailable": 503, "unauthorized": 401, "forbidden": 403, "rate": 429}[error.code]
+        status = {"invalid": 400, "missing": 404, "conflict": 409, "full": 507, "unavailable": 503, "unauthorized": 401, "forbidden": 403, "rate": 429, "backlog": 429}[error.code]
         return JSONResponse({"detail": str(error)}, status_code=status)
 
     async def work[T](self, operation: Callable[[], T]) -> T:

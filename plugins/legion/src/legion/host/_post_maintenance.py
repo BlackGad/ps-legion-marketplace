@@ -22,7 +22,7 @@ class PostMaintenance:
     async def lifespan(self, _app: FastAPI) -> AsyncIterator[None]:
         self.events.start()
         self.replies.start()
-        self.skills.start()
+        await self.skills.start()
         task = asyncio.create_task(self.maintain())
         try:
             yield
@@ -36,7 +36,7 @@ class PostMaintenance:
     async def maintain(self) -> None:
         while True:
             await asyncio.sleep(5)
-            self.skills.expire()
+            await self.skills.expire()
             if self.door.available:
                 try:
                     await self.door.work(self.door.require_post().maintain)

@@ -16,6 +16,7 @@ from filelock import FileLock
 from legion.host.__main__ import main
 from legion.host._container import build_container
 from legion.host._door import make_app
+from legion.services.post._safe import MissingSafe
 from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
@@ -58,7 +59,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         with (
             ThreadPoolExecutor(max_workers=1) as workers,
             TestClient(
-                make_app(publication, lambda: shutdowns.append(True), PostDoor(Stores(tmp_path), None, workers)),
+                make_app(publication, lambda: shutdowns.append(True), PostDoor(Stores(tmp_path), None, workers), safe=MissingSafe()),
                 base_url="http://127.0.0.1:9090",
             ) as client,
         ):
@@ -178,7 +179,7 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
     with ThreadPoolExecutor(max_workers=1) as workers:
-        app = make_app(state, lambda: None, PostDoor(Stores(tmp_path), None, workers))
+        app = make_app(state, lambda: None, PostDoor(Stores(tmp_path), None, workers), safe=MissingSafe())
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False
