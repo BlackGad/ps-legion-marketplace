@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from legion.host._channel_client import ChannelClient
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._service_state import ServiceState
 from legion.services.post import (
     MailStore,
@@ -234,7 +235,11 @@ def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
 
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState, lantern: Lantern) -> Iterator[FastAPI]:
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, messages_per_minute=1) as mail, PostDoor.open(Stores(tmp_path), lambda: mail) as door:
+    stores = Stores(tmp_path)
+    with (
+        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, messages_per_minute=1) as mail,
+        PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+    ):
         app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=lantern.safe, clock=lambda: lantern.now)
         app.state.mail = mail
         yield app
@@ -283,7 +288,8 @@ def test_missing_safe_and_old_skill(tmp_path: Path, state: ServiceState, lantern
     (old / "SKILL.md").write_text("Existing")
     assert list(SkillLibrary(tmp_path).kinds()) == ["lantern"]
     assert not lantern.safe.saved
-    with MailStore(tmp_path, session_exists=lambda _: True) as mail, PostDoor.open(Stores(tmp_path), lambda: mail) as door:
+    stores = Stores(tmp_path)
+    with MailStore(tmp_path, session_exists=lambda _: True) as mail, PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door:
         app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=MissingSafe())
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             assert client.get(BASE + "/kinds", headers={"legion-call-id": "guardian"}).status_code == 403

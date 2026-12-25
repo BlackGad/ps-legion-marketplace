@@ -491,7 +491,7 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
     (root / f"pack-{'a' * 32}").mkdir()
     (root / "index.sqlite3").write_bytes(b"damaged index")
     with (
-        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists)) as post,
+        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, lambda *_: False)) as post,
         TestClient(make_app(state, lambda: stopped.append(True), post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
     ):
         response = client.get(LETTERS, headers=proof(caller(tmp_path, repo)))

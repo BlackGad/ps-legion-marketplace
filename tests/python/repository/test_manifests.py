@@ -60,8 +60,9 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     assert set(codex) == set(claude) == {"SessionStart", "Stop"}
     for event in codex:
         assert len(codex[event]) == len(claude[event]) == 1
-        [original] = codex[event][0]["hooks"]
-        assert claude[event][0]["hooks"] == [original, {"type": "command", "command": "legion _wait-letters", "asyncRewake": True, "timeout": 86400}]
+        [original, wake] = claude[event][0]["hooks"]
+        assert wake == {"type": "command", "command": "legion _wait-letters", "asyncRewake": True, "timeout": 2147483}
+        assert codex[event][0]["hooks"] == [{key: value.replace("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT") if isinstance(value, str) else value for key, value in original.items()}]
     [start] = codex["SessionStart"][0]["hooks"]
     assert codex["Stop"][0]["hooks"] == [{"type": "command", "command": "legion _turn-end || echo '{}'", "commandWindows": "legion _turn-end; if (-not $?) { '{}' }", "timeout": 5}]
     uv = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" '
@@ -69,8 +70,8 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     fallback_json = json.dumps({"additionalContext": fallback}, separators=(",", ":"))
     assert neutral["powershell"] == uv + rf""""$env:COPILOT_PLUGIN_ROOT\hooks\session_start.py" --format context-json; if (-not $?) {{ '{fallback_json}' }}"""
     assert neutral["bash"] == uv + '"$COPILOT_PLUGIN_ROOT/hooks/session_start.py" --format context-json || echo ' + f"'{fallback_json}'"
-    assert start["command"] == uv + f'''"${{CLAUDE_PLUGIN_ROOT}}/hooks/session_start.py" --format text || echo "{fallback}"'''
-    assert start["commandWindows"] == uv + rf""""$env:CLAUDE_PLUGIN_ROOT\hooks\session_start.py" --format text; if (-not $?) {{ '{fallback}' }}"""
+    assert start["command"] == uv + f'''"${{PLUGIN_ROOT}}/hooks/session_start.py" --format text || echo "{fallback}"'''
+    assert start["commandWindows"] == uv + rf""""$env:PLUGIN_ROOT\hooks\session_start.py" --format text; if (-not $?) {{ '{fallback}' }}"""
 
 
 def test_stable_schema_references() -> None:

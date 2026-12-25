@@ -311,9 +311,12 @@ def install(
         return InstallResult(before, "already done")
 
     before_digest = None
+    before_hooks = {}
     folder.mkdir(parents=True, exist_ok=True)
     if updating and before:
         before_digest = _targets.plugin_digest(before.root)
+        if entry.hooks.hint:
+            before_hooks = _hook_files(entry, before)
     for arguments in prepared.commands:
         run_step(entry, arguments, folder, False, say, quiet=target is not None)
     if pin:
@@ -328,19 +331,34 @@ def install(
     if source.digest is not None and _targets.plugin_digest(after.root) != source.digest:
         raise PluginError(f"{entry.id} did not install the checkout contents in {folder}")
     if updating and before:
-        return InstallResult(after, _update_result(entry, before, after, before_digest, prepared.commands, say))
+        if entry.hooks.hint and before_hooks != _hook_files(entry, after):
+            say(entry.hooks.hint)
+        return InstallResult(after, _update_result(entry, before, after, before_digest, prepared.commands))
     if entry.hooks.hint:
         say(entry.hooks.hint)
     return InstallResult(after, f"installed legion {after.version}")
 
 
-def _update_result(entry: CatalogTool, before: PluginCopy, after: PluginCopy, before_digest: str | None, steps: list[list[str]], say: Say) -> str:
+def _hook_files(entry: CatalogTool, copy: PluginCopy) -> dict[Path, bytes]:
+    files: dict[Path, bytes] = {}
+    with suppress(OSError, ValueError, RecursionError):
+        manifest = copy.root / (entry.hooks.approval_manifest or entry.plugin.manifest_path)
+        if not owner_path_safe(manifest, copy.root):
+            return files
+        data = json.loads(read_text(manifest))
+        if isinstance(data, dict) and isinstance(hooks := data.get("hooks"), str):
+            for relative in (Path(hooks), Path("hooks/session_start.py")):
+                path = copy.root / relative
+                if owner_path_safe(path, copy.root) and path.is_file():
+                    files[relative] = path.read_bytes()
+    return files
+
+
+def _update_result(entry: CatalogTool, before: PluginCopy, after: PluginCopy, before_digest: str | None, steps: list[list[str]]) -> str:
     if before.version == after.version:
         update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
         if steps == update_steps and before_digest == _targets.plugin_digest(after.root):
             return "already done"
-    if entry.hooks.hint:
-        say(entry.hooks.hint)
     if before.version != after.version:
         return f"{before.version} -> {after.version}"
     return f"installed legion {after.version}"

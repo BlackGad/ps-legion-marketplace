@@ -19,6 +19,7 @@ from conftest import REPO
 from fastapi.testclient import TestClient
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._service_state import ServiceState
 from legion.services.post import (
     Command,
@@ -206,7 +207,8 @@ def load(tmp_path: Path) -> ChannelPart:
 def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     safe = MemorySafe()
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1) as mail, PostDoor.open(Stores(tmp_path), lambda: mail) as door:
+    stores = Stores(tmp_path)
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1) as mail, PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door:
         app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=safe)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]

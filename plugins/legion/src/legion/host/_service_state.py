@@ -2,10 +2,8 @@ from typing import Literal
 
 import pydantic
 
+from legion.core._service_contract import LOOPBACK
 from legion.host._health import Health
-
-
-LOOPBACK = "127.0.0.1"
 
 
 class ServiceState(pydantic.BaseModel):

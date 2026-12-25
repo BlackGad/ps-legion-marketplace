@@ -12,7 +12,7 @@
             "type": "command",
             "command": "legion _wait-letters",
             "asyncRewake": true,
-            "timeout": 86400
+            "timeout": 2147483
           }
         ]
       }
@@ -30,7 +30,7 @@
             "type": "command",
             "command": "legion _wait-letters",
             "asyncRewake": true,
-            "timeout": 86400
+            "timeout": 2147483
           }
         ]
       }

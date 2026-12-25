@@ -6,6 +6,8 @@ from legion.core._generated import legion_hint
 SHUTDOWN_SECONDS = 3
 SERVICE_COMMANDS = ("status", "register", "stop", "unregister")
 SERVICE_FOLDER = Path(".legion/service")
+SERVICE_STATE_FILE = "state.json"
+LOOPBACK = "127.0.0.1"
 CHECK = "check"
 CHECK_CURRENT = 0
 COMMAND_FAILED = 2

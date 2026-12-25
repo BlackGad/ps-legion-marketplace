@@ -103,6 +103,10 @@
         "hint": {
           "type": "string"
         },
+        "approvalManifest": {
+          "pattern": "^(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+          "type": "string"
+        },
         "approve": {
           "default": "",
           "description": "How the owner approves the hooks, in the words after 'approve them'.",

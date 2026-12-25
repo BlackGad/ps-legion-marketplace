@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._post_summary import mail_summary
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -84,10 +85,11 @@ def clock() -> list[float]:
 @pytest.fixture
 def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastAPI, MailStore]]:
     state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+    stores = Stores(tmp_path)
     events = ProgramEvents()
     with (
         MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
-        PostDoor.open(Stores(tmp_path), lambda: store) as post,
+        PostDoor.open(stores, lambda: store, notices=PostNotices(stores.sessions, lambda *_: False)) as post,
     ):
         app = make_app(state, lambda: None, post, events, safe=MissingSafe())
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner:

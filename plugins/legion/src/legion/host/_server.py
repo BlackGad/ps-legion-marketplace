@@ -12,12 +12,12 @@ from typing import Optional
 import uvicorn
 from legion.services.post._safe import Safe
 
-from legion.core._service_contract import SHUTDOWN_SECONDS
+from legion.core._service_contract import LOOPBACK, SHUTDOWN_SECONDS
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
 from legion.host._program_events import ProgramEvents
 from legion.host._runner import Ready
-from legion.host._service_state import LOOPBACK, ServiceState
+from legion.host._service_state import ServiceState
 from legion.host._uvicorn_server import Server
 
 
