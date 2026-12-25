@@ -4,7 +4,6 @@ from functools import partial
 from legion.reports._channel_view import (
     PURPOSES,
     ARROWS,
-    can_receive,
     carried_purposes,
     failed_actions,
     failed_changes,
@@ -106,7 +105,7 @@ class TopicPage:
         if changes:
             groups.append(ActionGroup(failed_actions(channel, changes, partial(self.resend, channel.id)), "Failed changes"))
         actions = []
-        if can_receive(channel, topic):
+        if topic.receives_text(channel.channel, stopped=topic.stopped):
             actions.append(Action("test", Cell("Send a test message", role="hint"), partial(self.test, channel, topic), enter="Send"))
         if topic.id is not None:
             actions.append(Action("delete", Cell("Delete this topic", role="danger"), partial(self.delete, channel, topic), enter="Delete"))

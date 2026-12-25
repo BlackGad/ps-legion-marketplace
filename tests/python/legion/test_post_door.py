@@ -660,6 +660,7 @@ def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClien
     response = client.post("/post/owner/inbox", json={"action": "list"})
     assert response.status_code == 200
     assert response.json()["letters"][0]["reason"] == "keeper is deleted"
+    assert response.json()["letters"][0]["attention"] == {"kind": "deleted", "detail": "keeper"}
     assert response.json()["letters"][0]["letter_id"] == letter_id
     assert f"1 letter in the Inbox needs you. IDs: {letter_id}" in client.post("/post/summary", content="null", headers=headers).json()
     assert client.post("/post/owner/inbox", json={"action": "list"}, headers=headers).status_code == 403

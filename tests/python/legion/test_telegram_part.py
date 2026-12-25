@@ -38,7 +38,7 @@ from legion.services.post.skill import (
     Refusal,
 )
 from legion.services.stores import Stores
-from post_fixtures import open_test_app, open_test_post
+from post_fixtures import dropped_messages, open_test_app, open_test_post
 from test_skill_channels import (
     BASE,
     PAIR,
@@ -235,7 +235,7 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             eventually(lambda: bot.topics, "created", timeout=5)
             bot.add(6, text="hello", message_thread_id=20)
             eventually(mail.inbox.envelopes, "letter", timeout=5)
-            assert mail.channel.dropped("fern") == 1
+            assert dropped_messages(mail, "fern") == 1
             mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
             assert bot.sent[-1]["message_thread_id"] == 20

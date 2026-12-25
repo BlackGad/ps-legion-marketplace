@@ -1,14 +1,14 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import SecretStr
 
-from legion.services.post._topic_data import PostData
+from legion.services.post._topic_data import ChannelId, PostData
 
 
 class PairRequest(PostData):
     action: Literal["start", "answer", "poll", "confirm", "again", "cancel"]
     session: str = ""
-    id: str = Field(default="", pattern=r"^[a-z0-9-]+$", max_length=128)
+    id: ChannelId = ""
     name: str = ""
     kind: str = ""
     replace: bool = False

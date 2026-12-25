@@ -26,6 +26,7 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import OutsideMessage, Topic
 from legion.services.post.letters import (
     InboxListing,
+    InboxReason,
     InboxRequest,
     InboxRow,
     Mailbox,
@@ -87,6 +88,7 @@ def test_inbox_renders_attention_and_escape_does_not_change_a_letter(monkeypatch
         done_at=None,
         note=None,
         reason="moss is deleted",
+        attention=InboxReason(kind="deleted", detail="moss"),
     )
     client.inbox.return_value = InboxListing(letters=[row], total=1, other_count=2)
     page = InboxPage(client, GuardianStore(tmp_path), Mock(spec=InboxFiles), Mock(), color=False)

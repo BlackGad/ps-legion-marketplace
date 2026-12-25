@@ -4,7 +4,6 @@ from uuid import uuid4
 from legion.cli._pair_page import PairPageFlow
 from legion.reports._channel_view import (
     MENU_ACTIONS,
-    can_receive,
     capability_group,
     failed_actions,
     failed_changes,
@@ -145,7 +144,7 @@ class ChannelPage:
 
     def _actions(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
         actions = []
-        if receivers := [topic for topic in places(channel) if can_receive(channel, topic)]:
+        if receivers := [topic for topic in places(channel) if topic.receives_text(channel.channel, stopped=topic.stopped)]:
             one = [Cell(f"to {topic_label(channel, receivers[0])}", role="muted")] if len(receivers) == 1 else []
             actions.append(Action("test", Cell("Send a test message", role="hint"), partial(self.test, channel, receivers), one, enter="Send"))
         actions.append(Action("new-key", Cell("Change the key", role="danger"), partial(self.change_key, channel), enter="Change"))

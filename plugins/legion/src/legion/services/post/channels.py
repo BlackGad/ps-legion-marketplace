@@ -1,7 +1,6 @@
 # Channels, topics and delivery.
-
 from legion.services.post._channel_change import CapabilitySwitch, ChannelChange, switched
-from legion.services.post._channel_mailbox import ChannelMailbox
+from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
 from legion.services.post._channel_overview import ChannelOverview
 from legion.services.post._channels import Channels
 from legion.services.post._delivery import Delivery
@@ -15,20 +14,22 @@ from legion.services.post._queue import Queue
 from legion.services.post._safe import Safe, SafeLockedError, SafeMissingError
 from legion.services.post._skill_calls import problem
 from legion.services.post._skill_library import Kind, SkillLibrary
-from legion.services.post._skill_runner import SkillRunner
-from legion.services.post._skill_source import SkillSource
+from legion.services.post._skill_runner import MenuAnswer, SkillRunner
 from legion.services.post._skill_storage import CLEANUP_WARNING, SkillStorage
 from legion.services.post._topic_change import Pick, TopicChange
 from legion.services.post._topic_data import (
+    CHANNEL_ID,
     COMMAND_PATTERN,
     REPORT_ACTIONS,
     Binding,
     Capabilities,
     Channel,
     ChannelEnds,
+    ChannelId,
     Ends,
     Entry,
     Filters,
+    FromLegion,
     MenuAction,
     MenuItem,
     Message,
@@ -41,6 +42,7 @@ from legion.services.post._topic_data import (
     ReportAction,
     Result,
     SendReceipt,
+    ToLegion,
     Topic,
     TopicStatus,
     orders_count_note,
@@ -53,11 +55,16 @@ __all__ = [
     "Channels",
     "Delivery",
     "History",
+    "CHANNEL_ID",
+    "ChannelId",
     "OrderRights",
     "ProgramKeys",
     "Queue",
+    "SkillSource",
     "TopicPost",
     "Topics",
+    "FromLegion",
+    "ToLegion",
     "Binding",
     "Capabilities",
     "CapabilitySwitch",
@@ -73,6 +80,7 @@ __all__ = [
     "IssuedKey",
     "Kind",
     "MenuAction",
+    "MenuAnswer",
     "MenuChange",
     "MenuItem",
     "Message",
@@ -98,7 +106,6 @@ __all__ = [
     "SendReceipt",
     "SkillLibrary",
     "SkillRunner",
-    "SkillSource",
     "SkillStorage",
     "switched",
     "Topic",

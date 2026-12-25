@@ -3,17 +3,15 @@ from dataclasses import dataclass
 from functools import partial
 
 from fastapi import FastAPI, Request
-from pydantic import ValidationError
 
+from legion.core._launch_record import GuardianLaunch
 from legion.host._post_file import PostFile, stream_file
-from legion.host._post_metadata import read_metadata
+from legion.host._post_metadata import read_post_data
 from legion.host._post_notices import PostNotices
-from legion.host._session_caller import SessionCaller
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import Queue
 from legion.services.post.letters import (
     ExpiringLetters,
-    Inbox,
     InboxChanged,
     InboxLetter,
     InboxListing,
@@ -27,14 +25,12 @@ from legion.services.post.letters import (
 
 @dataclass(eq=False)
 class InboxDoor:
-    caller: SessionCaller
+    verify: Callable[[Request], GuardianLaunch]
     work: Work
     notices: PostNotices
     guardians: GuardianStore
     owner_inbox_store: Callable[[], OwnerInbox]
-    inbox: Callable[[], Inbox]
     queue: Callable[[], Queue]
-    known: Callable[[Mailbox], bool]
 
     def mount(self, app: FastAPI) -> None:
         app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None)
@@ -44,28 +40,23 @@ class InboxDoor:
         return await self._inbox_request(request, owner=True)
 
     async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
-        await self.work(partial(self.caller.verify, request))
+        await self.work(partial(self.verify, request))
         return await self._inbox_request(request, owner=False)
 
     async def _inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
-        body = await read_metadata(request)
-        try:
-            query = InboxRequest.model_validate_json(body)
-        except ValidationError:
-            raise PostError("Post needs a valid Inbox request") from None
-        owner_inbox = self.owner_inbox_store()
-        inbox = self.inbox()
+        query = await read_post_data(request, InboxRequest, "Post needs a valid Inbox request")
+        inbox = self.owner_inbox_store()
 
         def perform() -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters:
             action = query.action
             if owner and action == "count":
-                return InboxListing(letters=[], total=owner_inbox.ids(self.known).count)
+                return InboxListing(letters=[], total=inbox.ids().count)
             if action in ("list", "finished") or (owner and action == "all"):
                 return inbox.list(query, owner=owner)
             if owner and action == "expiring" and query.days is not None:
-                return owner_inbox.expiring(query.days)
+                return inbox.expiring(query.days)
             if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
-                return InboxChanged(changed=owner_inbox.delete_finished(query.oldest, query.read_at))
+                return InboxChanged(changed=inbox.delete_finished(query.oldest, query.read_at))
             if owner and action == "delete_outgoing" and query.read_at is not None:
                 return InboxChanged(changed=self.queue().discard_waiting(query.read_at))
             if action == "open" and query.letter_id:
@@ -74,7 +65,7 @@ class InboxDoor:
                 destination = None
                 if action == "give":
                     destination = Mailbox(guardian=query.guardian).known(self.guardians)
-                changed = owner_inbox.change(query.selection, action, destination.guardian if destination else None)
+                changed = inbox.change(query.selection, action, destination.guardian if destination else None)
                 current = inbox.current(query.selection.letter_id) if action != "delete" or not changed else None
                 if changed and current is not None:
                     self.notices.start(current.destination, "", None)
@@ -85,5 +76,5 @@ class InboxDoor:
             raise PostError("Choose an Inbox action and supply its letter ID and revision")
 
         if owner and query.action == "file" and query.letter_id and query.part_id:
-            return await stream_file(request, self.work, partial(owner_inbox.attachment, query.letter_id, query.part_id))
+            return await stream_file(request, self.work, partial(inbox.attachment, query.letter_id, query.part_id))
         return await self.work(perform)

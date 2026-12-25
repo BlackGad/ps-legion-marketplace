@@ -18,9 +18,11 @@ from pydantic import (
 from legion.core._home import same_path
 from legion.services.post._clean_text import one_line, short_name
 from legion.services.post._error import PostError
+from legion.services.post._mailbox import GuardianName
 
-GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
+ToLegion = Literal["text", "files", "menu"]
+FromLegion = Literal["text", "files", "emojis"]
 Purpose = Literal["talk", "follow", "leave"]
 CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
 ReportAction = Literal["status", "limits", "inbox"]
@@ -28,6 +30,8 @@ MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
 CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
+CHANNEL_ID = r"[a-z0-9-]{1,128}"
+ChannelId = Annotated[str, Field(pattern=rf"^{CHANNEL_ID}$")]
 
 
 def orders_cutoff(allowed_at: float) -> float:
@@ -48,8 +52,8 @@ class PostData(BaseModel):
 class Capabilities(PostData):
     model_config = ConfigDict(validate_by_name=True)
 
-    incoming: frozenset[Literal["text", "files", "menu"]] = Field(default=frozenset(), validation_alias="toLegion", serialization_alias="toLegion")
-    outgoing: frozenset[Literal["text", "files", "emojis"]] = Field(default=frozenset(), validation_alias="fromLegion", serialization_alias="fromLegion")
+    incoming: frozenset[ToLegion] = Field(default=frozenset(), validation_alias="toLegion", serialization_alias="toLegion")
+    outgoing: frozenset[FromLegion] = Field(default=frozenset(), validation_alias="fromLegion", serialization_alias="fromLegion")
     modes: frozenset[Mode]
 
 
@@ -87,7 +91,7 @@ class Binding(PostData):
 
 class Channel(PostData):
     binding: Binding | None = None
-    id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
+    id: ChannelId
     name: str
     capabilities: Capabilities
     mode: Mode
@@ -143,6 +147,15 @@ class Topic(PostData):
             raise PostError("A follow topic cannot take messages in")
         if self.purpose == "leave" and (guardians is not None or repositories is None or len(repositories) > 1 or self.what_to_send):
             raise PostError("A repository topic needs one repository")
+
+    def receives_text(self, channel: Channel, *, stopped: bool) -> bool:
+        return self.purpose in {"talk", "follow"} and not stopped and "text" in channel.capabilities.outgoing
+
+    @property
+    def missing_address(self) -> Literal["Guardian", "repository"] | None:
+        if self.guardians == frozenset():
+            return "Guardian"
+        return "repository" if self.repositories == frozenset() else None
 
 
 class OrderConsent(PostData):

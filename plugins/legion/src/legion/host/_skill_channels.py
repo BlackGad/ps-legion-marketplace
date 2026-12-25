@@ -11,14 +11,12 @@ from legion.host._post_metadata import read_post_data
 from legion.services.post.channels import (
     CLEANUP_WARNING,
     Binding,
-    ChannelMailbox,
     Channels,
-    Delivery,
     Kind,
+    MenuAnswer,
     Pairing,
     PairPage,
     PairRequest,
-    Queue,
     ReportAction,
     SafeLockedError,
     SkillLibrary,
@@ -38,15 +36,12 @@ async def stop_task(task: asyncio.Task[bool | None]) -> None:
 @dataclass(eq=False)
 class SkillChannels:
     channels: Callable[[], Channels]
-    mailbox: Callable[[], ChannelMailbox]
-    queue: Callable[[], Queue]
-    delivery: Callable[[], Delivery]
     work: Work
     available: Callable[[], bool]
     replies: MenuReplies
     library: SkillLibrary
     storage: SkillStorage
-    change: Callable[[str], asyncio.Event]
+    start_runner: Callable[[str, MenuAnswer], SkillRunner]
     clock: Callable[[], float]
     pairings: dict[str, Pairing] = field(default_factory=dict, init=False)
     runners: dict[str, SkillRunner] = field(default_factory=dict, init=False)
@@ -67,7 +62,7 @@ class SkillChannels:
                     self.launch(channel.id)
 
     def launch(self, channel: str) -> None:
-        self.runners[channel] = SkillRunner(self.channels(), self.mailbox(), self.queue(), self.delivery(), channel, self.library, self.storage, self.answer, self.work, self.change)
+        self.runners[channel] = self.start_runner(channel, self.answer)
 
     def answer(self, channel: str, topic: str | None, epoch: str | None, action: ReportAction) -> None:
         self.replies.ask(MenuQuestion(channel, topic, epoch, action))

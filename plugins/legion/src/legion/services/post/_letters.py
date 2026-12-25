@@ -2,23 +2,28 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from legion.core._home import resolve_directory
-from legion.services.post._attachment import Attachment
-from legion.services.post._envelope import Envelope, MailView
+from legion.services.post._envelope import Envelope, Letter, MailView
 from legion.services.post._error import PostError
-from legion.services.post._letter import Letter
-from legion.services.post._mail_group import MailGroup
 from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
+from legion.services.post._part import Attachment
 from legion.services.post._reactions import Reactions
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._upload import Upload
+
+
+@dataclass
+class MailGroup:
+    count: int = 0
+    letters: list[Envelope] = field(default_factory=list)
 
 
 def missing_letter() -> PostError:
@@ -33,13 +38,12 @@ def _conflict(row: sqlite3.Row) -> PostError:
     return PostError(message, code="conflict")
 
 
+@dataclass(eq=False)
 class Letters:
-    def __init__(self, index: MailIndex, files: PackFiles, reactions: Reactions, clock: Callable[[], float], finished_cutoff: Callable[[], float]) -> None:
-        self._index = index
-        self._files = files
-        self._reactions = reactions
-        self._clock = clock
-        self._finished_cutoff = finished_cutoff
+    _index: MailIndex
+    _files: PackFiles
+    _reactions: Reactions
+    _clock: Callable[[], float]
 
     @contextmanager
     def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> Iterator[Upload]:
@@ -59,7 +63,7 @@ class Letters:
 
         reply_session = None
         if reply_to is not None:
-            original = self._addressed(reader, reply_to, self._finished_cutoff())
+            original = self._addressed(reader, reply_to, self._index.finished_cutoff())
             if original["state"] != "taken" or original["taken_session"] != reader.session:
                 raise _conflict(original)
             if original["source_channel"] is not None or destination.guardian != original["source"]:
@@ -76,14 +80,12 @@ class Letters:
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
-                    with suppress(OSError):
-                        self._files.discard(pack.id)
+                    self._files.release([pack.id])
                 raise
             upload.accepted = upload.letter_id == pack.id
             upload.reply_session = reply_session
             if not upload.accepted:
-                with suppress(OSError):
-                    self._files.discard(pack.id)
+                self._files.release([pack.id])
 
     def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
@@ -112,8 +114,8 @@ class Letters:
         return row["taken_session"] == reader.session or row["destination_key"] in reader.mailboxes or (release and row["taken_guardian"] == reader.guardian)
 
     def _addressed(self, reader: Reader, letter_id: str, cutoff: float, *, release: bool = False) -> sqlite3.Row:
-        row = self._index.lookup(letter_id)
-        if row is None or (row["done_at"] is not None and row["done_at"] <= cutoff):
+        row = self._index.lookup(letter_id, cutoff)
+        if row is None:
             raise missing_letter()
         if not self._visible(reader, row, release=release):
             if row["taken_guardian"] == reader.guardian:
@@ -125,16 +127,16 @@ class Letters:
         return row
 
     def fetch(self, reader: Reader, letter_id: str) -> Letter:
-        row = self._addressed(reader, letter_id, self._finished_cutoff())
+        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
         return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
 
     def attachment(self, reader: Reader, letter_id: str, part_id: str) -> Attachment:
-        row = self._addressed(reader, letter_id, self._finished_cutoff())
+        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
         manifest = self._files.manifest(letter_id, row["manifest_digest"])
         return self._files.attachment(letter_id, manifest, part_id)
 
     def take(self, reader: Reader, letter_id: str) -> Letter:
-        cutoff = self._finished_cutoff()
+        cutoff = self._index.finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff)
         manifest = self._files.manifest(letter_id, row["manifest_digest"])
         saved = self._index.take(letter_id, reader.guardian, reader.session, reader.conversation, self._clock())
@@ -145,7 +147,7 @@ class Letters:
         return Letter(envelope=envelope(saved), manifest=manifest)
 
     def put_back(self, reader: Reader, letter_id: str, taken_at: float) -> Envelope:
-        cutoff = self._finished_cutoff()
+        cutoff = self._index.finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff, release=True)
         if row["taken_at"] != taken_at:
             return envelope(row)
@@ -157,7 +159,7 @@ class Letters:
     def finish(self, reader: Reader, letter_id: str, note: str | None = None) -> Envelope:
         if note is not None and len(note.encode("utf-8")) > METADATA_LIMIT:
             raise PostError("Post metadata exceeds 64 MiB")
-        cutoff = self._finished_cutoff()
+        cutoff = self._index.finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff)
         if row["taken_session"] != reader.session:
             raise _conflict(row)
@@ -169,5 +171,5 @@ class Letters:
         return envelope(saved)
 
     def react(self, reader: Reader, letter_id: str, emoji: str) -> None:
-        row = self._addressed(reader, letter_id, self._finished_cutoff())
+        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
         self._reactions.put(reader.guardian, reader.session, row, emoji)

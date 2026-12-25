@@ -1,6 +1,4 @@
 import asyncio
-import json
-import math
 import re
 from collections.abc import Callable, Iterator
 from contextlib import (
@@ -10,22 +8,22 @@ from contextlib import (
 )
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import cast
 
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
+from legion.core._launch_record import GuardianLaunch
 from legion.core._letter_notice import LETTER_EVENTS
 from legion.host._post_file import PostFile, stream_file
 from legion.host._post_form import PostForm
-from legion.host._post_metadata import read_metadata, read_place, read_post_data
+from legion.host import _post_metadata
 from legion.host._post_notices import PostNotices
 from legion.host._post_refusal import VERIFIED_GUARDIAN_REQUIRED
 from legion.host._post_submission import PostSubmission, Reaction, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
-from legion.host._session_caller import SessionCaller
-from legion.services.post.channels import Channels, Filters, History, OrderAnswer, OrderRights, SendReceipt, TopicPost
+from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.post import channels as post_channels
 from legion.services.post.letters import (
     Attachment,
     Envelope,
@@ -40,6 +38,9 @@ from legion.services.post.letters import (
     Upload,
     Work,
 )
+from legion.services.sessions._launch_session import current_guardian_launch
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_removed import SessionRemovedError
 from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
@@ -59,14 +60,14 @@ async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
 @dataclass(eq=False)
 class LetterDoor:
     stores: Stores
-    caller: SessionCaller
+    caller: GuardianCaller
     work: Work
     notices: PostNotices
     letters: Callable[[], Letters]
-    orders: Callable[[], OrderRights]
-    channels: Callable[[], Channels]
-    topic_post: Callable[[], TopicPost]
-    history: Callable[[], History]
+    orders: Callable[[], post_channels.OrderRights]
+    channels: Callable[[], post_channels.Channels]
+    topic_post: Callable[[], post_channels.TopicPost]
+    history: Callable[[], post_channels.History]
     attention: Callable[[], InboxAttention]
 
     def mount(self, app: FastAPI) -> None:
@@ -84,31 +85,78 @@ class LetterDoor:
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/order", self.order, methods=["POST"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/emoji", self.react, methods=["POST"], status_code=204, response_class=Response)
 
+    def verify(self, request: Request) -> GuardianLaunch:
+        values = request.headers.getlist("Legion-Call-Id")
+        if len(values) != 1:
+            raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
+        return self._verified(partial(self.caller.service_call, values[0]))
+
+    def recheck(self, launch: GuardianLaunch) -> None:
+        self._verified(partial(current_guardian_launch, self.stores.sessions, launch), earlier=launch)
+
+    def _verified(self, identify: Callable[[], GuardianLaunch | None], *, earlier: GuardianLaunch | None = None) -> GuardianLaunch:
+        try:
+            launch = identify()
+            if (
+                launch is not None
+                and (earlier is None or (launch.guardian == earlier.guardian and launch.session_id == earlier.session_id and launch.conversation_id == earlier.conversation_id))
+                and self._registered(launch)
+            ):
+                return launch
+        except SessionRemovedError:
+            raise PostError("The Guardian session was removed.", code="forbidden") from None
+        except OSError:
+            if earlier is None:
+                raise PostError("Post could not verify the Guardian session", code="unavailable") from None
+        except (ValueError, RecursionError):
+            pass
+        raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
+
+    def _registered(self, launch: GuardianLaunch) -> bool:
+        if launch.pairing is not None or not launch.session_id or not launch.conversation_id:
+            return False
+        session = self.stores.sessions.read(launch.session_id)
+        return (
+            session.guardian == launch.guardian
+            and any(item.id == launch.conversation_id and item.tool == launch.tool and item.account == launch.account for item in session.conversations)
+            and self.stores.guardians.guardian_profile(launch.guardian).is_file()
+        )
+
+    def reader(self, launch: GuardianLaunch, *, include_repositories: bool = True) -> Reader:
+        try:
+            repositories = Reads(self.stores.sessions, launch).repositories() if include_repositories else frozenset()
+        except (OSError, ValueError, RecursionError):
+            raise PostError("Post could not read the session's repositories", code="unavailable") from None
+        return Reader(launch.guardian, launch.session_id, launch.conversation_id, repositories)
+
+    def read_as(self, request: Request) -> Reader:
+        return self.reader(self.verify(request))
+
     async def letter_events(self, request: Request) -> StreamingResponse:
-        launch = await self.work(partial(self.caller.verify, request))
+        launch = await self.work(partial(self.verify, request))
         if launch.open_chat:
             raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
         letters = self.letters()
 
         def waiting() -> bool:
-            return bool(letters.waiting(self.caller.reader(launch), limit=1, view="waiting"))
+            return bool(letters.waiting(self.reader(launch), limit=1, view="waiting"))
 
         stream = self.notices.lines.stream(launch, partial(self.work, waiting))
         return StreamingResponse(stream, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def submit(self, request: Request) -> dict[str, str]:
-        launch = await self.work(partial(self.caller.verify, request))
+        launch = await self.work(partial(self.verify, request))
         letters = self.letters()
         destination: Mailbox | None = None
 
         def begin(submission: PostSubmission) -> AbstractContextManager[Upload]:
             nonlocal destination
             destination = submission.destination.known(self.stores.guardians)
-            reader = self.caller.reader(launch)
+            reader = self.reader(launch)
             return letters.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
         form = PostForm(request, PostSubmission, begin)
-        upload = await form.parse(self.work, partial(self.caller.recheck, launch))
+        upload = await form.parse(self.work, partial(self.recheck, launch))
         assert upload.letter_id is not None
         assert destination is not None
         receipt = {"letter_id": upload.letter_id}
@@ -118,15 +166,10 @@ class LetterDoor:
 
     async def summary(self, request: Request) -> str:
         loop = asyncio.get_running_loop()
-        body = await read_metadata(request)
-        try:
-            value = json.loads(body)
-            repository = Path(value) if value is not None else None
-        except (ValueError, TypeError, RecursionError):
-            raise PostError("Post needs a repository path") from None
+        repository = await _post_metadata.read_json(request, _post_metadata.summary_place, "Post needs a repository path")
 
         def identify() -> Reader:
-            return self.caller.reader(self.caller.verify(request), include_repositories=False)
+            return self.reader(self.verify(request), include_repositories=False)
 
         reader = await self.work(identify)
         letters = self.letters()
@@ -151,7 +194,7 @@ class LetterDoor:
 
     async def waiting(self, request: Request) -> list[Envelope]:
         def read() -> list[Envelope]:
-            reader = self.caller.read_as(request)
+            reader = self.read_as(request)
             after, limit = request.query_params.get("after", "0"), request.query_params.get("limit", "100")
             if not re.fullmatch(r"[0-9]{1,19}", after) or not re.fullmatch(r"[0-9]{1,3}", limit):
                 raise PostError("Post needs a valid cursor and a page size from 1 to 100")
@@ -163,7 +206,7 @@ class LetterDoor:
         return await self.work(read)
 
     def _with_reader[T](self, request: Request, action: Callable[[Letters, Reader, str], T], letter_id: str) -> T:
-        reader = self.caller.read_as(request)
+        reader = self.read_as(request)
         return action(self.letters(), reader, letter_id)
 
     async def fetch(self, request: Request, letter_id: str) -> Letter:
@@ -171,7 +214,7 @@ class LetterDoor:
 
     async def download(self, request: Request, letter_id: str, part_id: str) -> PostFile:
         def open_file() -> Attachment:
-            reader = self.caller.read_as(request)
+            reader = self.read_as(request)
             return self.letters().attachment(reader, letter_id, part_id)
 
         return await stream_file(request, self.work, open_file)
@@ -179,68 +222,48 @@ class LetterDoor:
     async def take(self, request: Request, letter_id: str) -> Letter:
         return await self.work(lambda: self._with_reader(request, Letters.take, letter_id))
 
-    async def order(self, request: Request, letter_id: str) -> OrderAnswer:
-        reader = await self.work(partial(self.caller.read_as, request))
-        repository = await read_place(request)
+    async def order(self, request: Request, letter_id: str) -> post_channels.OrderAnswer:
+        reader = await self.work(partial(self.read_as, request))
+        repository = await _post_metadata.read_place(request)
         return await self.work(lambda: self.orders().check(reader, letter_id, repository))
 
     async def react(self, request: Request, letter_id: str) -> Response:
-        reader = await self.work(partial(self.caller.read_as, request))
-        data = await read_post_data(request, Reaction)
+        reader = await self.work(partial(self.read_as, request))
+        data = await _post_metadata.read_post_data(request, Reaction)
         await self.work(lambda: self.letters().react(reader, letter_id, data.emoji))
         return Response(status_code=204)
 
     async def put_back(self, request: Request, letter_id: str) -> Envelope:
-        reader = await self.work(partial(self.caller.read_as, request))
-        body = await read_metadata(request)
-        try:
-            data = json.loads(body)
-            if not isinstance(data, dict) or data.keys() != {"taken_at"}:
-                raise ValueError
-            at = data["taken_at"]
-            if type(at) not in (int, float) or not math.isfinite(at):
-                raise ValueError
-        except (ValueError, RecursionError, OverflowError):
-            raise PostError("Post needs the taken_at from the letter") from None
+        reader = await self.work(partial(self.read_as, request))
+        at = await _post_metadata.read_json(request, _post_metadata.taken_time, "Post needs the taken_at from the letter")
         return await self.work(lambda: self.letters().put_back(reader, letter_id, at))
 
     async def finish(self, request: Request, letter_id: str) -> Envelope:
-        reader = await self.work(partial(self.caller.read_as, request))
-        body = await read_metadata(request)
-        try:
-            data = json.loads(body) if body else {}
-            if not isinstance(data, dict) or data.keys() - {"note"}:
-                raise ValueError
-            note = data.get("note")
-            if note is not None:
-                if not isinstance(note, str):
-                    raise ValueError
-                note.encode("utf-8")
-        except (ValueError, RecursionError):
-            raise PostError("Post needs a JSON note or an empty body") from None
+        reader = await self.work(partial(self.read_as, request))
+        note = await _post_metadata.read_json(request, _post_metadata.finish_note, "Post needs a JSON note or an empty body")
         return await self.work(lambda: self.letters().finish(reader, letter_id, note))
 
-    async def filters(self, request: Request) -> Filters:
-        launch = await self.work(partial(self.caller.verify, request))
-        place = await read_place(request)
+    async def filters(self, request: Request) -> post_channels.Filters:
+        launch = await self.work(partial(self.verify, request))
+        place = await _post_metadata.read_place(request)
 
-        def read() -> Filters:
-            self.caller.recheck(launch)
-            return self.topic_post().filters(self.caller.reader(launch), place)
+        def read() -> post_channels.Filters:
+            self.recheck(launch)
+            return self.topic_post().filters(self.reader(launch), place)
 
         return await self.work(read)
 
-    async def submit_message(self, request: Request) -> SendReceipt:
-        launch = await self.work(partial(self.caller.verify, request))
-        submitted: Submission[SendReceipt] | None = None
+    async def submit_message(self, request: Request) -> post_channels.SendReceipt:
+        launch = await self.work(partial(self.verify, request))
+        submitted: Submission[post_channels.SendReceipt] | None = None
 
         @contextmanager
         def begin(body: TopicSubmission) -> Iterator[Upload]:
             nonlocal submitted
-            with self.topic_post().send(self.caller.reader(launch), body, body.manifest) as submitted:
+            with self.topic_post().send(self.reader(launch), body, body.manifest) as submitted:
                 yield submitted.upload
 
-        await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.caller.recheck, launch))
+        await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.recheck, launch))
         assert submitted is not None
         assert submitted.receipt is not None
         return submitted.receipt

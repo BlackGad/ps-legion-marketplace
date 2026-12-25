@@ -31,7 +31,6 @@ from legion.mcp.server import call
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import OutsideMessage, Topic
 from legion.services.post.letters import (
-    Inbox,
     InboxChanged,
     InboxListing,
     InboxRequest,
@@ -44,7 +43,13 @@ from legion.services.post.letters import (
 )
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
-from post_fixtures import caller, mailbox, open_test_app, open_test_post, set_test_topic
+from post_fixtures import (
+    caller,
+    mailbox,
+    open_test_app,
+    open_test_post,
+    set_test_topic,
+)
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_post import send
@@ -427,7 +432,7 @@ def test_with_one_day_today_is_narrower_than_the_last_day(app: FastAPI, owner: P
     post: PostServices = app.state.mail
     finished(post, clock, "yesterday", days_ago=18 / 24)
     finished(post, clock, "today")
-    listing = Inbox(post.inbox, post.queue, lambda _: True, lambda _: None, clock).list(InboxRequest(action="finished", days=days))
+    listing = post.inbox.list(InboxRequest(action="finished", days=days))
     assert len(listing.letters) == expected
 
 

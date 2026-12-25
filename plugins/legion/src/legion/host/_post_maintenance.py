@@ -21,7 +21,7 @@ class PostMaintenance:
     home: Path
     notices: PostNotices
     work: Work
-    maintain_post: Callable[[], None]
+    maintain_post: Callable[[], None] | None
     events: ProgramEvents
     replies: MenuReplies
     skills: SkillChannels
@@ -60,10 +60,11 @@ class PostMaintenance:
                         live = await self.work(self.live_launches)
                         lines.close_launches(launches - live)
             await self.skills.expire()
-            try:
-                await self.work(self.maintain_post)
-            except Exception:
-                logging.getLogger("legion.host").info("Post maintenance could not finish")
+            if self.maintain_post is not None:
+                try:
+                    await self.work(self.maintain_post)
+                except Exception:
+                    logging.getLogger("legion.host").info("Post maintenance could not finish")
 
     def live_launches(self) -> set[str]:
         home = self.home

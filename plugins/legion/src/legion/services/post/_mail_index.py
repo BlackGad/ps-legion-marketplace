@@ -1,15 +1,12 @@
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 from legion.services.post._envelope import Envelope, MailView, inbox_revision
 from legion.services.post._error import PostError, storage_error
-from legion.services.post._inbox_index import (
-    RESET_LETTER,
-    InboxIndex,
-)
+from legion.services.post._inbox_models import ExpiringLetters, InboxSelection
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
@@ -170,13 +167,19 @@ def envelope(row: sqlite3.Row) -> Envelope:
     return Envelope.model_validate(data)
 
 
+RESET_LETTER = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken_session = NULL,
+    taken_conversation = NULL, taken_at = NULL"""
+_DELETED_SESSIONS = "SELECT value FROM json_each(?)"
+_MATCH_REVISION = "letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision"
+
+
 class MailIndex:
-    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], *, has_packs: bool) -> None:
+    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, has_packs: bool) -> None:
         self.session_exists = session_exists
+        self.finished_days = finished_days
         self.receipts = receipts
         self.uri = f"{path.as_uri()}?mode=rw"
         self.available = True
-        self.inbox = InboxIndex(self.connection)
         if path.exists():
             try:
                 with self.connection() as db:
@@ -261,11 +264,19 @@ class MailIndex:
             receipt = self.receipts.find(db, "letter", source, message_id)
         return None if receipt is None else self.receipts.check("letter", receipt, content)
 
+    def finished_cutoff(self) -> float:
+        days = self.finished_days()
+        return float("-inf") if days is None else self.receipts.clock() - days * 86400
+
     # One small pass in one write, so the owner's number is read just before the letters go.
-    def clean(self, cutoff: Callable[[], float], limit: int) -> list[str]:
+    def clean(self, limit: int) -> list[str]:
         with self.transaction() as db:
             self.receipts.prune(db, limit)
-            return self.inbox.expire(db, cutoff(), limit)
+            return self._deleted_ids(
+                db,
+                "DELETE FROM letters WHERE letter_id IN (SELECT letter_id FROM letters WHERE done_at <= :cutoff ORDER BY done_at LIMIT :limit) RETURNING letter_id",
+                {"cutoff": self.finished_cutoff(), "limit": limit},
+            )
 
     def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView, *, repair: bool = False) -> list[sqlite3.Row]:
         with self.connection() as db:
@@ -282,9 +293,9 @@ class MailIndex:
         with self.connection() as db:
             return {row[0] for row in db.execute("SELECT letter_id FROM letters UNION SELECT id FROM outgoing_packs")}
 
-    def lookup(self, letter_id: str) -> sqlite3.Row | None:
+    def lookup(self, letter_id: str, cutoff: float = float("-inf")) -> sqlite3.Row | None:
         with self.connection() as db:
-            return db.execute("SELECT * FROM letters WHERE letter_id = ?", [letter_id]).fetchone()
+            return db.execute("SELECT * FROM letters WHERE letter_id = ? AND (done_at IS NULL OR done_at > ?)", [letter_id, cutoff]).fetchone()
 
     def update_letter(self, sql: str, values: list[str | float | None]) -> sqlite3.Row | None:
         with self.connection() as db, closing(db.execute(sql, values)) as cursor:
@@ -313,10 +324,14 @@ class MailIndex:
 
     def release_deleted(self, rows: Iterable[sqlite3.Row]) -> bool:
         sessions = {row["taken_session"] for row in rows if row["state"] == "taken"}
-        deleted = [session for session in sessions if not self._exists(session)]
+        deleted = []
+        for session in sessions:
+            with suppress(PostError):  # An unreadable session is not evidence of deletion.
+                if not self._exists(session):
+                    deleted.append(session)
         if deleted:
             with self.connection() as db:
-                db.execute(f"{RESET_LETTER} WHERE state = 'taken' AND taken_session IN (SELECT value FROM json_each(?))", [json.dumps(deleted)])
+                db.execute(f"{RESET_LETTER} WHERE state = 'taken' AND taken_session IN ({_DELETED_SESSIONS})", [json.dumps(deleted)])
         return bool(deleted)
 
     def current(self, row: sqlite3.Row) -> sqlite3.Row | None:
@@ -332,3 +347,61 @@ class MailIndex:
                WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ? RETURNING *""",
             [at, note, letter_id, guardian, session],
         )
+
+    def inbox_rows(self, cutoff: float, *, finished: bool, reply_to: str | None) -> list[sqlite3.Row]:
+        with self.connection() as db:
+            return db.execute(
+                """SELECT * FROM letters WHERE (done_at IS NULL OR done_at > :cutoff)
+                   AND ((:reply IS NOT NULL AND reply_to = :reply)
+                     OR (:reply IS NULL AND (state = 'done') = :finished))
+                   ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",
+                {"cutoff": cutoff, "finished": finished, "reply": reply_to},
+            ).fetchall()
+
+    def inbox_attention(self) -> list[sqlite3.Row]:
+        with self.connection() as db:
+            return db.execute(
+                """SELECT letter_id, destination, destination_key, state, taken_session, taken_at,
+                          COALESCE(waiting_since, saved_at) AS waiting_since
+                   FROM letters WHERE state IN ('new', 'taken') ORDER BY sequence DESC"""
+            ).fetchall()
+
+    def inbox_expiring(self, cutoff: float, new_cutoff: float) -> ExpiringLetters:
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT count(*) AS count, COALESCE(sum(size), 0) AS size FROM letters WHERE state = 'done' AND done_at > ? AND done_at <= ?",
+                [cutoff, new_cutoff],
+            ).fetchone()
+        return ExpiringLetters(count=row["count"], size=row["size"])
+
+    def inbox_move(self, selection: InboxSelection, destination: Mailbox | None, at: float) -> bool:
+        params = {"id": selection.letter_id, "revision": selection.revision, "at": at}
+        with self.connection() as db:
+            if destination is None:
+                return bool(db.execute(f"{RESET_LETTER}, waiting_since = :at WHERE {_MATCH_REVISION} AND state = 'taken'", params).rowcount)
+            params |= {"guardian": destination.guardian or "", "key": destination.key}
+            return bool(
+                db.execute(
+                    f"""{RESET_LETTER}, waiting_since = :at,
+                   destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
+                   reply_to = NULL, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
+                   WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
+                    params,
+                ).rowcount
+            )
+
+    def inbox_delete(self, cutoff: float, *, selection: InboxSelection | None = None, oldest: float = 0, read_at: float = 0) -> list[str]:
+        with self.connection() as db:
+            return self._deleted_ids(
+                db,
+                """DELETE FROM letters
+                WHERE ((:id IS NULL AND state = 'done' AND done_at BETWEEN :oldest AND :read_at)
+                    OR (letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision))
+                AND (done_at IS NULL OR done_at > :cutoff)
+                RETURNING letter_id""",
+                {"id": selection.letter_id if selection else None, "revision": selection.revision if selection else None, "cutoff": cutoff, "oldest": oldest, "read_at": read_at},
+            )
+
+    @staticmethod
+    def _deleted_ids(db: sqlite3.Connection, sql: str, values: dict[str, str | float | None]) -> list[str]:
+        return [row["letter_id"] for row in db.execute(sql, values)]

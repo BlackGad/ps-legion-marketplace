@@ -29,7 +29,14 @@ from legion.services.post.letters import (
     Upload,
 )
 from legion.services.post.skill import Command
-from post_fixtures import open_test_post, replace_test_pairing, set_test_channel, set_test_topic, skill_source
+from post_fixtures import (
+    dropped_messages,
+    open_test_post,
+    replace_test_pairing,
+    set_test_channel,
+    set_test_topic,
+    skill_source,
+)
 
 
 def test_design_routing_example(tmp_path: Path) -> None:
@@ -257,7 +264,7 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
 
         original = OutsideMessage(id="answer", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="two")
         assert channel.bring(original.model_copy(update={"writer": "someone"})).status == "dropped"
-        assert post.channel.dropped("example") == 1
+        assert dropped_messages(post, "example") == 1
         unknown = channel.bring(original.model_copy(update={"id": "unknown", "topic": "notes"}))
         assert unknown.letter_id is not None
         notes_reader = Reader(_STONE.guardian, _STONE.session, _STONE.conversation, frozenset({shop}))

@@ -18,7 +18,7 @@ async def context_mail(home: Path, launch: GuardianLaunch, repository: Path | No
         service.check()
         if not service.held():
             return "Post service is stopped."
-        with post_http(MAIL_SECONDS) as http:
+        with post_http(2 * MAIL_SECONDS) as http:
             return PostClient(http, home, launch).summary(repository)
 
     with anyio.move_on_after(MAIL_SECONDS):

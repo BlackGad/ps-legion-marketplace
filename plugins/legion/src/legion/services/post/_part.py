@@ -1,6 +1,8 @@
 import hashlib
 import re
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Annotated, BinaryIO
 
 from pydantic import (
     BaseModel,
@@ -11,14 +13,14 @@ from pydantic import (
 
 from legion.services.post._error import PostError
 
-
 PART_ID = r"[A-Za-z0-9_-]{1,64}"
+PartId = Annotated[str, Field(pattern=rf"^{PART_ID}$")]
 
 
 class Part(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, hide_input_in_errors=True)
 
-    part_id: str = Field(pattern=rf"^{PART_ID}$")
+    part_id: PartId
     display_name: str
     size: int = Field(ge=0)
     type: str = "application/octet-stream"
@@ -43,3 +45,9 @@ class Part(BaseModel):
             yield chunk
         if size != self.size or digest.hexdigest() != self.digest:
             raise PostError("Attachment does not match its size or digest")
+
+
+@dataclass(frozen=True)
+class Attachment:
+    part: Part
+    stream: BinaryIO

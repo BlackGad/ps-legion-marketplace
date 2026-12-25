@@ -1,5 +1,6 @@
 import sqlite3
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from legion.services.post._entries import Entries, NewEntry
@@ -27,15 +28,15 @@ def carries(capabilities: frozenset[str], manifest: Manifest) -> bool:
     return (not manifest.text or "text" in capabilities) and (not manifest.parts or "files" in capabilities)
 
 
+@dataclass(eq=False)
 class Queue:
-    def __init__(self, index: MailIndex, files: PackFiles, topics: Topics, clock: Callable[[], float], entries: Entries) -> None:
-        self.index = index
-        self.files = files
-        self.topics = topics
-        self.clock = clock
-        self.entries = entries
-        # Entry ID and due time, so a short retry counts as a change.
-        self._ready_entries: dict[str, set[ReadyEntry]] = {}
+    index: MailIndex
+    files: PackFiles
+    topics: Topics
+    clock: Callable[[], float]
+    entries: Entries
+    # Entry ID and due time, so a short retry counts as a change.
+    _ready_entries: dict[str, set[ReadyEntry]] = field(default_factory=dict, init=False)
 
     @staticmethod
     def command_allowed(config: Channel | None, command: Command, topic: SavedTopic | None) -> bool:
@@ -127,14 +128,7 @@ class Queue:
                 if config is None:
                     raise PostError("This channel was deleted.", code="missing")
                 target = next((item for item in self.topics.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
-                if (
-                    config.mode != mode
-                    or target is None
-                    or target.topic.purpose not in {"talk", "follow"}
-                    or not target.active
-                    or not target.usable(addresses)
-                    or not carries(target.channel.capabilities.outgoing, manifest)
-                ):
+                if config.mode != mode or target is None or not target.topic.receives_text(target.channel, stopped=not target.active) or not target.usable(addresses):
                     raise PostError("This place cannot receive a message any more.")
                 self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
@@ -179,8 +173,7 @@ class Queue:
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
             packs = db.execute("DELETE FROM outgoing_packs WHERE NOT EXISTS (SELECT 1 FROM entries WHERE pack = outgoing_packs.id) RETURNING id").fetchall()
-        for row in packs:
-            self.files.release(row["id"])
+        self.files.release(row["id"] for row in packs)
         previous = self._ready_entries
         self._ready_entries = ready
         for channel in ready.keys() | previous.keys():

@@ -3,11 +3,10 @@ from collections.abc import Collection
 from contextlib import ExitStack, aclosing
 from functools import partial
 
-from legion.services.post._channel_mailbox import ChannelMailbox
+from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
 from legion.services.post._error import PostError
 from legion.services.post._manifest import BLOCK_BYTES, METADATA_LIMIT, Manifest
 from legion.services.post._skill_calls import hide_secrets, plain
-from legion.services.post._skill_source import SkillSource
 from legion.services.post._submission import Work
 from legion.services.post._topic_data import Channel, OutsideReceipt
 from legion.services.post.skill import FileUnavailableError, Incoming, Refusal

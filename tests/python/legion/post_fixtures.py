@@ -2,6 +2,8 @@ import hashlib
 import json
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
+from datetime import datetime
+from functools import partial
 from pathlib import Path
 from time import monotonic, time
 from uuid import uuid4
@@ -10,7 +12,7 @@ from fastapi import FastAPI
 from legion.core._home import resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
-from legion.host._container import open_app
+from legion.host._container import known_address, open_app, session_activity
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -53,6 +55,8 @@ def open_test_post(
     home: Path,
     *,
     session_exists: Callable[[str], bool],
+    known: Callable[[Mailbox], bool] | None = None,
+    activity: Callable[[str], datetime | None] | None = None,
     clock: Callable[[], float] = time,
     guardian_exists: Callable[[str], bool] = lambda _: True,
     repository_root: Callable[[Path], Path] = resolve_directory,
@@ -61,8 +65,11 @@ def open_test_post(
     messages_per_minute: int = 60,
     waiting_per_topic: int = 1000,
 ) -> AbstractContextManager[PostServices]:
+    stores = Stores(home)
     return open_post(
         home,
+        known=known or partial(known_address, stores),
+        activity=activity or partial(session_activity, stores),
         session_exists=session_exists,
         clock=clock,
         guardian_exists=guardian_exists,
@@ -72,6 +79,13 @@ def open_test_post(
         messages_per_minute=messages_per_minute,
         waiting_per_topic=waiting_per_topic,
     )
+
+
+def dropped_messages(post: PostServices, channel: str) -> int:
+    with post.index.connection() as db:
+        row = db.execute("SELECT dropped FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
+        assert row is not None
+        return row["dropped"]
 
 
 def set_test_channel(post: PostServices, channel: Channel) -> None:

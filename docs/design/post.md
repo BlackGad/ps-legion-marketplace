@@ -965,12 +965,16 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `LetterDoor` | Handle verified session calls for letters and messages to topics. |
 | `InboxDoor` | Handle Inbox requests from the owner and verified Guardians. |
 | `ChannelDoor` | Handle the owner's channel, topic, key and delivery requests. |
-| `PostNotices` | Wake eligible sessions after a letter is saved or put back. |
+| `PostNotices` | Wake eligible sessions when a letter becomes available. |
 | `Channels` | Manage channel configuration and pairing. |
 | `Topics` | Keep topic settings and resolve their addresses. |
 | `Queue` | Order outgoing entries. |
 | `Delivery` | Hand over entries and record results. |
 | `History` | Show settled entries and resend failures. |
+
+Channel intake carries a program grant or a skill binding revision through the save. A skill call carries its file IDs with that proof. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
+
+Keep HTTP and process lifetime in `host/` and Post rules in `services/post/`. Use `core/` for shared path and launch checks. Open Post before publishing readiness. At shutdown, stop admitting work, allow a bounded drain and close storage before releasing the host lock. An interrupted upload follows the same recovery rules as a crash.
 
 Keep Claude, Codex and Copilot out of Post's routing and storage.
 

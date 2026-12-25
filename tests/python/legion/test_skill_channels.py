@@ -52,7 +52,12 @@ from legion.services.post.skill import (
 )
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
-from post_fixtures import open_test_app, open_test_post, set_test_topic
+from post_fixtures import (
+    dropped_messages,
+    open_test_app,
+    open_test_post,
+    set_test_topic,
+)
 from waiting import eventually
 
 state = test_post_door.state
@@ -519,7 +524,7 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     eventually(lambda: len(lantern.seen) == 5, "different file refused", timeout=4)
     assert lantern.seen[-1] == "dropped"
     assert len(downloads) == 1
-    assert mail.channel.dropped("fern") == 2
+    assert dropped_messages(mail, "fern") == 2
     reader = Reader("stone", "session", "chat")
     [letter] = mail.letters.waiting(reader)
     assert letter.authority == "owner_word"
@@ -883,7 +888,7 @@ def test_refusals(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     eventually(lambda: len(lantern.seen) == 4, "permanent refusals", timeout=4)
     assert lantern.answers == [None, "Send it as a new message", "This file is no longer available.", None]
     assert len(mail.inbox.envelopes()) == 1
-    assert mail.channel.dropped("fern") == 1
+    assert dropped_messages(mail, "fern") == 1
     assert lantern.opened == 1
 
 

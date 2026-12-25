@@ -19,7 +19,6 @@ from legion.services.post.channels import Capabilities, Channel
 from legion.services.post.letters import (
     FORMAT_FILE,
     STORE_FORMAT,
-    Inbox,
     InboxRequest,
     InboxSelection,
     Mailbox,
@@ -154,8 +153,11 @@ def test_put_back_and_deleted_session_release_without_wait(tmp_path: Path) -> No
         taken = post.letters.take(second, letter).envelope
         assert post.letters.put_back(first, letter, before) == taken
         assert taken.taken_guardian == second.guardian
+        other = send(post, "other", destination=Mailbox(repository=repository))
+        post.letters.take(second, other)
         present.remove(second.session)
         assert post.letters.fetch(first, letter).envelope.state == "new"
+        assert [row.letter_id for row in post.letters.waiting(first, view="waiting")] == [letter, other]
         assert post.letters.take(first, letter).envelope.taken_session == first.session
 
 
@@ -362,9 +364,8 @@ def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str
                 db.execute("DROP TABLE letters")
             else:
                 db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
-    with pytest.raises(PostError, match=message):
-        with open_test_post(tmp_path, session_exists=lambda _: True):
-            pass
+    with pytest.raises(PostError, match=message), open_test_post(tmp_path, session_exists=lambda _: True):
+        pass
     assert (root / f"pack-{letter}/manifest.json").is_file()
 
 
@@ -460,9 +461,8 @@ def test_post_opens_only_an_empty_format_two_store(tmp_path: Path, empty: bool) 
                    VALUES (?, 'sender', 'keeper', 'one', 'incoming', 'fixture', 0, 0)""",
                 ["a" * 32],
             )
-        with pytest.raises(PostError, match="This version of Legion cannot open the letter store"):
-            with open_test_post(tmp_path, session_exists=lambda _: True):
-                pass
+        with pytest.raises(PostError, match="This version of Legion cannot open the letter store"), open_test_post(tmp_path, session_exists=lambda _: True):
+            pass
         with closing(sqlite3.connect(index)) as db:
             assert db.execute("SELECT count(*) FROM letters").fetchone()[0] == 1
         return
@@ -512,9 +512,8 @@ def test_unsafe_index_is_refused_and_names_and_text_are_display_only(tmp_path: P
     outside = tmp_path / "outside"
     outside.write_bytes(b"keep")
     os.link(outside, storage(tmp_path) / "index.sqlite3-journal")
-    with pytest.raises(PostError, match="unsafe file"):
-        with open_test_post(tmp_path, session_exists=lambda _: True):
-            pass
+    with pytest.raises(PostError, match="unsafe file"), open_test_post(tmp_path, session_exists=lambda _: True):
+        pass
     assert outside.read_bytes() == b"keep"
     attachment = Part(part_id="file", display_name="../folder\\file:\x7f" + "x" * 256, size=0, digest=part(b"").digest)
     assert attachment.display_name == ".._folder_file__" + "x" * 256
@@ -527,7 +526,9 @@ def test_unsafe_index_is_refused_and_names_and_text_are_display_only(tmp_path: P
 def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> None:
     clock = Clock()
     clock.now += 10 * _DAY
-    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(
+        tmp_path, session_exists=lambda _: True, clock=clock, known=lambda address: address.guardian == "keeper", activity=lambda _: datetime.fromtimestamp(clock.now - 2 * _DAY, UTC)
+    ) as post:
         waiting = send(post, "waiting")
         taken = send(post, "taken")
         post.letters.take(_FIRST, taken)
@@ -537,10 +538,7 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
         clock.now += _DAY
         recent = send(post, "recent")
 
-        def known(destination: Mailbox) -> bool:
-            return destination.guardian == "keeper"
-
-        inbox = Inbox(post.inbox, post.queue, known, lambda _: datetime.fromtimestamp(clock.now - 2 * _DAY, UTC), clock)
+        inbox = post.inbox
         attention = inbox.list(InboxRequest(action="list"))
         expected = {
             waiting: "Waiting since yesterday",
@@ -550,7 +548,7 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
             gone_folder: "gone is deleted",
         }
         assert {row.letter_id: row.reason for row in attention.letters} == expected
-        preview = post.inbox.ids(known)
+        preview = post.inbox.ids()
         assert preview.count == attention.total
         assert preview.ids == list(reversed(expected))
         assert attention.other_count == 1
@@ -560,7 +558,7 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
 def test_inbox_changes_hold_the_revision_and_preserve_repeat_addresses(tmp_path: Path) -> None:
     clock = Clock()
     original = Mailbox(guardian="keeper", repository=tmp_path)
-    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, known=lambda _: True) as post:
         letter_id = send(post, destination=original)
         new = post.inbox.letter(letter_id).envelope
         taken = post.letters.take(_FIRST, letter_id).envelope
@@ -568,7 +566,7 @@ def test_inbox_changes_hold_the_revision_and_preserve_repeat_addresses(tmp_path:
         assert post.inbox.change(stale, "delete") is False
 
         clock.now += _DAY
-        inbox = Inbox(post.inbox, post.queue, lambda _: True, lambda _: None, clock)
+        inbox = post.inbox
         post.letters.put_back(_FIRST, letter_id, taken.taken_at or 0)
         assert post.inbox.letter(letter_id).envelope.revision == new.revision
         assert inbox.list(InboxRequest(action="list")).letters == []
@@ -600,7 +598,7 @@ def test_finished_deletion_skips_gone_and_later_letters(tmp_path: Path) -> None:
         for identifier in ids[:2]:
             post.letters.take(_FIRST, identifier)
             post.letters.finish(_FIRST, identifier, "Done")
-        page = Inbox(post.inbox, post.queue, lambda _: True, lambda _: None, clock).list(InboxRequest(action="finished"))
+        page = post.inbox.list(InboxRequest(action="finished"))
         assert page.read_at is not None
         assert page.finished_bytes == 8
         gone = page.letters[1]
@@ -614,9 +612,9 @@ def test_finished_deletion_skips_gone_and_later_letters(tmp_path: Path) -> None:
 
 def test_guardian_inbox_lists_stop_at_one_hundred_and_report_the_total(tmp_path: Path) -> None:
     clock = Clock()
-    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, known=lambda _: False) as post:
         ids = [send(post, f"message-{i}") for i in range(101)]
-        inbox = Inbox(post.inbox, post.queue, lambda _: False, lambda _: None, clock)
+        inbox = post.inbox
         waiting = inbox.list(InboxRequest(action="list"), owner=False)
         assert waiting.total == len(ids)
         assert [row.letter_id for row in waiting.letters] == ids[:100]

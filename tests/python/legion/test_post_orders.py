@@ -23,7 +23,13 @@ from legion.services.post.letters import (
     PostServices,
     Reader,
 )
-from post_fixtures import open_test_post, replace_test_pairing, set_test_channel, set_test_topic, skill_source
+from post_fixtures import (
+    open_test_post,
+    replace_test_pairing,
+    set_test_channel,
+    set_test_topic,
+    skill_source,
+)
 from test_post_topics import (
     Clock,
     TestChannel,

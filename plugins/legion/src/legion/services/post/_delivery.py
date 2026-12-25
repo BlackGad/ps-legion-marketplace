@@ -2,14 +2,13 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from legion.services.post._attachment import Attachment
 from legion.services.post._entries import Entries
 from legion.services.post._entry_view import read_result
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, read_channel
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
-from legion.services.post._part import Part
+from legion.services.post._part import Attachment, Part
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._queue import Queue
 from legion.services.post._topic_data import (

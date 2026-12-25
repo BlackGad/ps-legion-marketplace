@@ -57,10 +57,10 @@ def sender(row: InboxRow, names: dict[str, str]) -> Cell:
 
 
 def reason(row: InboxRow, names: dict[str, str]) -> str:
-    if row.destination.guardian and row.reason == f"{row.destination.guardian} is deleted":
-        return f"{guardian_name(row.destination.guardian, names)} is deleted"
-    if row.taken_guardian and row.reason.startswith(f"Taken by {row.taken_guardian},"):
-        return f"Taken by {guardian_name(row.taken_guardian, names)},{row.reason.split(',', 1)[1]}"
+    if row.attention is not None:
+        guardian = row.taken_guardian if row.attention.kind == "taken" else row.destination.guardian if row.attention.kind == "deleted" else None
+        if guardian:
+            return row.attention.text(guardian_name(guardian, names))
     return safe_text(row.reason)
 
 
