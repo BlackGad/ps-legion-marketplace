@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -24,10 +24,7 @@ from legion.cli._options_page import OptionsPage
 from legion.cli._page_builders import start_page
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
-from legion.host._door import make_app
 from legion.host._post_client import PostClient
-from legion.host._post_door import PostDoor
-from legion.host._post_notices import PostNotices
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
@@ -47,7 +44,7 @@ from legion.services.post.letters import (
 )
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
-from post_fixtures import caller, mailbox, open_test_post, set_test_topic
+from post_fixtures import caller, mailbox, open_test_app, open_test_post, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_post import send
@@ -75,8 +72,7 @@ def clock() -> Clock:
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState, clock: Clock) -> Iterator[FastAPI]:
     stores = Stores(tmp_path)
-    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as mail, PostDoor.open(stores, lambda: nullcontext(mail), notices=PostNotices(stores.sessions, lambda *_: False)) as door:
-        app = make_app(state, lambda: None, door, safe=MissingSafe())
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as mail, open_test_app(state, lambda: None, stores, mail, safe=MissingSafe()) as app:
         app.state.mail = mail
         yield app
 

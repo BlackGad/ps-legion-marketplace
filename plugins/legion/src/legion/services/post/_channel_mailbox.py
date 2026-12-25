@@ -20,6 +20,7 @@ from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._queue import carries
 from legion.services.post._receipts import fingerprint
 from legion.services.post._saved_topic import Addresses, SavedTopic
+from legion.services.post._skill_source import SkillSource
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_data import (
@@ -37,6 +38,9 @@ type LetterNotice = Callable[[Mailbox, str, str | None], object]
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
+
+
+type ChannelSource = ProgramGrant | SkillSource
 
 
 @dataclass(frozen=True)
@@ -68,10 +72,9 @@ class ChannelMailbox:
         self.waiting_per_topic = waiting_per_topic
 
     @contextmanager
-    def bring(
-        self, channel: str, message: OutsideMessage, manifest: Manifest, *, file_ids: list[str] | None = None, revision: str | None = None, grant: ProgramGrant | None = None
-    ) -> Iterator[Submission[OutsideReceipt]]:
-        intake = self.inspect(channel, message, manifest, file_ids, revision, grant)
+    def bring(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Iterator[Submission[OutsideReceipt]]:
+        file_ids = source.file_ids if isinstance(source, SkillSource) else ()
+        intake = self.inspect(source, message, manifest, file_ids)
         if isinstance(intake, OutsideReceipt):
             yield Submission(Upload(None, manifest), receipt=intake)
             return
@@ -88,36 +91,36 @@ class ChannelMailbox:
                 measured = PackManifest.prepare(manifest)
                 self.files.write_manifest(stage.folder, measured.data)
                 pack = replace(stage, digest=measured.digest)
-            submission.receipt = self.accept(channel, message, manifest, pack, choice, intake.content, starting=intake.topic, revision=revision, grant=grant)
+            submission.receipt = self.accept(source, message, manifest, pack, choice, intake.content, starting=intake.topic)
 
-    def checked(self, db: sqlite3.Connection, channel: str, message: OutsideMessage | Refusal, revision: str | None, grant: ProgramGrant | None) -> Channel | None:
-        if grant is not None:
-            ProgramKeys.check(db, grant)
-        config = read_channel(db, channel)
-        if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
+    def checked(self, db: sqlite3.Connection, source: ChannelSource, message: OutsideMessage | Refusal) -> Channel | None:
+        if isinstance(source, ProgramGrant):
+            ProgramKeys.check(db, source)
+        config = read_channel(db, source.channel)
+        if config is None or (isinstance(source, SkillSource) and (config.binding is None or source.revision != config.binding.revision)):
             raise PostError("Channel not found", code="missing")
         if config.writer != message.writer or config.place != message.place:
-            db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
+            db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [source.channel])
             return None
         return config
 
-    def refuse(self, channel: str, message: OutsideMessage | Refusal, revision: str, reason: str | None) -> OutsideReceipt:
+    def refuse(self, source: SkillSource, message: OutsideMessage | Refusal, reason: str | None) -> OutsideReceipt:
         with self.index.connection() as db:
-            paired = self.checked(db, channel, message, revision, None)
+            paired = self.checked(db, source, message)
             return OutsideReceipt(status="dropped", answer=reason if paired else None)
 
-    def inspect(self, channel: str, message: OutsideMessage, manifest: Manifest, file_ids: list[str] | None, revision: str | None, grant: ProgramGrant | None) -> Intake | OutsideReceipt:
+    def inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest, file_ids: tuple[str, ...]) -> Intake | OutsideReceipt:
         with self.index.connection() as db:
-            config = self.checked(db, channel, message, revision, grant)
+            config = self.checked(db, source, message)
             if config is None:
                 return OutsideReceipt(status="dropped")
             prepared = PackManifest.prepare(manifest)
-            content = fingerprint(message.model_dump_json(), prepared.digest, *(file_ids or []))
-            item = self.topics.topic(db, channel, message.topic)
+            content = fingerprint(message.model_dump_json(), prepared.digest, *file_ids)
+            item = self.topics.topic(db, source.channel, message.topic)
             choice = MenuChoice(manifest) if file_ids else MenuChoice.read(config, message, manifest)
-            if prior := self.index.receipts.find(db, "channel", channel, message.id):
+            if prior := self.index.receipts.find(db, "channel", source.channel, message.id):
                 # A program still sends the whole multipart body.
-                if revision is not None:
+                if isinstance(source, SkillSource):
                     return self.repeat(prior, content)
             else:
                 if file_ids and "files" not in config.capabilities.incoming:
@@ -130,7 +133,7 @@ class ChannelMailbox:
 
     def accept(
         self,
-        channel: str,
+        source: ChannelSource,
         message: OutsideMessage,
         manifest: Manifest,
         pack: StagedPack,
@@ -138,12 +141,11 @@ class ChannelMailbox:
         content: str,
         *,
         starting: SavedTopic | None,  # The topic when the message began to arrive.
-        revision: str | None = None,
-        grant: ProgramGrant | None = None,
     ) -> OutsideReceipt:
+        channel = source.channel
         addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
-            config = self.checked(db, channel, message, revision, grant)
+            config = self.checked(db, source, message)
             if config is None:
                 return OutsideReceipt(status="dropped")
             at = self.clock()

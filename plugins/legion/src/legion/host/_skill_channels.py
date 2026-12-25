@@ -1,29 +1,32 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import partial
-from time import monotonic
 
 from fastapi import FastAPI, Request
 
 from legion.host._menu_replies import MenuQuestion, MenuReplies
-from legion.host._post_door import PostDoor
 from legion.host._post_metadata import read_post_data
 from legion.services.post.channels import (
-    Binding,
     CLEANUP_WARNING,
+    Binding,
+    ChannelMailbox,
+    Channels,
+    Delivery,
     Kind,
     Pairing,
     PairPage,
     PairRequest,
-    problem,
+    Queue,
     ReportAction,
     SafeLockedError,
     SkillLibrary,
     SkillRunner,
     SkillStorage,
+    problem,
 )
-from legion.services.post.letters import PostError
+from legion.services.post.letters import PostError, Work
 
 
 async def stop_task(task: asyncio.Task[bool | None]) -> None:
@@ -32,16 +35,21 @@ async def stop_task(task: asyncio.Task[bool | None]) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
+@dataclass(eq=False)
 class SkillChannels:
-    def __init__(self, door: PostDoor, replies: MenuReplies, library: SkillLibrary, storage: SkillStorage, change: Callable[[str], asyncio.Event], clock: Callable[[], float] = monotonic) -> None:
-        self.door = door
-        self.replies = replies
-        self.library = library
-        self.storage = storage
-        self.change = change
-        self.clock = clock
-        self.pairings: dict[str, Pairing] = {}
-        self.runners: dict[str, SkillRunner] = {}
+    channels: Callable[[], Channels]
+    mailbox: Callable[[], ChannelMailbox]
+    queue: Callable[[], Queue]
+    delivery: Callable[[], Delivery]
+    work: Work
+    available: Callable[[], bool]
+    replies: MenuReplies
+    library: SkillLibrary
+    storage: SkillStorage
+    change: Callable[[str], asyncio.Event]
+    clock: Callable[[], float]
+    pairings: dict[str, Pairing] = field(default_factory=dict, init=False)
+    runners: dict[str, SkillRunner] = field(default_factory=dict, init=False)
 
     def mount(self, app: FastAPI) -> None:
         app.add_api_route("/post/owner/channels/kinds", self.kinds, methods=["GET"])
@@ -51,15 +59,15 @@ class SkillChannels:
         return list(self.library.kinds().values())
 
     async def start(self) -> None:
-        if self.door.available:
-            channels = await self.door.work(self.door.require_post().channels.channel_list)
-            await self.door.work(partial(self.storage.clean_folders, {channel.id for channel in channels if channel.binding}))
+        if self.available():
+            channels = await self.work(self.channels().channel_list)
+            await self.work(partial(self.storage.clean_folders, {channel.id for channel in channels if channel.binding}))
             for channel in channels:
                 if channel.binding:
                     self.launch(channel.id)
 
     def launch(self, channel: str) -> None:
-        self.runners[channel] = SkillRunner(self.door.require_post(), channel, self.library, self.storage, self.answer, self.door.work, self.change)
+        self.runners[channel] = SkillRunner(self.channels(), self.mailbox(), self.queue(), self.delivery(), channel, self.library, self.storage, self.answer, self.work, self.change)
 
     def answer(self, channel: str, topic: str | None, epoch: str | None, action: ReportAction) -> None:
         self.replies.ask(MenuQuestion(channel, topic, epoch, action))
@@ -92,7 +100,7 @@ class SkillChannels:
 
     async def remove(self, channel: str, binding: Binding) -> str | None:
         await self.pause(channel)
-        key, folder = await asyncio.gather(asyncio.to_thread(self.storage.delete_key, binding), self.door.work(partial(self.storage.remove_folder, channel)))
+        key, folder = await asyncio.gather(asyncio.to_thread(self.storage.delete_key, binding), self.work(partial(self.storage.remove_folder, channel)))
         return None if key and folder else CLEANUP_WARNING
 
     async def expire(self) -> None:
@@ -122,14 +130,14 @@ class SkillChannels:
 
     async def pair(self, request: Request) -> PairPage:
         data = await read_post_data(request, PairRequest)
-        channels = self.door.require_post().channels
+        channels = self.channels()
         await self.expire()
         if data.action == "start":
-            kinds = await self.door.work(self.library.kinds)
+            kinds = await self.work(self.library.kinds)
             kind = kinds.get(data.kind)
             if not kind or not data.id:
                 raise PostError("Choose a channel kind and ID")
-            await self.door.work(partial(channels.check_pairing, data.id, data.kind, replace_key=data.replace))
+            await self.work(partial(channels.check_pairing, data.id, data.kind, replace_key=data.replace))
             if data.replace:
                 await self.pause(data.id)
             return self.begin(data, kind)
@@ -156,8 +164,8 @@ class SkillChannels:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
         pairing.page = PairPage(session=session)
-        save = partial(self.storage.save, self.door.require_post().channels, channel, pairing.secrets.copy(), pairing.request.replace)
-        pairing.task = asyncio.create_task(self.door.work(save))
+        save = partial(self.storage.save, self.channels(), channel, pairing.secrets.copy(), pairing.request.replace)
+        pairing.task = asyncio.create_task(self.work(save))
         resume = pairing.request.replace
         try:
             removed = await pairing.task

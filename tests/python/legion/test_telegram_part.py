@@ -6,7 +6,6 @@ import re
 import shutil
 from collections import deque
 from collections.abc import AsyncIterator
-from contextlib import nullcontext
 from pathlib import Path
 from secrets import choice
 from string import ascii_letters
@@ -18,8 +17,6 @@ import pytest
 import test_skill_channels
 from conftest import REPO
 from fastapi.testclient import TestClient
-from legion.host._door import make_app
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -41,7 +38,7 @@ from legion.services.post.skill import (
     Refusal,
 )
 from legion.services.stores import Stores
-from post_fixtures import open_test_post
+from post_fixtures import open_test_app, open_test_post
 from test_skill_channels import (
     BASE,
     PAIR,
@@ -212,9 +209,8 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
     events = ProgramEvents()
     with (
         open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
-        PostDoor.open(stores, lambda: nullcontext(mail), notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+        open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False)) as app,
     ):
-        app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=safe)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
             assert poll(client, session, "ask")["secret"]

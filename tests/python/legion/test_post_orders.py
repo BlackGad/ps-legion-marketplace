@@ -23,7 +23,7 @@ from legion.services.post.letters import (
     PostServices,
     Reader,
 )
-from post_fixtures import open_test_post, replace_test_pairing, set_test_channel, set_test_topic
+from post_fixtures import open_test_post, replace_test_pairing, set_test_channel, set_test_topic, skill_source
 from test_post_topics import (
     Clock,
     TestChannel,
@@ -39,13 +39,18 @@ _OTHER = Reader("river", "other-session", "other-chat")
 class Orders:
     # A talk topic of River in one channel, and what the owner writes there.
 
-    def __init__(self, post: PostServices, clock: Clock, *, repositories: frozenset[Path] | None = None, channel: str = "example") -> None:
+    def __init__(self, post: PostServices, clock: Clock, *, repositories: frozenset[Path] | None = None, channel: str = "example", own_program: bool = False) -> None:
         self.post = post
         self.clock = clock
         self.id = channel
-        add_channel(post, channel)
+        config = add_channel(post, channel)
+        if own_program:
+            set_test_channel(post, config.model_copy(update={"own_program": True}))
         set_test_topic(post, channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
         self.channel = TestChannel(post, channel)
+        if own_program:
+            issued = post.keys.issue(channel)
+            self.channel.grant = post.keys.authenticate(f"Bearer {issued.value}")
         self.channel.establish_topics()
         self.sent = 0
 
@@ -263,7 +268,7 @@ def test_a_right_given_while_a_message_arrives_does_not_make_it_an_order(post: P
     else:
         clock.now += 61
     message = orders.message(written_at=clock.now + 100)
-    with post.channel.bring("example", message, Manifest(text="Merge it")) as submission:
+    with post.channel.bring(skill_source(post, "example"), message, Manifest(text="Merge it")) as submission:
         post.orders.withdraw("example", "talk")
         orders.grant()
         clock.now += 120
@@ -292,9 +297,7 @@ def test_a_time_far_ahead_of_the_arrival_is_not_an_order(post: PostServices, clo
 
 
 def test_a_program_clock_that_is_ahead_does_not_make_an_order_of_an_older_message(post: PostServices, clock: Clock) -> None:
-    orders = Orders(post, clock)
-    config = post.channels.configuration("example")
-    set_test_channel(post, config.model_copy(update={"own_program": True}))
+    orders = Orders(post, clock, own_program=True)
     clock.now += 120
     orders.grant()
     clock.now += 30
@@ -370,7 +373,7 @@ def open_orders(orders: Orders) -> tuple[str, str, str]:
 
 @pytest.mark.parametrize("reason", ENDS)
 def test_when_the_right_ends_open_orders_are_information_at_once(post: PostServices, clock: Clock, tmp_path: Path, reason: str) -> None:
-    orders = Orders(post, clock)
+    orders = Orders(post, clock, own_program=reason in {"capability", "channel removed"})
     new, taken, done = open_orders(orders)
     ENDS[reason](orders, tmp_path)
     assert [orders.level(item) for item in (new, taken, done)] == ["information", "information", "order"]
@@ -389,7 +392,7 @@ def test_a_deleted_guardian_ends_the_right(post: PostServices, clock: Clock, gua
 
 @pytest.mark.parametrize("reason", ["guardian", "switched off", "capability"])
 def test_a_new_right_does_not_revive_old_orders(post: PostServices, clock: Clock, tmp_path: Path, reason: str) -> None:
-    orders = Orders(post, clock)
+    orders = Orders(post, clock, own_program=reason == "capability")
     new, taken, _ = open_orders(orders)
     ENDS[reason](orders, tmp_path)
     if reason == "guardian":

@@ -7,6 +7,7 @@ from legion.services.post._channel_mailbox import ChannelMailbox
 from legion.services.post._error import PostError
 from legion.services.post._manifest import BLOCK_BYTES, METADATA_LIMIT, Manifest
 from legion.services.post._skill_calls import hide_secrets, plain
+from legion.services.post._skill_source import SkillSource
 from legion.services.post._submission import Work
 from legion.services.post._topic_data import Channel, OutsideReceipt
 from legion.services.post.skill import FileUnavailableError, Incoming, Refusal
@@ -40,15 +41,17 @@ class SkillInbox:
         message = incoming.message if isinstance(incoming, Incoming) else incoming
         binding = self.channel.binding
         assert binding
+        source = SkillSource(self.channel.id, binding.revision)
         try:
             if message.writer != self.channel.writer or message.place != self.channel.place:
-                return await self.work(partial(self.mailbox.refuse, self.channel.id, message, binding.revision, None))
+                return await self.work(partial(self.mailbox.refuse, source, message, None))
             if isinstance(incoming, Refusal):
-                return await self.work(partial(self.mailbox.refuse, self.channel.id, message, binding.revision, plain(incoming.reason, secrets)))
+                return await self.work(partial(self.mailbox.refuse, source, message, plain(incoming.reason, secrets)))
             manifest = await self.work(partial(self.prepare, incoming, secrets))
             files = incoming.files
             with ExitStack() as stage:
-                context = self.mailbox.bring(self.channel.id, incoming.message, manifest, file_ids=[item.file_id for item in files], revision=binding.revision)
+                source = SkillSource(source.channel, source.revision, tuple(item.file_id for item in files))
+                context = self.mailbox.bring(source, incoming.message, manifest)
                 submission = await self.work(partial(stage.enter_context, context))
                 if submission.receipt is None:
                     upload = submission.upload

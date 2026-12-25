@@ -8,6 +8,7 @@ from legion.services.post._inbox import Inbox, finished_matches
 from legion.services.post._inbox_models import (
     REVISION_PATTERN,
     ExpiringLetters,
+    InboxAttention,
     InboxChanged,
     InboxLetter,
     InboxListing,
@@ -36,6 +37,7 @@ from legion.services.post._topic_data import PostData
 from legion.services.post._upload import Upload
 
 __all__ = [
+    "InboxAttention",
     "Attachment",
     "BLOCK_BYTES",
     "check_store_format",

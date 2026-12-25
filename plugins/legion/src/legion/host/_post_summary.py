@@ -1,11 +1,13 @@
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 from legion.core._home import resolve_directory
+from legion.services.post.channels import Channels, History, TopicPost
 from legion.services.post.letters import (
     Envelope,
-    PostServices,
+    Letters,
     Reader,
     short_name,
 )
@@ -19,11 +21,11 @@ REACT_HINT = "`react` of `inbox_write` puts an emoji on a channel letter instead
 TOPICS_LATE = "Topics were not read in time. Read `inbox` topics before deciding that none fits."
 
 
-def mail_summary(post: PostServices, sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
+def mail_summary(letters: Letters, channels: Callable[[], Channels], sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
     if repository is not None:
         repository = resolve_directory(repository)
         reader = replace(reader, repositories=frozenset({repository}))
-    groups = post.letters.mail_groups(reader, repository)
+    groups = letters.mail_groups(reader, repository)
     own, new, others = groups["own"], groups["new"], groups["others"]
 
     lines = [] if repository is not None else [LETTER_RULE]
@@ -42,14 +44,14 @@ def mail_summary(post: PostServices, sessions: SessionStore, reader: Reader, rep
             lines.append(f"{preview(letter, reader)} · {letter.taken_guardian}, session {holder} · {last_activity(sessions, holder)}")
     if others.count > 5:
         lines.append(f"{others.count - 5} more taken by other sessions.")
-    emojis = {channel.id for channel in post.channels.channel_list() if "emojis" in channel.capabilities.outgoing}
+    emojis = {channel.id for channel in channels().channel_list() if "emojis" in channel.capabilities.outgoing}
     if any(letter.source_channel in emojis for letter in [*own.letters, *new.letters]):
         lines.append(REACT_HINT)
     return "\n".join(lines)
 
 
-def topic_summary(post: PostServices, reader: Reader, repository: Path | None, wait: float) -> str:
-    current = post.topic_post.preview(reader, repository, wait)
+def topic_summary(topic_post: TopicPost, history: History, reader: Reader, repository: Path | None, remaining: Callable[[], float]) -> str:
+    current = topic_post.preview(reader, repository, remaining())
     lines = []
     if current.texts:
         if repository is None:
@@ -66,11 +68,11 @@ def topic_summary(post: PostServices, reader: Reader, repository: Path | None, w
     if current.failed or current.unconfirmed:
         line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
         if current.failed:
-            for failed in post.history.failed_emojis(reader.guardian, wait):
+            for failed in history.failed_emojis(reader.guardian, remaining()):
                 letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
                 reason = f": {failed.reason}" if failed.reason else ""
                 line += f" Emoji {failed.emoji} on {letter} failed{reason}."
-            for channel, reasons in sorted(post.history.failed_files(reader.guardian, wait).items()):
+            for channel, reasons in sorted(history.failed_files(reader.guardian, remaining()).items()):
                 line += "".join(f" Channel {channel}: {reason}." for reason in sorted(reasons))
         lines.append(line)
     return "\n".join(lines)

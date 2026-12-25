@@ -1,18 +1,27 @@
 import hashlib
 import json
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 
+from fastapi import FastAPI
 from legion.core._home import resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
+from legion.host._container import open_app
+from legion.host._post_notices import PostNotices
+from legion.host._program_events import ProgramEvents
+from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import (
     Binding,
     Channel,
     Pick,
+    Safe,
+    SkillLibrary,
+    SkillSource,
     Topic,
     TopicChange,
 )
@@ -21,6 +30,23 @@ from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
+
+
+def open_test_app(
+    state: ServiceState,
+    stop: Callable[[], None],
+    stores: Stores,
+    post: PostServices | AbstractContextManager[PostServices | None] | None,
+    events: ProgramEvents | None = None,
+    *,
+    notices: PostNotices | None = None,
+    library: SkillLibrary | None = None,
+    safe: Safe,
+    clock: Callable[[], float] = monotonic,
+) -> AbstractContextManager[FastAPI]:
+    opening = nullcontext(post) if post is None or isinstance(post, PostServices) else post
+    return open_app(state, stop, stores, opening, notices or PostNotices(stores.sessions, lambda *_: False), events or ProgramEvents(), library or SkillLibrary(), safe, clock)
 
 
 def open_test_post(
@@ -34,7 +60,7 @@ def open_test_post(
     entries_ready: Callable[[str], None] = lambda _: None,
     messages_per_minute: int = 60,
     waiting_per_topic: int = 1000,
-):
+) -> AbstractContextManager[PostServices]:
     return open_post(
         home,
         session_exists=session_exists,
@@ -52,6 +78,15 @@ def set_test_channel(post: PostServices, channel: Channel) -> None:
     # Supply a channel configuration for tests that do not pair a skill or run a program.
     with post.channels.index.transaction() as db:
         db.execute("INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [channel.id, channel.model_dump_json()])
+
+
+def skill_source(post: PostServices, channel: str) -> SkillSource:
+    config = post.channels.configuration(channel)
+    binding = config.binding
+    if binding is None:
+        binding = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
+        set_test_channel(post, config.model_copy(update={"binding": binding}))
+    return SkillSource(channel, binding.revision)
 
 
 def replace_test_pairing(post: PostServices, channel: Channel) -> None:

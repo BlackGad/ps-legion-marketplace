@@ -66,7 +66,7 @@ class LocalGuard:
         try:
             if len(supplied) != 1 or not supplied[0].startswith("Bearer ps-"):
                 raise PostError("Use the current program key", code="unauthorized")
-            keys = self.programs.post().keys
+            keys = self.programs.keys()
             grant = await self.programs.work(partial(keys.authenticate, supplied[0]))
             scope.setdefault("state", {})["program"] = grant
 

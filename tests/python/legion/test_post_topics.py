@@ -14,6 +14,7 @@ from legion.services.post.channels import (
     Message,
     OutsideMessage,
     OutsideReceipt,
+    ProgramGrant,
     Result,
     SendReceipt,
     Topic,
@@ -28,7 +29,7 @@ from legion.services.post.letters import (
     Upload,
 )
 from legion.services.post.skill import Command
-from post_fixtures import open_test_post, replace_test_pairing, set_test_channel, set_test_topic
+from post_fixtures import open_test_post, replace_test_pairing, set_test_channel, set_test_topic, skill_source
 
 
 def test_design_routing_example(tmp_path: Path) -> None:
@@ -97,9 +98,10 @@ class TestChannel:
     def __init__(self, post: PostServices, channel: str) -> None:
         self.post = post
         self.id = channel
+        self.grant: ProgramGrant | None = None
 
     def bring(self, message: OutsideMessage, manifest: Manifest | None = None) -> OutsideReceipt:
-        with self.post.channel.bring(self.id, message, manifest or Manifest(text="Can you look?")) as submission:
+        with self.post.channel.bring(self.grant or skill_source(self.post, self.id), message, manifest or Manifest(text="Can you look?")) as submission:
             pass
         assert submission.receipt is not None
         return submission.receipt

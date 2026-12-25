@@ -7,7 +7,6 @@ from legion.host._post_client import PostClient, post_http
 from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 
-
 MAIL_SECONDS = 0.5  # Longer than the service takes for its optional lines, so a slow one keeps the letters.
 
 
@@ -19,7 +18,7 @@ async def context_mail(home: Path, launch: GuardianLaunch, repository: Path | No
         service.check()
         if not service.held():
             return "Post service is stopped."
-        with post_http(2 * MAIL_SECONDS) as http:
+        with post_http(MAIL_SECONDS) as http:
             return PostClient(http, home, launch).summary(repository)
 
     with anyio.move_on_after(MAIL_SECONDS):

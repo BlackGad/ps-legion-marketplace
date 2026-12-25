@@ -4,8 +4,7 @@ from dataclasses import dataclass
 from queue import SimpleQueue
 from threading import Event, Thread
 
-from legion.services.post.channels import ReportAction
-from legion.services.post.letters import PostServices
+from legion.services.post.channels import Queue, ReportAction
 
 
 @dataclass(frozen=True)
@@ -19,8 +18,8 @@ class MenuQuestion:
 class MenuReplies:
     # Answers choices from the menu after the program's call has ended, one after another, because reading takes a moment.
 
-    def __init__(self, post: Callable[[], PostServices], answer: Callable[[ReportAction], str]) -> None:
-        self.post = post
+    def __init__(self, queue: Callable[[], Queue], answer: Callable[[ReportAction], str]) -> None:
+        self.queue = queue
         self.answer = answer
         self.waiting: SimpleQueue[MenuQuestion | None] = SimpleQueue()
         self.stopping = Event()
@@ -51,6 +50,6 @@ class MenuReplies:
             logger.warning("A menu choice could not be read (%s)", type(error).__name__)
             text = f"Legion could not read {question.action.title()}. Try again."
         try:
-            self.post().queue.send_answer(question.channel, question.topic, question.epoch, text)
+            self.queue().send_answer(question.channel, question.topic, question.epoch, text)
         except Exception as error:
             logger.warning("A menu answer could not be saved (%s)", type(error).__name__)

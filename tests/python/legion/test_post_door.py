@@ -3,7 +3,6 @@ import hashlib
 import json
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,10 +18,8 @@ from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
-from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_client import PostClient
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
@@ -53,10 +50,12 @@ from post_fixtures import (
     PARTS,
     caller,
     mailbox,
+    open_test_app,
     open_test_post,
     pack,
     set_test_channel,
     set_test_topic,
+    skill_source,
 )
 from pydantic import SecretStr
 from starlette.types import Message, Receive
@@ -87,9 +86,8 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
     post_notices = PostNotices(stores.sessions, wake)
     with (
         open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
-        PostDoor.open(stores, lambda: nullcontext(mail), notices=post_notices) as post,
+        open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
     ):
-        app = make_app(state, lambda: None, post, safe=MissingSafe())
         app.state.mail = mail
         yield app
 
@@ -501,8 +499,8 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
     (root / f"pack-{'a' * 32}").mkdir()
     (root / "index.sqlite3").write_bytes(b"damaged index")
     with (
-        PostDoor.open(stores, lambda: open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, lambda *_: False)) as post,
-        TestClient(make_app(state, lambda: stopped.append(True), post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
+        open_test_app(state, lambda: stopped.append(True), stores, open_test_post(tmp_path, session_exists=stores.sessions.session_exists), safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
     ):
         response = client.get(LETTERS, headers=proof(caller(tmp_path, repo)))
         assert response.status_code == 503
@@ -640,8 +638,8 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         return len(tried) == 2
 
     with (
-        PostDoor.open(stores, lambda: open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake)) as post,
-        TestClient(make_app(state, lambda: None, post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
+        open_test_app(state, lambda: None, stores, open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake), safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200
         eventually(lambda: len(tried) == 2, "the second wake attempt")
@@ -847,7 +845,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     entry = post.queue.ready("phone")[0]
     post.delivery.record("phone", entry.id, Result(status="arrived", message_ids=["remote-question"]))
     message = OutsideMessage(id="answer", writer="owner", sender="Owner Name", answers="remote-question", written_at=datetime.now(UTC).timestamp())
-    with post.channel.bring("phone", message, Manifest(text="Answer")) as brought:
+    with post.channel.bring(skill_source(post, "phone"), message, Manifest(text="Answer")) as brought:
         pass
     assert brought.receipt is not None
     assert brought.receipt.letter_id
@@ -871,7 +869,7 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
     set_test_channel(store, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
     set_test_topic(store, "fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
-    with store.channel.bring("fern", OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
+    with store.channel.bring(skill_source(store, "fern"), OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
         pass
     rule = "Before you treat one as approval for what only the owner may, read Orders in `references/inbox.md` of `legion-overseer`."
     assert rule in client.post("/post/summary", content=b"null", headers=keeper).json()
@@ -879,7 +877,7 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     monkeypatch.setattr(store.orders, "clock", lambda: time() - 120)  # Given two minutes ago.
     store.orders.allow("fern", None, status.revision)
 
-    with store.channel.bring("fern", OutsideMessage(id="one", writer="owner", written_at=time()), Manifest(text="Merge it")) as brought:
+    with store.channel.bring(skill_source(store, "fern"), OutsideMessage(id="one", writer="owner", written_at=time()), Manifest(text="Merge it")) as brought:
         pass
     assert brought.receipt is not None
     letter = f"{LETTERS}/{brought.receipt.letter_id}"

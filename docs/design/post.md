@@ -313,7 +313,7 @@ The Guardian checks its duties before taking a repository letter. **Not built.**
 
 - Only the session that took a letter can finish it. A repeat returns the first note and time.
 - Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
-- When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
+- When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
 The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
@@ -956,11 +956,23 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 
 ## Service boundary and extension
 
-**Built.** The host container wires the Post door and registers one store for each run. Python callers use `legion.services.post.letters` for letters and storage, `legion.services.post.channels` for channels and topics, and `legion.services.post.skill` for the provider contract. The door opens its store under the host lock and closes it after its workers finish.
+**Built.** The host container opens one store under the host lock, builds the doors with their dependencies and closes the store after its workers finish. Python callers use `legion.services.post.letters`, `legion.services.post.channels` and `legion.services.post.skill`.
 
-Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/post/`, using `core/` for shared path and launch checks. Reuse the host lock, private service folder, rotating log, FastAPI app and Uvicorn runner. Open Post under the lock before publishing readiness. During shutdown stop admitting work, allow a bounded drain and close storage before releasing the lock. An interrupted upload follows the same recovery rules as a crash.
+| Class | Job |
+| --- | --- |
+| `Letters` | Save, list, read and change letters for a verified session. |
+| `OwnerInbox` | Read and change the owner's Inbox. |
+| `LetterDoor` | Handle verified session calls for letters and messages to topics. |
+| `InboxDoor` | Handle Inbox requests from the owner and verified Guardians. |
+| `ChannelDoor` | Handle the owner's channel, topic, key and delivery requests. |
+| `PostNotices` | Wake eligible sessions after a letter is saved or put back. |
+| `Channels` | Manage channel configuration and pairing. |
+| `Topics` | Keep topic settings and resolve their addresses. |
+| `Queue` | Order outgoing entries. |
+| `Delivery` | Hand over entries and record results. |
+| `History` | Show settled entries and resend failures. |
 
-The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wires constructor dependencies in one place. Keep Claude, Codex and Copilot out of Post's routing and storage.
+Keep Claude, Codex and Copilot out of Post's routing and storage.
 
 ### Add a channel skill
 

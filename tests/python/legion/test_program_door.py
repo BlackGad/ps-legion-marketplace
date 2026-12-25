@@ -3,7 +3,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, nullcontext
+from contextlib import closing
 from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
@@ -14,9 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.host._door import make_app
 from legion.host._health import Health
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._post_summary import mail_summary
 from legion.host._program_events import ProgramEvents
@@ -39,7 +37,7 @@ from legion.services.post.letters import (
 )
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
-from post_fixtures import open_test_post, set_test_topic
+from post_fixtures import open_test_app, open_test_post, set_test_topic
 from pydantic import SecretStr
 from starlette.types import Message
 
@@ -92,11 +90,10 @@ def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastA
     events = ProgramEvents()
     with (
         open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
-        PostDoor.open(stores, lambda: nullcontext(store), notices=PostNotices(stores.sessions, lambda *_: False)) as post,
+        open_test_app(state, lambda: None, stores, store, events, safe=MissingSafe(), notices=PostNotices(stores.sessions, lambda *_: False)) as app,
+        TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner,
     ):
-        app = make_app(state, lambda: None, post, events, safe=MissingSafe())
-        with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner:
-            yield owner, app, store
+        yield owner, app, store
 
 
 def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI, PostServices]) -> None:
@@ -547,7 +544,7 @@ def test_a_named_sender_is_cleaned_and_never_the_owner(
     reader = Reader("keeper", "session", "conversation")
     letter = store.letters.fetch(reader, receipt["letter_id"]).envelope
     assert (letter.source_name, letter.authority) == (preview, authority)
-    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store, Stores(tmp_path).sessions, reader, None)
+    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store.letters, lambda: store.channels, Stores(tmp_path).sessions, reader, None)
 
 
 @pytest.mark.parametrize("field", ["writer", "place", "authority", "owner_word", "channel"])

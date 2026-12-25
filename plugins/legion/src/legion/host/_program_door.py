@@ -2,42 +2,53 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from functools import partial
 
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
 from legion.host._menu_replies import MenuQuestion, MenuReplies
-from legion.host._post_file import PostFile
+from legion.host._post_file import PostFile, stream_file
 from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_post_data
 from legion.host._post_zip import PostZip
 from legion.host._program_data import ProgramMessage
 from legion.host._program_events import ProgramEvents
 from legion.services.post.channels import (
+    ChannelMailbox,
+    Channels,
+    Delivery,
     Entry,
     OutsideMessage,
     OutsideReceipt,
     ProgramGrant,
+    ProgramKeys,
+    Queue,
     Result,
+    Topics,
 )
 from legion.services.post.letters import (
     PostError,
-    PostServices,
     Submission,
     Upload,
     Work,
 )
 
 
+@dataclass(eq=False)
 class ProgramDoor:
-    def __init__(self, post: Callable[[], PostServices], work: Work, notifications: ProgramEvents, replies: MenuReplies) -> None:
-        self.post = post
-        self.work = work
-        self.notifications = notifications
-        self.replies = replies
-        self.calls: dict[asyncio.Task[None], ProgramGrant] = {}
+    channels: Callable[[], Channels]
+    topics: Callable[[], Topics]
+    keys: Callable[[], ProgramKeys]
+    channel: Callable[[], ChannelMailbox]
+    queue: Callable[[], Queue]
+    delivery: Callable[[], Delivery]
+    work: Work
+    notifications: ProgramEvents
+    replies: MenuReplies
+    calls: dict[asyncio.Task[None], ProgramGrant] = field(default_factory=dict, init=False)
 
     def mount(self, app: FastAPI) -> None:
         entries = "/channel/entries"
@@ -64,22 +75,20 @@ class ProgramDoor:
         channel = self.grant(request).channel
 
         def wanted() -> dict[str, object]:
-            post = self.post()
-            config = post.channels.configuration(channel)
+            config = self.channels().configuration(channel)
             menu = {"menu": config.shown_menu} if config.has_menu else {}
             return {
                 **menu,
                 "id": config.id,
                 "mode": config.mode,
                 "capabilities": config.capabilities,
-                "topics": [{"id": topic.id, "name": topic.name} for topic in post.topics.saved_topics(channel)],
+                "topics": [{"id": topic.id, "name": topic.name} for topic in self.topics().saved_topics(channel)],
             }
 
         return await self.work(wanted)
 
     async def bring(self, request: Request) -> OutsideReceipt:
         grant = self.grant(request)
-        post = self.post()
         receipt: Submission[OutsideReceipt] | None = None
         topic: str | None = None
 
@@ -88,11 +97,11 @@ class ProgramDoor:
             nonlocal receipt, topic
             topic = data.topic
             message = OutsideMessage.model_validate(data.model_dump(exclude={"manifest"}, exclude_unset=True))
-            with post.channel.bring(grant.channel, message, data.manifest, grant=grant) as receipt:
+            with self.channel().bring(grant, message, data.manifest) as receipt:
                 yield receipt.upload
 
         form = PostForm(request, ProgramMessage, begin)
-        await form.parse(self.work, partial(post.keys.verify, grant))
+        await form.parse(self.work, partial(self.keys().verify, grant))
         assert receipt is not None
         assert receipt.receipt is not None
         if receipt.receipt.action is not None:
@@ -100,19 +109,18 @@ class ProgramDoor:
         return receipt.receipt
 
     async def ready(self, request: Request) -> list[dict[str, object]]:
-        entries = await self.work(partial(self.post().queue.ready, self.grant(request).channel))
+        entries = await self.work(partial(self.queue().ready, self.grant(request).channel))
         return [entry_view(item) for item in entries]
 
     async def fetch(self, request: Request, entry: str) -> dict[str, object]:
         channel = self.grant(request).channel
-        post = self.post()
 
         def data() -> dict[str, object]:
-            item = post.queue.entry(channel, entry, required=True)
+            item = self.queue().entry(channel, entry, required=True)
             assert item is not None
             view = entry_view(item)
             if item.kind == "message":
-                manifest = post.delivery.manifest(channel, entry)
+                manifest = self.delivery().manifest(channel, entry)
                 view.update(
                     text=manifest.text,
                     files=[{"id": part.part_id, "name": part.display_name, "type": part.type, "size": part.size, **({"voice": True} if part.voice else {})} for part in manifest.parts],
@@ -122,20 +130,11 @@ class ProgramDoor:
         return await self.work(data)
 
     async def file(self, request: Request, entry: str, part: str) -> PostFile:
-        with ExitStack() as resources:
-
-            def open_file() -> PostFile:
-                attachment = self.post().delivery.attachment(self.grant(request).channel, entry, part)
-                resources.callback(attachment.stream.close)
-                return PostFile(attachment, request.headers.getlist("range"), use_part_type=True)
-
-            response = await self.work(open_file)
-            resources.pop_all()
-            return response
+        return await stream_file(request, self.work, lambda: self.delivery().attachment(self.grant(request).channel, entry, part), use_part_type=True)
 
     async def zip(self, request: Request, entry: str) -> StreamingResponse:
         channel = self.grant(request).channel
-        pack = await self.work(partial(self.post().delivery.pack, channel, entry))
+        pack = await self.work(partial(self.delivery().pack, channel, entry))
         selected = set(request.query_params.getlist("file"))
         if selected.difference(part.part_id for part in pack.manifest.parts):
             raise PostError("Choose files offered to this channel", code="forbidden")
@@ -145,7 +144,7 @@ class ProgramDoor:
     async def result(self, request: Request, entry: str) -> Response:
         grant = self.grant(request)
         result = await read_post_data(request, Result)
-        await self.work(partial(self.post().delivery.record, grant.channel, entry, result, grant=grant))
+        await self.work(partial(self.delivery().record, grant.channel, entry, result, grant=grant))
         return Response(status_code=204)
 
     async def events(self, request: Request) -> StreamingResponse:
@@ -155,7 +154,7 @@ class ProgramDoor:
             seen: set[str] = set()
             while not self.notifications.stopping:
                 change = self.notifications.change(channel)
-                entries = await self.work(partial(self.post().queue.ready, channel))
+                entries = await self.work(partial(self.queue().ready, channel))
                 for item in entries:
                     if item.id not in seen:
                         yield f"data: {json.dumps(item.id)}\n\n"
