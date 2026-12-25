@@ -27,7 +27,10 @@ from legion.services.post import (
     ChannelOverview,
     MailStore,
     Mode,
+    OrderTarget,
+    Pick,
     Topic,
+    TopicChange,
 )
 from legion.services.stores import Stores
 from post_fixtures import mailbox
@@ -451,3 +454,72 @@ def test_start_page_counts_the_channels(monkeypatch: pytest.MonkeyPatch, tmp_pat
         leaving = driver.submit(leave_after_count)
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0) == 0
         leaving.result()
+
+
+def talk(home: Path, channels: ChannelClient, client: TestClient) -> None:
+    add(channels, client)
+    save_topic(home, Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
+
+
+# The channel, then its only place. On its page: Purpose, Guardian, Repository, Orders.
+_PLACE = DOWN + ENTER
+_ORDERS = _PLACE + DOWN * 3
+
+
+def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    talk(tmp_path, channels, client)
+
+    def switch(screen: Screen) -> None:
+        screen.step(_ORDERS + ENTER, "Type yes to allow orders")
+        screen.see("Allow orders?")
+        screen.see("Fern / all messages")
+        screen.see("any repository")
+        screen.see("Anyone who controls this channel")
+        screen.step("no" + ENTER, "Orders")
+        assert not found(channels).topics[0].orders
+        screen.step(ENTER, "Type yes to allow orders")
+        screen.step("yes" + ENTER, "Orders are on.")
+        screen.see("◆ you can give orders")
+        screen.step(ESC, "◆ you can give orders")  # the list of channels
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, switch)
+    assert found(channels).topics[0].orders
+
+    output = play(monkeypatch, tmp_path, _ORDERS + ENTER + ESC + ESC)
+    assert "Orders are off." in output
+    assert "Allow orders?" not in output
+    assert not found(channels).topics[0].orders
+
+
+def test_the_box_comes_again_when_another_window_changed_the_topic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    talk(tmp_path, channels, client)
+    GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Ship work"]), "# River")
+
+    def switch(screen: Screen) -> None:
+        screen.step(_ORDERS + ENTER, "Type yes to allow orders")
+        channels.change_topic("fern", None, TopicChange(guardians=Pick(action="only", value="river")))
+        screen.step("yes" + ENTER, "Nothing was switched on. The topic is different now.")
+        screen.see("River")
+        assert not found(channels).topics[0].orders
+        screen.step("yes" + ENTER, "Orders are on.")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, switch)
+    assert found(channels).topics[0].orders
+
+
+def test_a_change_of_the_topic_says_that_orders_are_off(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    talk(tmp_path, channels, client)
+    GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Ship work"]), "# River")
+    channels.allow_orders("fern", None, OrderTarget.of(found(channels).topics[0]))
+
+    def change(screen: Screen) -> None:
+        screen.step(_PLACE, "you can give orders")
+        channels.change_topic("fern", None, TopicChange(guardians=Pick(action="only", value="river")))
+        # The page reads the topic again after the next action.
+        screen.step(DOWN * 2 + ENTER, "Which repository?")
+        screen.step(ENTER, "Orders are off now.")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, change)

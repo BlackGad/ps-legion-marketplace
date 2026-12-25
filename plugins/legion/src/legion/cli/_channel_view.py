@@ -72,7 +72,11 @@ def guardian_text(topic: Topic, names: dict[str, str]) -> str:
     return ", ".join(sorted(guardian_name(name, names) for name in topic.guardians)) or "no Guardian"
 
 
-def target_cell(topic: Topic, names: dict[str, str]) -> Cell:
+def orders_cell() -> Cell:
+    return Cell("◆ you can give orders", role="owner")
+
+
+def target_cell(topic: TopicStatus, names: dict[str, str]) -> Cell:
     # The arrow of a purpose and who is on the other side.
     if topic.purpose is None:
         return Cell("–  not used yet", role="muted")
@@ -83,6 +87,8 @@ def target_cell(topic: Topic, names: dict[str, str]) -> Cell:
         parts.append(guardians)
         if topic.repositories is not None:
             parts.extend([Cell(" · "), repository])
+        if topic.orders:
+            parts.extend([Cell("  "), orders_cell()])
     else:
         parts.append(repository)
         if topic.guardians is not None:

@@ -10,6 +10,7 @@ from legion.cli._channel_view import (
     failed_changes,
     field,
     guardian_text,
+    orders_cell,
     places,
     purpose_actions,
     repository_text,
@@ -39,7 +40,9 @@ from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
     ChannelOverview,
+    OrderTarget,
     Pick,
+    PostError,
     TopicChange,
     TopicStatus,
 )
@@ -62,6 +65,7 @@ class TopicPage:
     def show(self, channel_id: str, topic_id: str | None) -> str:
         # Return what the page before should say.
         selected = message = ""
+        orders = False
         while True:
             channel = self.client.find(channel_id)
             if channel is None:
@@ -69,6 +73,9 @@ class TopicPage:
             topic = self._place(channel, topic_id)
             if topic is None:
                 return "This topic was deleted."
+            if orders and not topic.orders and not message:
+                message = "Orders are off now."
+            orders = topic.orders
             title = [Cell(channel.channel.name, role="channel"), Cell(" / "), Cell(topic_label(channel, topic))]
             groups = self._groups(channel, topic)
             page = Page(View([Section(Cell(parts=title))], note=message), groups, color=self.color)
@@ -121,6 +128,10 @@ class TopicPage:
         if topic.purpose == "talk":
             rows.append(row("guardian", "Guardian", guardians, partial(self.choose_guardian, channel.id, topic.id)))
             rows.append(row("repository", "Repository", repository, partial(self.choose_repository, channel.id, topic)))
+            if not topic.stopped:
+                switch = self.withdraw_orders if topic.orders else self.allow_orders
+                value = orders_cell() if topic.orders else Cell("off", role="muted")
+                rows.append(row("orders", "Orders", value, partial(switch, channel.id, topic.id)))
         elif topic.purpose == "follow":
             rows.append(row("repository", "Repository", repository, partial(self.choose_repositories, channel.id, topic.id)))
             rows.append(row("guardians", "Guardians", guardians, partial(self.choose_guardians, channel.id, topic.id)))
@@ -250,6 +261,33 @@ class TopicPage:
 
         TextPage(title, explanation, getattr(topic, name) or "", color=self.color).edit(save=save)
         return PageStep()
+
+    def allow_orders(self, channel_id: str, topic_id: str | None) -> PageStep:
+        note = ""
+        while True:
+            channel = self.client.find(channel_id)
+            topic = self._place(channel, topic_id) if channel else None
+            if channel is None or topic is None or topic.purpose != "talk" or topic.stopped:
+                return PageStep(note)
+            facts = {
+                "Channel": Cell(f"{channel.channel.name} / {topic_label(channel, topic)}", role="channel"),
+                "Guardian": Cell(guardian_text(topic, guardian_names(self.guardians)), role="guardian"),
+                "Repository": Cell(", ".join(sorted(map(str, topic.repositories or ()))) or "any repository", role="id"),
+            }
+            warning = "Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."
+            if not confirm_danger(DangerBox("Allow orders?", facts, warning, "allow orders"), color=self.color, note=note):
+                return PageStep()
+            try:
+                self.client.allow_orders(channel_id, topic_id, OrderTarget.of(topic))
+            except PostError as error:
+                if error.code != "conflict":
+                    return PageStep(str(error))
+                note = str(error)  # The box comes again with what the topic is now.
+                continue
+            return PageStep("Orders are on.")
+
+    def withdraw_orders(self, channel_id: str, topic_id: str | None) -> PageStep:
+        return PageStep(attempt(partial(self.client.withdraw_orders, channel_id, topic_id), "Orders are off."))
 
     def resend(self, channel_id: str, entry: str) -> PageStep:
         return PageStep(attempt(partial(self.client.resend, channel_id, entry), "Sent again"))

@@ -15,6 +15,7 @@ from legion.services.post import (
     ChannelOverview,
     Ends,
     IssuedKey,
+    OrderTarget,
     Post,
     PostError,
     TopicChange,
@@ -37,6 +38,8 @@ class ProgramOwner:
         app.add_api_route(f"{channel}/key", self.rotate, methods=["POST"])
         app.add_api_route(f"{channel}/topics", self.change_topic, methods=["PATCH"])
         app.add_api_route(f"{channel}/topics", self.remove_topic, methods=["DELETE"])
+        app.add_api_route(f"{channel}/orders", self.allow_orders, methods=["PUT"])
+        app.add_api_route(f"{channel}/orders", self.withdraw_orders, methods=["DELETE"])
         app.add_api_route(f"{channel}/entries/{{entry}}/resend", self.resend, methods=["POST"])
         app.add_api_route(f"{channel}/test", self.test, methods=["POST"])
 
@@ -115,6 +118,17 @@ class ProgramOwner:
             raise PostError("Choose a topic to delete")
         await self.door.work(partial(self.post().catalog.remove_topic, channel, topic))
         logging.getLogger("legion.post").info("Channel topics saved")
+        return Response(status_code=204)
+
+    async def allow_orders(self, request: Request, channel: str) -> Response:
+        seen = await read_post_data(request, OrderTarget)
+        await self.door.work(partial(self.post().orders.allow, channel, request.query_params.get("id"), seen))
+        logging.getLogger("legion.post").info("Orders allowed")
+        return Response(status_code=204)
+
+    async def withdraw_orders(self, request: Request, channel: str) -> Response:
+        await self.door.work(partial(self.post().orders.withdraw, channel, request.query_params.get("id")))
+        logging.getLogger("legion.post").info("Orders switched off")
         return Response(status_code=204)
 
     async def resend(self, channel: str, entry: str) -> Response:

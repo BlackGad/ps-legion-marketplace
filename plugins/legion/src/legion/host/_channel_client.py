@@ -14,6 +14,7 @@ from legion.services.post import (
     ChannelOverview,
     Ends,
     Mode,
+    OrderTarget,
     TopicChange,
 )
 
@@ -59,6 +60,14 @@ class ChannelClient:
 
     def remove_topic(self, channel: str, topic: str) -> None:
         with self.client.request("DELETE", f"{CHANNELS}/{channel}/topics", params=_topic(topic)):
+            pass
+
+    def allow_orders(self, channel: str, topic: str | None, seen: OrderTarget) -> None:
+        with self.client.request("PUT", f"{CHANNELS}/{channel}/orders", params=_topic(topic), content=seen.model_dump_json().encode()):
+            pass
+
+    def withdraw_orders(self, channel: str, topic: str | None) -> None:
+        with self.client.request("DELETE", f"{CHANNELS}/{channel}/orders", params=_topic(topic)):
             pass
 
     def resend(self, channel: str, entry: str) -> None:

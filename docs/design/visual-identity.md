@@ -413,7 +413,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### The danger box
 
-**Built** for session, Guardian, duty, topic and channel deletion, a new key and the switch to simple mode. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the Guardian box are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
+**Built** for session, Guardian, duty, topic and channel deletion, a new key, the switch to simple mode and orders. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the Guardian box are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -463,7 +463,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### Channels
 
-**Built** for own programs, with the menu. The right to give orders is **not built**.
+**Built** for own programs, with the menu and the right to give orders.
 
 ```text
 Channels ─────────────────────────────────────────────────────────────
@@ -568,6 +568,7 @@ Used for ───────────────────────�
 ```
 
 - The part outside the topics has the same page without the section Topic and without Delete.
+- Orders stands on the page of a working talk topic. Without the right it says `off`.
 - Turning on Orders asks in [the danger box](#the-danger-box).
 - A topic that only receives has no "Send a test message".
 - A test message goes to one place. When the channel has several that can receive, its page asks which one. With one, the row names it.
