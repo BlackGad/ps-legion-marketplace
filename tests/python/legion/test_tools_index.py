@@ -232,19 +232,24 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
     tool = next(tool for tool in catalog.tools if tool.id == "aaa")
     assert tool.command == "fourth-cli"
     assert tool.hooks.hint == ""
-    assert all(set(row["hooks"]) == {"hint"} for row in json.loads(content)["tools"])
+    for row in json.loads(content)["tools"]:
+        expected_hooks = {"hint", "approvalManifest"} if row["id"] == "codex" else {"hint"}
+        assert set(row["hooks"]) == expected_hooks
     projected = tool.plugin.model_dump(by_alias=True)
     assert all(projected[field] == arguments for field in PLUGIN_ARGUMENTS)
     assert all(key not in content for key in ("foundry", "overseerArgs", "overseerNameArgs", "SkillRoot", "legacyHookTrust"))
 
 
-def test_external_catalog_uses_only_the_hook_approval_hint() -> None:
+def test_external_catalog_uses_only_hook_approval_settings() -> None:
     catalog = json.loads((PLUGIN / "tools.json").read_bytes())
     codex = next(row for row in catalog["tools"] if row["id"] == "codex")
     hint = codex["hooks"]["hint"]
     codex["hooks"].update(threadEnv="CODEX_THREAD_ID", threadMeta="threadId", turnEnd=["hook_event_name", "Stop", "session_id"])
     parsed = ToolsCatalog.model_validate(catalog)
-    assert next(tool for tool in parsed.tools if tool.id == "codex").hooks.model_dump() == {"hint": hint}
+    assert next(tool for tool in parsed.tools if tool.id == "codex").hooks.model_dump() == {
+        "hint": hint,
+        "approval_manifest": ".codex-plugin/plugin.json",
+    }
 
 
 @pytest.mark.parametrize(("field", "value"), [("install", 42), ("marketplaceRemove", ["valid", None])])

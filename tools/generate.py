@@ -99,7 +99,7 @@ def render_tools_index(skills: Path) -> str:
             "command": tool.command,
             "configEnv": tool.config_env,
             "plugin": source["plugin"],
-            "hooks": {"hint": tool.hooks.hint},
+            "hooks": tool.hooks.model_dump(include={"hint", "approval_manifest"}, exclude_none=True, by_alias=True),
             "installHint": tool.install.hint,
         }
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.
@@ -132,9 +132,7 @@ def _hook_outputs(plugin: Path, catalog: bytes) -> dict[Path, bytes | None]:
             # A backslash in a Windows hook path is doubled in the JSON template.
             for match in re.findall(rb"\$\{?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}?(?:/|\\\\)hooks(?:/|\\\\)", body):
                 variable = match.decode("ascii")
-                # Codex's existing hook uses the Claude-compatible root variable. Keep the approved command text.
-                compatible_root = tool["id"] == "codex" and template.name == "codex-hooks.json" and variable == "CLAUDE_PLUGIN_ROOT"
-                if variable != root_env and not compatible_root:
+                if variable != root_env:
                     raise ValueError(f"{template.name} uses {variable} as the plugin root. Make it match plugin.rootEnv in tool.json ({root_env or 'unset'}).")
             copies[output] = body
     if any(not owner_path_safe(path, plugin) or (path.exists() and not path.is_file()) for path in copies):

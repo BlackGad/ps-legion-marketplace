@@ -437,10 +437,13 @@ class JsonListing(ToolModel):
     required_fields: dict[Text, Text] = Field(default_factory=dict)
 
 
+PluginManifestPath = Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")]
+
+
 class Plugin(ToolModel):
     default_config_dir: Optional[Annotated[str, Field(pattern=rf"^{NO_PARENT}~/[^:]+$")]] = None
     installed_root: Optional[Annotated[str, Field(pattern=rf"^(?![/\\]|[A-Za-z]:|~[/\\]){NO_PARENT}.+$")]] = None
-    manifest_path: Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")] = "plugin.json"
+    manifest_path: PluginManifestPath = "plugin.json"
     root_env: EnvironmentName | None = None
     marketplace_add: list[str]
     marketplace_add_ref: list[str]
@@ -460,6 +463,7 @@ class CatalogHooks(ToolModel):
     # Lifecycle commands read catalogs from other Legion releases.
     model_config = ConfigDict(extra="ignore")
     hint: str
+    approval_manifest: PluginManifestPath | None = None
 
 
 class Hooks(CatalogHooks):
