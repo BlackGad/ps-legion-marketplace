@@ -12,7 +12,7 @@
       "alpha"
     ]
   },
-  "roles": ["overseer", "member"],
+  "overseer": {"options": "overseer.options.json", "capabilities": ["start"]},
   "overseerArgs": [
     "--interactive",
     "space value"

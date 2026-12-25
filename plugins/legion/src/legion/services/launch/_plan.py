@@ -39,7 +39,7 @@ class LaunchPlan:
 
 
 def _session_plan(agent: Agent, saved: str, home: Path) -> tuple[str, list[str]]:
-    plan = getattr(load_skill(agent.tool, "plan.py"), "overseer_session", None)
+    plan = getattr(load_skill(agent.tool, "account.py"), "overseer_session", None)
     if plan is None:
         return "", []
     folder = _home.home_path(agent.config_dir, home)

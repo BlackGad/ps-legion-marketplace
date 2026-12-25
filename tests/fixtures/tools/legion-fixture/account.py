@@ -1,7 +1,5 @@
 """Sample client formats used by the fourth-tool rehearsal."""
 
-import json
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -37,10 +35,3 @@ def resume_arguments(session: str) -> list[str]:
 
 def overseer_session(saved: str, _folder: Path, _tool: object) -> tuple[str, list[str]]:
     return saved, resume_arguments(saved) if saved else []
-
-
-if __name__ == "__main__":
-    request = json.load(sys.stdin)
-    session = request["resume"]
-    args = resume_arguments(session) if session else ["work"]
-    print(json.dumps({"args": [*args, "--brief", request["brief"]], "stdin": "none", "fallback": request["report"] + ".stdout.md", **({"session": session} if session else {})}))

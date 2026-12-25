@@ -1,12 +1,4 @@
-"""
-Reads the dispatch request on stdin and prints the plan, including the session on resume.
-
-The dispatch planner uses only the standard library. Legion calls the Foundry formatter separately.
-"""
-
-import json
 import re
-import sys
 import tomllib
 from collections.abc import Callable, MutableMapping
 from pathlib import Path
@@ -16,7 +8,6 @@ if TYPE_CHECKING:
     from legion.core._settings_models import Provider, ToolDescriptor
     from legion.services.foundry import FoundryRecipe
 
-TEXT_FIELDS = ("brief", "report", "worktree")
 INTERACTIVE_MODES = ("resume", "--")
 NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "app-server", "mcp-server", "exec", "review"}
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -121,38 +112,3 @@ def describe_profile(file: Path, contents: str | None, _tool: "ToolDescriptor") 
 
 
 PROFILE = ("worker", "config.toml", "utf-8", PROFILE_ERROR, describe_profile)
-
-
-def read_request() -> dict:
-    try:
-        request = json.load(sys.stdin)
-    except ValueError:
-        sys.exit("request is not valid JSON")
-    if not isinstance(request, dict):
-        sys.exit("request must be a JSON object")
-    for name in TEXT_FIELDS:
-        if not isinstance(request.get(name), str) or not request[name]:
-            sys.exit(f"{name} must be a non-empty string")
-    for name in ("model", "resume"):
-        if name not in request:
-            sys.exit(f"{name} is required (a non-empty string or null)")
-        value = request[name]
-        if value is not None and (not isinstance(value, str) or not value):
-            sys.exit(f"{name} must be a non-empty string or null")
-    return request
-
-
-def plan(request: dict) -> dict:
-    # A member never loads the Legion server.
-    without_legion = [*LEGION_SERVER, "-c", "mcp_servers.legion.enabled=false"]
-    last = request["report"] + ".last.md"
-    model = ["-m", request["model"]] if request["model"] else []
-    if request["resume"]:
-        args = [*without_legion, "exec", "resume", *model, "--dangerously-bypass-approvals-and-sandbox", "-o", last, request["resume"], "-"]
-    else:
-        args = [*without_legion, "exec", *model, "--dangerously-bypass-approvals-and-sandbox", "-C", request["worktree"], "-o", last, "-"]
-    return {"args": args, "stdin": "brief", "fallback": last, **({"session": request["resume"]} if request["resume"] else {})}
-
-
-if __name__ == "__main__":
-    print(json.dumps(plan(read_request())))

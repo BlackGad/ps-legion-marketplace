@@ -219,6 +219,8 @@ All scopes require the caller's Guardian session and a completed read of its cur
 
 ### Dispatch and strategy
 
+Legion discovers tool roles and placement capabilities from the packaged skills. Member dispatch reads the account tool's saved `tool_options.member` choices when it starts or resumes a run. See [Tool roles and options](docs/design/tool-roles.md#options).
+
 Dispatch admission and close wait up to 5 seconds for the repository guard. Manual and automatic collection wait up to 60 seconds. Result transfer and cleanup leave the guard free for strategy writes. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`.
 
 Dispatch, collect, abandon and close require the calling Guardian session to have read the current base and the relevant place. For settlement, use the repository recorded on the run. An authorized Guardian can retry an interrupted dispatch with the same ID and inputs and get the existing receipt with `skip: true` before preflight. Different inputs return `dispatch <id> exists with other inputs; choose a new id`. Close refuses with `unknown dispatch <id>` or `dispatch <id> is still <state>` for a run that is starting or running. An unsettled dispatch reserves its worktree and outputs until settlement clears. Close directs the caller to `legion mcp dispatch -p action collect -p id <id>` while settlement is pending.

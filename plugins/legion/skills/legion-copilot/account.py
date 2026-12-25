@@ -1,12 +1,5 @@
-"""
-Dispatch plan for Legion: reads the request JSON on stdin, prints the {args, stdin, fallback, session} plan.
-
-The dispatch planner uses only the standard library. Legion calls the Foundry renderer separately.
-"""
-
 import json
 import re
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -15,7 +8,6 @@ if TYPE_CHECKING:
     from legion.core._settings_models import Provider, ToolDescriptor
     from legion.services.foundry import FoundryRecipe
 
-TEXT_FIELDS = ("brief", "report", "worktree", "run")
 INTERACTIVE_MODES = ("--resume", "--continue", "-i", "--interactive")
 NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "--print", "-p"}
 PROFILE = None
@@ -77,43 +69,3 @@ FOUNDRY: "FoundryRecipe" = {
     "temporary_env": "COPILOT_PROVIDERS_CONFIG",
     "render_temporary": foundry_providers,
 }
-
-
-def read_request() -> dict:
-    try:
-        request = json.load(sys.stdin)
-    except ValueError:
-        sys.exit("request is not valid JSON")
-    if not isinstance(request, dict):
-        sys.exit("request must be a JSON object")
-    for name in TEXT_FIELDS:
-        if not isinstance(request.get(name), str) or not request[name]:
-            sys.exit(f"{name} must be a non-empty string")
-    for name in ("model", "resume"):
-        if name not in request:
-            sys.exit(f"{name} is required (a non-empty string or null)")
-        value = request[name]
-        if value is not None and (not isinstance(value, str) or not value):
-            sys.exit(f"{name} must be a non-empty string or null")
-    return request
-
-
-def plan(request: dict) -> dict:
-    resume = request["resume"]
-    session = resume or str(uuid4())
-    if resume:
-        descriptor = json.loads(Path(__file__).with_name("tool.json").read_bytes())
-        session_arg = descriptor["memberResume"]["argumentPrefix"] + session
-    else:
-        session_arg = f"--session-id={session}"
-    model = ["--model", request["model"]] if request["model"] else []
-    words = f"Read the staged brief at {request['brief']} to the end and follow its task. If a read is refused, name the refused path in the report at {request['report']}."
-    if resume:
-        words = "This reopened session has a new task and a new staged brief. " + words
-    directories = [f"--add-dir={path}" for path in [request["run"], *request.get("member_skills", [])]]
-    args = [session_arg, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", *directories, "--disable-mcp-server", "legion"]
-    return {"args": args, "stdin": "none", "fallback": request["report"] + ".stdout.md", "session": session}
-
-
-if __name__ == "__main__":
-    print(json.dumps(plan(read_request())))

@@ -2,12 +2,12 @@
 
 This document says how a tool's skill describes what the tool can do in each role, how Legion calls the skill's code and how the owner's options reach it. [Tools, roles and accounts](tools.md) says what a tool must offer and how to add one.
 
-**Built** means the code does this. **Not built** is approved design. Except where a part says Built, everything here is not built.
+**Built** means the code does this. **Not built** is approved design. The manifest, discovery, member start and member options are **Built**. The overseer calls and the Options page are **Not built**.
 
 ## The idea
 
 - A tool has one or both roles. An **overseer** talks to the owner in a window. A **member** does one task without a window.
-- Everything special to a tool lives in its own skill folder. Legion calls the skill's scripts and knows no tool by name.
+- Each skill supplies its member command. Legion calls the skill without using the tool name to choose how the command is formed.
 - Legion and a role script share only JSON. The script imports nothing from Legion or from another skill. Some [other code of a skill](#what-stays-inside-legion-for-now) still runs inside Legion.
 - A script forms the command line. Legion starts it, so starting, stopping, logs and time limits have one home for every tool and place.
 
@@ -31,13 +31,14 @@ flowchart LR
 
 ## The manifest
 
-`tool.json` has one section for each role. A tool without a section does not have that role. The sections replace the list `roles` and the fields `overseerArgs`, `overseerNameArgs`, `inboxQueueArgs`, `hooks.letterWake`, `install.container` and `install.sshSystems`. `memberResume` stays, because Legion checks a continued session where the member runs.
+`tool.json` has one section for each role. A tool without a section does not have that role. The member section names the script, schema and capabilities. The overseer section names the schema and capabilities. The launcher uses `overseerArgs` and `overseerNameArgs`. The current wake paths use `inboxQueueArgs` and `hooks.letterWake`. Legion uses `memberResume` to check a continued session where the member runs.
+
+**Not built.** The overseer section will name the script for starting and waking windows.
 
 ```json
 {
   "id": "quill",
   "overseer": {
-    "script": "overseer.py",
     "options": "overseer.options.json",
     "capabilities": ["start", "wake"]
   },
@@ -49,7 +50,7 @@ flowchart LR
 }
 ```
 
-A capability says what the tool can do, as a list of words like the [capabilities of a channel](post.md#capabilities). An option is what the owner chooses. A capability is in the manifest only when Legion reads it:
+A capability says what the tool can do, as a list of words like the [capabilities of a channel](post.md#capabilities). An option is what the owner chooses. Legion uses the capabilities below. The current wake paths read the hook or command fields in the same manifest.
 
 | Role | Capability | Legion uses it to | Without it |
 | --- | --- | --- | --- |
@@ -81,7 +82,7 @@ Tools and channels are found in the same way. Legion looks in the skills folder 
 | `channel.json` | A [channel](post.md#a-channel-from-a-skill) |
 | Neither | A skill that only agents read. The tools find it themselves |
 
-The ID in the manifest matches the folder name. **Built** for channels. Tools are found through the generated list `tools.json`.
+The ID in the manifest matches the folder name.
 
 `tools.json` stays as the catalog for installing, updating, checking and removing plugins, here and on workers. Install and update can read it from a version whose files are not on this computer yet. It also names the version of the knowledge plugin. Nothing else finds a tool through it.
 
@@ -89,7 +90,7 @@ Each account has a copy of the same skills in its plugin. There the agent reads 
 
 ## Calling a script
 
-Legion runs the script as its own program with its own Python: `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for the member's script, today `plan.py`, with a different request.
+Legion runs the script as its own program with its own Python: `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for member start.
 
 A script is one file. It uses only the standard library and pydantic.
 
@@ -142,6 +143,8 @@ Names inside the run folder are fixed:
 
 ### A window opens
 
+**Not built.**
+
 ```json
 {
   "call": "start",
@@ -176,6 +179,8 @@ The chat was continued only when the answer has the same ID. When the old chat c
 Legion asks after it has admitted the channels, and before it saves a new Guardian or records the conversation. The step of pairing that still needs a key opens no window and asks nothing. Legion adds the words that carry the launch ID in front.
 
 ### Something arrived
+
+**Not built.**
 
 ```json
 {"call": "wake", "profile": "/abs/profile", "launch": "<launch id>", "thread": "<id>", "message": "A letter arrived. Read it with inbox and take it before working."}
@@ -230,7 +235,7 @@ Options belong to a tool and a role. They are the same for every account of that
 
 ### In the skill
 
-Each script has one pydantic class for its options, `OverseerOptions` or `MemberOptions`. The class exists even when it is empty. An empty class changes nothing about how the tool starts. So a new option changes this one file of this one skill:
+Each member script has a pydantic `MemberOptions` class. The class exists even when it is empty. Overseers have empty schemas. **Not built.** The overseer script will define `OverseerOptions`. An empty class changes nothing about how the tool starts. So a new option changes this one file of this one skill:
 
 ```python
 class MemberOptions(BaseModel):
@@ -246,7 +251,7 @@ def start(request: dict, options: MemberOptions) -> dict:
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
 - An option about rights has the most careful choice that works as its default. The first one changes accounts that work without questions today. Before it is built, the owner decides what it does in a container and on a worker, and what happens where a place cannot keep the choice.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
-- On the owner's computer Legion reads the schema file. It does not load the class to draw a page or to check a value. When it cannot read the file, it passes no options. The script then uses its defaults, and the page says so.
+- On the owner's computer Legion reads the schema file. It does not load the class to draw a page or to check a value. When it cannot read the file, it passes no options. The script uses its defaults.
 
 ### On the way to the script
 
@@ -260,15 +265,15 @@ flowchart LR
 
 Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part.
 
-The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
+A saved member choice applies to the next start, including a resumed run. Running members keep their choices. **Not built.** The [Options page](visual-identity.md#options) will let the owner change choices.
 
-Legion saves only choices that differ from the default, in `tool_options` in `personalisation.json`:
+Legion reads choices from `tool_options` in `personalisation.json`:
 
 ```json
 {"tool_options": {"member": {"quill": {"mode": "full rights"}}}}
 ```
 
-After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The entry goes away when the owner next saves an option.
+After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default. **Not built.** The Options page explains the fallback and clears that entry when the owner next saves an option.
 
 ### Places
 
@@ -297,7 +302,7 @@ The two role sections, the three calls and the options stay the same for an app.
 The rule of JSON only holds for the role scripts. These parts of a skill still run inside Legion's own program and use its classes. They work and are separate steps:
 
 - `limits.py` and the reader of a member's output
-- the account part of today's `plan.py`: profile settings, plugin checks, Foundry, the words that carry the launch ID, the lists of launch modes for `legion run` and the reader of a session ID. When both role scripts exist, this rest is named `account.py`
+- `account.py`: profile settings, plugin checks, Foundry, the words that carry the launch ID, the lists of launch modes for `legion run`, the reader of a session ID and the arguments that reopen a window
 - the [part of a channel skill](post.md#a-channel-from-a-skill), which works with streams of files
 
 ## What must stay true
@@ -306,4 +311,4 @@ The rule of JSON only holds for the role scripts. These parts of a skill still r
 - Shared code does not know how a tool is woken or which options it has.
 - A failed or missing `wake` loses no letter.
 - A member gets no new way to reach Legion. The [member boundary](members.md) stays.
-- The example tool of the tests has both roles and one real option. The tests follow the option from the page to the command line. One more example has only `overseer` with `wake`, and one has only `member`.
+- The example tool of the tests has both roles and one member option. The tests follow the choice from settings to the command line. The tool guide gives examples for each role on its own. **Not built.** Options page coverage and an overseer example with only `wake`.

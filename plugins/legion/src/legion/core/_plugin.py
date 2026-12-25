@@ -21,23 +21,20 @@ class PackagedToolsError(ValueError):
 
 def packaged_skills(root: Path | None = None) -> dict[str, Path]:
     root = PLUGIN_ROOT if root is None else root
-    index = root / "tools.json"
     try:
-        if not owner_path_safe(index, root):
-            raise ValueError
-        data = json.loads(index.read_bytes())
-        if type(data["schemaVersion"]) is not int or data["schemaVersion"] != 1 or not isinstance(data["tools"], list) or not data["tools"]:
-            raise ValueError
         skills: dict[str, Path] = {}
-        for entry in data["tools"]:
-            tool = entry["id"]
-            if not isinstance(tool, str) or not re.fullmatch(NAME_PATTERN, tool) or tool in skills:
+        for path in sorted((root / "skills").glob("legion-*/tool.json")):
+            folder = path.parent
+            tool = folder.name.removeprefix("legion-")
+            if not re.fullmatch(NAME_PATTERN, tool):
                 raise ValueError
-            folder = root / "skills" / f"legion-{tool}"
+            skill_file(folder, path.name)
             skill_file(folder, "SKILL.md")
             skills[tool] = folder
+        if not skills:
+            raise ValueError
         return skills
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError):
         raise PackagedToolsError(UPDATE_PLUGIN) from None
 
 
@@ -51,7 +48,7 @@ def skill_file(folder: Path, name: str) -> Path:
 def tool_file(tool: str, name: str) -> Path:
     folder = packaged_skills().get(tool)
     if folder is None:
-        raise PackagedToolsError(f"Tool {tool!r} is missing from Legion's packaged index. Please run legion update and restart the session.")
+        raise PackagedToolsError(f"Tool {tool!r} is missing from Legion's packaged skills. Please run legion update and restart the session.")
     return skill_file(folder, name)
 
 

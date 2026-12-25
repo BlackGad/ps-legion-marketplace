@@ -209,7 +209,6 @@ def _fixed_files(definition: Path) -> dict[str, bytes]:
     files = {name: (definition / name).read_bytes() for name in ("Dockerfile", "guest.py", "check.sh")}
     files["check.sh"] = files["check.sh"].replace(b"\r\n", b"\n")
     files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
-    files["tools.json"] = (PLUGIN_ROOT / "tools.json").read_bytes()
     for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in folder.rglob("*"):
             relative = path.relative_to(folder)

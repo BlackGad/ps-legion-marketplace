@@ -1,12 +1,5 @@
-"""
-Reads the dispatch request on stdin and prints the plan, including the session on resume.
-
-Standard library only. It never starts the tool and never sees credentials.
-"""
-
 import json
 import re
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,7 +9,6 @@ if TYPE_CHECKING:
     from legion.core._settings_models import Provider, ToolDescriptor
     from legion.services.foundry import FoundryRecipe
 
-TEXT_FIELDS = ("brief", "report", "worktree")
 INTERACTIVE_MODES = ("--resume", "-r", "--continue", "-c")
 NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "--print", "-p"}
 FOUNDRY_ERROR = "settings.json is not valid JSON; fix or remove it"
@@ -131,43 +123,3 @@ def describe_profile(file: Path, contents: str | None, tool: "ToolDescriptor") -
 
 
 PROFILE = ("local", "settings.json", None, "Use a readable, writable Claude settings.json with valid JSON", describe_profile)
-
-
-def read_request() -> dict:
-    try:
-        request = json.load(sys.stdin)
-    except ValueError:
-        sys.exit("request is not valid JSON")
-    if not isinstance(request, dict):
-        sys.exit("request must be a JSON object")
-    for name in TEXT_FIELDS:
-        if not isinstance(request.get(name), str) or not request[name]:
-            sys.exit(f"{name} must be a non-empty string")
-    for name in ("model", "resume"):
-        if name not in request:
-            sys.exit(f"{name} is required (a non-empty string or null)")
-        value = request[name]
-        if value is not None and (not isinstance(value, str) or not value):
-            sys.exit(f"{name} must be a non-empty string or null")
-    return request
-
-
-def plan(request: dict) -> dict:
-    model = ["--model", request["model"]] if request["model"] else []
-    resume = ["--resume", request["resume"]] if request["resume"] else []
-    args = [
-        "-p",
-        *model,
-        "--permission-mode",
-        "bypassPermissions",
-        "--strict-mcp-config",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        *resume,
-    ]
-    return {"args": args, "stdin": "brief", "fallback": request["report"] + ".stdout.md", **({"session": request["resume"]} if resume else {})}
-
-
-if __name__ == "__main__":
-    print(json.dumps(plan(read_request())))

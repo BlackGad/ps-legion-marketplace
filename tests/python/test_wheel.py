@@ -86,9 +86,9 @@ assert (PLUGIN_ROOT / "containment/Dockerfile.base").is_file()
 assert b"\\r\\n" not in (PLUGIN_ROOT / "containment/check.sh").read_bytes()
 for tool in tools:
     skill = PLUGIN_ROOT / f"skills/legion-{tool.id}"
-    for name in ("SKILL.md", "plan.py", "limits.py"):
+    for name in ("SKILL.md", "account.py", "limits.py", "member.py", "member.options.json", "overseer.options.json"):
         assert (skill / name).is_file()
-    if tool.install.container:
+    if tool.member and "container" in tool.member.capabilities:
         assert (skill / "Dockerfile").is_file()
 assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()
 assert (PLUGIN_ROOT / "hooks/session_start.py").is_file()

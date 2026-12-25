@@ -32,7 +32,7 @@ class FoundryRecipe(TypedDict, total=False):
 
 
 def recipe(tool: str) -> FoundryRecipe:
-    foundry: FoundryRecipe | None = getattr(load_skill(tool, "plan.py"), "FOUNDRY", None)
+    foundry: FoundryRecipe | None = getattr(load_skill(tool, "account.py"), "FOUNDRY", None)
     if foundry is None:
         raise ValueError(f"tool '{tool}' does not support Foundry")
     return foundry

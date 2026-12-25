@@ -100,7 +100,7 @@ def external_dispatch(action: str, value: str) -> Iterator[None]:
     real_builtin_open = builtins.open
 
     def planner(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-        if str(command[-1]).endswith("plan.py"):
+        if str(command[-1]).endswith("member.py"):
             assert command[1:4] == ["-I", "-X", "utf8"]
             expected = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" and "SYSTEMROOT" in os.environ else {}
             assert kwargs["env"] == expected

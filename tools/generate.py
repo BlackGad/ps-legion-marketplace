@@ -2,15 +2,18 @@
 
 import json
 import re
+import runpy
 from pathlib import Path
 from typing import Optional
 
 import click
+from pydantic import BaseModel
 from pydantic_core import from_json
 
 from legion.core import _schemas
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe
+from legion.core._plugin import skill_file
 from legion.core._settings_models import (
     HelpersCatalog,
     ToolDescriptor,
@@ -140,8 +143,26 @@ def _hook_outputs(plugin: Path, catalog: bytes) -> dict[Path, bytes | None]:
     return copies
 
 
+def _member_schemas(skills: Path) -> dict[Path, bytes]:
+    outputs: dict[Path, bytes] = {}
+    for descriptor in _descriptor_paths(skills, "tool.json"):
+        tool = ToolDescriptor.model_validate_json(read_text(descriptor))
+        if tool.member is None:
+            continue
+        folder = descriptor.parent
+        script = skill_file(folder, tool.member.script)
+        output = folder / tool.member.options
+        if output == descriptor or not owner_path_safe(output, skills.parent) or (output.exists() and not output.is_file()):
+            raise ValueError(f"invalid member options schema path: {output}")
+        options = runpy.run_path(str(script)).get("MemberOptions")
+        if not isinstance(options, type) or not issubclass(options, BaseModel):
+            raise TypeError(f"{script} needs a MemberOptions model")
+        outputs[output] = (json.dumps(options.model_json_schema(), ensure_ascii=False, indent=2) + "\n").encode()
+    return outputs
+
+
 @click.command()
-@click.option("--check", is_flag=True, help="Check the tools indexes, native hooks and bootstrap copies without writing files.")
+@click.option("--check", is_flag=True, help="Check the tools indexes, native hooks, member options schemas and bootstrap copies without writing files.")
 def main(check: bool) -> None:
     try:
         content = render_tools_index(PLUGIN_ROOT / "skills").encode("utf-8")
@@ -157,6 +178,7 @@ def main(check: bool) -> None:
             if not copy.is_file() or copy.read_text(encoding="utf-8") != script:
                 outputs.append((copy, script.encode(), f"bootstrap copy {name}"))
         outputs.extend(((scripts, script_index, "repository tools index"), (index, content, "tools index")))
+        outputs.extend((path, data, f"member options schema for {path.parent.name}") for path, data in _member_schemas(PLUGIN_ROOT / "skills").items())
         if not check:
             _schemas.main(PLUGIN_ROOT / "schemas")
         for path, data, label in outputs:
@@ -171,7 +193,7 @@ def main(check: bool) -> None:
             else:
                 atomic_write_bytes(path, data, keep_mode=False, add_mode=0o644)
             click.echo(f"{'removed' if data is None else 'updated'}: {label}")
-    except (OSError, ValueError) as error:
+    except (OSError, TypeError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 
 

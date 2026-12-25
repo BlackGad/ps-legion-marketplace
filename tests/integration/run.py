@@ -699,8 +699,14 @@ class Runner:
             self.log.append(json.dumps(servers))
             require(codex_legion_server(servers) is not None, "Codex does not list a connected legion MCP server with the status tool")
             # A member launch carries the pairs the skill plans before its subcommand, and the same probe finds no legion server.
-            request = json.dumps({"brief": "b", "report": "r", "worktree": "w", "run": "d", "model": None, "resume": None})
-            member = json.loads(self.run([sys.executable, "-I", str(self.checkout / "plugins/legion/skills/legion-codex/plan.py")], answers=request))["args"]
+            request = json.dumps({"call": "start", "run": str(self.work), "model": None, "resume": None, "options": {}})
+            plugin = self.checkout / "plugins/legion"
+            member = json.loads(
+                self.run(
+                    [str(self.uv), "run", "--project", str(plugin), "--frozen", "--quiet", "python", "-I", "-X", "utf8", str(plugin / "skills/legion-codex/member.py")],
+                    answers=request,
+                )
+            )["args"]
             servers = probe_codex_mcp([self.command("codex"), *member[: member.index("exec")], "app-server"], env, self.work, CODEX_MEMBER_PROBE_SECONDS)
             self.log.append(json.dumps(servers))
             problem = codex_member_legion_problem(servers)
