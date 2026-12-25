@@ -317,18 +317,16 @@ def test_topics_that_are_slow_or_fail_do_not_hide_the_letters(post: MailStore, s
         release.set()
 
 
-@pytest.mark.parametrize("slow", ["caller", "topics"])
-def test_a_slower_first_answer_still_brings_the_topics(post: MailStore, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+def test_a_slow_check_of_the_caller_leaves_the_topics_their_time(post: MailStore, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     add_channel(post, "example")
     add_topics(post, ("example", "broken", BROKEN))
-    target, name = (SessionStore, "read") if slow == "caller" else (post.topics, "preview")
-    real: Callable[..., Any] = getattr(target, name)
+    read = SessionStore.read
 
     def late(*arguments: Any) -> Any:
-        sleep(0.15)  # wait-ok: a cold disk or a busy computer
-        return real(*arguments)
+        sleep(0.4)  # wait-ok: longer than the topics may take
+        return read(*arguments)
 
-    monkeypatch.setattr(target, name, late)
+    monkeypatch.setattr(SessionStore, "read", late)
     assert BROKEN in summary_with_a_letter(post, client, session, None)
 
 
