@@ -42,7 +42,7 @@ def connect(channels: ChannelClient, client: TestClient, *, menu: bool = True) -
     return key
 
 
-def items(channels: ChannelClient) -> tuple[MenuItem, ...]:
+def items(channels: ChannelClient) -> list[MenuItem]:
     return found(channels).channel.menu
 
 
@@ -67,7 +67,7 @@ def test_owner_adds_an_item_and_writes_its_text(monkeypatch: pytest.MonkeyPatch,
     output = drive(monkeypatch, tmp_path, write)
 
     assert "Fern / menu" in output
-    assert items(channels) == (MenuItem(command="review", description="Check the pull requests", action="message", text="Look at them all."),)
+    assert items(channels) == [MenuItem(command="review", description="Check the pull requests", action="message", text="Look at them all.")]
 
 
 def test_a_reserved_command_has_its_own_action_and_no_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -99,7 +99,7 @@ def test_owner_changes_and_deletes_an_item(monkeypatch: pytest.MonkeyPatch, tmp_
 
     drive(monkeypatch, tmp_path, change)
 
-    assert items(channels) == ()
+    assert items(channels) == []
 
 
 def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -122,7 +122,7 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
 
     drive(monkeypatch, tmp_path, change)
 
-    assert items(channels) == ()
+    assert items(channels) == []
 
 
 def test_a_channel_without_a_menu_shows_no_section(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:

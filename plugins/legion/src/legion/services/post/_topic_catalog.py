@@ -203,7 +203,7 @@ class TopicCatalog:
                         queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
                         queued = True
         # A new place knows no menu yet.
-        shown = () if previous.place != channel.place else previous.shown_menu
+        shown = [] if previous.place != channel.place else previous.shown_menu
         if channel.has_menu and channel.shown_menu != shown:
             queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
             queued = True
@@ -282,16 +282,14 @@ class TopicCatalog:
         queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
         return True
 
-    def remove_topic(self, channel: str, topic: str | None) -> None:
+    def remove_topic(self, channel: str, topic: str) -> None:
         with self.index.transaction() as db:
             item = self.topic(db, channel, topic)
             if item is None:
                 return
-            if topic is not None:
-                queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
-            db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic or ""])
-        if topic is not None:
-            self.signal(channel)
+            queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
+            db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
+        self.signal(channel)
 
     def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> None:
         # `agreed` names the topics that the owner saw: nothing is removed when there are more now.

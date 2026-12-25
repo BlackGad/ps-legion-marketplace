@@ -33,6 +33,7 @@ CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tu
     ("From Legion", "outgoing", ("text", "files", "emojis")),
     ("Modes", "modes", ("simple", "topics")),
 )
+DELETED_TOPIC = "a deleted topic"
 _LABEL_WIDTH = 14
 
 
@@ -207,7 +208,7 @@ def entry_place(channel: ChannelOverview, entry: Entry) -> str:
     topic = next((topic for topic in places(channel) if topic.id == entry.topic), None)
     if topic is not None:
         return topic_label(channel, topic)
-    return "a deleted topic"
+    return DELETED_TOPIC
 
 
 def change_text(entry: Entry) -> str:
@@ -229,7 +230,11 @@ def failed_actions[T](channel: ChannelOverview, entries: list[Entry], resend: Ca
     actions = []
     for entry in entries:
         what = entry_place(channel, entry) if entry.kind == "message" else change_text(entry)
-        cells = [Cell(what), Cell(failure_text(entry), role="low"), Cell("Send again", role="hint")]
+        cells = [Cell(what), Cell(failure_text(entry), role="low")]
+        if entry.kind == "message" and what == DELETED_TOPIC:
+            actions.append(Action(f"entry:{entry.id}", Cell(entry_time(entry)), None, cells))
+            continue
+        cells.append(Cell("Send again", role="hint"))
         actions.append(Action(f"entry:{entry.id}", Cell(entry_time(entry)), partial(resend, entry.id), cells, enter="Send again"))
     return actions
 

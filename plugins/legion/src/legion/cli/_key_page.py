@@ -15,6 +15,7 @@ from legion.host._program_data import ProgramAccess
 from legion.services.post import PostError
 
 
+KEY_CHANGED = "The key was changed in another window."
 _LEFT = "The channel stays. A new key can be made on its page."
 
 
@@ -44,7 +45,7 @@ class KeyPage:
             if channel is None:
                 result = KeyWait(message="This channel was deleted.")
             elif channel.key_issued != access.issued:
-                result = KeyWait(message="The key was changed in another window.")
+                result = KeyWait(message=KEY_CHANGED)
             elif channel.state == "connected":
                 result = KeyWait(connected=True)
             elif channel.state == "expired":

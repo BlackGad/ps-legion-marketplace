@@ -43,7 +43,7 @@ def places(owner: TestClient, tmp_path: Path, access: dict[str, str]) -> Path:
     repository = tmp_path / "blog"
     repository.mkdir()
     assert save_topic(owner, "talk", "Talk", **_TALK) == 204
-    assert save_topic(owner, "follow", "Follow", purpose="follow", repositories={"action": "only", "value": str(repository)}) == 204
+    assert save_topic(owner, "follow", "Follow", purpose="follow", repositories={"action": "add", "value": str(repository)}) == 204
     assert save_topic(owner, "leave", "Leave", purpose="leave", repositories={"action": "only", "value": str(repository)}) == 204
     settle(owner, access)
     return repository

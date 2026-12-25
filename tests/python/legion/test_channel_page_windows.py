@@ -13,6 +13,7 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
     Channel,
     MailStore,
+    PostError,
     Topic,
 )
 from post_fixtures import mailbox
@@ -82,6 +83,47 @@ def test_a_new_purpose_left_unfinished_keeps_the_old_one(monkeypatch: pytest.Mon
 
     drive(monkeypatch, tmp_path, act)
     assert topics(store) == before
+
+
+def test_leaving_the_first_purpose_changes_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
+    add(channels, client)
+    saved = Topic(name="Fern", **_FILTERED)
+
+    def act(screen: Screen) -> None:
+        screen.step(_TOPIC, "not used yet")
+        screen.step(ENTER, "What is it for?")
+        screen.step(ENTER, "Which Guardian?")
+        store.catalog.save_topic("fern", saved)
+        screen.step(ESC, "What to send")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, act)
+    assert topics(store) == {None: saved}
+
+
+def test_an_old_single_choice_does_not_replace_the_lists_of_a_new_purpose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
+    add(channels, client)
+    store.catalog.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"stone"})))
+    saved = Topic(name="Fern", **_FILTERED)
+
+    def act(screen: Screen) -> None:
+        screen.step(_TOPIC, "Talk with a Guardian")
+        screen.step(DOWN + ENTER, "Which Guardian?")
+        store.catalog.save_topic("fern", saved)
+        screen.step(ENTER, "This topic is used for something else now.")
+        screen.press(ESC + ESC)
+
+    drive(monkeypatch, tmp_path, act)
+    assert topics(store) == {None: saved}
+
+
+def test_a_test_message_is_not_sent_when_its_place_became_the_whole_channel(client: TestClient, channels: ChannelClient, store: MailStore) -> None:
+    add(channels, client, mode="topics", both=True)
+    store.catalog.save_topic("fern", Topic(name="Fern", purpose="follow"))
+    store.catalog.save_channel(config(store).model_copy(update={"mode": "simple"}))
+    with pytest.raises(PostError, match="cannot receive a message any more"):
+        channels.send_test("fern", None, "topics")
+    assert queued(store) == []
 
 
 def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:

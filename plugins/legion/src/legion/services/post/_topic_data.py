@@ -64,7 +64,7 @@ class Channel(PostData):
     writer: str | None = None
     place: str | None = None
     own_program: bool = False
-    menu: tuple[MenuItem, ...] = ()
+    menu: list[MenuItem] = []
 
     @property
     def has_menu(self) -> bool:
@@ -72,8 +72,8 @@ class Channel(PostData):
         return "menu" in self.capabilities.incoming and "text" in self.capabilities.outgoing
 
     @property
-    def shown_menu(self) -> tuple[ProgramMenuItem, ...]:
-        return tuple(ProgramMenuItem(name=item.command, text=item.description) for item in self.menu) if self.has_menu else ()
+    def shown_menu(self) -> list[ProgramMenuItem]:
+        return [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu] if self.has_menu else []
 
 
 class Topic(PostData):
@@ -155,7 +155,7 @@ class Command(PostData):
     topic: str | None = None
     name: str | None = None
     mode: Mode | None = None
-    items: tuple[ProgramMenuItem, ...] | None = None
+    items: list[ProgramMenuItem] | None = None
 
 
 class Result(PostData):

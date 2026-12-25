@@ -61,7 +61,7 @@ A new topic has no purpose and carries nothing. Only purposes that the channel c
 | Only from Legion | Follow the work |
 | Only to Legion | Leave messages for a repository |
 
-A new purpose replaces the old one when what it needs is chosen. Until then the old one stays, and choosing the present purpose again changes nothing. A topic without a purpose can be left unfinished.
+A new purpose replaces the old one when what it needs is chosen. Until then the old one stays, and choosing the present purpose again changes nothing.
 
 If a capability goes away later, a purpose that needs it stops and `legion` names what to switch on. Messages that still wait for it fail. The rest of the topic can still be changed.
 
@@ -894,9 +894,9 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409 |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
-| `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic. Omit `id` to remove the topic outside the named topics |
+| `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic |
 | `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
-| `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics |
+| `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics. `mode` is the mode that the owner saw. If it changed, nothing is sent |
 
 ## Service boundary and extension
 

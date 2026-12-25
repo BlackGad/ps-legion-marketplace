@@ -13,6 +13,7 @@ from legion.services.post import (
     ChannelChange,
     ChannelOverview,
     Ends,
+    Mode,
     TopicChange,
 )
 
@@ -64,8 +65,8 @@ class ChannelClient:
         with self.client.request("POST", f"{CHANNELS}/{channel}/entries/{entry}/resend"):
             pass
 
-    def send_test(self, channel: str, topic: str | None) -> None:
-        with self.client.request("POST", f"{CHANNELS}/{channel}/test", content=TestMessage(topic=topic).model_dump_json().encode()):
+    def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:
+        with self.client.request("POST", f"{CHANNELS}/{channel}/test", content=TestMessage(topic=topic, mode=mode).model_dump_json().encode()):
             pass
 
 

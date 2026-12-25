@@ -20,10 +20,10 @@ class MenuChange(PostData):
     action: MenuAction | None = None
     text: str | None = None  # Empty text clears it.
 
-    def apply(self, items: tuple[MenuItem, ...]) -> tuple[MenuItem, ...]:
+    def apply(self, items: list[MenuItem]) -> list[MenuItem]:
         old = next((item for item in items if item.command == self.command), None)
         if self.remove:
-            return tuple(item for item in items if item is not old)
+            return [item for item in items if item is not old]
         if self.add and old is not None:
             raise PostError("The menu already has this command")
         if not self.add and old is None:
@@ -40,4 +40,4 @@ class MenuChange(PostData):
             item = MenuItem.model_validate(values)
         except ValidationError:
             raise PostError("A command has up to 32 small letters, digits or underscores, and needs a description") from None
-        return (*items, item) if old is None else tuple(item if saved is old else saved for saved in items)
+        return [*items, item] if old is None else [item if saved is old else saved for saved in items]
