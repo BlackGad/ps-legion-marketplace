@@ -76,7 +76,14 @@ class Inbox:
         other_count = len(rows) - len(attention)
         selected = attention + [row for row in rows if not row.reason] if query.action == "all" else attention
         visible = selected if owner and query.action == "list" else selected[:INBOX_LIMIT]
-        return InboxListing(letters=visible, total=len(selected), other_count=other_count, keep_days=self.post.finished_days())
+        return InboxListing(
+            letters=visible,
+            total=len(selected),
+            other_count=other_count,
+            keep_days=self.post.finished_days(),
+            read_at=read_at if owner else None,
+            outgoing_count=self.post.outgoing.waiting_count(read_at) if owner and query.action == "list" else 0,
+        )
 
     def current(self, letter_id: str) -> InboxRow | None:
         return next(self.rows(self.post.inbox_envelopes(letter_id=letter_id)), None)

@@ -38,6 +38,7 @@ class LegionCommandPlanner:
         self._finishing = finishing
         self._checkout_root = source.checkout / "plugins/legion" if source.checkout else None
         self._stamp = VersionStamp(home)
+        self.replaces_command = False
 
     def record_found(self, copy: _targets.PluginCopy) -> None:
         self._found.append(copy)
@@ -45,7 +46,7 @@ class LegionCommandPlanner:
     def record_installed(self, copy: _targets.PluginCopy) -> None:
         self._installed.append(copy)
 
-    def add_steps(self, *, fallback: bool, plugins_may_change: bool) -> None:
+    def add_steps(self, *, fallback: bool, plugins_may_change: bool) -> list[Path]:
         changes, home, source = self._changes, self._home, self._source
         updating = changes.name == "update"
         if fallback and source.explicit and not source.checkout:
@@ -62,11 +63,11 @@ class LegionCommandPlanner:
             elif plugins_may_change or fallback or self._found:
                 error = _uv_tool.UvToolError(_uv_tool.UV_MISSING)
                 changes.steps.append(Step(_uv_tool.UV_MISSING, COMMAND_TARGET, home, partial(raise_error, error)))
-            return
+            return []
         if not (fallback or (self._found if updating else self._installed) or plugins_may_change):
             if not updating:
                 changes.notices.append("skip: legion command (no successful plugin copy)")
-            return
+            return []
         expected_root = self._checkout_root or (_newest(self._found).root if self._found else PLUGIN_ROOT)
         receipt = f"{self._checkout_root}\n{source.digest}" if self._checkout_root else None
         try:
@@ -74,12 +75,14 @@ class LegionCommandPlanner:
         except _run.CommandTimeoutError:
             raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
         conditional = plugins_may_change and self._checkout_root is None
-        if updating and (plan.replace or conditional):
-            for warning in _uv_tool.dispatch_stop_warnings(home):
-                click.echo(warning, err=True)
+        self.replaces_command = plan.replace or conditional
         if notice := plan.notice:
             changes.notices.append(notice)
         self._add_command_steps(plan, expected_root, fallback=fallback, conditional=conditional)
+        roots = [expected_root] if plan.replace else []
+        if conditional:
+            roots.extend(copy.root for copy in self._found if copy.version != plan.version)
+        return roots
 
     def _installed_root(self, fallback: bool) -> Path | None:
         if self._installed or fallback:

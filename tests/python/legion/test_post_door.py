@@ -574,6 +574,28 @@ def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClien
     assert client.post("/post/owner/inbox", json={"action": "list"}, headers=headers).status_code == 403
 
 
+def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
+    repo = mailbox(tmp_path, "repo")
+    headers = proof(caller(tmp_path, repo))
+    post: MailStore = app.state.mail
+    caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
+    post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
+    post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
+    [command] = post.outgoing.ready("chat")
+    post.outgoing.record("chat", command.id, Result(status="done", topic_id="remote-room"))
+    post.outgoing.send_test("chat", "room", "topics")
+    owner_route = "/post/owner/inbox"
+    listed = client.post(owner_route, json={"action": "list"}).json()
+    assert listed["outgoing_count"] == 1
+    discard = {"action": "delete_outgoing", "read_at": listed["read_at"]}
+    refused = client.post("/post/guardian/inbox", json=discard, headers=headers)
+    assert refused.status_code >= 400
+    assert post.outgoing.pending("chat")
+    assert client.post(owner_route, json=discard).json()["changed"]
+    assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
+    assert not post.outgoing.pending("chat")
+
+
 def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_path: Path, client: TestClient) -> None:
     source = mailbox(tmp_path, "source", "sender")
     target = mailbox(tmp_path, "target")

@@ -23,7 +23,7 @@ TOPIC_SCHEMA = (
         epoch TEXT, needs_text INTEGER NOT NULL, needs_files INTEGER NOT NULL, command TEXT, emoji TEXT, reacts_to TEXT, provider_id TEXT, created REAL NOT NULL,
         due REAL NOT NULL, settled REAL, result_data TEXT,
         failure_code TEXT CHECK(failure_code IN ('expired', 'command_unsupported', 'topic_stopped', 'topic_changed',
-            'message_unsupported', 'interrupted', 'pairing_changed')), handed INTEGER NOT NULL DEFAULT 0,
+            'message_unsupported', 'interrupted', 'pairing_changed', 'discarded')), handed INTEGER NOT NULL DEFAULT 0,
         menu INTEGER GENERATED ALWAYS AS (json_extract(command, '$.kind') IS 'menu_update') VIRTUAL,
         CHECK((kind = 'command') = (command IS NOT NULL)),
         CHECK((kind = 'reaction') = (emoji IS NOT NULL AND reacts_to IS NOT NULL)),

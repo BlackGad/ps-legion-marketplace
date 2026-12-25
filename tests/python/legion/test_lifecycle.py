@@ -42,6 +42,7 @@ from launch_fakes import seed_guardian
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
 from legion.core import (
+    _http,
     _lifetime,
     _process,
     _stop_event,
@@ -83,9 +84,21 @@ from legion.services.lifecycle import (
     _targets,
     _uninstall,
 )
+from legion.services.post import (
+    Capabilities,
+    Channel,
+    Mailbox,
+    MailStore,
+    Manifest,
+    Reader,
+    Topic,
+)
+from legion.services.post import Result as DeliveryResult
+from legion.services.post._store_format import STORE_FORMAT
 from legion.services.workers import _container
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
+from test_post import send, storage
 from waiting import WaitTimeoutError, eventually
 
 REPO = Path(__file__).resolve().parents[3]
@@ -214,6 +227,40 @@ def lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lifecycle:
         shutil.copyfile(REPO / relative, target)
     version = read_json(source / "plugins/legion/plugin.json")["version"]
     return Lifecycle(home, bin_dir, source, uv, version)
+
+
+@pytest.mark.integration
+def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
+    lifecycle.publish_update()
+    (lifecycle.source / "plugins/legion/post-format.txt").write_text("987\n", encoding="ascii")
+    assert reserve(lifecycle.home, "expired", claim_seconds=-1)
+    dispatch = _journal.get(lifecycle.home, "expired")
+    assert dispatch is not None
+    assert dispatch["state"] == "starting"
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        letter = send(post)
+        index = storage(lifecycle.home) / "index.sqlite3"
+        before = index.read_bytes()
+        child = subprocess.run(
+            [sys.executable, "-m", "legion.cli", "--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"],
+            input="",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
+        output = child.stdout + child.stderr
+        assert child.returncode == 1, output
+        assert "This update stores letters in a new way." in output
+        assert "1 open letter (1 for Guardian keeper)" in output
+        assert "0 messages still wait" in output
+        assert "legion > Inbox" in output
+        assert index.read_bytes() == before
+        assert (index.parent / f"pack-{letter}").is_dir()
+        assert not lifecycle.uv.exists()
+        assert _journal.get(lifecycle.home, "expired") == dispatch
+        assert not _stop_event.stop_path(lifecycle.home).exists()
 
 
 @pytest.fixture
@@ -1235,6 +1282,90 @@ def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle
     assert "skip: legion command (no successful plugin copy)" in output
     assert not lifecycle.outlander("copilot").exists()
     assert not lifecycle.uv.exists()
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("state", ["open", "taken", "outgoing", "done", "same", "unknown", "unreadable"])
+def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
+    lifecycle.publish_update()
+    marker = lifecycle.source / "plugins/legion/post-format.txt"
+    if state != "unknown":
+        marker.write_text(f"{STORE_FORMAT if state == 'same' else STORE_FORMAT + 1}\n", encoding="ascii")
+    keeper = Reader("keeper", "session", "chat")
+    index = storage(lifecycle.home) / "index.sqlite3"
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        if state == "outgoing":
+            caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
+            post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
+            post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
+            [command] = post.outgoing.ready("chat")
+            post.outgoing.record("chat", command.id, DeliveryResult(status="done", topic_id="remote-room"))
+            post.outgoing.send_test("chat", "room", "topics")
+        else:
+            destination = Mailbox(repository=lifecycle.home / "example-repo") if state == "open" else Mailbox(guardian="keeper")
+            letter = send(post, destination=destination, manifest=Manifest(text="private body"))
+            if state in ("taken", "done"):
+                post.take(keeper, letter)
+            if state == "done":
+                post.finish(keeper, letter)
+                caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+                post.catalog.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps))
+                post.catalog.save_channel(Channel(id="program", name="Demo", mode="simple", own_program=True, capabilities=caps))
+    if state == "unreadable":
+        index.write_bytes(b"not an index")
+    args = ("update", "--source", str(lifecycle.source))
+    blocked = state in ("open", "taken", "outgoing", "unreadable")
+    before = index.read_bytes()
+    preview = lifecycle.invoke(*args, "--dry-run", code=int(blocked)).output
+    if blocked:
+        result = lifecycle.invoke(*args, "--yes", code=1).output
+        preview_line = next(line for line in preview.splitlines() if "Update failed." in line)
+        assert preview_line in result
+        expected = {
+            "open": "1 open letter (1 for repository example-repo). 0 messages still wait.",
+            "taken": "1 open letter (1 for Guardian keeper). 0 messages still wait.",
+            "outgoing": "0 open letters. 1 message still waits.",
+            "unreadable": "Legion could not read its letter store.",
+        }
+        assert expected[state] in preview_line
+        assert "Apply?" not in result
+    elif state == "done":
+        assert "remove finished letters and receipts" in preview
+        assert "channel Example, own program Demo" in preview
+        declined = lifecycle.invoke(*args, answer="n\n").output
+        ordered(declined, "This update stores letters in a new way.", "channel Example, own program Demo", QUESTION, "Update declined.")
+    else:
+        assert "stores letters in a new way" not in preview
+        assert "Nothing changed (dry run)." in preview
+    assert "private body" not in preview
+    assert index.read_bytes() == before
+    assert not lifecycle.uv.exists()
+    if state == "done":
+        approved = lifecycle.invoke(*args, answer="y\n").output
+        assert "Legion updated." in approved
+        assert index.read_bytes() == before
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+def test_update_reads_the_registered_marketplace_post_format(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    lifecycle.enable(tool)
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    lifecycle.invoke("install", answer="y\n")
+    lifecycle.publish_update()
+    urls: list[str] = []
+
+    def fetch(url: str, _timeout: float) -> bytes:
+        urls.append(url)
+        return str(STORE_FORMAT + 1).encode("ascii")
+
+    monkeypatch.setattr(_http, "get_bytes", fetch)
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        send(post)
+        result = lifecycle.invoke("update", "--yes", code=1)
+        assert "1 open letter (1 for Guardian keeper)" in result.output
+    assert urls == ["https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/stable/plugins/legion/post-format.txt"]
+    lifecycle.assert_plugin(tool, lifecycle.outlander(tool), lifecycle.version)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

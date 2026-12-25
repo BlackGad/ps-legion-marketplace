@@ -21,9 +21,17 @@ from legion.services.post._manifest import Manifest
 from legion.services.post._part import Part
 
 
+POST_FOLDER = SERVICE_FOLDER / "post"
 _INDEX_NAME = "index.sqlite3"
 _MANIFEST = "manifest.json"
 _PACK_FOLDER = re.compile(r"(?:stage|pack)-[0-9a-f]{32}")
+
+
+def _root(home: Path) -> Path:
+    lexical = full_path(home) / POST_FOLDER
+    if not owner_path_safe(lexical, Path(lexical.anchor)):
+        raise PostError("Post storage path contains a link", code="unavailable")
+    return resolve_directory(lexical)
 
 
 def _sync_directory(path: Path) -> None:
@@ -42,10 +50,7 @@ def _regular(path: Path) -> bool:
 
 class PackFiles:
     def __init__(self, home: Path) -> None:
-        lexical = full_path(home) / SERVICE_FOLDER / "post"
-        if not owner_path_safe(lexical, Path(lexical.anchor)):
-            raise PostError("Post storage path contains a link", code="unavailable")
-        self.root = resolve_directory(lexical)
+        self.root = _root(home)
         # Deleted letters whose files another program still holds open, oldest try first.
         self._held: dict[str, None] = {}
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -54,9 +59,6 @@ class PackFiles:
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise PostError("Post storage must be private to its owner", code="unavailable")
 
-    def has_packs(self) -> bool:
-        return any(entry.name.startswith("pack-") for entry in self.root.iterdir())
-
     def recover(self, indexed: set[str]) -> None:
         for folder in self.root.iterdir():
             if _PACK_FOLDER.fullmatch(folder.name) and (folder.name.startswith("stage-") or folder.name[5:] not in indexed):
@@ -64,17 +66,38 @@ class PackFiles:
                     self._remove(folder)
 
     def index(self) -> Path:
-        database = self.root / _INDEX_NAME
+        return self._index_at(self.root)
+
+    @staticmethod
+    def existing_index(home: Path) -> Path | None:
+        root = _root(home)
+        try:
+            root.stat()
+        except FileNotFoundError:
+            return None
+        index = PackFiles._index_at(root)
+        try:
+            index.stat()
+        except FileNotFoundError:
+            return None
+        return index
+
+    @staticmethod
+    def _index_at(root: Path) -> Path:
+        database = root / _INDEX_NAME
         for name in (_INDEX_NAME, f"{_INDEX_NAME}-journal", f"{_INDEX_NAME}-wal", f"{_INDEX_NAME}-shm"):
-            file = self.root / name
+            file = root / name
             with suppress(FileNotFoundError):
                 if not _regular(file):
                     raise PostError("Post index has an unsafe file", code="unavailable")
                 if file != database and not database.exists():
                     raise PostError("Post index is missing beside its side files", code="unavailable")
-        if not database.exists() and self.has_packs():
+        if not database.exists() and any(entry.name.startswith("pack-") for entry in root.iterdir()):
             raise PostError("Post index is missing beside stored packs", code="unavailable")
         return database
+
+    def has_packs(self) -> bool:
+        return any(entry.name.startswith("pack-") for entry in self.root.iterdir())
 
     @contextmanager
     def stage(self, letter_id: str, manifest: bytes | None) -> Iterator[Path]:

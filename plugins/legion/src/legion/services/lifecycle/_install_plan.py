@@ -33,6 +33,7 @@ from legion.services.lifecycle._errors import ERRORS, INSTALL_ERRORS, LifecycleE
 from legion.services.lifecycle._home_files import add_home_steps
 from legion.services.lifecycle._knowledge import KnowledgePlanner
 from legion.services.lifecycle._legion_command import LegionCommandPlanner
+from legion.services.lifecycle._post_update import check_post_update
 
 Intent = Literal["install", "update"]
 MEMBERS_KEEP_PLUGIN = "Running members keep their current plugin until they exit. Let them finish before updating."
@@ -67,12 +68,19 @@ def plan(
         changes.source_label = label
         add_home_steps(changes, home)
     command_planner = LegionCommandPlanner(changes, home, origin, finishing=finishing)
-    InstallPlanner(changes, home, settings, catalog, origin, command_planner, finishing=finishing).add_steps(knowledge)
+    planner = InstallPlanner(changes, home, settings, catalog, origin, command_planner, finishing=finishing)
+    planner.add_steps(knowledge)
     if updating:
         if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
-        elif _stop_event.running_members(home):
-            click.echo(MEMBERS_KEEP_PLUGIN, err=True)
+        else:
+            if notice := check_post_update(home, planner.post_sources):
+                changes.notices.append(notice)
+            if command_planner.replaces_command:
+                for warning in _uv_tool.dispatch_stop_warnings(home):
+                    click.echo(warning, err=True)
+            if _stop_event.running_members(home):
+                click.echo(MEMBERS_KEEP_PLUGIN, err=True)
     elif not (changes.steps or changes.failures):
         changes.summary = "Nothing to do. Legion is already installed for the available targets."
     return changes
@@ -102,6 +110,7 @@ class InstallPlanner:
         self._source = source
         self._command = command
         self._finishing = finishing
+        self.post_sources: list[Path | _targets.MarketplaceOrigin] = []
 
     def add_steps(self, knowledge: bool | None) -> None:
         changes, home, settings = self._changes, self._home, self._settings
@@ -163,7 +172,8 @@ class InstallPlanner:
         if not updating and knowledge is not None:
             knowledge_planner.add_choice(knowledge)
         knowledge_planner.add_steps(knowledge_agents, enabled)
-        self._command.add_steps(fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change)
+        command_sources = self._command.add_steps(fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change)
+        self.post_sources.extend(command_sources)
         # Keep failed version checks visible even when the command is already current.
         changes.notices.extend(skipped)
 
@@ -209,6 +219,8 @@ class InstallPlanner:
         if before:
             self._command.record_found(before)
         needs_plugin = bool(prepared.commands)
+        if needs_plugin and prepared.destination is not None:
+            self.post_sources.append(prepared.destination)
         line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
         progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_plugin else None
         action = partial(self._install_plugin, tool, folder, updating=True, prepared=prepared, target=target)
