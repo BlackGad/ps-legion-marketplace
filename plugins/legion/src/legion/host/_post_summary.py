@@ -65,7 +65,8 @@ def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: flo
         line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
         for failed in post.outgoing.failed_emojis(reader.guardian, wait) if current.failed else []:
             letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
-            line += f" Emoji {failed.emoji} on {letter} failed: {failed.reason}."
+            reason = f": {failed.reason}" if failed.reason else ""
+            line += f" Emoji {failed.emoji} on {letter} failed{reason}."
         lines.append(line)
     return "\n".join(lines)
 
