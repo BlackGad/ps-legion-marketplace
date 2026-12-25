@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. A test channel uses Post's Python interface. Owner messages through [channels](channels.md) use their existing path.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel part. The system safe still needs its platform adapter, so a key cannot yet be kept on this computer. Owner messages through [channels](channels.md) use their existing path.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -29,7 +29,7 @@ flowchart LR
 
 ## What a topic is for
 
-**Built** in Post and in `legion` for own programs. Channels from skills are **not built**.
+**Built** in Post and in `legion` for own programs and skill channels.
 
 The owner chooses one purpose for each topic in `legion`.
 
@@ -191,7 +191,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text and a message that names a sender are information. [Orders](#orders) are built. Pairing for channels from skills is **not built**.
+**Built** for both kinds of channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text and a message that names a sender are information. [Orders](#orders) are built.
 
 ```mermaid
 sequenceDiagram
@@ -371,7 +371,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | --- | --- |
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
-| Owner on the computer | Inspect all mail, give, put back and delete letters. Manage own-program channels through the owner HTTP calls. Manage own-program channels in `legion`. Pairing channels from skills is **not built** |
+| Owner on the computer | Inspect all mail, give, put back and delete letters. Manage channels in `legion` through owner HTTP calls. Only the owner can confirm a pairing |
 | Channel | Bring or carry mail within its rights through the internal Python interface or the local HTTP calls for own programs |
 
 ### How a session proves its address
@@ -459,7 +459,7 @@ Every operation uses the host key. Guardian routes also require one `Legion-Call
 
 ## Connecting a channel
 
-Post stores capabilities, mode and topics and checks what the channel may carry. An own program connects with its key and reads the wanted state. The owner connects an own program and manages it in `legion`: its topics, capabilities and mode, its key, and failed messages and changes. Pairing for channels from skills and their pages are **not built**.
+Post stores capabilities, mode and topics and checks what the channel may carry. An own program connects with its key and reads the wanted state. The owner connects an own program and manages it in `legion`: its topics, capabilities and mode, its key, and failed messages and changes. A skill supplies the capabilities and pairing steps. Legion asks for the final yes.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
@@ -546,6 +546,7 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 ```json
 {
   "id": "telegram",
+  "part": "channel.py",
   "name": "Telegram",
   "description": "A bot of yours. You talk to Legion from your phone",
   "capabilities": {
@@ -560,16 +561,16 @@ The part is Python code in the skill. It runs inside the service, and Post calls
 
 ### Pairing
 
-Providers pair in different ways: one gives a token, another shows a picture to scan. So the skill decides the steps, and Legion draws them. The pairing of a part gets four calls from Legion and can use them in any order:
+The skill decides the steps and Legion draws them. A secret field supplies the key. The code and final confirmation are required. The pairing of a part gets four calls from Legion and can use them in any order:
 
 | Call | What the owner sees |
 | --- | --- |
 | Ask | A field with a label and a help text. A secret stays hidden and goes into [the system's safe](#keys) |
-| Show | A text, a link or a picture |
+| Show | Plain text, including a link |
 | Code | A one-time code from Post. It works once and for ten minutes |
 | Wait | "Waiting for the code…", until the part is done or the owner goes back |
 
-At the end the part names the account and its address, and the person and place on the other side. Legion then sends it the mode. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** A part cannot skip this. If a step fails, the owner sees the reason and can try again.
+At the end the part names the account and its address, and the person and place on the other side. With both modes, Legion sends the initial mode after confirmation. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** A part cannot skip this. If a step fails, the owner sees the reason and can try again.
 
 This is the way for a provider that gives a token, such as [Telegram](telegram.md):
 
@@ -823,7 +824,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Built** for own programs.
+**Built** for own programs. For a skill the service requires a safe. The installed implementation reports a missing safe. Tests use a safe in memory.
 
 Every call from a program carries its key:
 
@@ -849,7 +850,7 @@ No channel key or token is written to settings, state, logs, errors, letters or 
 
 ### Changing a key
 
-**Built** for own program key replacement and revocation.
+**Built.** A skill channel repeats pairing with a new key. The account ID must match.
 
 A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
@@ -880,7 +881,7 @@ sequenceDiagram
 
 ## Protecting the door
 
-**Built** for the local host, Guardian and own program calls.
+**Built** for the local host, Guardian, pairing and own program calls.
 
 - Every path keeps the checks for the address and the origin from [the local door](service.md#the-local-door). Which key opens it depends on the path:
 
@@ -900,14 +901,16 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. Add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |
+| `GET /post/owner/channels/kinds` | List installed skill manifests without loading their code |
+| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `id`, optional `name` and `replace`. Send the returned `session` with `poll`, `answer` (with `answer` in the body), `again`, `confirm` or `cancel`. Only `confirm` after proof saves the channel |
 | `GET /post/owner/channels` | List channels and their state |
 | `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
-| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
-| `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
+| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
+| `POST /post/owner/channels/{channel}/key` | Replace an own program key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409 |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic |
@@ -924,4 +927,13 @@ Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/p
 
 The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wires constructor dependencies in one place. Keep Claude, Codex and Copilot out of Post's routing and storage.
 
-To add a provider, write [a skill with its part](#a-channel-from-a-skill) and prove pairing, denial and replay with a test source. Keep rights checks in Post and every name of a provider out of it. A repository check fails when the general code names one. To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.
+### Add a channel skill
+
+1. In `plugins/legion/skills/legion-<kind>/`, write `SKILL.md` for the Guardian. Explain formatting, file types, sizes and limits. Copy the [manifest example](#a-channel-from-a-skill) into `channel.json`. Match its ID to the folder suffix and set `part` to a Python filename in that folder.
+2. Export a no-argument `Part` implementing [ChannelPart](../../plugins/legion/src/legion/services/post/skill.py). Use cancellable async calls. The service creates separate instances for pairing and running. Release resources in `close`. Keep network diagnostics and keys out of output and files. Raise `KeyRefusedError` when the provider refuses the key.
+3. In `pair(steps)`, await `steps.ask(label, help_text, secret=True)` for the key. Call `show(text)`, `code(instructions)` and `wait(text)` on steps. Return `Identity` with the stable account, address, writer ID, person, place ID and code received from the writer. The service checks the code and asks the owner. Back discards the pairing. Choosing **No** requests a fresh code.
+4. In `open(key, place, folder)`, restore the cursor and topic mapping from that private folder. `read()` returns an `Incoming` or `None`. Use stable message IDs, provider timestamps and Legion topic IDs. Files are bytes by manifest part ID. Advance the cursor in `acknowledge` only. A dropped message gets no reply.
+5. Reading and sending run concurrently. In `send(delivery)`, handle messages, reactions and [commands](#commands-for-a-channel). Return a [Result](#results-and-message-ids). Keep each running call under a minute. After an interruption Post marks a handed message unconfirmed. Commands can repeat.
+6. Run `uv run --no-project python tools/check.py -n 3 tests/python/legion/test_skill_channels.py`. Follow [Lantern](../../tests/python/legion/test_skill_channels.py) with a temporary skill folder, an in-memory server and safe. Exercise denial, cancellation, replay, key changes and restart without contacting a provider.
+
+To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.

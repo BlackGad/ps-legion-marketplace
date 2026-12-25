@@ -463,7 +463,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### Channels
 
-**Built** for own programs, with the menu and the right to give orders.
+**Built** for own programs and skill channels, with the menu and the right to give orders.
 
 ```text
 Channels ─────────────────────────────────────────────────────────────
@@ -626,7 +626,7 @@ JSON holds data only. Files, logs and chat text have the same words and lines wi
 
 ### Connecting a channel
 
-**Built** for own programs. There is one kind, so the page starts at the ID and the capabilities. Channels from skills are **not built**.
+**Built.** With no installed channel part the page starts at the ID and capabilities for an own program. A skill channel needs a system safe. The example shows the planned first provider.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 

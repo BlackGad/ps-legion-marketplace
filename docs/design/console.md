@@ -137,7 +137,7 @@ Each interactive page that shows something has a command with the same view:
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
 | Status | `legion status` | **Built**, with Legion, accounts, workers and typed issues in `--json` |
-| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md) and for own programs with their topics |
+| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md) and for Post channels with their topics |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
@@ -186,7 +186,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty when another remains. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
-| Channels | **Built** for own programs. Each channel with its topics, what they are used for and what needs the owner. **Not built.** Channels of [an installed skill](post.md#a-channel-from-a-skill), whose page texts the skill brings | Open a channel or a topic. Connect an own program. [The pages](visual-identity.md#connecting-a-channel) |
+| Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
 | One menu item | **Built.** Its command, description, action and, for Message, the prepared text | Enter changes one of them. The text opens on [the text page](#the-text-page). [The page](visual-identity.md#connecting-a-channel) |
 | One topic | **Built.** Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
@@ -235,7 +235,7 @@ Pages follow the same rules everywhere:
 
 **Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. An explicit Guardian fills the Guardian choice. Launch opens the selected folder without project setup. The takeover brief reports repository facts and project file problems from a subfolder. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
-**Not built.** Channel pairing still uses numbered prompts in the terminal.
+Post draws the skill's pairing steps. It masks a secret while typing and asks the owner to confirm the writer and place.
 
 ### The text page
 
