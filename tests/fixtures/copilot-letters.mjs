@@ -20,7 +20,8 @@ globalThis.joinFixtureSession = async () => {
             assert.equal(event, "assistant.idle");
             idle = handler;
         },
-        async send({ prompt }) {
+        async send({ prompt, mode: delivery }) {
+            assert.equal(delivery, "immediate");
             prompts.push(prompt);
             await new Promise((resolve, reject) => { finishSend = resolve; failSend = reject; });
         },

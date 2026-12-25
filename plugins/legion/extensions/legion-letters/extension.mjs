@@ -30,7 +30,8 @@ async function listen() {
         if (prompt) {
             // A fast turn can become idle before send returns.
             idle = nextIdle();
-            await session.send({ prompt }).catch(() => {}); // The letter stays in Inbox.
+            // A busy session reads it after its present step, not after the whole turn.
+            await session.send({ prompt, mode: "immediate" }).catch(() => {}); // The letter stays in Inbox.
         }
         await idle;
     }
