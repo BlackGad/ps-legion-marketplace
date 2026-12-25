@@ -74,10 +74,7 @@ class GuardianPage:
         if details.problem is not None:
             problem = details.problem
             pieces.append(Problem(problem["problem"].rstrip(".") + ".", problem["fix"].rstrip(".") + "."))
-        note = Cell(message, role="danger") if message else Cell()
-        if not message and details.guardian and len(details.guardian.duties) == 1:
-            note = Cell("A Guardian needs at least one duty.", role="muted")
-        return View(pieces, note=note if note.text else "")
+        return View(pieces, note=Cell(message, role="danger") if message else "")
 
     def _fields(self, guardian: str, name: str, details: GuardianDetails, actions: PageActions) -> ActionGroup[None]:
         fields = []
@@ -100,10 +97,8 @@ class GuardianPage:
         for index, duty in enumerate(duties):
             key = f"duty-{index}"
             edit = partial(actions.run, key, partial(editor.edit, duties, index))
-            shortcuts = [Action("rename", Cell("Rename", role="hint"), edit, key="r")]
-            if len(duties) > 1:
-                delete = partial(actions.run, key, partial(editor.delete, duty, index))
-                shortcuts.append(Action("delete", Cell("Delete", role="danger"), delete, key="x"))
+            delete = partial(actions.run, key, partial(editor.delete, duty, index))
+            shortcuts = [Action("rename", Cell("Rename", role="hint"), edit, key="r"), Action("delete", Cell("Delete", role="danger"), delete, key="x")]
             rows.append(Action(key, Cell(duty, mark="bullet"), edit, enter="Change", shortcuts=shortcuts))
         add = partial(actions.run, "add", partial(editor.edit, duties))
         rows.append(Action("add", Cell("Add a duty", role="add", mark="add"), add, enter="Add"))

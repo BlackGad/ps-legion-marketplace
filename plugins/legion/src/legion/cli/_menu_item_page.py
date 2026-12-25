@@ -32,6 +32,7 @@ from legion.services.post import (
 )
 
 _TEXT_EXPLANATION = "Sent in your name when this is chosen. Empty sends the command itself."
+_NO_DESCRIPTION = "Enter a description"
 
 
 def read_command(current: str, taken: set[str], *, color: bool) -> str | None:
@@ -47,7 +48,7 @@ def read_command(current: str, taken: set[str], *, color: bool) -> str | None:
             raise ValueError("The menu already has this command")
         chosen = command
 
-    read_name("Command", current, check, color=color)
+    read_name("Command", current, check, missing="Enter a command", color=color)
     return chosen
 
 
@@ -71,7 +72,7 @@ class MenuItemPage:
             self.client.change(channel.id, ChannelChange(menu=change))
             added = True
 
-        read_name("Description", "", save, color=self.color)
+        read_name("Description", "", save, missing=_NO_DESCRIPTION, color=self.color)
         if not added:
             return PageStep()
         return PageStep(self.show(channel.id, item_id), selected=f"menu:{item_id}")
@@ -124,7 +125,7 @@ class MenuItemPage:
         def save(description: str) -> None:
             self.client.change(channel_id, ChannelChange(menu=MenuChange(id=item.id, description=description)))
 
-        read_name("Description", item.description, save, color=self.color)
+        read_name("Description", item.description, save, missing=_NO_DESCRIPTION, color=self.color)
         return PageStep()
 
     def choose_action(self, channel_id: str, item: MenuItem) -> PageStep:

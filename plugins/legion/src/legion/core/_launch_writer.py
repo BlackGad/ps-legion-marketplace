@@ -7,7 +7,7 @@ from legion.core._launch_record import GuardianLaunch, launch_path
 
 
 def publish_launch(home: Path, launch: GuardianLaunch) -> Path:
-    receipt: dict[str, str | list[str]] = {"tool": launch.tool, "account": launch.account, "launchId": launch.launch_id}
+    receipt: dict[str, str | bool | list[str]] = {"tool": launch.tool, "account": launch.account, "launchId": launch.launch_id}
     if launch.guardian:
         receipt.update(guardian=launch.guardian, repo=str(resolve_directory(launch.repo)), channel=launch.channel)
         if launch.channel_kind:
@@ -20,6 +20,8 @@ def publish_launch(home: Path, launch: GuardianLaunch) -> Path:
             receipt["conversationId"] = launch.conversation_id
         if launch.thread:
             receipt["thread"] = launch.thread
+        if launch.hook_reported:
+            receipt["hookReported"] = True
     path = launch_path(home, launch.launch_id)
     atomic_write_bytes(path, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
     return path

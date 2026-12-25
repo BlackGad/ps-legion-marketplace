@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
@@ -532,6 +533,15 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
         damaged = False
         assert [row.topic for row in post.outgoing.ready("example")] == ["repo", "any", "any"]
         assert [item.id for item in submit(post, _RIVER, "again", shop).topics] == ["repo", "any"]
+
+
+def test_topic_lines_of_a_busy_store_wait_no_longer_than_asked(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post, closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        started = time.monotonic()
+        with pytest.raises(PostError):
+            post.topics.preview(_RIVER, None, 0.05)
+        assert time.monotonic() - started < 2
 
 
 def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path) -> None:

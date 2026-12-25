@@ -49,9 +49,9 @@ class TopicPost:
     # Only reads, so a session's context never holds up a writer.
     def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
         repository = self.catalog.repository(place)
-        addresses = self.catalog.addresses()
         with self.index.connection(wait=wait) as db:
-            return self.current(db, reader, repository, self.reachable(self.catalog.topics(db), addresses, reader, repository))
+            topics = self.catalog.topics(db)
+            return self.current(db, reader, repository, self.reachable(topics, self.catalog.addresses_of(topics), reader, repository))
 
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.catalog.repository(place)

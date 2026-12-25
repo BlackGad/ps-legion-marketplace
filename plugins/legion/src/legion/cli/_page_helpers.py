@@ -36,11 +36,11 @@ def choose_option(title: str, options: dict[str, str], *, color: bool, selected:
     return choice() if choice is not None else None
 
 
-def read_name(title: str, current: str, save: Callable[[str], object], *, color: bool) -> bool:
+def read_name(title: str, current: str, save: Callable[[str], object], *, missing: str = "Enter a name", color: bool) -> bool:
     # Ask for a name and save it when it changed. A failed save keeps what was typed in the field.
     def validate(value: str) -> None:
         if not value.strip():
-            raise ValueError("Enter a name")
+            raise ValueError(missing)
         if value.strip() != current:
             save(value.strip())
 

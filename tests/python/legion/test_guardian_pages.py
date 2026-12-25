@@ -125,8 +125,14 @@ def test_guardian_adds_edits_and_deletes_duties(monkeypatch: pytest.MonkeyPatch,
     GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Review"]), "Calm")
 
     def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
-        pipe.send_text(DOWN * 3 + "x" + DOWN + "\r")
-        eventually(lambda: "River · Duty" in screen(), "new duty editor opened", timeout=5)
+        pipe.send_text(DOWN * 3 + "\r")
+        eventually(lambda: "River · Duty" in screen(), "duty editor opened", timeout=5)
+        visits = screen().count("❯ • Review")
+        pipe.send_text(ESC)
+        eventually(lambda: screen().count("❯ • Review") > visits, "returned to the duty", timeout=5)
+        editors = screen().count("River · Duty")
+        pipe.send_text(DOWN + "\r")
+        eventually(lambda: screen().count("River · Duty") > editors, "new duty editor opened", timeout=5)
         pipe.send_text("Write\rnotes")
         finish(pipe, screen)
         eventually(lambda: "❯ • Write notes" in screen(), "pointer is on the new duty", timeout=5)
@@ -144,13 +150,28 @@ def test_guardian_adds_edits_and_deletes_duties(monkeypatch: pytest.MonkeyPatch,
         confirmations = screen().count("Delete this duty?")
         pipe.send_text("X")
         eventually(lambda: screen().count("Delete this duty?") > confirmations, "duty confirmation reopened", timeout=5)
+        remaining = screen().count("❯ • Review")
         pipe.send_text("yes\r")
-        eventually(lambda: "❯ • Review" in screen(), "pointer returned to the remaining duty", timeout=5)
+        eventually(lambda: screen().count("❯ • Review") > remaining, "pointer returned to the remaining duty", timeout=5)
         pipe.send_text(ESC)
 
     output = exercise_page(monkeypatch, lambda: GuardianPage(Stores(tmp_path), color=False).show("river"), edit)
-    assert "A Guardian needs at least one duty." in output
     assert "Write notes!" in output
+    assert GuardianStore(tmp_path).read_guardian("river") == Guardian("river", "River", ["Review"])
+
+
+def test_the_only_duty_is_explained_when_the_owner_tries_to_delete_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Review"]), "Calm")
+
+    def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        eventually(lambda: "Add a duty" in screen(), "the page opened", timeout=5)
+        assert "A Guardian needs at least one duty." not in screen()
+        pipe.send_text(DOWN * 3 + "x")
+        eventually(lambda: "A Guardian needs at least one duty." in screen(), "the reason appeared", timeout=5)
+        pipe.send_text(ESC)
+
+    output = exercise_page(monkeypatch, lambda: GuardianPage(Stores(tmp_path), color=False).show("river"), edit)
+    assert "Delete this duty?" not in output
     assert GuardianStore(tmp_path).read_guardian("river") == Guardian("river", "River", ["Review"])
 
 

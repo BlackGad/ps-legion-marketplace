@@ -60,8 +60,8 @@ from legion.services.sessions._session_removed import SessionRemovedError
 from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
-# A sound topic lookup ends a moment after the letters. A slow one costs them no more than this.
-_TOPIC_GRACE_SECONDS = 0.02
+# How long the lines beside the letters may take, counted once the caller is known.
+_OPTIONAL_SECONDS = 0.25
 
 
 async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
@@ -222,7 +222,6 @@ class PostDoor:
 
     async def summary(self, request: Request) -> str:
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 0.12
         body = await read_metadata(request)
         try:
             value = json.loads(body)
@@ -236,13 +235,12 @@ class PostDoor:
         reader = await self.work(identify)
         post = self.require_post()
         # Topic lines are read beside the letters.
-        wait = deadline - loop.time()
-        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(post, reader, repository, wait)))
+        deadline = loop.time() + _OPTIONAL_SECONDS
+        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(post, reader, repository, _OPTIONAL_SECONDS)))
         try:
             summary = await self.work(partial(mail_summary, post, self.stores.sessions, reader, repository))
             attention = await before(deadline, lambda: post.inbox_ids(self.known_inbox_address)) if repository is None else None
-            await asyncio.wait([lookup], timeout=max(min(_TOPIC_GRACE_SECONDS, deadline - loop.time()), 0))
-            topics = lookup.result() if lookup.done() else None
+            topics = await lookup
         finally:
             lookup.cancel()
         if topics is None:

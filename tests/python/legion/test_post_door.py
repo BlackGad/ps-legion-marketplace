@@ -24,6 +24,7 @@ from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
+from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_store import GuardianStore
@@ -764,6 +765,25 @@ def test_slow_attention_check_does_not_hide_own_mail(tmp_path: Path, client: Tes
         assert "Inbox needs" not in summary
     finally:
         release.set()
+
+
+def test_slow_topic_lines_are_left_out_after_a_quarter_of_a_second(tmp_path: Path, client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    post: MailStore = app.state.mail
+    with post.upload(Reader("sender", "send-session", "send-chat"), Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
+        pass
+    post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))))
+    post.catalog.save_topic("chat", Topic(id="news", name="News", purpose="follow", guardians=frozenset({"keeper"})))
+
+    def slow(_guardian: str) -> bool:
+        Event().wait(0.35)  # wait-ok: longer than the topic lines may take
+        return True
+
+    monkeypatch.setattr(post.catalog, "guardian_exists", slow)
+    summary = client.post("/post/summary", headers=proof(launch), content="null").json()
+
+    assert "One new letter" in summary
+    assert TOPICS_LATE in summary
 
 
 def test_owner_put_back_wakes_the_recipient_and_give_explains_same_guardian(

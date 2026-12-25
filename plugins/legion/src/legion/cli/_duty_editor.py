@@ -3,7 +3,7 @@ from dataclasses import replace
 from legion.console import DangerBox
 from legion.console._page import confirm_danger
 from legion.console._text_page import TextPage
-from legion.services.guardians._guardian import DUTY_LIMIT, Guardian
+from legion.services.guardians._guardian import DUTY_LIMIT, LAST_DUTY, Guardian
 from legion.services.guardians._guardian_store import GuardianStore
 
 TEXT_CHANGED = "Your draft is still here and Save will replace the newer text."
@@ -67,6 +67,8 @@ class DutyEditor:
         return selected if page.edit(save=save) is not None else None
 
     def delete(self, duty: str, index: int) -> str | None:
+        if len(self.guardians.require_guardian(self.guardian).duties) == 1:
+            raise ValueError(LAST_DUTY)
         box = DangerBox("Delete this duty?", {"Duty": duty}, "This cannot be undone.", "delete")
         if not confirm_danger(box, color=self.color):
             return None

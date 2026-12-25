@@ -1,4 +1,6 @@
+import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -25,6 +27,17 @@ MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
 CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
+
+
+def orders_cutoff(allowed_at: float) -> float:
+    # A message is an order only when its stated time is later than this.
+    return allowed_at + CLOCK_SECONDS
+
+
+def orders_count_note(allowed_at: float) -> str:
+    # The first whole minute after the cutoff.
+    minute = (math.floor(orders_cutoff(allowed_at) / 60) + 1) * 60
+    return f"Messages written from {datetime.fromtimestamp(minute, UTC).astimezone():%H:%M} count."
 
 
 class PostData(BaseModel):
@@ -278,8 +291,9 @@ class SavedTopic:
         # earlier by the difference allowed. A time further ahead than that tells nothing.
         if self.orders_id is None or self.orders_at is None or self.orders_id != seen or stated > arrived + CLOCK_SECONDS:
             return None
-        written = min(stated, arrived) - CLOCK_SECONDS
-        return self.orders_id if written > max(self.orders_at, menu_changed, arrived - RECEIPT_SECONDS) else None
+        sent = min(stated, arrived)
+        surely_new = sent > orders_cutoff(self.orders_at) and sent - CLOCK_SECONDS > max(menu_changed, arrived - RECEIPT_SECONDS)
+        return self.orders_id if surely_new else None
 
     @property
     def ref(self) -> TopicRef:

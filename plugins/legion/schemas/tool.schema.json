@@ -107,6 +107,11 @@
           "pattern": "^(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
           "type": "string"
         },
+        "approve": {
+          "default": "",
+          "description": "How the owner approves the hooks, in the words that follow \"Approve Legion's hooks\".",
+          "type": "string"
+        },
         "rulesFile": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$",
           "type": "string"
