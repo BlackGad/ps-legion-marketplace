@@ -1,38 +1,32 @@
 import time
 from pathlib import Path
 
-from legion.core._launch_record import (
-    GuardianLaunch,
-    launch_path,
-    read_guardian_launch,
-    tool_hooks,
-)
+from legion.core._launch_record import GuardianLaunch, launch_path, read_guardian_launch
+from legion.services.accounts._accounts import get_tool
 
 # A tool needs a moment to run its start hook after Legion wrote the launch.
 START_SECONDS = 10
 
 
-class SilentHooks:
-    # Finds a launch whose start hook never reported: the tool did not run Legion's hooks.
-
-    def __init__(self, home: Path) -> None:
-        self.home = home
-
-    def warning(self, launch: GuardianLaunch) -> str | None:
-        # An open chat has no start hook.
-        if launch.open_chat:
-            return None
-        current = read_guardian_launch(self.home, launch.launch_id)
-        if current is None or current.hook_reported:
-            return None
-        hooks = tool_hooks(current.tool)
-        if not hooks.get("threadEvidence"):
-            return None
-        try:
-            started = launch_path(self.home, current.launch_id).stat().st_mtime
-        except OSError:
-            return None
-        if time.time() - started < START_SECONDS:
-            return None
-        approve = hooks.get("approve") or "in the tool"
-        return f"Tell the owner: Legion's hooks did not run, so letters cannot wake this session; approve them {approve} and start the session again."
+def silent_hook_warning(home: Path, launch: GuardianLaunch) -> str | None:
+    # A sentence for a launch whose start hook has not reported its conversation.
+    # An open chat has no start hook.
+    if launch.open_chat:
+        return None
+    current = read_guardian_launch(home, launch.launch_id)
+    if current is None or current.hook_reported:
+        return None
+    tool = get_tool(current.tool)
+    if not tool.hooks.thread_evidence:
+        return None
+    try:
+        started = launch_path(home, current.launch_id).stat().st_mtime
+    except OSError:
+        return None
+    if time.time() - started < START_SECONDS:
+        return None
+    warning = "Tell the owner: Legion's start hook has not checked in"
+    warning += ", so letters may not wake this session." if tool.hooks.letter_wake or tool.inbox_queue_args else "."
+    if tool.hooks.approve:
+        warning += f" Approve Legion's hooks {tool.hooks.approve} and start the session again."
+    return warning

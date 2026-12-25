@@ -1,5 +1,6 @@
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import anyio
@@ -15,10 +16,13 @@ from legion.core._launch_writer import publish_launch
 from legion.hook._hook import mode_text
 from legion.mcp.server import build
 from legion.services.sessions._session_store import SessionStore
+from legion.services.sessions._silent_hooks import silent_hook_warning
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
 
-SILENT = "Legion's hooks did not run, so letters cannot wake this session"
+SILENT = "Legion's start hook has not checked in"
+WAKE = ", so letters may not wake this session"
+CODEX_APPROVE = " Approve Legion's hooks with `/hooks` in Codex and start the session again."
 IDENTIFIER = "a" * 32
 
 
@@ -60,16 +64,22 @@ def call_id(home: Path) -> str:
 
 
 @pytest.mark.parametrize(
-    ("tool", "thread", "approve"),
-    [("codex", "", "with `/hooks` in Codex"), ("codex", "saved-thread", "with `/hooks` in Codex"), ("claude", "planned-thread", "in the tool")],
+    ("tool", "thread", "sentence"),
+    [
+        ("codex", "", f"{SILENT}{WAKE}.{CODEX_APPROVE}"),
+        ("codex", "saved-thread", f"{SILENT}{WAKE}.{CODEX_APPROVE}"),
+        ("claude", "planned-thread", f"{SILENT}{WAKE}."),
+        ("copilot", "", f"{SILENT}."),
+    ],
 )
-def test_a_session_whose_start_hook_never_reported_asks_the_agent_to_tell_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, thread: str, approve: str) -> None:
+def test_a_session_whose_start_hook_has_not_checked_in_asks_the_agent_to_tell_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, thread: str, sentence: str) -> None:
     home = tmp_path / "home"
     open_session(home, tmp_path, monkeypatch, tool, thread=thread)
     started_a_minute_ago(home)
 
     for text in guardian_answers(home):
-        assert f"Tell the owner: {SILENT}; approve them {approve} and start the session again." in text
+        [line] = [line for line in text.splitlines() if SILENT in line]
+        assert line == f"Tell the owner: {sentence}"
 
 
 def test_a_session_that_has_only_just_started_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,12 +89,38 @@ def test_a_session_that_has_only_just_started_is_not_reported(tmp_path: Path, mo
     assert all(SILENT not in text for text in guardian_answers(home))
 
 
-@pytest.mark.parametrize(("thread", "source"), [("", "startup"), ("saved-thread", "resume")])
-def test_a_session_whose_start_hook_reported_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, thread: str, source: str) -> None:
+@pytest.mark.parametrize(
+    ("tool", "thread", "event"),
+    [
+        ("codex", "", {"hook_event_name": "SessionStart", "session_id": "new-thread", "source": "startup"}),
+        ("codex", "saved-thread", {"hook_event_name": "SessionStart", "session_id": "saved-thread", "source": "resume"}),
+        ("claude", "planned-thread", {"hook_event_name": "SessionStart", "session_id": "planned-thread", "source": "startup"}),
+        ("copilot", "", {"sessionId": "new-thread", "source": "new"}),
+    ],
+)
+def test_a_session_whose_start_hook_reported_is_not_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, thread: str, event: dict[str, str]) -> None:
     home = tmp_path / "home"
-    open_session(home, tmp_path, monkeypatch, "codex", thread=thread)
-    event = {"hook_event_name": "SessionStart", "session_id": thread or "new-thread", "source": source}
+    open_session(home, tmp_path, monkeypatch, tool, thread=thread)
     assert mode_text({"LEGION_HOME": str(home), LAUNCH_ID: IDENTIFIER}, event)
     started_a_minute_ago(home)
 
     assert all(SILENT not in text for text in guardian_answers(home))
+
+
+def test_a_start_without_thread_evidence_still_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    open_session(home, tmp_path, monkeypatch, "codex")
+    assert mode_text({"LEGION_HOME": str(home), LAUNCH_ID: IDENTIFIER}, {"hook_event_name": "SessionStart"})
+    started_a_minute_ago(home)
+
+    assert all(SILENT in text for text in guardian_answers(home))
+
+
+def test_an_open_chat_has_no_start_hook_to_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    open_session(home, tmp_path, monkeypatch, "codex")
+    started_a_minute_ago(home)
+    launch = read_guardian_launch(home, IDENTIFIER)
+    assert launch is not None
+
+    assert silent_hook_warning(home, replace(launch, open_chat=True)) is None

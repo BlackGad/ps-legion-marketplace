@@ -20,7 +20,7 @@ from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.sessions import _overseer_requests
 from legion.services.sessions._session_handoff import HANDOFF_FILE
 from legion.services.sessions._session_store import SHORT_ID, HandoffTagRequiredError, SessionStore
-from legion.services.sessions._silent_hooks import SilentHooks
+from legion.services.sessions._silent_hooks import silent_hook_warning
 
 
 def _save_session_handoff(launch: GuardianLaunch, handoff: str, tags: dict[str, str], *, sessions: SessionStore) -> str:
@@ -121,7 +121,7 @@ def add_overseer_tool(server: FastMCP) -> None:
             base = await read_context(stores, launch, None, 1, None, max_tokens, attaching=True)
             answer = _overseer_answer(launch, base, max_tokens)
         # The context that attaching reads already carries the warning.
-        if (title is not None or handoff is not None) and (warning := await finish_in_thread(lambda: SilentHooks(stores.home).warning(launch))):
+        if (title is not None or handoff is not None) and (warning := await finish_in_thread(lambda: silent_hook_warning(stores.home, launch))):
             answer = f"{answer}\n{warning}"
         reason = await open_chat_reminder(stores.home, launch)
         return f"{answer}\n{reason}" if reason else answer

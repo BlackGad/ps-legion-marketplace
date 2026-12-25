@@ -8,7 +8,7 @@ from legion.mcp._paging import Page, paged
 from legion.mcp._threading import finish_in_thread
 from legion.services.context._context import context_call, overseer_pack
 from legion.services.sessions._reads import Reads
-from legion.services.sessions._silent_hooks import SilentHooks
+from legion.services.sessions._silent_hooks import silent_hook_warning
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
@@ -26,7 +26,7 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
         async def produce() -> str:
             mail = await context_mail(home, launch, place.main if place else None)
             heading = "Repository mailbox" if place is not None else "Own mail"
-            warning = await finish_in_thread(lambda: SilentHooks(home).warning(launch))
+            warning = await finish_in_thread(lambda: silent_hook_warning(home, launch))
             text = f"{pack.text}\n## {heading}\n\n{mail}\n"
             return f"{warning}\n\n{text}" if warning else text
 
@@ -68,7 +68,7 @@ async def read_session_handoff(sessions: SessionStore, launch: GuardianLaunch, s
         if part.state == "damaged" and part.text is not None:
             text += f"\n\n{part.text}"
         answer = f"{json.dumps({'tags': part.tags})}\n\n{text}"
-        warning = await finish_in_thread(lambda: SilentHooks(sessions.home).warning(launch))
+        warning = await finish_in_thread(lambda: silent_hook_warning(sessions.home, launch))
         return f"{warning}\n\n{answer}" if warning else answer
 
     return await paged("context", produce, home=sessions.home, scope=[launch.launch_id, "handoff", session], page=page, tag=tag, max_tokens=max_tokens)

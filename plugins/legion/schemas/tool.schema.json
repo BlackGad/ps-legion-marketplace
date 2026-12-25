@@ -109,7 +109,7 @@
         },
         "approve": {
           "default": "",
-          "description": "How the owner approves the hooks, in the words after 'approve them'.",
+          "description": "How the owner approves the hooks, in the words that follow \"Approve Legion's hooks\".",
           "type": "string"
         },
         "rulesFile": {
