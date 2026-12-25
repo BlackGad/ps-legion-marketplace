@@ -199,7 +199,7 @@ def test_the_owners_word_without_a_right_says_to_write_it_again_when_orders_is_o
     early = orders.write()
     post.take(_RIVER, before)
     post.take(_RIVER, early)
-    first = datetime.fromtimestamp((clock.now + 60 + 59) // 60 * 60, UTC).astimezone()
+    first = datetime.fromtimestamp(((clock.now + 60) // 60 + 1) * 60, UTC).astimezone()
 
     for letter in (before, early):
         answer = post.orders.check(_RIVER, letter, None).answer or ""
@@ -207,6 +207,41 @@ def test_the_owners_word_without_a_right_says_to_write_it_again_when_orders_is_o
         assert f"Messages written from {first:%H:%M} count." in answer
     post.orders.withdraw("example", "talk")
     assert "write it again" not in (post.orders.check(_RIVER, early, None).answer or "")
+
+
+def test_a_topic_that_moved_to_another_guardian_gives_no_advice_to_the_old_holder(post: MailStore, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    early = orders.write()
+    post.take(_RIVER, early)
+    post.catalog.change_topic(orders.id, "talk", TopicChange(guardians=Pick(action="only", value="stone")))
+    orders.allow()
+
+    assert "write it again" not in (post.orders.check(_RIVER, early, None).answer or "")
+
+
+def test_the_advice_is_given_only_for_a_repository_that_the_topic_allows(post: MailStore, clock: Clock, tmp_path: Path) -> None:
+    shop, blog = folder(tmp_path, "shop"), folder(tmp_path, "blog")
+    orders = Orders(post, clock, repositories=frozenset({shop}))
+    early = orders.write()
+    post.take(_RIVER, early)
+    orders.grant()
+
+    assert "write it again" in (post.orders.check(_RIVER, early, shop).answer or "")
+    for other in (blog, None):
+        assert "write it again" not in (post.orders.check(_RIVER, early, other).answer or "")
+
+
+def test_the_minute_that_the_answer_names_comes_after_the_cutoff(post: MailStore, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    clock.now = 1200.0
+    orders.grant()
+    early = orders.write()
+    post.take(_RIVER, early)
+    named = datetime.fromtimestamp(1320, UTC).astimezone()
+
+    assert f"Messages written from {named:%H:%M} count." in (post.orders.check(_RIVER, early, None).answer or "")
+    clock.now = 1320.0
+    assert orders.level(orders.write()) == "order"
 
 
 def test_the_word_of_somebody_else_is_never_asked_to_be_written_again(post: MailStore, clock: Clock) -> None:

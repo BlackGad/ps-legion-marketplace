@@ -492,6 +492,24 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
     assert not found(channels).topics[0].orders
 
 
+def test_the_page_says_when_orders_are_off_again_right_after_the_switch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    talk(tmp_path, channels, client)
+    allow = ChannelClient.allow_orders
+
+    def another_window_takes_it_back(own: ChannelClient, channel_id: str, topic_id: str | None, revision: str) -> None:
+        allow(own, channel_id, topic_id, revision)
+        own.withdraw_orders(channel_id, topic_id)
+
+    monkeypatch.setattr(ChannelClient, "allow_orders", another_window_takes_it_back)
+
+    def switch(screen: Screen) -> None:
+        screen.step(_ORDERS + ENTER, "Type yes to allow orders")
+        screen.step("yes" + ENTER, "Orders are off.")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, switch)
+
+
 def test_the_switch_of_a_stopped_topic_stays_while_orders_are_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     talk(tmp_path, channels, client)
     shop = tmp_path / "shop"
