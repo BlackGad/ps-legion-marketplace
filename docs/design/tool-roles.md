@@ -198,8 +198,8 @@ sequenceDiagram
     P->>P: Save the letter
     P->>L: Which windows does it concern
     L->>S: wake
-    alt the tool watches a file
-        S->>T: Change its file
+    alt the script can signal by itself
+        S->>T: Signal
         S-->>L: woken
     else the tool has a command
         S-->>L: args
@@ -215,22 +215,14 @@ sequenceDiagram
 - The letter is saved before the call. A wake that fails is noted in the service log and not repeated.
 - The tool decides when a busy window reads the message: after the present step or at the end of the turn.
 
-How a tool is woken is private to its skill, and the skill's own references describe it. Two ways fit most tools:
+How a tool is woken is private to its skill, and the skill's own references describe it. This document asks only for the result:
 
-- **A command.** The tool has a command that puts a message into an open chat. The script answers with `args`.
-- **A watched file.** A hook or an extension of the skill makes a small file for this window in the account's folder and watches it. The script writes to the file, and the hook or extension gives the message to the model.
-
-The rules for a watched file:
-
-- Its name has the launch ID, so two windows of one chat do not share it.
-- `wake` writes the chat ID and the message into it. The hook or extension passes the message on only when the chat is its own.
-- `wake` does not create the file. Without it the answer is `{"woken": false}`.
-- Members, pairing and windows that Legion did not open have no file.
-- The skill removes the file when the window closes. After a crash a few bytes stay, and nothing reads them.
+- The message reaches the chat with this ID and no other window.
+- A member never gets it.
+- `woken` is true only when the script could give a signal.
+- The way is tried with the real tool before its skill declares `wake`.
 
 Hooks and extensions have their source in the skill. The generator copies them to the place where the tool looks for them. A hook uses only the standard library, because it does not run with Legion's Python. A window that stays open during an update keeps its old hook. If its letters no longer wake it, they wait for its next turn.
-
-A way is tried with the real tool before its skill declares `wake`.
 
 ## Options
 
