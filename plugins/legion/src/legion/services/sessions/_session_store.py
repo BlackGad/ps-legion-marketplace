@@ -92,7 +92,7 @@ class SessionStore:
             try:
                 self._write_session(session, verify=None)
                 conversation = self.create_conversation(session_id, tool, account, folder, open_chat=open_chat, thread=thread)
-                return replace(session, conversations=(conversation,))
+                return replace(session, conversations=[conversation])
             except (OSError, ValueError):
                 self._remove_unstarted_session(session_id)
                 raise
@@ -227,7 +227,7 @@ class SessionStore:
             raise ValueError("invalid conversation ID")
         return self._record_path(session_id, f"conversations/{conversation_id}.json")
 
-    def _conversations(self, session_id: str, warn: Callable[[str], None] | None) -> tuple[Conversation, ...]:
+    def _conversations(self, session_id: str, warn: Callable[[str], None] | None) -> list[Conversation]:
         folder = self._record_path(session_id, "conversations")
         conversations = []
         for path in folder.glob("*.json"):
@@ -238,7 +238,7 @@ class SessionStore:
             except (OSError, ValueError, OverflowError, RecursionError):
                 if warn is not None:
                     warn(f"session {session_id} conversation record is unreadable; check or restore {path}")
-        return tuple(sorted(conversations, key=lambda item: (item.last_activity, item.created, item.id), reverse=True))
+        return sorted(conversations, key=lambda item: (item.last_activity, item.created, item.id), reverse=True)
 
     def create_conversation(self, session_id: str, tool: str, account: str, folder: Path, *, open_chat: bool = False, thread: str = "") -> Conversation:
         record = self._record_path(session_id, "session.json")

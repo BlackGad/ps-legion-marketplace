@@ -91,7 +91,7 @@ def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", aft
                     raise OverseerError(_launch_channels.CHANNEL_CHANGED) from None
                 raise
             require_overseer(agent.tool)
-            admitted = _launch_channels.admit_channels(settings, agent, launch.channels, home, tool=launch.tool, guardian=guardian, required_channels=launch.required_channels)
+            admitted = _launch_channels.admit_channels(settings, agent, launch.channels, home, tool=launch.tool, guardian=guardian, required_channels=tuple(launch.required_channels))
             if pairing is not None:
                 admission = admit_pairing(settings, agent, home, guardian, pairing, registration)
                 if admission.ready:

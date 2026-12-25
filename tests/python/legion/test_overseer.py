@@ -966,7 +966,7 @@ def test_new_session_beside_a_live_session_leaves_its_channel(
         return 0
 
     monkeypatch.setattr(_start, "run_account", connected)
-    next_launch = LaunchPlan(repo, account="codex-a", tool="codex", arguments=[], guardian="another", channels={"telegram": "main"}, required_channels=("main",))
+    next_launch = LaunchPlan(repo, account="codex-a", tool="codex", arguments=[], guardian="another", channels={"telegram": "main"}, required_channels=["main"])
     assert _start.start_launch(next_launch, stores=Stores(home)) == 0
 
 
@@ -1286,8 +1286,8 @@ def test_launch_and_continue_with_an_invalid_project_file(home: Path, repo: Path
     assert project.read_text(encoding="utf-8") == '{"schemaVersion":99}'
 
 
-@pytest.mark.parametrize(("tool", "channels", "expected"), [("copilot", (), "copilot-a"), ("claude", ("main",), "claude-a")])
-def test_account_eligibility(home: Path, repo: Path, tool: str, channels: tuple[str, ...], expected: str) -> None:
+@pytest.mark.parametrize(("tool", "channels", "expected"), [("copilot", [], "copilot-a"), ("claude", ["main"], "claude-a")])
+def test_account_eligibility(home: Path, repo: Path, tool: str, channels: list[str], expected: str) -> None:
     launch = prepare_launch(LaunchRequest(repo, tool=tool, channels=channels), GuardianChoice("fixture", "explicit"), Stores(home), _settings_io.load(home))
     assert launch.account == expected
 
@@ -1812,7 +1812,7 @@ def test_continue_a_session_without_conversations(home: Path, repo: Path, monkey
     else:
         assert _start.start_launch(launch, stores=stores) == 0
         after = store.read(short_id)
-        assert replace(after, conversations=()) == before
+        assert replace(after, conversations=[]) == before
         [conversation] = after.conversations
         assert (conversation.account, conversation.folder) == ("codex-a", repo)
     assert store.read_handoff(short_id).text == handoff
@@ -2392,7 +2392,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     before = dict(os.environ)
     settings = _settings_io.load(home)
     agent = next(agent for agent in settings.agents if agent.tool == tool)
-    launch = prepare_launch(LaunchRequest(repo, account=agent.id, tool=agent.tool, no_channel=True, arguments=("--model", "two words")), GuardianChoice("fixture", "explicit"), Stores(home), settings)
+    launch = prepare_launch(LaunchRequest(repo, account=agent.id, tool=agent.tool, no_channel=True, arguments=["--model", "two words"]), GuardianChoice("fixture", "explicit"), Stores(home), settings)
     bin_folder = home.parent / "limit-bin"
     bin_folder.mkdir()
     log_folder = home.parent / "limit-logs"

@@ -177,9 +177,9 @@ def plan(repo: Path, tool: str, **arguments: Any) -> Outcome:
     # Plans one change exactly as the MCP tool hands it to the service.
     group: Literal["goals", "backlog"] = "goals" if tool == "goals_write" else "backlog"
     sent = {"tags": {}, **{name: value for name, value in arguments.items() if value is not None}}
-    kind, raw, target = validate_write(group, sent)
+    item = validate_write(group, sent)
     planner = ChangePlanner(Places(repo / ".legion/state"))
-    return planner.plan(group, sent["action"], kind, raw, target, sent.get("why"), sent.get("intent"))
+    return planner.plan(group, sent["action"], item, sent.get("why"), sent.get("intent"))
 
 
 def data(outcome: Outcome) -> dict[str, Any]:

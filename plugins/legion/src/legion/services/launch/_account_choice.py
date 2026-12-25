@@ -11,7 +11,7 @@ from legion.services.launch._request import LaunchRequest
 from legion.services.stores import Stores
 
 
-def _select(settings: PersonalisationSettings, account: str | None, tool: str | None, channels: tuple[str, ...], guardian: str) -> Agent:
+def _select(settings: PersonalisationSettings, account: str | None, tool: str | None, channels: list[str], guardian: str) -> Agent:
     if account:
         selected = require_agent(settings, account, tool)
         if tool and selected.tool != tool:
@@ -41,7 +41,7 @@ def select_account(request: LaunchRequest, settings: PersonalisationSettings, st
         check_pairing_rows(settings, pairing, guardian)
         required = _channel.channel_descriptor(pairing.kind).pairing_tool
         eligible = settings.model_copy(update={"agents": pairing_agents(settings, required)})
-        return _select(eligible, request.account, required, (), guardian)
+        return _select(eligible, request.account, required, [], guardian)
     try:
         return _select(settings, request.account, request.tool, request.channels, guardian)
     except OverseerError as error:

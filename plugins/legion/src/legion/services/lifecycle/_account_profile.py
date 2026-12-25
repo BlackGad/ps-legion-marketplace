@@ -95,7 +95,7 @@ class AccountProfilePlanner:
         self._add_plugin_steps(entry, origin, needs_plugin=self._plugin_copy(entry, origin) is None, prepare=prepare)
         KnowledgePlanner(self._changes, home, settings, catalog).add_steps([agent], settings.knowledge_enabled, include_hub=False)
 
-    def _plugin_copy(self, entry: CatalogTool, source: _plugins.Source) -> _plugins.Copy | None:
+    def _plugin_copy(self, entry: CatalogTool, source: _plugins.Source) -> _targets.PluginCopy | None:
         command = _targets.account_command(self._home, entry, self._agent.command)
         if command is None:
             return None
@@ -136,7 +136,7 @@ class AccountProfilePlanner:
             return "already done"
         if not needs_plugin:
             raise LifecycleError(f"Legion in {folder} changed; preview the command again.")
-        return _plugins.install(entry, folder, source, say)[1]
+        return _plugins.install(entry, folder, source, say).summary
 
     def _record_account(self, before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(self._home, self._agent, self._existing, before_record, after_record=after_record)

@@ -11,6 +11,7 @@ import json
 import os
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import (
     Any,
@@ -97,7 +98,10 @@ def _cells(line: str) -> list[str]:
 
 
 # What a scan read: every state file's bytes by relative POSIX path, and every folder (empty ones too).
-StateFiles = tuple[dict[str, bytes], set[str]]
+@dataclass(frozen=True)
+class StateFiles:
+    files: dict[str, bytes]
+    folders: set[str]
 
 
 class _Reader:
@@ -108,10 +112,10 @@ class _Reader:
         self.problems: list[str] = []
         self.snapshot = state is not None
         self.children: dict[str, set[str]] = {}  # A folder to the names directly inside it.
-        files, folders = state or ({}, set())
-        self.data = {os.path.normcase(name): data for name, data in files.items()}
-        self.dirs = {os.path.normcase(name) for name in folders}  # The scan lists every folder, empty ones too.
-        for name in [*files, *folders]:
+        state = state or StateFiles({}, set())
+        self.data = {os.path.normcase(name): data for name, data in state.files.items()}
+        self.dirs = {os.path.normcase(name) for name in state.folders}
+        for name in [*state.files, *state.folders]:
             parent, _, child = name.rpartition("/")
             self.children.setdefault(os.path.normcase(parent), set()).add(child)
 

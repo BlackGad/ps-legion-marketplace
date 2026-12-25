@@ -82,9 +82,9 @@ def launch_command() -> click.Command:
             guardian=GuardianChoice(guardian, "explicit") if guardian is not None else None,
             account=account,
             tool=tool,
-            channels=channels,
+            channels=list(channels),
             no_channel=no_channel,
-            arguments=arguments,
+            arguments=list(arguments),
             session_id=session_id,
             pairing=Pairing("telegram" if kind is None else kind, pair) if pair is not None else None,
         )

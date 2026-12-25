@@ -999,10 +999,10 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
         return
 
     lines: list[str] = []
-    assert _plugins.install(entry, profile, source, lines.append) == (("1.2.3", installed), "installed legion 1.2.3")
+    assert _plugins.install(entry, profile, source, lines.append) == _plugins.InstallResult(_targets.PluginCopy("1.2.3", installed), "installed legion 1.2.3")
     before = tree(installed)
     lines.clear()
-    assert _plugins.install(entry, profile, source, lines.append) == (("1.2.3", installed), "already done")
+    assert _plugins.install(entry, profile, source, lines.append) == _plugins.InstallResult(_targets.PluginCopy("1.2.3", installed), "already done")
     (line,) = lines
     assert line.startswith("skip: legion 1.2.3")
     assert tree(installed) == before
@@ -1010,7 +1010,7 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
     for manifest in (shipped / "metadata/extension.json", shipped / "plugin.json"):
         manifest.write_text('{"name":"legion","version":"1.2.4"}', encoding="utf-8")
     updated = _plugins.Source.resolve(packaged_fixture, "release", True)
-    assert _plugins.install(entry, profile, updated, lines.append, updating=True) == (("1.2.4", installed), "1.2.3 -> 1.2.4")
+    assert _plugins.install(entry, profile, updated, lines.append, updating=True) == _plugins.InstallResult(_targets.PluginCopy("1.2.4", installed), "1.2.3 -> 1.2.4")
 
 
 def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1059,7 +1059,7 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     return agent
 
 
-def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_plugins.Copy | None, str]:
+def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> _plugins.InstallResult:
     # A fake Quill that answers the page's plugin commands with the page's listing keys.
     entry = _catalog.catalog_tool(_catalog.load_catalog(checkout, "release"), agent.tool)
     installed = Path(agent.config_dir) / (entry.plugin.installed_root or "plugins/cache/legion")
@@ -1134,7 +1134,7 @@ def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
 @pytest.mark.usefixtures("sample")
 def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert get_tool(page_tool.tool).roles == ["overseer"]
-    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
+    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch).summary.startswith("installed legion ")
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
@@ -1163,7 +1163,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
 @pytest.mark.usefixtures("sample")
 def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     assert get_tool(page_tool.tool).roles == ["member"]
-    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
+    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch).summary.startswith("installed legion ")
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)

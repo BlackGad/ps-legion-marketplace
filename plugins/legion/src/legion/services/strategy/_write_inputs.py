@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import (
     Annotated,
     Any,
@@ -157,7 +158,14 @@ def _model[Model: BaseModel](model: type[Model], value: object, prefix: str, pro
         return model.model_construct()
 
 
-def validate_write(group: Group, arguments: dict[str, object]) -> tuple[str | None, dict[str, object], Target]:
+@dataclass(frozen=True)
+class WriteInput:
+    kind: str | None
+    fields: dict[str, object]
+    target: Target
+
+
+def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
     actions = _WRITE_FIELDS[group]
     action = arguments.get("action")
     item, raw_target = arguments.get("item", {}), arguments.get("target", {})
@@ -204,7 +212,7 @@ def validate_write(group: Group, arguments: dict[str, object]) -> tuple[str | No
             problems.append(f"{name}: send nonblank text")
     if problems:
         raise StrategyError("Input validation error:\n" + "\n".join(problems))
-    return kind, fields, target
+    return WriteInput(kind, fields, target)
 
 
 def _compact(node: Any, definitions: Schema) -> Any:
