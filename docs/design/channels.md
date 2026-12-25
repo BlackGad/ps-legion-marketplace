@@ -140,6 +140,8 @@ own reply tools stay unused, as the reference file says.
 
 ### Queue and wake
 
+**Not built.** The capability `wake` in the [role section](tool-roles.md#the-manifest) replaces `inboxQueueArgs` here and in the tables above.
+
 ```mermaid
 sequenceDiagram
     participant O as Owner
