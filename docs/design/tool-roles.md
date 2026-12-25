@@ -73,7 +73,7 @@ See [desktop apps](#desktop-apps) for what they still need.
 
 ## How Legion finds skills
 
-Tools and channels are found in the same way. Legion looks in the skills folder of its own installed plugin:
+Tools and channels are found in the same way. Legion looks in the skills folder that is packed into its own program:
 
 | Folder `legion-<id>` has | It is |
 | --- | --- |
@@ -85,11 +85,11 @@ The ID in the manifest matches the folder name. **Built** for channels. Tools ar
 
 `tools.json` stays as the catalog for installing, updating, checking and removing plugins, here and on workers. Install and update can read it from a version whose files are not on this computer yet. It also names the version of the knowledge plugin. Nothing else finds a tool through it.
 
-Legion uses the skills that are packed into its own program. Each account has a copy of the same skills in its plugin. There the agent reads the texts and the tool runs the hooks. An update renews both.
+Each account has a copy of the same skills in its plugin. There the agent reads the texts and the tool runs the hooks. An update renews both.
 
 ## Calling a script
 
-Legion runs the script as its own program with its own Python: `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for the member's script, today `plan.py`.
+Legion runs the script as its own program with its own Python: `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for the member's script, today `plan.py`, with a different request.
 
 A script is one file. It uses only the standard library and pydantic.
 
@@ -99,11 +99,11 @@ A script is one file. It uses only the standard library and pydantic.
 | `overseer.py` | `start` | Which command line opens this window? |
 | `overseer.py` | `wake` | Can this window be told that something arrived? |
 
-A script that ends with an error refuses the call. The first line of its error text is the reason. After a refused start, nothing is started. After a refused wake, the letter waits.
+A script that ends with an error refuses the call. The first line of its error text is the reason. After a refused start, nothing is started. An old chat that cannot be continued is no error: a new one opens. After a refused wake, the letter waits.
 
 The answer holds arguments for the tool's own program. Legion chooses the program, the folder it starts in and its environment, and handles sign-in, Foundry and time limits.
 
-`legion run` starts a tool with only the owner's own words. It calls no script, and options do not apply.
+`legion run` starts a tool with the owner's own words and the words that carry the launch ID. It calls no role script, and options do not apply.
 
 ### A member starts
 
@@ -137,7 +137,7 @@ Names inside the run folder are fixed:
 | --- | --- |
 | `args` | The command line without the program |
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
-| `fallback` | What Legion takes when there is no report: `report` for none, `stdout` for the printed text, or `last` for the file `out/report.md.last.md` that the tool wrote |
+| `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
 
 ### A window opens
@@ -217,12 +217,12 @@ sequenceDiagram
 
 How a tool is woken is private to its skill, and the design of each tool describes it: [Claude Code](claude-code.md#waking), [Codex](codex.md#waking), [Copilot CLI](copilot-cli.md#waking). This document asks only for the result:
 
-- The message reaches the chat with this ID and no other window.
+- The message reaches the chat with this ID and no other chat. When two windows show the same chat, one of them is enough.
 - No member gets it.
 - `woken` is true only when the script could give a signal.
-- The way is tried with the real tool before its skill declares `wake`.
+- The way is tried with the real tool before its skill declares `wake`, and again on the next release.
 
-Hooks and extensions have their source in the skill. The generator copies them to the place where the tool looks for them. A hook uses only the standard library, because it does not run with Legion's Python. A window that stays open during an update keeps its old hook. If its letters no longer wake it, they wait for its next turn.
+Hooks and extensions have their source in the skill. The generator copies them to the place where the tool looks for them. A hook that runs as a script uses only the standard library, because it does not run with Legion's Python. A window that stays open during an update keeps its old hook. If its letters no longer wake it, they wait for its next turn.
 
 ## Options
 
@@ -244,9 +244,9 @@ def start(request: dict, options: MemberOptions) -> dict:
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- An option about rights has the most careful choice that works as its default. When the first one arrives, it changes accounts that work without questions today. That release says so and first settles what the option does in a container and on a worker. If a place cannot keep the owner's choice, the start stops and says why, instead of giving wider rights.
+- An option about rights has the most careful choice that works as its default. The first one changes accounts that work without questions today. Before it is built, the owner decides what it does in a container and on a worker, and what happens where a place cannot keep the choice.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
-- On the owner's computer Legion reads the schema file. It does not load the class to draw a page or to check a value. When the file is missing or damaged, the tool does not start.
+- On the owner's computer Legion reads the schema file. It does not load the class to draw a page or to check a value. When it cannot read the file, it passes no options. The script then uses its defaults, and the page says so.
 
 ### On the way to the script
 
@@ -258,7 +258,7 @@ flowchart LR
     D --> E["Command line"]
 ```
 
-Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words on the command line. No model takes part.
+Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part.
 
 The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
 
@@ -276,9 +276,9 @@ A container and a worker have no options of their own. A member there gets the s
 
 ## Desktop apps
 
-The owner opens the app and says ["start overseer"](guardians.md#starting-a-session) in a chat. This makes the chat a Guardian. **Built.** Legion does not open the app and needs no `start`.
+The owner opens the app and says ["start overseer"](guardians.md#starting-a-session) in a chat. This makes the chat a Guardian. **Built** for any open chat that has Legion's tools. Whether an app loads them is [checked in each app](guardians.md#desktop-apps). Legion does not open the app and needs no `start`.
 
-A skill for a desktop app has only the section `overseer`. Until the points below are solved, such a chat reads its letters on its next turn.
+A skill for a desktop app has only the section `overseer`. Until the points below are solved, nothing tells such a chat about a letter. It sees its letters when it reads `inbox` or its context.
 
 To wake the chat of an app, these are missing:
 

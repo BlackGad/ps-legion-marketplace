@@ -19,7 +19,7 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | --- | --- |
 | The account's profile | `CLAUDE_CONFIG_DIR` |
 | A new chat | `--session-id` with an ID that Legion chooses |
-| Continue a chat | `--resume <id>` when the transcript is in the account's `projects` folder. Otherwise a new chat |
+| Continue a chat | `--resume <id>` when the transcript is in the account's `projects` folder. Otherwise a new chat in the same session of Legion |
 | A name | `--name`, for new and continued chats |
 | The first message | The last word of the command line |
 | Legion's tools | The plugin starts Legion's MCP server and passes the launch ID from the environment |
@@ -33,7 +33,7 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 
 A hook with `asyncRewake` runs beside the chat. When it ends with code 2, Claude Code shows its error text to the model and starts a turn. A busy chat reads it after the present step.
 
-**Built.** The start hook and the stop hook each start `legion _wait-letters`. It waits in the background on a line to the service. When a letter arrives, it writes the message and ends with code 2. One waiting program runs for each window, up to 2,147,483 seconds.
+**Built.** The start hook and the stop hook each start `legion _wait-letters`. It waits on [a line to the service](post.md#which-session-gets-the-notice). When a letter arrives, it writes the message and ends with code 2. The newest line for a chat replaces the older one, so two windows of the same chat share one.
 
 **Not built.** The skill does it without a waiting program:
 
@@ -54,11 +54,13 @@ sequenceDiagram
     Note over C: Starts a turn
 ```
 
+### The file of a window
+
 - The file lies in the account's folder. Its name has the launch ID, so two windows of one chat do not share it.
 - `wake` does not make the file. Without it the window cannot be woken.
 - The hook does nothing in a member, during pairing and in a window that Legion did not open.
 - When the window closes, a hook removes the file. After a crash a few bytes stay, and nothing reads them.
-- Tried with the real tool: idle, busy and after `/clear`, with one start hook that named the file. Still to try: a second start hook beside Legion's own, macOS and Linux.
+- Tried with the real tool on Windows: an idle chat, a busy chat, `/clear`, another chat's ID, and a second start hook beside one that gives text. Still to try: macOS and Linux.
 
 ## A member
 
@@ -72,9 +74,9 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 | The task | Standard input |
 | No questions | `bypassPermissions` |
 | No Legion tools | `--strict-mcp-config` starts it without any MCP server |
-| A report when the member wrote none | The printed result |
+| Something to read when the member wrote no report | Legion keeps the end of the printed output beside the missing report. It is Claude Code's raw stream |
 | The session ID | Read from the output |
-| A limit during the run | Read from the output. A final usage error fails the run. A window that is only reported as used up does not |
+| A limit during the run | Read from the output. A final usage error fails the run. A window that is only reported as used up does not. An unknown model has no message of its own, so the run fails in the general way |
 
 ## Account and limits
 
@@ -82,15 +84,15 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 | --- | --- |
 | Sign in | The owner starts it with the account's profile. In a container and on a worker too |
 | Proof of a sign-in | `.credentials.json`, on Windows and Linux. macOS can keep it in the Keychain, so a missing file proves nothing there |
-| Limits | The skill asks Anthropic with the account's own sign-in for the five-hour and weekly windows and paid usage. When the sign-in is too old, it lets Claude Code renew it once |
+| Limits | The skill asks Anthropic with the account's own sign-in for the five-hour and weekly windows, windows for one model, and paid usage. A window for one model blocks only tasks for that model. When the sign-in is too old, it lets Claude Code renew it once |
 | Accounts with the same subscription | `claude auth status` gives the organization and email |
 | Foundry | Variables for the endpoint and the models, and the model list in `settings.json`. Claude Code renews the token itself. No channels |
-| Settings that Legion adds | The permission to start members, and no attribution text in commits, in `settings.json`. Existing choices stay |
+| Settings that Legion adds | For accounts on this computer: the permission to start members, and no attribution text in commits and pull requests, in `settings.json`. Existing choices stay |
 | The plugin | `claude plugin` commands, for the user scope |
 
 ## Options
 
-**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing and may do everything its login may do. A window uses the owner's own Claude Code settings.
+**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing. The [rules for members](members.md) and the rights of its login still apply. A window uses the owner's own Claude Code settings.
 
 ## In the desktop app
 

@@ -8,8 +8,8 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 
 | Role | It can |
 | --- | --- |
-| Overseer | Open a window, continue a chat, show a name on a new chat. **Not built.** Be woken |
-| Member | Run on this computer, in a container and on Windows, Linux and macOS workers, with version 1.0.125 or later. Continue a session |
+| Overseer | Open a window, continue a chat, show a name in a new session, be woken |
+| Member | Run on this computer, in a container and on Windows, Linux and macOS workers, with version 1.0.125 or later. Continue a session. Install and update check the same version on this computer |
 
 **Not built.** The [role sections](tool-roles.md#the-manifest) with `overseer.py` and `member.py`. Today the manifest and `plan.py` hold this.
 
@@ -20,7 +20,7 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | The account's profile | `COPILOT_HOME` |
 | A new chat | `--session-id=` with an ID that Legion chooses |
 | Continue a chat | `--resume=<id>` when the folder `session-state/<id>` is in the account. Otherwise a new chat |
-| A name | `--name=` for a new chat. A continued chat keeps its name |
+| A name | `--name=` for a new session. A continued session gets none, also when a new chat opens in it |
 | The first message | `-i` and the message |
 | Legion's tools | The plugin starts Legion's MCP server and passes the launch ID from the environment |
 | Rules of the repository | It reads `AGENTS.md` and the files that it imports |
@@ -32,16 +32,17 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 
 ## Waking
 
-Copilot has no command that reaches an open chat. An extension of the plugin runs inside the window and can send a message into its chat.
+Copilot has no command that reaches an open chat. An extension of the plugin runs inside the window and can send a message into its chat. Copilot loads extensions only in its experimental mode.
 
-**Not built.** The extension makes a file for its window in the account's folder and watches it:
+**Built.** Legion opens the window with `--experimental`. The extension runs `legion _wait-letters` beside the chat. When a letter arrives, that program ends with code 2 and the extension sends its message.
 
-- `wake` in `overseer.py` writes the chat's ID and the message into the file. The extension passes the message on when the chat is its own.
-- An idle chat starts a turn. A busy chat reads the message after the present step.
-- `wake` does not make the file. Without it the window cannot be woken.
-- The extension does nothing in a member, during pairing and in a window that Legion did not open.
-- It removes the file when the window closes. After a crash a few bytes stay, and nothing reads them.
-- Extensions need Copilot's experimental mode, `--experimental`. Copilot can ask once whether the extension may start, and it keeps the mode for the whole account, members included.
+- An idle chat starts a turn. A busy chat reads the first letter after the present step and later ones when the turn ends.
+- After `/clear` letters wake the chat again after its next turn.
+- Copilot can ask whether the extension may start, and again after `/clear` when the owner allowed it only for that chat.
+- The mode stays on for the whole account, also for members and for windows that the owner opens without Legion.
+- In those windows and in members the extension does nothing.
+
+**Not built.** The extension waits without a second program. It makes and watches [a file for its window](claude-code.md#the-file-of-a-window). `wake` in `overseer.py` writes to that file, and the extension passes the message on.
 
 ## A member
 
@@ -58,7 +59,7 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 | No questions | `--allow-all-tools` |
 | Reading outside its own folder | `--add-dir` for the run folder, and in a container for the two folders with Legion's skills |
 | No Legion tools | `--disable-mcp-server legion` |
-| A report when the member wrote none | The printed answer |
+| Something to read when the member wrote no report | Legion keeps the end of the printed output beside the missing report |
 | The session ID | Legion chooses it. The printed text could quote another ID, so it is not read there. Before a session continues, its folder is checked where the member runs |
 | A limit or an unknown model during the run | The error output. It names no time for the reset |
 
@@ -67,8 +68,8 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 | Legion needs | Copilot's way |
 | --- | --- |
 | Sign in | On this computer the owner starts it with the account's profile. In a container and on a worker `copilot login --device-code`, which needs a terminal |
-| Proof of a sign-in | No file proves it. Legion asks Copilot who is signed in. In a container and on a worker it compares the answer with the one from the sign-in before each run |
-| A linked sign-in file | A `config.json` that is a link is refused before a session continues |
+| Proof of a sign-in | No file proves it. In a container and on a worker Legion asks Copilot who is signed in and compares the answer with the one from the sign-in before each run. On this computer only the limits check asks |
+| A linked sign-in file | In a container and on a worker a `config.json` that is a link is refused before every run. On this computer it is not checked for a run |
 | Limits | Copilot in its server mode answers with the monthly amount and any other windows. The chat for this stays empty |
 | Accounts with the same subscription | The same answer gives the host and login |
 | The GitHub CLI | Its sign-in and variables are kept out of the account |
@@ -77,4 +78,4 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 ## Options
 
-**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing and may do everything except `git push` from its shell. A window uses the owner's own Copilot settings.
+**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing. `git push` from its shell is denied, and it reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.

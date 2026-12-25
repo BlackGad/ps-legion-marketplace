@@ -2,7 +2,9 @@
 
 This spec says what any agent tool must be and do for Legion, how to tell
 whether a tool fits, and how to add one. What one tool supports is
-declared in its own skill.
+declared in its own skill, and the design of each tool says how it does it:
+[Claude Code](claude-code.md), [Codex](codex.md) and
+[Copilot CLI](copilot-cli.md).
 
 **Not built.** The manifest gets one section for each role, each role gets
 one script, and the owner chooses options for each tool and role. The
@@ -675,7 +677,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
 | `roles` | Required | O, M | Nonempty list of distinct roles. |
 | `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
-| `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before reopening a run. |
+| `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `overseerArgs` | Required for `overseer` | O | Arguments that open the interactive session; `[]` for the default. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |

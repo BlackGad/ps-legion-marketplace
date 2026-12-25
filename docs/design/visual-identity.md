@@ -881,7 +881,7 @@ Letters ────────────────────────
 ```
 
 - Overseer is for the windows in which you talk to a Guardian. Member is for the runs that a Guardian starts.
-- A tool stands below a role when it has that role and an account that can take it. A role without tools does not appear.
+- Every tool stands below each role that it has.
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.
 - Enter on a switch turns it. Enter on a choice shows the choices, with the present one selected and the default marked. Esc keeps it.
 - The help line stands below the current row. After a change the page says "Counts from the next start."

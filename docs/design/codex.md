@@ -8,7 +8,7 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 
 | Role | It can |
 | --- | --- |
-| Overseer | Open a window, continue a chat, be woken. It cannot show a name |
+| Overseer | Open a window, continue a chat, be woken. Legion cannot give the chat a name |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
 **Not built.** The [role sections](tool-roles.md#the-manifest) with `overseer.py` and `member.py`. Today the manifest and `plan.py` hold this.
@@ -24,14 +24,14 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | The first message | The last word of the command line |
 | Legion's tools | `-c` settings on the command line name Legion's MCP server and carry the launch ID. A server of Codex that several windows share does not pass on the environment |
 | Rules of the repository | It reads `AGENTS.md`. It does not follow imports, so Legion gives the imported rules with the context |
-| The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID |
+| The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID, also after a chat was shortened |
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
 | News from a run | No notice. The Guardian waits in the foreground for a limited time |
-| Owner messages on the old [channels](channels.md) | [Queue and wake](channels.md#queue-and-wake), with Legion's listener |
+| Owner messages on the old [channels](channels.md) | [Queue and wake](channels.md#queue-and-wake), with Legion's listener. None with a Foundry account |
 
-**The owner approves the hooks once** with `/hooks` in each account, and again when Codex asks after an update. Without this Legion does not learn the chat's ID, so the chat cannot be continued or woken. Legion tells the owner when the hook has not reported.
+**The owner approves the hooks once** with `/hooks` in each account, and again when Codex asks after an update. Without this Legion does not learn the ID of a new chat, so that chat cannot be continued or woken. When the hook has not reported, Legion asks the Guardian to tell the owner.
 
-Codex reports `startup` for the first chat, for `/new` and for a second Codex started inside the window. Legion keeps the first ID then. A clear or a resume has its own word and can change the ID.
+Codex reports `startup` for the first chat, for `/new` and for a second Codex started inside the window. Legion keeps the first ID then. The new chat gets no call ID, and Legion does not follow it. For a fresh chat that Legion knows, the owner starts `legion` again. A clear or a resume has its own word and can change the ID.
 
 ## Waking
 
@@ -39,7 +39,7 @@ Codex reports `startup` for the first chat, for `/new` and for a second Codex st
 codex queue --thread <id> --message <text>
 ```
 
-The command puts a message into an open chat of the terminal. An idle chat starts a turn. A busy chat reads it at the end of the turn.
+The command puts a message into the chat with this ID. When two windows show the same chat, it is not known which one gets it. An idle chat starts a turn. A busy chat reads it at the end of the turn.
 
 Legion runs the command with the account and gives it 15 seconds, including the preparation of the account. On Windows it sends nothing when a word holds `%`, `!`, `^` or `"`, because a second pass of the command shell could change it.
 
@@ -59,7 +59,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 | The task | Standard input |
 | No questions | `--dangerously-bypass-approvals-and-sandbox` |
 | No Legion tools | Settings on the command line switch Legion's server off |
-| A report when the member wrote none | `-o` writes the last answer to a file |
+| Something to read when the member wrote no report | `-o` writes the last answer to a file, and Legion keeps it beside the missing report |
 | The session ID | Read from the output |
 | A limit or an unknown model during the run | The last line of the error output. A time without a day is read in the time zone of the member |
 
@@ -68,7 +68,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 | Legion needs | Codex's way |
 | --- | --- |
 | Sign in | On this computer the owner starts it with the account's profile. In a container and on a worker `codex login --device-auth` |
-| Proof of a sign-in | `auth.json`. In a container and on a worker Legion sets Codex to keep the sign-in in a file |
+| Proof of a sign-in | `auth.json`. In a container and on a worker Codex must keep the sign-in in a file. Legion sets this in an empty `config.toml` and asks for it in a filled one |
 | Limits | `codex app-server` answers with the windows and the bought credits |
 | A limit for one model | Blocks only tasks for exactly that model |
 | Accounts with the same subscription | The app server gives the email, plan and workspace |
@@ -78,7 +78,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing and works without Codex's sandbox. A window uses the owner's own `config.toml`.
+**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing and works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
 
 ## In the desktop app
 
