@@ -18,8 +18,19 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
 from legion.services.sessions._session_store import SessionStore
-from legion.services.post.channels import Capabilities, Channel, OutsideMessage, Result, Topic
-from legion.services.post.letters import Mailbox, MailStore, Manifest, Reader
+from legion.services.post.channels import (
+    Capabilities,
+    Channel,
+    OutsideMessage,
+    Result,
+    Topic,
+)
+from legion.services.post.letters import (
+    Mailbox,
+    MailStore,
+    Manifest,
+    Reader,
+)
 from post_fixtures import CALL_HEADER, caller, mailbox
 from test_post_topics import TestChannel, add_channel
 from waiting import eventually

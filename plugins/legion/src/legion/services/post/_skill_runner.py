@@ -28,10 +28,11 @@ type MenuAnswer = Callable[[str, str | None, str | None, ReportAction], None]
 
 
 class SkillRunner:
-    def __init__(self, post: Post, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work) -> None:
+    def __init__(self, post: Post, channel: str, library: SkillLibrary, storage: SkillStorage, answer: MenuAnswer, work: Work, change: Callable[[str], asyncio.Event]) -> None:
         self.post = post
         self.channel = channel
         self.work = work
+        self.change = change
         self.library = library
         self.storage = storage
         self.answer = answer
@@ -88,12 +89,19 @@ class SkillRunner:
         sending: dict[str | None, asyncio.Task[None]] = {}
         try:
             while True:
+                # Subscribe before reading so a write during the scan wakes us too.
+                change = self.change(self.channel)
                 entries = await self.work(partial(self.post.outgoing.ready, self.channel))
                 for entry in entries:
                     if entry.topic not in sending:
                         sending[entry.topic] = asyncio.create_task(self.send(part, entry))
-                done, _ = await asyncio.wait([reading, *sending.values()], timeout=1, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
+                wake = asyncio.create_task(change.wait())
+                try:
+                    done, _ = await asyncio.wait([wake, reading, *sending.values()], return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    wake.cancel()
+                    await asyncio.gather(wake, return_exceptions=True)
+                for task in done - {wake}:
                     task.result()
                 sending = {topic: task for topic, task in sending.items() if task not in done}
         except Exception:

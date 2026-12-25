@@ -3,7 +3,14 @@ from pathlib import Path
 import pytest
 from legion.core._home import settings_path
 from legion.services.post.channels import OutsideMessage, Result, Topic
-from legion.services.post.letters import InboxSelection, Mailbox, MailStore, Manifest, PostError, Reader
+from legion.services.post.letters import (
+    InboxSelection,
+    Mailbox,
+    MailStore,
+    Manifest,
+    PostError,
+    Reader,
+)
 from test_post import send
 from test_post_topics import (
     Clock,

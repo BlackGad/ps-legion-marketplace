@@ -14,7 +14,13 @@ from legion.core._home import settings_path
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.services import limits as limit_service
 from legion.services.post.channels import Channel, Message as PostMessage, OutsideMessage
-from legion.services.post.letters import Envelope, MailStore, Manifest, Post, Reader
+from legion.services.post.letters import (
+    Envelope,
+    MailStore,
+    Manifest,
+    Post,
+    Reader,
+)
 from test_program_door import (
     _OWNER,
     _SETTINGS,

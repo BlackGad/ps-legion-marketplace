@@ -1,7 +1,12 @@
 import re
 from functools import partial
 from legion.cli._pair_page import PairPageFlow
-from legion.services.post.channels import Capabilities, CapabilitySwitch, Kind, switched
+from legion.services.post.channels import (
+    Capabilities,
+    CapabilitySwitch,
+    Kind,
+    switched,
+)
 from legion.services.post.letters import PostError
 
 from legion.reports._channel_view import (

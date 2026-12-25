@@ -5,7 +5,12 @@ import test_channel_pages
 from fastapi.testclient import TestClient
 from legion.host._channel_client import ChannelClient
 from legion.host._program_data import NewProgram
-from legion.services.post.channels import Capabilities, ChannelChange, MenuChange, MenuItem
+from legion.services.post.channels import (
+    Capabilities,
+    ChannelChange,
+    MenuChange,
+    MenuItem,
+)
 from test_channel_pages import (
     DOWN,
     ENTER,

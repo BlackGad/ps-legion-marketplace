@@ -33,11 +33,12 @@ async def stop_task(task: asyncio.Task[None]) -> None:
 
 
 class SkillChannels:
-    def __init__(self, door: PostDoor, replies: MenuReplies, library: SkillLibrary, storage: SkillStorage, clock: Callable[[], float] = monotonic) -> None:
+    def __init__(self, door: PostDoor, replies: MenuReplies, library: SkillLibrary, storage: SkillStorage, change: Callable[[str], asyncio.Event], clock: Callable[[], float] = monotonic) -> None:
         self.door = door
         self.replies = replies
         self.library = library
         self.storage = storage
+        self.change = change
         self.clock = clock
         self.pairings: dict[str, Pairing] = {}
         self.runners: dict[str, SkillRunner] = {}
@@ -58,7 +59,7 @@ class SkillChannels:
                     self.launch(channel.id)
 
     def launch(self, channel: str) -> None:
-        self.runners[channel] = SkillRunner(self.door.require_post(), channel, self.library, self.storage, self.answer, self.door.work)
+        self.runners[channel] = SkillRunner(self.door.require_post(), channel, self.library, self.storage, self.answer, self.door.work, self.change)
 
     def answer(self, channel: str, topic: str | None, epoch: str | None, action: ReportAction) -> None:
         self.replies.ask(MenuQuestion(channel, topic, epoch, action))
@@ -155,7 +156,8 @@ class SkillChannels:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
         pairing.page = PairPage(session=session)
-        pairing.task = asyncio.create_task(self.door.work(partial(self.storage.save, self.door.require_post().catalog, channel, pairing.secrets, pairing.request.replace)))
+        save = partial(self.storage.save, self.door.require_post().catalog, channel, pairing.secrets.copy(), pairing.request.replace)
+        pairing.task = asyncio.create_task(self.door.work(save))
         resume = pairing.request.replace
         try:
             await pairing.task

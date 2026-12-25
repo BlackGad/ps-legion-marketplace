@@ -35,7 +35,7 @@ def make_app(
 
     replies = MenuReplies(post.require_post, MenuAnswers(post.stores, letters).text)
     programs = ProgramDoor(post.require_post, post.work, events, replies)
-    skills = SkillChannels(post, replies, library or SkillLibrary(), SkillStorage(post.stores.home, safe), clock)
+    skills = SkillChannels(post, replies, library or SkillLibrary(), SkillStorage(post.stores.home, safe), events.change, clock)
     maintenance = PostMaintenance(post, events, replies, skills)
     app = FastAPI(
         lifespan=maintenance.lifespan,

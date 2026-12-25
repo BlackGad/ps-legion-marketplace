@@ -23,6 +23,7 @@ from legion.host._channel_client import ChannelClient
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
+from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
 from legion.services.post.channels import (
     Message,
@@ -34,7 +35,12 @@ from legion.services.post.channels import (
     SkillLibrary,
     Topic,
 )
-from legion.services.post.letters import MailStore, Manifest, Part, Reader
+from legion.services.post.letters import (
+    MailStore,
+    Manifest,
+    Part,
+    Reader,
+)
 from missing_safe import MissingSafe
 from legion.services.post.skill import (
     Delivery,
@@ -110,6 +116,7 @@ class Lantern:
     chunks: list[bytes] = field(default_factory=list)
     cancelled: set[str] = field(default_factory=set)
     sent: list[Delivery] = field(default_factory=list)
+    delivered: Event = field(default_factory=Event)
     opened: int = 0
     fault: str = ""
     person: str = "Alex"
@@ -193,6 +200,8 @@ class Lamp:
 
     async def send(self, delivery: Delivery) -> Result:
         self.server.sent.append(delivery)
+        if delivery.manifest is not None:
+            self.server.delivered.set()
         if self.server.fault == "wrong-result":
             return Result(status="done" if delivery.manifest else "arrived")
         if self.server.fault in {"offline", "bad-key"} and delivery.manifest:
@@ -245,11 +254,12 @@ def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState, lantern: Lantern) -> Iterator[FastAPI]:
     stores = Stores(tmp_path)
+    events = ProgramEvents()
     with (
-        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, messages_per_minute=1) as mail,
+        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, entries_ready=events.signal, messages_per_minute=1) as mail,
         PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
     ):
-        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=lantern.safe, clock=lambda: lantern.now)
+        app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=lantern.safe, clock=lambda: lantern.now)
         app.state.mail = mail
         yield app
 
@@ -600,6 +610,32 @@ def test_orders_and_menu_on_replacement(client: TestClient, lantern: Lantern, ap
     assert mail.catalog.configuration("fern").menu[0].command == "hello"
 
 
+def test_idle_channel_waits_for_new_entries(client: TestClient, lantern: Lantern, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    mail: MailStore = app.state.mail
+    wrote = Event()
+    connect_db = sqlite3.connect
+
+    def trace(statement: str) -> None:
+        if statement == "BEGIN IMMEDIATE":
+            wrote.set()
+
+    def observed_connect(database: str | Path, *, uri: bool = False, timeout: float = 5) -> sqlite3.Connection:
+        db = connect_db(database, uri=uri, timeout=timeout)
+        db.set_trace_callback(trace)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", observed_connect)
+    connect(client, lantern)
+    talk(mail)
+    eventually(lambda: not mail.outgoing.pending("fern"), "initial entries settled", timeout=4)
+    reads = lantern.reads
+    eventually(lambda: lantern.reads >= reads + 2, "channel idle", timeout=4)
+    wrote.clear()
+    assert not wrote.wait(1.2)  # wait-ok: covers the former one-second queue poll
+    mail.outgoing.send_test("fern", None, "simple")
+    assert lantern.delivered.wait(0.75)  # wait-ok: delivery must wake before the periodic sweep
+
+
 def test_retry_and_final_failure(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
     mail: MailStore = app.state.mail
@@ -608,6 +644,7 @@ def test_retry_and_final_failure(client: TestClient, lantern: Lantern, app: Fast
     mail.outgoing.send_test("fern", None, "simple")
     eventually(lambda: any(entry.result and entry.result.status == "retry" for entry in mail.outgoing.pending("fern")), "retry", timeout=5)
     lantern.now = 11
+    mail.maintain()
     eventually(lambda: client.get(BASE).json()[0]["failed"], "final failure", timeout=5)
     assert len([d for d in lantern.sent if d.manifest]) == 2
 
@@ -1006,6 +1043,7 @@ def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app:
     assert lantern.opened == opened
     file.write_bytes(b"a")
     lantern.now += 6
+    mail.maintain()
     eventually(lambda: lantern.chunks == [b"a", b"a"], "retried after repair", timeout=6)
 
 

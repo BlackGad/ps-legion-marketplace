@@ -2,7 +2,13 @@ from collections import deque
 from contextlib import suppress
 from functools import partial
 
-from legion.services.post.skill import Incoming, IncomingFile, OutsideMessage, OutsideReceipt, Refusal
+from legion.services.post.skill import (
+    Incoming,
+    IncomingFile,
+    OutsideMessage,
+    OutsideReceipt,
+    Refusal,
+)
 
 from .client import (
     MB,

@@ -20,8 +20,15 @@ from fastapi.testclient import TestClient
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
+from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
-from legion.services.post.channels import Command, Entry, OutsideReceipt, Result, SkillLibrary
+from legion.services.post.channels import (
+    Command,
+    Entry,
+    OutsideReceipt,
+    Result,
+    SkillLibrary,
+)
 from legion.services.post.letters import MailStore, Manifest, Part
 from legion.services.post.skill import (
     ChannelError,
@@ -200,8 +207,12 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
     caplog.set_level(logging.DEBUG)
     safe = MemorySafe()
     stores = Stores(tmp_path)
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1) as mail, PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door:
-        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=safe)
+    events = ProgramEvents()
+    with (
+        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
+        PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+    ):
+        app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=safe)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
             assert poll(client, session, "ask")["secret"]

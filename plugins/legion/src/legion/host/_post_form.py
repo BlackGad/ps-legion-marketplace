@@ -10,7 +10,12 @@ from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect
 
-from legion.services.post.letters import BLOCK_BYTES, METADATA_LIMIT, PostError, Upload
+from legion.services.post.letters import (
+    BLOCK_BYTES,
+    METADATA_LIMIT,
+    PostError,
+    Upload,
+)
 
 
 _BOUNDARY = re.compile(rb"[a-zA-Z0-9'()+_,./:=? -]{0,69}[a-zA-Z0-9'()+_,./:=?-]")

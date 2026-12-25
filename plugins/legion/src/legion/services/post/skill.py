@@ -1,4 +1,4 @@
-"""The API for a channel part supplied by an installed skill."""
+# The API for a channel part supplied by an installed skill.
 
 from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass, field

@@ -1,4 +1,4 @@
-"""Letters, inboxes and the Post store."""
+# Letters, inboxes and the Post store.
 
 from legion.services.post._attachment import Attachment
 from legion.services.post._clean_text import short_name
@@ -23,7 +23,12 @@ from legion.services.post._pack_files import POST_FOLDER
 from legion.services.post._part import Part
 from legion.services.post._post import Post
 from legion.services.post._reader import Reader
-from legion.services.post._store_format import FORMAT_FILE, parse_format, read_plugin_format, STORE_FORMAT
+from legion.services.post._store_format import (
+    FORMAT_FILE,
+    parse_format,
+    read_plugin_format,
+    STORE_FORMAT,
+)
 from legion.services.post._store_summary import check_store_format, store_recovery
 from legion.services.post._submission import Submission, Work
 from legion.services.post._topic_data import PostData

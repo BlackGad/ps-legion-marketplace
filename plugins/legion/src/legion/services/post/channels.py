@@ -1,4 +1,4 @@
-"""Channels, topics and delivery."""
+# Channels, topics and delivery.
 
 from legion.services.post._channel_change import CapabilitySwitch, ChannelChange, switched
 from legion.services.post._channel_overview import ChannelOverview

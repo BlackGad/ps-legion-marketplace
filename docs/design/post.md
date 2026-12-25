@@ -585,7 +585,7 @@ The part is Python code in the skill. It runs inside the service, and Post calls
 
 ### Pairing
 
-The skill decides the steps and Legion draws them. A secret field supplies the key. The code and final confirmation are required. The pairing of a part gets four calls from Legion and can use them in any order:
+The skill decides the steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. The pairing of a part gets four calls from Legion and can use them in any order:
 
 | Call | What the owner sees |
 | --- | --- |
@@ -693,7 +693,7 @@ The owner is told on the computer when a right changes. **Built** on the page of
 
 ## Carrying messages out
 
-**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
+**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post wakes a channel part through the same signal as own programs. Maintenance signals retries when they become due. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
 
 **Built** for own-program HTTP, the channel pages, menu actions and emojis.
 

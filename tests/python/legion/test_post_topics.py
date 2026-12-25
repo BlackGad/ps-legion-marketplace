@@ -19,7 +19,15 @@ from legion.services.post.channels import (
     SendReceipt,
     Topic,
 )
-from legion.services.post.letters import Mailbox, MailStore, Manifest, Part, PostError, Reader, Upload
+from legion.services.post.letters import (
+    Mailbox,
+    MailStore,
+    Manifest,
+    Part,
+    PostError,
+    Reader,
+    Upload,
+)
 
 
 def test_design_routing_example(tmp_path: Path) -> None:
