@@ -45,6 +45,8 @@ def _check_channels(skills: Path, tool_ids: set[str]) -> None:
     for path in _descriptor_paths(skills, "channel.json"):
         try:
             channel = read_channel(path)
+            if channel is None:
+                continue
         except ValueError as error:
             raise ValueError(f"invalid channel descriptor '{path}': {error}") from error
         _check_skill(path, "channel", channel.id)

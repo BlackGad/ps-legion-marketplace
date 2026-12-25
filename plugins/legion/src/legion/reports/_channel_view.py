@@ -135,6 +135,8 @@ def state_cell(channel: ChannelOverview) -> Cell:
         "expired": ("Key expired", "low"),
         "off": ("No key", "low"),
     }
+    if channel.detail:
+        return Cell(channel.detail, role="low")
     text, role = states[channel.state]
     return Cell(text, role=role)
 
@@ -170,7 +172,7 @@ def channel_rows(channels: list[ChannelOverview], names: dict[str, str]) -> list
         if rows:
             rows.append(ChannelRow([Cell(), Cell(), Cell()]))
         name = Cell(f"■ {channel.channel.name}", role="channel")
-        rows.append(ChannelRow([name, Cell("Own program", role="muted"), state_cell(channel)], channel.id))
+        rows.append(ChannelRow([name, Cell(channel.provider, role="muted"), state_cell(channel)], channel.id))
         topics = places(channel)
         for index, topic in enumerate(topics):
             branch = Cell("└─ " if index == len(topics) - 1 else "├─ ", role="muted")
@@ -180,15 +182,21 @@ def channel_rows(channels: list[ChannelOverview], names: dict[str, str]) -> list
     return rows
 
 
-def capability_group[T](capabilities: Capabilities, switch: Callable[[CapabilitySwitch], T]) -> ActionGroup[T]:
+def capability_group[T](capabilities: Capabilities, switch: Callable[[CapabilitySwitch], T] | None) -> ActionGroup[T]:
     # The full list, also what the channel cannot do. A row asks for the other value of what it shows.
     actions = []
     for label, group, values in CAPABILITY_GROUPS:
+        marks = []
         for index, value in enumerate(values):
             held = value in getattr(capabilities, group)
             mark = Cell(f"{'✓' if held else '–'} {value}", role=None if held else "muted")
+            if switch is None:
+                marks.append(mark)
+                continue
             run = partial(switch, CapabilitySwitch(group=group, value=value, on=not held))
             actions.append(Action(f"capability:{group}:{value}", field("" if index else label), run, [mark], enter="Change"))
+        if marks:
+            actions.append(Action(f"capability:{group}", field(label), None, marks))
     return ActionGroup(actions, "Capabilities")
 
 

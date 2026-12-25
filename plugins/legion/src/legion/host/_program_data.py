@@ -2,7 +2,6 @@ from pydantic import (
     Field,
     FiniteFloat,
     SecretStr,
-    field_validator,
 )
 
 from legion.services.post import (
@@ -23,12 +22,6 @@ class ProgramMessage(PostData):
     answers: str | None = None
     menu: str | None = Field(default=None, pattern=f"^{COMMAND_PATTERN}$")  # The command that was chosen.
     manifest: Manifest
-
-    @field_validator("sender")
-    @classmethod
-    def unknown_writer(cls, value: str | None) -> str:
-        # Only a sender that is there is validated: null says that the program does not know the writer.
-        return value or ""
 
 
 class NewProgram(PostData):

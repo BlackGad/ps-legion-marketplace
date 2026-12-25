@@ -1,0 +1,15 @@
+from typing import Protocol
+
+
+class SafeMissingError(Exception):
+    pass
+
+
+class SafeLockedError(Exception):
+    pass
+
+
+class Safe(Protocol):
+    def save(self, reference: str, key: str) -> None: ...
+    def read(self, reference: str) -> str | None: ...
+    def delete(self, reference: str) -> None: ...  # Deleting an absent key succeeds.

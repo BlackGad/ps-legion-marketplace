@@ -9,7 +9,7 @@ from uuid import uuid4
 from legion.services.post._attachment import Attachment
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
-from legion.services.post._manifest import Manifest
+from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._part import Part
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
@@ -33,6 +33,7 @@ from legion.services.post._topic_data import (
     ReadyEntry,
     Result,
     SavedTopic,
+    SizeLimit,
 )
 
 
@@ -112,6 +113,16 @@ class Outgoing:
             [guardian, SENT_AGAIN, REPLACED],
         )
         return {row["status"]: row["total"] for row in rows if row["status"] in {"failed", "unconfirmed"}}
+
+    @staticmethod
+    def size_limits(db: sqlite3.Connection, guardian: str) -> list[SizeLimit]:
+        rows = db.execute(
+            """SELECT DISTINCT channel, json_extract(result, '$.max_bytes') AS max_bytes
+               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND failure IS NOT ?
+               AND json_extract(result, '$.status') = 'failed' AND max_bytes IS NOT NULL ORDER BY channel, max_bytes""",
+            [guardian, SENT_AGAIN],
+        )
+        return [SizeLimit(channel=row["channel"], max_bytes=row["max_bytes"]) for row in rows]
 
     @staticmethod
     def command_allowed(config: Channel | None, command: Command, topic: SavedTopic | None) -> bool:
@@ -218,14 +229,15 @@ class Outgoing:
         self.hand_over(channel, entry_id)
         return manifest
 
-    def pack(self, channel: str, entry_id: str) -> OutgoingPack:
+    def pack(self, channel: str, entry_id: str, *, hand_over: bool = True) -> OutgoingPack:
         row = self.read_pack(channel, entry_id)
         pack_id = row["pack"]
 
         def open_part(index: int, part: Part) -> Attachment:
             attachment = self.files.open_part(pack_id, index, part)
             try:
-                self.hand_over(channel, entry_id)
+                if hand_over:
+                    self.hand_over(channel, entry_id)
             except PostError:
                 attachment.stream.close()
                 raise
@@ -257,6 +269,12 @@ class Outgoing:
                 return row
         raise PostError("Choose an entry offered to this channel", code="forbidden")
 
+    def interrupted(self, channel: str) -> None:
+        # After a service interruption a handed message may already be there.
+        with self.index.transaction() as db:
+            for row in db.execute("SELECT id FROM entries WHERE channel = ? AND handed AND settled IS NULL", [channel]):
+                self.fail(db, row["id"], self.clock(), "The connection ended during delivery")
+
     def hand_over(self, channel: str, entry_id: str) -> None:
         # From here on the program has the text or a file, so the message may arrive.
         with self.index.transaction() as db:
@@ -281,12 +299,20 @@ class Outgoing:
             ):
                 return
             at = self.clock()
-            self.validate_result(row["pack"] is not None, result, topic_added=added)
+            try:
+                self.validate_result(row["pack"] is not None, result, topic_added=added)
+                if config.binding and (any(len(value) > 256 for value in result.message_ids) or len(result.topic_id or "") > 256 or len(result.model_dump_json().encode()) > METADATA_LIMIT):
+                    raise PostError("Result is too large")
+            except PostError:
+                if not config.binding:
+                    raise
+                result = Result(status="unconfirmed" if row["pack"] else "failed")
+                added = False
             if result.status == "retry":
                 if result == previous and at < row["due"]:
                     return
                 due = at + RETRY_SECONDS if result.retry_at is None or result.retry_at <= at else result.retry_at
-                db.execute("UPDATE entries SET due = ?, result = ? WHERE id = ?", [due, result.model_dump_json(), entry_id])
+                db.execute("UPDATE entries SET due = ?, result = ?, handed = CASE WHEN ? THEN 0 ELSE handed END WHERE id = ?", [due, result.model_dump_json(), bool(config.binding), entry_id])
             else:
                 if result.status in {"done", "arrived"}:
                     result = result.model_copy(update={"reason": None})
@@ -324,7 +350,8 @@ class Outgoing:
     @staticmethod
     def validate_result(message: bool, result: Result, *, topic_added: bool) -> None:
         if (
-            (message and result.status == "done")
+            (result.max_bytes is not None and result.status != "failed")
+            or (message and result.status == "done")
             or (not message and (result.status in {"arrived", "unconfirmed"} or result.message_ids))
             or (result.status == "retry" and result.message_ids)
             or (result.topic_id is not None and not topic_added)

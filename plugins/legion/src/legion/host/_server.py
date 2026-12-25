@@ -10,6 +10,7 @@ from types import FrameType
 from typing import Optional
 
 import uvicorn
+from legion.services.post._safe import Safe
 
 from legion.core._service_contract import SHUTDOWN_SECONDS
 from legion.host._door import make_app
@@ -21,7 +22,8 @@ from legion.host._uvicorn_server import Server
 
 
 class ServerRunner:
-    def __init__(self, open_door: Callable[[Callable[[str], None]], AbstractContextManager[PostDoor]]) -> None:
+    def __init__(self, open_door: Callable[[Callable[[str], None]], AbstractContextManager[PostDoor]], safe: Safe) -> None:
+        self.safe = safe
         self.open_door = open_door
         self.server: Optional[Server] = None
         self.interrupted = False
@@ -54,7 +56,7 @@ class ServerRunner:
             state = make_state(port)
             events = ProgramEvents()
             post = resources.enter_context(self.open_door(events.signal))
-            app = make_app(state, self._stop, post, events)
+            app = make_app(state, self._stop, post, events, safe=self.safe)
             config = uvicorn.Config(
                 app,
                 host=LOOPBACK,

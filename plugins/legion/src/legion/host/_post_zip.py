@@ -12,6 +12,7 @@ from starlette.types import Receive, Scope, Send
 
 from legion.services.post import Part
 from legion.services.post._attachment import Attachment
+from legion.services.post._manifest import BLOCK_BYTES
 
 
 class PostZip(StreamingResponse):
@@ -48,7 +49,7 @@ class PostZip(StreamingResponse):
                 name = f"{part.part_id}~{index + 1}-{part.display_name}".encode()[:65535].decode(errors="ignore")
                 with attachment(index, part).stream as source, archive.open(name, "w", force_zip64=True) as output:
                     yield self.drain()
-                    chunks = iter(lambda: source.read(128 * 1024), b"")
+                    chunks = iter(lambda: source.read(BLOCK_BYTES), b"")
                     for chunk in part.checked_chunks(chunks):
                         output.write(chunk)
                         yield self.drain()

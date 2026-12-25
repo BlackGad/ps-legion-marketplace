@@ -37,6 +37,8 @@ class ChannelChange(PostData):
     ends: frozenset[str | None] = frozenset()  # The topics that the owner agreed to delete or stop.
 
     def apply(self, channel: Channel, at: float = 0) -> Channel:
+        if channel.binding and self.capability is not None:
+            raise PostError("The skill sets this channel's capabilities", code="forbidden")
         capabilities = channel.capabilities if self.capability is None else switched(channel.capabilities, self.capability)
         mode = self.mode or channel.mode
         # The mode follows when its capability goes. A mode that the owner asked for stays and is checked.

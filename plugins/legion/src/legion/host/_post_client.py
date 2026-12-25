@@ -35,12 +35,12 @@ from legion.services.post._inbox_models import (
     InboxListing,
     InboxRequest,
 )
+from legion.services.post._manifest import BLOCK_BYTES
 from legion.services.sessions._session import CALL_ID_PATTERN
 
 LETTERS = "/post/letters"
 PART = re.compile(r"[A-Za-z0-9_-]{1,64}")
 LETTER = re.compile(r"[0-9a-f]{32}")
-BLOCK_BYTES = 128 * 1024
 
 
 def post_http(timeout: float) -> httpx.Client:

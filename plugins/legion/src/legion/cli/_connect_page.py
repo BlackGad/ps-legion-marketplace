@@ -1,4 +1,7 @@
 import re
+from functools import partial
+from legion.cli._pair_page import PairPageFlow
+from legion.services.post._skill_library import Kind
 
 from legion.reports._channel_view import (
     capability_group,
@@ -19,7 +22,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
-from legion.host._program_data import NewProgram, ProgramAccess
+from legion.host._program_data import NewProgram
 from legion.services.post import (
     Capabilities,
     CapabilitySwitch,
@@ -33,8 +36,6 @@ _DELETED = "This channel was deleted."
 
 
 class ConnectPage:
-    # Connect an own program: ID, capabilities, the key, the first call and the purpose.
-
     def __init__(self, client: ChannelClient, key: KeyPage, topic: TopicPage, *, color: bool) -> None:
         self.client = client
         self.key = key
@@ -42,14 +43,23 @@ class ConnectPage:
         self.color = color
 
     def show(self) -> str:
-        # Return what the list of channels should say.
+        kinds = self.client.kinds()
+        if not kinds:
+            return self.identity(None)
+        actions = [Action(f"skill:{kind.id}", Cell(kind.name), partial(self.identity, kind), [Cell(kind.description)]) for kind in kinds]
+        actions.append(Action("own", Cell("Own program"), partial(self.identity, None), [Cell("Any program on this computer that calls Legion")]))
+        choice = Page(View([Section("Connect a channel")]), [ActionGroup(actions)], color=self.color).choose(first=False)
+        return (choice() or "") if choice else ""
+
+    def identity(self, kind: Kind | None) -> str:
+        self.kind = kind
         self.channel_id = ""
         self.name = ""
         self.capabilities = Capabilities(incoming=frozenset({"text", "files"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
         selected = "id"
         message = ""
         while True:
-            title = View([Section(f"{_TITLE}Own program")], note=Cell(message, role="danger") if message else "")
+            title = View([Section(f"{_TITLE}{kind.name if kind else 'Own program'}")], note=Cell(message, role="danger") if message else "")
             groups = self._groups()
             action = Page(title, groups, color=self.color).choose(first=False, selected=selected)
             if action is None:
@@ -65,6 +75,9 @@ class ConnectPage:
             Action("id", field("ID"), self.ask_id, [chosen], enter="Change"),
             Action("name", field("Name"), self.ask_name, [Cell(self.name or self.channel_id, role="channel")], enter="Change"),
         ]
+        if self.kind:
+            hint = Action("hint", Cell("The ID stays forever. The name can be changed at any time.", role="side"), None)
+            return [ActionGroup(fields), ActionGroup([hint]), ActionGroup([Action("continue", Cell("Continue", role="hint"), self.pair)], "Actions")]
         hint = Action("hint", Cell("The ID stays forever. Everything else can be changed at any time.", role="side"), None)
         return [
             ActionGroup(fields),
@@ -94,6 +107,18 @@ class ConnectPage:
         self.capabilities = switched(self.capabilities, switch)
         return PageStep()
 
+    def pair(self) -> PageStep:
+        if not self.channel_id:
+            return PageStep("Enter the ID first.", selected="id")
+        assert self.kind
+        name = self.name or self.channel_id
+        try:
+            if PairPageFlow(self.client, self.kind, color=self.color).show(self.channel_id, name):
+                return PageStep(self.ask_purpose(self.channel_id, name, None), left=True)
+        except PostError as error:
+            return PageStep(str(error))
+        return PageStep(left=True)
+
     def make_key(self) -> PageStep:
         if not self.channel_id:
             return PageStep("Enter the ID first.", selected="id")
@@ -106,10 +131,9 @@ class ConnectPage:
         waited = self.key.show(Cell(f"{_TITLE}Own program"), name, access)
         if not waited.connected:
             return PageStep(waited.message, left=True)
-        return PageStep(self.ask_purpose(access, name), left=True)
+        return PageStep(self.ask_purpose(access.id, name, access.issued), left=True)
 
-    def ask_purpose(self, access: ProgramAccess, name: str) -> str:
-        channel_id = access.id
+    def ask_purpose(self, channel_id: str, name: str, issued: float | None) -> str:
         channel = self.client.find(channel_id)
         if channel is None:
             return _DELETED
@@ -125,6 +149,6 @@ class ConnectPage:
         channel = self.client.find(channel_id)
         if channel is None:
             return _DELETED
-        if channel.key_issued != access.issued:
+        if channel.key_issued != issued:
             return KEY_CHANGED
         return step.message or f"Connected {name}"

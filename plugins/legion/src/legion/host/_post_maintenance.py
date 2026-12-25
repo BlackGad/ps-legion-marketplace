@@ -5,13 +5,15 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
+from legion.host._skill_channels import SkillChannels
 from legion.host._menu_replies import MenuReplies
 from legion.host._post_door import PostDoor
 from legion.host._program_events import ProgramEvents
 
 
 class PostMaintenance:
-    def __init__(self, door: PostDoor, events: ProgramEvents, replies: MenuReplies) -> None:
+    def __init__(self, door: PostDoor, events: ProgramEvents, replies: MenuReplies, skills: SkillChannels) -> None:
+        self.skills = skills
         self.door = door
         self.events = events
         self.replies = replies
@@ -20,10 +22,12 @@ class PostMaintenance:
     async def lifespan(self, _app: FastAPI) -> AsyncIterator[None]:
         self.events.start()
         self.replies.start()
+        await self.skills.start()
         task = asyncio.create_task(self.maintain())
         try:
             yield
         finally:
+            await self.skills.stop()
             self.replies.stop()
             task.cancel()
             with suppress(asyncio.CancelledError):
@@ -32,6 +36,7 @@ class PostMaintenance:
     async def maintain(self) -> None:
         while True:
             await asyncio.sleep(5)
+            await self.skills.expire()
             if self.door.available:
                 try:
                     await self.door.work(self.door.require_post().maintain)

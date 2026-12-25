@@ -6,6 +6,7 @@ from functools import partial
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
 
+from legion.host._skill_channels import SkillChannels
 from legion.host._post_metadata import read_post_data
 from legion.host._program_data import NewProgram, TestMessage
 from legion.host._program_door import ProgramDoor
@@ -23,7 +24,8 @@ from legion.services.post import (
 
 
 class ProgramOwner:
-    def __init__(self, post: Callable[[], Post], door: ProgramDoor, address: str) -> None:
+    def __init__(self, post: Callable[[], Post], door: ProgramDoor, address: str, skills: SkillChannels) -> None:
+        self.skills = skills
         self.post = post
         self.door = door
         self.address = address
@@ -55,10 +57,12 @@ class ProgramOwner:
             pending = post.outgoing.pending(config.id)
             history = post.outgoing.history(config.id)
             key = post.keys.status(config.id)
+            detail = self.skills.state(config.id) if config.binding else ""
             channels.append(
                 ChannelOverview(
                     channel=config,
-                    state=key.state,
+                    detail=detail,
+                    state=("waiting" if detail else "connected") if config.binding else key.state,
                     key_issued=key.issued,
                     topics=topics.get(config.id, []),
                     waiting=[item for item in pending if item.kind == "message"],
@@ -98,14 +102,12 @@ class ProgramOwner:
 
     async def remove(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, Ends)
-        loop = asyncio.get_running_loop()
-
-        def remove_channel() -> None:
-            self.post().catalog.remove_channel(channel, data.ends)
-            loop.call_soon_threadsafe(self.door.revoke, channel)
-            logging.getLogger("legion.post").info("Channel removed")
-
-        await self.door.work(remove_channel)
+        binding = await self.door.work(partial(self.post().catalog.remove_channel, channel, data.ends))
+        self.door.revoke(channel)
+        warning = await self.skills.remove(channel, binding) if binding else None
+        logging.getLogger("legion.post").info("Channel removed")
+        if warning:
+            return JSONResponse({"warning": warning})
         return Response(status_code=204)
 
     async def change_topic(self, request: Request, channel: str) -> Response:

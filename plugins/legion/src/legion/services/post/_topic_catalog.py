@@ -10,10 +10,12 @@ from uuid import uuid4
 from legion.core._home import same_path
 from legion.services.post._channel_change import ChannelChange
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, drop_orders
 from legion.services.post._topic_change import TopicChange
 from legion.services.post._topic_data import (
     Channel,
+    Capabilities,
+    Binding,
     ChannelEnds,
     Command,
     Result,
@@ -127,6 +129,49 @@ class TopicCatalog:
             raise PostError("A channel needs a direction and mode")
         if check_mode and channel.mode not in channel.capabilities.modes:
             raise PostError("The channel cannot use that mode")
+
+    @staticmethod
+    def _unused(db: sqlite3.Connection, channel: str) -> None:
+        if db.execute("SELECT 1 FROM channels WHERE id = ?", [channel]).fetchone():
+            raise PostError("Choose a new channel ID", code="conflict")
+
+    def check_pairing(self, channel: str, kind: str, *, replace_key: bool) -> None:
+        with self.index.connection() as db:
+            if not replace_key:
+                self._unused(db, channel)
+                return
+            previous = self.channel(db, channel)
+            if previous is None or previous.binding is None or previous.binding.kind != kind:
+                raise PostError("Choose a channel of this kind")
+
+    def connect(self, channel: Channel, *, replace_key: bool) -> Binding | None:
+        binding = channel.binding
+        assert binding is not None
+        with self.index.transaction() as db:
+            previous = self.channel(db, channel.id)
+            if replace_key:
+                if previous is None or previous.binding is None or previous.binding.kind != binding.kind or previous.binding.account != binding.account:
+                    raise PostError("Choose a key for the same account")
+                channel = previous.model_copy(update={"binding": binding, "writer": channel.writer, "place": channel.place})
+                drop_orders(db, channel.id)
+            else:
+                self._unused(db, channel.id)
+            self.validate_channel(channel, check_mode=not replace_key)
+            self._write_channel(db, previous, channel)
+            if previous is None and len(channel.capabilities.modes) == 2:
+                queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), self.clock())
+            return previous.binding if previous else None
+
+    def update_capabilities(self, channel: str, capabilities: Capabilities) -> Channel:
+        with self.index.transaction() as db:
+            previous = self.channel(db, channel)
+            if previous is None:
+                raise PostError("Choose a channel", code="missing")
+            if previous.capabilities == capabilities:
+                return previous
+            updated = previous.model_copy(update={"capabilities": capabilities})
+            self._write_channel(db, previous, updated)
+            return updated
 
     def save_channel(self, channel: Channel) -> None:
         with self.index.transaction() as db:
@@ -301,13 +346,15 @@ class TopicCatalog:
             db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
         self.signal(channel)
 
-    def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> None:
+    def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> Binding | None:
         # `agreed` names the topics that the owner saw: nothing is removed when there are more now.
         with self.index.transaction() as db:
             used = frozenset(item.topic.id for item in self.topics(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
             self._agreed(used, agreed)
+            config = self.channel(db, channel)
             db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0 WHERE id = ?", [channel])
             db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0", [channel])
+        return config.binding if config else None
 
     @staticmethod
     def supports(channel: Channel, purpose: str) -> bool:
@@ -357,6 +404,8 @@ class TopicCatalog:
     def _switch_on(channel: Channel, purpose: str) -> str:
         # What the owner has to switch on for the channel to carry the purpose again.
         caps = channel.capabilities
+        if channel.binding:
+            return "Choose a supported mode" if channel.mode not in caps.modes else "The skill cannot carry this purpose"
         if channel.mode not in caps.modes:
             return f"Switch on the {channel.mode} mode"
         directions = []

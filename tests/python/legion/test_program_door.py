@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.host._door import make_app
+from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._post_summary import mail_summary
@@ -86,7 +87,7 @@ def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastA
         MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
         PostDoor.open(Stores(tmp_path), lambda: store) as post,
     ):
-        app = make_app(state, lambda: None, post, events)
+        app = make_app(state, lambda: None, post, events, safe=MissingSafe())
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner:
             yield owner, app, store
 

@@ -20,6 +20,8 @@ from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
+from legion.services.post._safe import Safe
+from legion.services.post._system_safe import SystemSafe
 from legion.services.post import Post, register_post
 from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
@@ -48,7 +50,8 @@ def build_container(home: Path) -> DI:
     def open_door(entries_ready: Callable[[str], None]) -> AbstractContextManager[PostDoor]:
         return PostDoor.open(container.require(Stores), lambda: open_post(entries_ready))
 
-    container.register(Runner).factory(ServerRunner, open_door)
+    container.register(Safe).factory(SystemSafe)
+    container.register(Runner).factory(ServerRunner, open_door, safe=container.require(Safe))
     container.register(Host).implementation(Host)
     container.register(HostClient).implementation(HostClient)
     digest = _home.repo_key(home).rsplit("-", 1)[-1]

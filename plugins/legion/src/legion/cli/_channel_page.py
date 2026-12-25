@@ -1,6 +1,7 @@
 from functools import partial
 from uuid import uuid4
 
+from legion.cli._pair_page import PairPageFlow
 from legion.reports._channel_view import (
     MENU_ACTIONS,
     can_receive,
@@ -54,7 +55,7 @@ _KEY_STATES = {"connected": "works", "waiting": "waiting for the program", "expi
 
 
 class ChannelPage:
-    # One own program channel.
+    # One Post channel.
 
     def __init__(self, client: ChannelClient, guardians: GuardianStore, topic: TopicPage, menu: MenuItemPage, key: KeyPage, *, color: bool) -> None:
         self.client = client
@@ -71,7 +72,7 @@ class ChannelPage:
             channel = self.client.find(channel_id)
             if channel is None:
                 return "This channel was deleted."
-            title = [Cell(channel.channel.name, role="channel"), Cell(" · Own program", role="muted")]
+            title = [Cell(channel.channel.name, role="channel"), Cell(f" · {channel.provider}", role="muted")]
             groups = self._groups(channel)
             page = Page(View([Section(Cell(parts=title))], note=message), groups, color=self.color)
             action = page.choose(first=False, selected=selected)
@@ -99,7 +100,7 @@ class ChannelPage:
             groups.append(ActionGroup(rows, "May have arrived"))
         if changes := failed_changes(channel):
             groups.append(ActionGroup(failed_actions(channel, changes, partial(self.topic.resend, channel.id)), "Failed changes"))
-        groups.append(capability_group(config.capabilities, partial(self.switch_capability, channel.id)))
+        groups.append(capability_group(config.capabilities, None if config.binding else partial(self.switch_capability, channel.id)))
         groups.append(self._actions(channel))
         return groups
 
@@ -127,7 +128,7 @@ class ChannelPage:
 
     def _connection(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
         state = channel.state
-        key = Cell(_KEY_STATES[state], role="done" if state == "connected" else "low")
+        key = Cell(channel.detail or _KEY_STATES[state], role="done" if state == "connected" else "low")
         counts = []
         if failed := len(failed_messages(channel)):
             counts.append(f"{failed} failed")
@@ -135,7 +136,7 @@ class ChannelPage:
             counts.append(f"{len(channel.unconfirmed)} may have arrived")
         messages = Cell(" · ".join(counts), role="low") if counts else Cell("none failed")
         rows = [Action("key", field("Key"), None, [key]), Action("messages", field("Messages"), None, [messages])]
-        if len(channel.channel.capabilities.modes) == 2:
+        if len(channel.channel.capabilities.modes) == 2 or channel.channel.mode not in channel.channel.capabilities.modes:
             mode = [Cell(channel.channel.mode)]
             if any(entry.command is not None and entry.command.kind == "mode_update" for entry in channel.commands):
                 mode.append(Cell("waiting for the channel", role="low"))
@@ -228,12 +229,18 @@ class ChannelPage:
         box = DangerBox(
             "Change the key?",
             {"Channel": Cell(channel.channel.name, role="channel")},
-            "The old key stops working at once. The channel is off until the new key is in place.",
+            "Pair the same account again. The old key stops when you confirm." if channel.channel.binding else "The old key stops working at once. The channel is off until the new key is in place.",
             "change the key",
         )
         if not confirm_danger(box, color=self.color):
             return PageStep()
         try:
+            if channel.channel.binding:
+                kind = next((item for item in self.client.kinds() if item.id == channel.kind), None)
+                if not kind:
+                    return PageStep("Install the channel skill")
+                changed = PairPageFlow(self.client, kind, color=self.color).show(channel.id, channel.channel.name, replace=True)
+                return PageStep("Key changed" if changed else "")
             access = self.client.replace_key(channel.id)
         except PostError as error:
             return PageStep(str(error))
@@ -259,10 +266,10 @@ class ChannelPage:
             if not confirm_danger(box, color=self.color, note=note):
                 return PageStep()
             try:
-                self.client.remove(channel_id, frozenset(topic.id for topic in used))
+                warning = self.client.remove(channel_id, frozenset(topic.id for topic in used))
             except PostError as error:
                 if error.code != "conflict":
                     return PageStep(str(error))
                 note = str(error)
                 continue
-            return PageStep("Deleted the channel", left=True)
+            return PageStep(warning or "Deleted the channel", left=True)

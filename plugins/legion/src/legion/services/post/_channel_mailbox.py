@@ -2,6 +2,7 @@ import logging
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from legion.services.post._error import PostError
@@ -24,6 +25,7 @@ from legion.services.post._topic_data import (
     SavedTopic,
 )
 from legion.services.post._upload import Upload
+from legion.services.post.skill import Refusal
 
 type LetterNotice = Callable[[Mailbox, str, str | None], object]
 
@@ -35,6 +37,14 @@ _ANSWERS = {receipt.status: receipt for receipt in (_CHANGED, _UNREAD)}
 
 def source(channel: str) -> str:
     return f"channel:{channel}"
+
+
+@dataclass(frozen=True)
+class Intake:
+    prepared: PackManifest
+    content: str
+    topic: SavedTopic | None
+    choice: MenuChoice
 
 
 class ChannelMailbox:
@@ -60,30 +70,66 @@ class ChannelMailbox:
         self.waiting_per_topic = waiting_per_topic
 
     @contextmanager
-    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest, *, grant: ProgramGrant | None = None) -> Iterator[Submission[OutsideReceipt]]:
-        with self.index.connection() as db:
-            if grant is not None:
-                ProgramKeys.check(db, grant)
-            config = self.catalog.channel(db, channel)
-            if config is None:
-                raise PostError("Channel not found", code="missing")
-            item = self.catalog.topic(db, channel, message.topic)
-            choice = MenuChoice.read(config, message, manifest)
-            if config.writer != message.writer or config.place != message.place:
-                db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
-                config = None
-            elif self.index.receipts.find(db, source(channel), message.id) is None:
-                self.check_message(db, config, message, manifest, self.clock(), item, choice)
-        prepared = PackManifest.prepare(manifest)
-        if config is None:
-            yield Submission(Upload(None, prepared.manifest), receipt=OutsideReceipt(status="dropped"))
+    def bring(
+        self, channel: str, message: OutsideMessage, manifest: Manifest, *, file_ids: list[str] | None = None, revision: str | None = None, grant: ProgramGrant | None = None
+    ) -> Iterator[Submission[OutsideReceipt]]:
+        intake = self.inspect(channel, message, manifest, file_ids, revision, grant)
+        if isinstance(intake, OutsideReceipt):
+            yield Submission(Upload(None, manifest), receipt=intake)
             return
-        # A repeat is judged by what the program sent, whatever the owner prepared since.
-        with stage_pack(self.files, prepared if choice.manifest is manifest else PackManifest.prepare(choice.manifest)) as pack:
-            submission = Submission[OutsideReceipt](pack.upload)
+        choice = intake.choice
+        prepared = intake.prepared if choice.manifest is manifest else PackManifest.prepare(choice.manifest)
+        with stage_pack(self.files, prepared, downloading=bool(file_ids)) as stage:
+            submission = Submission[OutsideReceipt](stage.upload)
             yield submission
-            pack.upload.complete()
-            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting=item, grant=grant)
+            stage.upload.complete()
+            pack = stage
+            if file_ids:
+                manifest = Manifest(text=manifest.text, parts=stage.upload.downloaded)
+                choice = MenuChoice(manifest)
+                measured = PackManifest.prepare(manifest)
+                self.files.write_manifest(stage.folder, measured.data)
+                pack = replace(stage, digest=measured.digest)
+            submission.receipt = self.accept(channel, message, manifest, pack, choice, intake.content, starting=intake.topic, revision=revision, grant=grant)
+
+    def checked(self, db: sqlite3.Connection, channel: str, message: OutsideMessage | Refusal, revision: str | None, grant: ProgramGrant | None) -> Channel | None:
+        if grant is not None:
+            ProgramKeys.check(db, grant)
+        config = self.catalog.channel(db, channel)
+        if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
+            raise PostError("Channel not found", code="missing")
+        if config.writer != message.writer or config.place != message.place:
+            db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [channel])
+            return None
+        return config
+
+    def refuse(self, channel: str, message: OutsideMessage | Refusal, revision: str, reason: str | None) -> OutsideReceipt:
+        with self.index.connection() as db:
+            paired = self.checked(db, channel, message, revision, None)
+            return OutsideReceipt(status="dropped", answer=reason if paired else None)
+
+    def inspect(self, channel: str, message: OutsideMessage, manifest: Manifest, file_ids: list[str] | None, revision: str | None, grant: ProgramGrant | None) -> Intake | OutsideReceipt:
+        with self.index.connection() as db:
+            config = self.checked(db, channel, message, revision, grant)
+            if config is None:
+                return OutsideReceipt(status="dropped")
+            prepared = PackManifest.prepare(manifest)
+            content = fingerprint(message.model_dump_json(), prepared.digest, *(file_ids or []))
+            item = self.catalog.topic(db, channel, message.topic)
+            choice = MenuChoice(manifest) if file_ids else MenuChoice.read(config, message, manifest)
+            if prior := self.index.receipts.find(db, source(channel), message.id):
+                # A program still sends the whole multipart body.
+                if revision is not None:
+                    return self.repeat(prior, content)
+            else:
+                if file_ids and "files" not in config.capabilities.incoming:
+                    raise PostError("This channel cannot receive files", code="forbidden")
+                self.check_message(db, config, message, manifest, self.clock(), item, choice)
+            return Intake(prepared, content, item, choice)
+
+    def repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
+        status = self.index.receipts.check(prior, content)["status"]
+        return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=prior["letter_id"])
 
     def accept(
         self,
@@ -92,26 +138,20 @@ class ChannelMailbox:
         manifest: Manifest,
         pack: StagedPack,
         choice: MenuChoice,
-        sent: str,
+        content: str,
         *,
         starting: SavedTopic | None,  # The topic when the message began to arrive.
+        revision: str | None = None,
         grant: ProgramGrant | None = None,
     ) -> OutsideReceipt:
         addresses = self.catalog.addresses(channel)
         with self.index.transaction() as db:
-            if grant is not None:
-                ProgramKeys.check(db, grant)
-            config = self.catalog.channel(db, channel)
+            config = self.checked(db, channel, message, revision, grant)
             if config is None:
-                raise PostError("Channel not found", code="missing")
-            if config.writer != message.writer or config.place != message.place:
-                db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ?", [channel])
                 return OutsideReceipt(status="dropped")
             at = self.clock()
-            content = fingerprint(message.model_dump_json(), sent)
             if prior := self.index.receipts.find(db, source(channel), message.id):
-                status, letter_id = self.index.receipts.check(prior, content)["status"], prior["letter_id"]
-                return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=letter_id)
+                return self.repeat(prior, content)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
             current = MenuChoice.read(config, message, manifest)
@@ -170,7 +210,7 @@ class ChannelMailbox:
                 [config.id, item.topic.id],
             ).fetchone()[0]
             if waiting >= self.waiting_per_topic:
-                raise PostError("Wait for existing messages to be handled", code="rate")
+                raise PostError("Wait for existing messages to be handled", code="backlog")
 
     @staticmethod
     def quoted(db: sqlite3.Connection, channel: str, message: OutsideMessage) -> sqlite3.Row | None:

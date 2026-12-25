@@ -1,0 +1,53 @@
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+from pydantic import Field, field_validator
+
+from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT, skill_file
+from legion.services.post._clean_text import short_name
+from legion.services.post._topic_data import Capabilities, PostData
+from legion.services.post.skill import ChannelPart
+
+
+class Kind(PostData):
+    id: str = Field(pattern=f"^{NAME_PATTERN}$")
+    name: str
+    description: str
+    capabilities: Capabilities
+    part: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*\.py$")
+
+    @field_validator("name", "description")
+    @classmethod
+    def label(cls, value: str) -> str:
+        if not (label := short_name(value)):
+            raise ValueError("Choose a label")
+        return label
+
+
+class SkillLibrary:
+    def __init__(self, root: Path = PLUGIN_ROOT) -> None:
+        self.root = root
+
+    def kinds(self) -> dict[str, Kind]:
+        found = {}
+        for folder in sorted((self.root / "skills").glob("legion-*")):
+            try:
+                kind = Kind.model_validate_json(skill_file(folder, "channel.json").read_bytes())
+                caps = kind.capabilities
+                if folder.name != f"legion-{kind.id}" or not caps.modes or not (caps.incoming or caps.outgoing):
+                    continue
+                skill_file(folder, "SKILL.md")
+                skill_file(folder, kind.part)
+                found[kind.id] = kind
+            except (ValueError, OSError):
+                continue
+        return found
+
+    def load(self, kind: Kind) -> ChannelPart:
+        path = skill_file(self.root / "skills" / f"legion-{kind.id}", kind.part)
+        spec = spec_from_file_location(f"legion_channel_{kind.id}", path)
+        if spec is None or spec.loader is None:
+            raise ImportError
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.Part()

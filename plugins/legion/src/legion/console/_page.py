@@ -26,7 +26,7 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.layout.processors import BeforeInput
+from prompt_toolkit.layout.processors import BeforeInput, PasswordProcessor
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.validation import ValidationError
@@ -283,7 +283,16 @@ class Page[T]:
         self._run(layout, keys, start=start)
 
     def read(
-        self, default: str = "", *, first: bool = False, validate: Callable[[str], object] | None = None, prefill: bool = False, prompt: str = "", folders: bool = False, scroll: bool = False
+        self,
+        default: str = "",
+        *,
+        first: bool = False,
+        validate: Callable[[str], object] | None = None,
+        prefill: bool = False,
+        prompt: str = "",
+        folders: bool = False,
+        scroll: bool = False,
+        secret: bool = False,
     ) -> str | None:
         buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None, completer=PathCompleter(only_directories=True) if folders else None)
         keys = PageKeys()
@@ -314,7 +323,7 @@ class Page[T]:
             renderer = page_renderer(get_app().output.get_size().columns, self.color)
             return ANSI(renderer.inline([Cell(_style.POINTER, role="owner"), Cell(prompt)]) + " ")
 
-        field = Window(BufferControl(buffer, input_processors=[BeforeInput(input_prompt)] if prompt else None), height=1)
+        field = Window(BufferControl(buffer, input_processors=[PasswordProcessor()] if secret else [BeforeInput(input_prompt)] if prompt else None), height=1)
         keys.bind("enter", "Continue", enter)
         keys.bind("escape", "Leave" if first else "Back", escape, eager=True)
         keys.cancel()

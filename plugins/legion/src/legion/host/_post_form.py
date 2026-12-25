@@ -11,12 +11,11 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect
 
 from legion.services.post import PostError, Upload
-from legion.services.post._manifest import METADATA_LIMIT
+from legion.services.post._manifest import BLOCK_BYTES, METADATA_LIMIT
 
 
 _BOUNDARY = re.compile(rb"[a-zA-Z0-9'()+_,./:=? -]{0,69}[a-zA-Z0-9'()+_,./:=?-]")
 _PART_HEADERS_BYTES = 16 * 1024
-_BLOCK_BYTES = 128 * 1024
 _PARSER_LOG = logging.getLogger("legion.post.multipart")
 _PARSER_LOG.setLevel(logging.CRITICAL + 1)
 
@@ -63,8 +62,8 @@ class PostForm[T: BaseModel]:
 
         try:
             async for chunk in self.request.stream():
-                for offset in range(0, len(chunk), _BLOCK_BYTES):
-                    await work(partial(parser.write, chunk[offset : offset + _BLOCK_BYTES]))
+                for offset in range(0, len(chunk), BLOCK_BYTES):
+                    await work(partial(parser.write, chunk[offset : offset + BLOCK_BYTES]))
             if not self.ended or self.upload is None:
                 raise PostError("Incomplete Post multipart form")
             await work(accept)

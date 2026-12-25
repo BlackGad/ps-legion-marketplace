@@ -25,6 +25,7 @@ from legion.cli._page_builders import start_page
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.host._door import make_app
+from missing_safe import MissingSafe
 from legion.host._post_client import PostClient
 from legion.host._post_door import PostDoor
 from legion.host._service_folder import ServiceFolder
@@ -76,7 +77,7 @@ def clock() -> Clock:
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState, clock: Clock) -> Iterator[FastAPI]:
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as mail, PostDoor.open(Stores(tmp_path), lambda: mail) as door:
-        app = make_app(state, lambda: None, door)
+        app = make_app(state, lambda: None, door, safe=MissingSafe())
         app.state.mail = mail
         yield app
 

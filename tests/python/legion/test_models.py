@@ -22,6 +22,7 @@ from legion.core._settings_models import (
     ssh_alias,
 )
 from legion.core._validate import check_text, problem_line, read_channel
+from legion.services.post._skill_library import SkillLibrary
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -83,7 +84,11 @@ def test_every_tool_descriptor_is_accepted(path: Path) -> None:
 
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/channel.json")), *sorted((FIXTURES / "channels").glob("*/channel.json"))], ids=lambda path: path.parent.name)
 def test_every_channel_descriptor_is_accepted(path: Path) -> None:
-    assert read_channel(path).tools
+    channel = read_channel(path)
+    if channel is None:
+        assert path.parent.name.removeprefix("legion-") in SkillLibrary(SKILLS.parent).kinds()
+    else:
+        assert channel.tools
 
 
 @pytest.mark.parametrize("name", ["valid-owner", "valid-foundry", "invalid-tool", "invalid-duplicate", "invalid-foundry-default", "invalid-foundry-alias"])
