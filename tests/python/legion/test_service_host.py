@@ -16,7 +16,7 @@ from filelock import FileLock
 from legion.host.__main__ import main
 from legion.host._container import build_container
 from legion.host._door import make_app
-from legion.services.post._safe import MissingSafe
+from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient

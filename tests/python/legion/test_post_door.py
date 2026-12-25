@@ -19,7 +19,7 @@ from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.host._door import make_app
-from legion.services.post._safe import MissingSafe
+from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices

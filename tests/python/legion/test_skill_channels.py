@@ -34,7 +34,8 @@ from legion.services.post import (
     Result,
     Topic,
 )
-from legion.services.post._safe import MissingSafe, SafeLockedError, SafeMissingError
+from legion.services.post._safe import SafeLockedError, SafeMissingError
+from missing_safe import MissingSafe
 from legion.services.post._skill_library import SkillLibrary
 from legion.services.post.skill import (
     Delivery,
