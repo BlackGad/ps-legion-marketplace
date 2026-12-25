@@ -166,11 +166,8 @@ class Lamp:
         self.server.reads += 1
         if self.server.fault == "recover" and self.server.reads != 3:
             raise ValueError
-        if self.server.fault == "offline" and any(d.manifest for d in self.server.sent):
-            self.server.fault = "offline-send"
-            raise ValueError
-        if self.server.fault == "bad-key" and any(d.manifest for d in self.server.sent):
-            raise KeyRefusedError
+        if self.server.fault in {"offline", "bad-key"} and any(d.manifest for d in self.server.sent):
+            raise KeyRefusedError if self.server.fault == "bad-key" else ValueError
         if self.server.fault == "slow":
             try:
                 await asyncio.Future()
@@ -187,14 +184,14 @@ class Lamp:
         self.server.sent.append(delivery)
         if self.server.fault == "wrong-result":
             return Result(status="done" if delivery.manifest else "arrived")
-        if self.server.fault == "offline" and delivery.manifest:
+        if self.server.fault in {"offline", "bad-key"} and delivery.manifest:
             await asyncio.sleep(0.5)  # wait-ok: reading fails while this delivery runs
         if self.server.fault == "send-refused" and delivery.manifest:
             raise KeyRefusedError
         for stream in delivery.files.values():
             while chunk := await asyncio.to_thread(stream.read, delivery.block_bytes):
                 self.server.chunks.append(chunk)
-        if delivery.entry.kind == "message" and (self.server.fault in {"hang", "slow", "bad-key"} or delivery.entry.topic == "slow"):
+        if delivery.entry.kind == "message" and (self.server.fault in {"hang", "slow"} or delivery.entry.topic == "slow"):
             try:
                 await asyncio.Future()
             except asyncio.CancelledError:
@@ -630,7 +627,7 @@ def test_parallel_topics(client: TestClient, lantern: Lantern, app: FastAPI) -> 
     assert len([d for d in lantern.sent if d.manifest and d.entry.topic == "slow"]) == 1
 
 
-@pytest.mark.parametrize("fault", ["bad-key", "send-refused", "wrong-result"])
+@pytest.mark.parametrize("fault", ["send-refused", "wrong-result"])
 def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
     lantern.fault = fault
     connect(client, lantern)
@@ -642,18 +639,30 @@ def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI
         assert client.get(BASE).json()[0]["failed"][0]["kind"] == "command"
     else:
         eventually(lambda: "key was refused" in client.get(BASE).text, "refusal shown", timeout=4)
-    if fault == "bad-key":
-        assert "send" in lantern.cancelled
 
 
-def test_a_failed_read_lets_a_running_delivery_finish(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
-    lantern.fault = "offline"
+@pytest.mark.parametrize("fault", ["offline", "bad-key"])
+def test_a_failed_read_lets_a_running_delivery_finish(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
+    lantern.fault = fault
     connect(client, lantern)
     mail: MailStore = app.state.mail
     talk(mail)
     mail.outgoing.send_test("fern", None, "simple")
     eventually(lambda: [entry for entry in mail.outgoing.history("fern") if entry.kind == "message"], "delivered", timeout=6)
     assert not client.get(BASE).json()[0]["unconfirmed"]
+
+
+def test_a_waiting_message_does_not_repeat_the_warning(client: TestClient, lantern: Lantern, app: FastAPI, caplog: pytest.LogCaptureFixture) -> None:
+    lantern.fault = "offline"
+    lantern.results = [Result(status="retry")] * 9
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    mail.outgoing.send_test("fern", None, "simple")
+    for left in (8, 7, 6):
+        eventually(lambda left=left: len(lantern.results) <= left, "tried", timeout=8)
+        lantern.now += 6
+    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 1
 
 
 def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:

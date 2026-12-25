@@ -372,6 +372,8 @@ async def test_topics_come_back(opened: ChannelPart, bot: Telegram) -> None:
     # The first answer was lost, and the owner renamed the topic meanwhile.
     assert await add("Later") == first
     assert bot.topics == {20: "Later"}
+    bot.faults.append(503)
+    assert await add("Later") == Result(status="retry")
     await switch("simple")
     await switch("topics")
     assert await add("Later") == first
@@ -537,6 +539,7 @@ async def test_errors(opened: ChannelPart, bot: Telegram, caplog: pytest.LogCapt
     for fault, status in {
         httpx.ConnectError: "retry",
         httpx.ConnectTimeout: "retry",
+        httpx.ProxyError: "retry",
         httpx.WriteError: "unconfirmed",
         httpx.ReadTimeout: "unconfirmed",
         500: "unconfirmed",

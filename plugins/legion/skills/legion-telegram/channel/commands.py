@@ -1,6 +1,6 @@
 from legion.services.post import Command, Result
 
-from .client import Client, RejectedError, UnchangedError
+from .client import Client, RejectedError, UnchangedError, UnknownResultError
 from .state import Storage
 
 
@@ -39,6 +39,8 @@ class Commands:
                 await self.client.call("editForumTopic", {"chat_id": self.chat, "message_thread_id": thread, "name": name})
             except UnchangedError:
                 pass
+            except UnknownResultError:
+                return Result(status="retry")
             except RejectedError:
                 if command.kind == "topic_update":
                     raise

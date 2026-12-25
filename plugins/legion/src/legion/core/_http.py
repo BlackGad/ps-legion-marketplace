@@ -36,7 +36,8 @@ def system_certificates() -> ssl.SSLContext:
 
 def system_proxy(host: str) -> Optional[str]:
     # A client with its own transport does not look for the proxy itself.
-    proxy = None if proxy_bypass(host) else getproxies().get("https")
+    proxies = getproxies()
+    proxy = None if proxy_bypass(host) else proxies.get("https") or proxies.get("all")
     return f"http://{proxy}" if proxy and "://" not in proxy else proxy
 
 

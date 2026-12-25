@@ -54,7 +54,7 @@ class Client:
         while True:
             try:
                 response = await self.http.post(method, json=fields) if upload is None else await upload.send(self.http, method, fields)
-            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError):
                 raise OfflineError from None
             except Exception:
                 raise UnknownResultError from None
