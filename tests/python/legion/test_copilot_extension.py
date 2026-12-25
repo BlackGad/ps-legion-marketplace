@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,6 +12,8 @@ from conftest import REPO
 def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     node = shutil.which("node")
     if not node:
+        if os.environ.get("CI"):
+            pytest.fail("Node is missing, so nothing tests the Copilot extension")
         pytest.skip("Node is needed to run the Copilot extension")
     sdk = tmp_path / "node_modules/@microsoft/copilot-sdk"
     sdk.mkdir(parents=True)

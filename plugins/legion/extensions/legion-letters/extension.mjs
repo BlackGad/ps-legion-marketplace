@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 function waitForLetter(sessionId) {
     return new Promise((resolve) => {
         const waiter = execFile("legion", ["_wait-letters"], { windowsHide: true }, (error, _stdout, stderr) => {
-            if (error?.code === "ENOENT") return resolve(undefined);
             // Exit 2 with the single stderr line is the same wake signal used by the Claude hook.
             const notice = stderr.trim();
             resolve(error?.code === 2 && !/[\r\n]/.test(notice) ? notice : "");
@@ -18,20 +17,20 @@ async function listen() {
     if (!LEGION_LAUNCH_ID || LEGION_ROLE?.toLowerCase() === "member" || LEGION_TASK) return;
 
     const { joinSession } = await import("@microsoft/copilot-sdk/extension");
-    const session = await joinSession({ tools: { definitions: [] }, hooks: { handlers: {} } });
+    const session = await joinSession({});
     let release;
-    session.on("session.idle", () => release?.());
+    // session.idle waits for background shells and agents too, so letters would wait with it.
+    session.on("assistant.idle", () => release?.());
     const nextIdle = () => new Promise((resolve) => { release = resolve; });
 
     while (true) {
         // The first wait can end at once, because Copilot reports its session only with the first turn.
         let idle = nextIdle();
         const prompt = await waitForLetter(session.sessionId);
-        if (prompt === undefined) return; // Legion is not installed here.
         if (prompt) {
             // A fast turn can become idle before send returns.
             idle = nextIdle();
-            await session.send({ prompt });
+            await session.send({ prompt }).catch(() => {}); // The letter stays in Inbox.
         }
         await idle;
     }

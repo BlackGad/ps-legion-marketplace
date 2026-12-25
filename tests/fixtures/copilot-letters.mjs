@@ -10,18 +10,19 @@ const waits = [];
 let joins = 0;
 let idle;
 let finishSend;
+let failSend;
 
 globalThis.joinFixtureSession = async () => {
     joins++;
     return {
         sessionId: "fixture-thread",
         on(event, handler) {
-            assert.equal(event, "session.idle");
+            assert.equal(event, "assistant.idle");
             idle = handler;
         },
         async send({ prompt }) {
             prompts.push(prompt);
-            await new Promise((resolve) => { finishSend = resolve; });
+            await new Promise((resolve, reject) => { finishSend = resolve; failSend = reject; });
         },
     };
 };
@@ -45,12 +46,10 @@ syncBuiltinESMExports();
 
 if (mode === "guardian") {
     process.on("exit", () => {
-        assert.equal(waits.length, 4);
-        assert.deepEqual(prompts, [pointer, pointer]);
+        assert.equal(waits.length, 5);
+        assert.deepEqual(prompts, [pointer, pointer, pointer]);
     });
-    // Keep the test alive while the fake session is busy.
-    const keepAlive = setTimeout(() => { throw new Error("extension did not finish"); }, 5000);
-    const extension = import("./extension.mjs");
+    import("./extension.mjs");
     while (!waits.length) await setImmediate();
     waits[0](null, "", ""); // Copilot has not reported the session yet.
     await setImmediate();
@@ -75,13 +74,29 @@ if (mode === "guardian") {
     finishSend();
     await setImmediate();
     assert.equal(waits.length, 4);
-    waits[3]({ code: "ENOENT" }, "", "");
-    await extension;
-    clearTimeout(keepAlive);
+    waits[3]({ code: 2 }, "", pointer + "\n");
+    await setImmediate();
+    failSend(new Error("fixture"));
+    await setImmediate();
+    idle(); // A failed send does not end the waiting.
+    await setImmediate();
+    process.exit();
+} else if (mode === "missing") {
+    process.on("exit", () => {
+        assert.equal(waits.length, 2);
+        assert.deepEqual(prompts, []);
+    });
+    import("./extension.mjs");
+    while (!waits.length) await setImmediate();
+    await setImmediate();
+    assert.equal(waits.length, 1);
+    idle(); // An update can replace the command, so the next turn tries again.
+    await setImmediate();
+    process.exit();
 } else {
     process.on("exit", () => {
-        assert.equal(joins, mode === "missing" ? 1 : 0);
-        assert.equal(waits.length, joins);
+        assert.equal(joins, 0);
+        assert.equal(waits.length, 0);
         assert.deepEqual(prompts, []);
     });
     await import("./extension.mjs");
