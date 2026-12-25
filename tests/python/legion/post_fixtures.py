@@ -61,7 +61,7 @@ def open_test_post(
     clock: Callable[[], float] = time,
     guardian_exists: Callable[[str], bool] = lambda _: True,
     repository_root: Callable[[Path], Path] = resolve_directory,
-    letter_notice: Callable[[Mailbox, str, str | None], object] = lambda *_: None,
+    letter_notice: Callable[[Mailbox, str, str | None], bool] = lambda *_: True,
     entries_ready: Callable[[str], None] = lambda _: None,
     messages_per_minute: int = 60,
     waiting_per_topic: int = 1000,

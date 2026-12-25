@@ -273,6 +273,8 @@ Claude Code opens a line with its Guardian call ID at session start and turn end
 
 A busy Claude Code or Copilot session reads the first letter after its present step and later ones when its turn ends. Codex reads letters when its turn ends.
 
+A message from outside for a named Guardian without an open session is saved, and its receipt says “River is not open. Your message waits.” The channel shows that line to the writer.
+
 The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter.
 
 The service checks once a minute for launches that have ended and closes their lines quietly. If the service goes away, the waiting command reconnects after a pause while its launch note still exists. The service forgets pending notices on restart. Saved letters remain available in Inbox and context.

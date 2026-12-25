@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 from legion.core._home import settings_path
-from legion.services.post.channels import OutsideMessage, Result, Topic
+from legion.host._post_notices import PostNotices
+from legion.services.post.channels import (
+    OutsideMessage,
+    OutsideReceipt,
+    Result,
+    Topic,
+)
 from legion.services.post.letters import (
     InboxSelection,
     Mailbox,
@@ -10,7 +16,13 @@ from legion.services.post.letters import (
     PostError,
     Reader,
 )
-from post_fixtures import open_test_post, set_test_topic
+from legion.services.sessions._session_store import SessionStore
+from post_fixtures import (
+    caller,
+    mailbox,
+    open_test_post,
+    set_test_topic,
+)
 from test_post import send
 from test_post_topics import (
     Clock,
@@ -18,6 +30,30 @@ from test_post_topics import (
     add_channel,
     submit,
 )
+
+
+def test_a_message_for_a_guardian_without_an_open_session_says_that_it_waits(tmp_path: Path) -> None:
+    clock = Clock()
+    repository = mailbox(tmp_path, "repo", "river")
+    notices = PostNotices(SessionStore(tmp_path), lambda *_: True)
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, letter_notice=notices.start) as post:
+        add_channel(post, "example")
+        set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(id="leave", name="Leave", purpose="leave", repositories=frozenset({repository})))
+        channel = TestChannel(post, "example")
+        channel.establish_topics()
+
+        def bring(topic: str) -> OutsideReceipt:
+            return channel.bring(OutsideMessage(id=f"{topic}-{clock.now}", topic=topic, writer="owner", place="paired", written_at=clock.now))
+
+        waiting = bring("talk")
+        assert (waiting.status, waiting.answer) == ("accepted", "River is not open. Your message waits.")
+        assert waiting.letter_id is not None
+        assert bring("leave").answer is None
+
+        caller(tmp_path, repository, guardian="river")
+        clock.now += 1
+        assert bring("talk").answer is None
 
 
 def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(tmp_path: Path) -> None:
