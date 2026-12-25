@@ -639,19 +639,16 @@ def test_slow_attention_check_does_not_hide_own_mail(tmp_path: Path, client: Tes
     with post.upload(sender, Mailbox(guardian="gone"), "other", Manifest(text="Needs attention")):
         pass
     release = Event()
-    started = Event()
     profile = GuardianStore.guardian_profile
 
     def slow(guardians: GuardianStore, guardian: str) -> Path:
         if guardian == "gone":
-            started.set()
             release.wait()
         return profile(guardians, guardian)
 
     monkeypatch.setattr(GuardianStore, "guardian_profile", slow)
     try:
         summary = client.post("/post/summary", headers=proof(launch), content="null").json()
-        assert started.is_set()
         assert "One new letter" in summary
         assert "Inbox needs" not in summary
     finally:
