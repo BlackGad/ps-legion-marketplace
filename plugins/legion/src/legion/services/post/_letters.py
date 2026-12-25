@@ -2,7 +2,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._home import resolve_directory
@@ -18,12 +18,6 @@ from legion.services.post._reader import Reader
 from legion.services.post._receipts import fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._upload import Upload
-
-
-@dataclass
-class MailGroup:
-    count: int = 0
-    letters: list[Envelope] = field(default_factory=list)
 
 
 def missing_letter() -> PostError:
@@ -91,22 +85,19 @@ class Letters:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise PostError("Post needs a valid cursor and a page size from 1 to 100")
         mailboxes = json.dumps(reader.mailboxes)
-        self._index.release_deleted(self._index.waiting(reader, mailboxes, after, -1, view, repair=True))
+        self._index.release_deleted()
         return [envelope(row) for row in self._index.waiting(reader, mailboxes, after, limit, view)]
 
-    def mail_groups(self, reader: Reader, repository: Path | None) -> dict[str, MailGroup]:
-        groups = {name: MailGroup() for name in ("own", "new", "others")}
+    def mail_groups(self, reader: Reader, repository: Path | None) -> dict[str, list[Envelope]]:
+        groups: dict[str, list[Envelope]] = {"own": [], "new": [], "others": []}
         key = Mailbox(repository=repository).key if repository is not None else None
         mailboxes = json.dumps([key] if key else reader.mailboxes)
-        held = self._index.waiting(reader, mailboxes, 0, -1, "all", repair=True)
-        self._index.release_deleted(row for row in held if key is None or row["destination_key"] == key)
+        self._index.release_deleted()
         for row in self._index.waiting(reader, mailboxes, 0, -1, "all"):
             if key is not None and row["destination_key"] != key:
                 continue
-            group = groups["new" if row["state"] == "new" else "own" if row["taken_session"] == reader.session else "others"]
-            group.count += 1
-            if len(group.letters) < 5:
-                group.letters.append(envelope(row))
+            name = "new" if row["state"] == "new" else "own" if row["taken_session"] == reader.session else "others"
+            groups[name].append(envelope(row))
         return groups
 
     @staticmethod

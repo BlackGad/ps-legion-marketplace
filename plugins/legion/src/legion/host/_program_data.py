@@ -4,7 +4,7 @@ from pydantic import (
     SecretStr,
 )
 
-from legion.services.post import channels
+import legion.services.post.channels as channels
 from legion.services.post.letters import Manifest, PostData
 
 

@@ -544,7 +544,7 @@ def test_a_named_sender_is_cleaned_and_never_the_owner(
     reader = Reader("keeper", "session", "conversation")
     letter = store.letters.fetch(reader, receipt["letter_id"]).envelope
     assert (letter.source_name, letter.authority) == (preview, authority)
-    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store.letters, lambda: store.channels, Stores(tmp_path).sessions, reader, None)
+    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store.letters, store.channels, Stores(tmp_path).sessions, reader, None)
 
 
 @pytest.mark.parametrize("field", ["writer", "place", "authority", "owner_word", "channel"])

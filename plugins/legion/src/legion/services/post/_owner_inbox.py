@@ -2,16 +2,13 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import cache
 from typing import Literal
 
 from legion.core._home import same_path
 from legion.services.post._envelope import Envelope, Letter
-from legion.services.post._error import PostError
 from legion.services.post._inbox_models import (
     ATTENTION_SECONDS,
     INBOX_LIMIT,
-    AttentionKind,
     ExpiringLetters,
     InboxAttention,
     InboxLetter,
@@ -37,14 +34,12 @@ class OwnerInbox:
     _queue: Queue
     _known: Callable[[Mailbox], bool]
     _activity: Callable[[str], datetime | None]
-    _session_exists: Callable[[str], bool]
     _clock: Callable[[], float]
 
     def envelopes(self, *, finished: bool = False, reply_to: str | None = None) -> list[Envelope]:
         cutoff = self._index.finished_cutoff()
+        self._index.release_deleted()
         rows = self._index.inbox_rows(cutoff, finished=finished, reply_to=reply_to)
-        if self._index.release_deleted(rows):
-            rows = self._index.inbox_rows(cutoff, finished=finished, reply_to=reply_to)
         return [envelope(row) for row in rows]
 
     def _row(self, letter_id: str) -> sqlite3.Row | None:
@@ -61,27 +56,15 @@ class OwnerInbox:
         return self._files.attachment(letter_id, self.letter(letter_id).manifest, part_id)
 
     def ids(self) -> InboxAttention:
-        now = self._clock()
-        known, exists = self._cached_known(), cache(self._session_exists)
-        ids = []
-        count = 0
-        for row in self._index.inbox_attention():
-            destination = Mailbox.model_validate_json(row["destination"])
-            session = row["taken_session"]
-            if attention_kind(destination, row["taken_at"], row["waiting_since"], now, known, lambda session=session: not session or not exists(session)):
-                count += 1
-                if len(ids) < 5:
-                    ids.append(row["letter_id"])
-        return InboxAttention(count, ids)
+        ids = [row.letter_id for row in self._rows(self.envelopes()) if row.reason]
+        return InboxAttention(len(ids), ids[-5:][::-1])
 
     def expiring(self, days: int) -> ExpiringLetters:
-        return self._index.inbox_expiring(self._index.finished_cutoff(), self._clock() - days * 86400)
+        return self._index.inbox_expiring(self._index.finished_cutoff(), self._index.finished_cutoff(days))
 
     def change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool:
         if action == "delete":
             return self._inbox_delete(selection=selection)
-        if action == "give" and guardian is None:
-            raise PostError("Choose a Guardian")
         return self._index.inbox_move(selection, Mailbox(guardian=guardian) if action == "give" else None, self._clock())
 
     def delete_finished(self, oldest: float, read_at: float) -> bool:
@@ -92,33 +75,29 @@ class OwnerInbox:
         self._files.release(ids)
         return bool(ids)
 
-    def _cached_known(self) -> Callable[[Mailbox], bool]:
-        known: dict[str, bool] = {}
-
-        def check(destination: Mailbox) -> bool:
-            if destination.key not in known:
-                known[destination.key] = self._known(destination)
-            return known[destination.key]
-
-        return check
-
     def _rows(self, envelopes: Iterable[Envelope]) -> Iterator[InboxRow]:
         now = datetime.fromtimestamp(self._clock(), UTC)
-        known = self._cached_known()
+        known: dict[str, bool] = {}
         for letter in envelopes:
             attention = None
             if letter.state != "done":
                 waiting_since = letter.saved_at if letter.waiting_since is None else letter.waiting_since
-                kind = attention_kind(letter.destination, letter.taken_at, waiting_since, now.timestamp(), known, lambda letter=letter: letter.state == "new")
-                if kind == "taken":
+                destination = letter.destination
+                key = destination.key
+                if key and key not in known:
+                    known[key] = self._known(destination)
+                if not key:
+                    attention = InboxReason(kind="choose", detail="")
+                elif not known[key]:
+                    detail = destination.guardian or (destination.repository.name if destination.repository else "")
+                    attention = InboxReason(kind="deleted", detail=detail)
+                elif letter.taken_at is not None and now.timestamp() - letter.taken_at >= ATTENTION_SECONDS:
                     activity = self._activity(letter.taken_session or "")
                     detail = f"last {activity_text(activity, now)}" if activity else "last activity unavailable"
-                elif kind == "waiting":
+                    attention = InboxReason(kind="taken", detail=detail)
+                elif letter.state == "new" and now.timestamp() - waiting_since >= ATTENTION_SECONDS:
                     detail = activity_text(datetime.fromtimestamp(waiting_since, UTC), now).removeprefix("active ")
-                else:
-                    detail = letter.destination.guardian or (letter.destination.repository.name if letter.destination.repository else "")
-                if kind is not None:
-                    attention = InboxReason(kind=kind, detail=detail)
+                    attention = InboxReason(kind="waiting", detail=detail)
             reason = attention.text(str(letter.taken_guardian) if attention.kind == "taken" else "") if attention else ""
             yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "attention": attention, "revision": letter.revision})
 
@@ -127,9 +106,9 @@ class OwnerInbox:
         finished = query.action == "finished"
         envelopes = self.envelopes(finished=finished)
         other_count = finished_bytes = 0
+        keep_days = self._index.finished_days()
         if finished:
             envelopes = [letter for letter in envelopes if letter.done_at is not None and letter.done_at <= read_at]
-            keep_days = self._index.finished_days()
             now = datetime.fromtimestamp(read_at, UTC)
             selected = [row for row in self._rows(envelopes) if finished_matches(row, query, now, keep_days)]
             if owner:
@@ -140,7 +119,6 @@ class OwnerInbox:
             other_count = len(rows) - len(selected)
             if query.action == "all":
                 selected.extend(row for row in rows if not row.reason)
-            keep_days = self._index.finished_days()
         owner_list = owner and query.action == "list"
         return InboxListing(
             letters=selected if owner_list or (owner and finished) else selected[:INBOX_LIMIT],
@@ -165,18 +143,6 @@ class OwnerInbox:
             replies=list(self._rows(self.envelopes(reply_to=letter_id))),
             what_comes_in=letter.envelope.what_comes_in,
         )
-
-
-def attention_kind(destination: Mailbox, taken: float | None, waiting_since: float, now: float, known: Callable[[Mailbox], bool], waiting: Callable[[], bool]) -> AttentionKind | None:
-    if not destination.key:
-        return "choose"
-    if not known(destination):
-        return "deleted"
-    if taken is not None and now - taken >= ATTENTION_SECONDS:
-        return "taken"
-    if now - waiting_since >= ATTENTION_SECONDS and waiting():
-        return "waiting"
-    return None
 
 
 def finished_matches(row: InboxRow, query: InboxRequest, now: datetime, keep_days: int | None) -> bool:

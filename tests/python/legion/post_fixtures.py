@@ -12,7 +12,8 @@ from fastapi import FastAPI
 from legion.core._home import resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
-from legion.host._container import known_address, open_app, session_activity
+from legion.host._container import known_address, session_activity
+from legion.host._door import open_app
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -94,21 +95,18 @@ def set_test_channel(post: PostServices, channel: Channel) -> None:
         db.execute("INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [channel.id, channel.model_dump_json()])
 
 
+TEST_BINDING = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
+
+
 def skill_source(post: PostServices, channel: str) -> SkillSource:
-    config = post.channels.configuration(channel)
-    binding = config.binding
-    if binding is None:
-        binding = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
-        set_test_channel(post, config.model_copy(update={"binding": binding}))
+    binding = post.channels.configuration(channel).binding
+    assert binding is not None
     return SkillSource(channel, binding.revision)
 
 
 def replace_test_pairing(post: PostServices, channel: Channel) -> None:
-    current = post.channels.configuration(channel.id)
-    binding = current.binding or Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
-    if current.binding is None:
-        set_test_channel(post, current.model_copy(update={"binding": binding}))
-    post.channels.connect(channel.model_copy(update={"binding": binding}), replace_key=True)
+    assert channel.binding is not None
+    post.channels.connect(channel, replace_key=True)
 
 
 def set_test_topic(post: PostServices, channel: str, topic: Topic) -> None:

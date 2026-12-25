@@ -26,7 +26,6 @@ from legion.services.post.letters import (
 from post_fixtures import (
     open_test_post,
     replace_test_pairing,
-    set_test_channel,
     set_test_topic,
     skill_source,
 )
@@ -49,9 +48,7 @@ class Orders:
         self.post = post
         self.clock = clock
         self.id = channel
-        config = add_channel(post, channel)
-        if own_program:
-            set_test_channel(post, config.model_copy(update={"own_program": True}))
+        add_channel(post, channel, own_program=own_program)
         set_test_topic(post, channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
         self.channel = TestChannel(post, channel)
         if own_program:
@@ -421,14 +418,13 @@ def test_a_new_name_and_a_second_yes_keep_the_right(post: PostServices, clock: C
 
 
 def test_a_new_key_turns_open_orders_into_information_and_keeps_the_right(post: PostServices, clock: Clock) -> None:
-    orders = Orders(post, clock)
+    orders = Orders(post, clock, own_program=True)
     other = Orders(post, clock, channel="other")
-    config = post.channels.configuration("example")
-    set_test_channel(post, config.model_copy(update={"own_program": True}))
     new, taken, done = open_orders(orders)
     other.allow()
     elsewhere = other.write()
-    post.keys.issue("example")
+    issued = post.keys.issue("example")
+    orders.channel.grant = post.keys.authenticate(f"Bearer {issued.value}")
     assert [orders.level(item) for item in (new, taken, done, elsewhere)] == ["information", "information", "order", "order"]
     assert not orders.allowed(taken)
     clock.now += 61
@@ -471,7 +467,7 @@ SHOWN: dict[str, Change] = {
 
 @pytest.mark.parametrize("change", SHOWN)
 def test_a_yes_to_what_another_window_changed_switches_nothing_on(post: PostServices, clock: Clock, tmp_path: Path, change: str) -> None:
-    orders = Orders(post, clock)
+    orders = Orders(post, clock, own_program=change == "capability")
     set_test_topic(post, "example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
     seen = orders.revision(None)
     SHOWN[change](post, tmp_path)

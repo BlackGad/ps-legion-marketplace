@@ -527,7 +527,7 @@ def test_waiting_questions_are_read_one_at_a_time_and_dropped_on_stop() -> None:
         return action
 
     sent = SimpleNamespace(send_answer=lambda *_: finished.set())
-    replies = MenuReplies(lambda: cast(Queue, sent), answer)
+    replies = MenuReplies(cast(Queue, sent), answer)
     replies.start()
     for action in ("status", "limits", "inbox"):
         replies.ask(MenuQuestion("bridge", None, None, action))

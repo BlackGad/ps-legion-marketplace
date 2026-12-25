@@ -29,8 +29,8 @@ class InboxDoor:
     work: Work
     notices: PostNotices
     guardians: GuardianStore
-    owner_inbox_store: Callable[[], OwnerInbox]
-    queue: Callable[[], Queue]
+    owner_inbox_store: OwnerInbox
+    queue: Queue
 
     def mount(self, app: FastAPI) -> None:
         app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None)
@@ -40,14 +40,15 @@ class InboxDoor:
         return await self._inbox_request(request, owner=True)
 
     async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
-        await self.work(partial(self.verify, request))
         return await self._inbox_request(request, owner=False)
 
     async def _inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         query = await read_post_data(request, InboxRequest, "Post needs a valid Inbox request")
-        inbox = self.owner_inbox_store()
+        inbox = self.owner_inbox_store
 
         def perform() -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters:
+            if not owner:
+                self.verify(request)
             action = query.action
             if owner and action == "count":
                 return InboxListing(letters=[], total=inbox.ids().count)
@@ -58,7 +59,7 @@ class InboxDoor:
             if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
                 return InboxChanged(changed=inbox.delete_finished(query.oldest, query.read_at))
             if owner and action == "delete_outgoing" and query.read_at is not None:
-                return InboxChanged(changed=self.queue().discard_waiting(query.read_at))
+                return InboxChanged(changed=self.queue.discard_waiting(query.read_at))
             if action == "open" and query.letter_id:
                 return inbox.open(query.letter_id)
             if action in ("give", "put_back", "delete") and query.selection:

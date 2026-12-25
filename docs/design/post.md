@@ -313,7 +313,7 @@ The Guardian checks its duties before taking a repository letter. **Not built.**
 
 - Only the session that took a letter can finish it. A repeat returns the first note and time.
 - Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
-- When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them.
+- When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them. If the record cannot be read, the letters stay taken.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
 The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
@@ -956,7 +956,7 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 
 ## Service boundary and extension
 
-**Built.** The host container opens one store under the host lock, builds the doors with their dependencies and closes the store after its workers finish. Python callers use `legion.services.post.letters`, `legion.services.post.channels` and `legion.services.post.skill`.
+The host opens one store under the host lock, builds the doors with their dependencies and closes the store after its workers finish. Python callers use `legion.services.post.letters`, `legion.services.post.channels` and `legion.services.post.skill`.
 
 | Class | Job |
 | --- | --- |
@@ -965,6 +965,9 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `LetterDoor` | Handle verified session calls for letters and messages to topics. |
 | `InboxDoor` | Handle Inbox requests from the owner and verified Guardians. |
 | `ChannelDoor` | Handle the owner's channel, topic, key and delivery requests. |
+| `ProgramDoor` | Handle requests from programs with a current channel key. |
+| `SkillChannels` | Pair skill channels and run their listeners. |
+| `ChannelMailbox` | Receive channel messages and save letters. |
 | `PostNotices` | Wake eligible sessions when a letter becomes available. |
 | `Channels` | Manage channel configuration and pairing. |
 | `Topics` | Keep topic settings and resolve their addresses. |
@@ -972,7 +975,7 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `Delivery` | Hand over entries and record results. |
 | `History` | Show settled entries and resend failures. |
 
-Channel intake carries a program grant or a skill binding revision through the save. A skill call carries its file IDs with that proof. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
+Channel intake carries a program grant or a skill binding revision through the save. A skill call supplies its file IDs with the message. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
 
 Keep HTTP and process lifetime in `host/` and Post rules in `services/post/`. Use `core/` for shared path and launch checks. Open Post before publishing readiness. At shutdown, stop admitting work, allow a bounded drain and close storage before releasing the host lock. An interrupted upload follows the same recovery rules as a crash.
 

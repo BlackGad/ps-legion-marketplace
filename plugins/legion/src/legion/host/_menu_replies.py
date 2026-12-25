@@ -18,7 +18,7 @@ class MenuQuestion:
 class MenuReplies:
     # Answers choices from the menu after the program's call has ended, one after another, because reading takes a moment.
 
-    def __init__(self, queue: Callable[[], Queue], answer: Callable[[ReportAction], str]) -> None:
+    def __init__(self, queue: Queue, answer: Callable[[ReportAction], str]) -> None:
         self.queue = queue
         self.answer = answer
         self.waiting: SimpleQueue[MenuQuestion | None] = SimpleQueue()
@@ -50,6 +50,6 @@ class MenuReplies:
             logger.warning("A menu choice could not be read (%s)", type(error).__name__)
             text = f"Legion could not read {question.action.title()}. Try again."
         try:
-            self.queue().send_answer(question.channel, question.topic, question.epoch, text)
+            self.queue.send_answer(question.channel, question.topic, question.epoch, text)
         except Exception as error:
             logger.warning("A menu answer could not be saved (%s)", type(error).__name__)

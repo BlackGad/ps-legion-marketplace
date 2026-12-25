@@ -1,49 +1,33 @@
-import asyncio
 import contextlib
-import logging
-import os
 import sys
-from collections.abc import Callable, Iterator
-from concurrent.futures import Executor, ThreadPoolExecutor
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from time import monotonic, time
 from typing import Optional
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI
 from ps.di import DI
 from ps.service import Service, ServiceError
-from starlette.responses import JSONResponse
 
 from legion.core import _home
 from legion.core._place import repository_root
 from legion.core._service_contract import COMMAND_FAILED, login_fenced
-from legion.host._channel_door import ChannelDoor
 from legion.host._commands import HostCommands
-from legion.host._health import Health
+from legion.host._door import open_app
 from legion.host._host import Host
 from legion.host._host_client import HostClient
-from legion.host._inbox_door import InboxDoor
-from legion.host._letter_door import LetterDoor
-from legion.host._local_guard import LocalGuard
-from legion.host._menu_answers import MenuAnswers
-from legion.host._menu_replies import MenuReplies
-from legion.host._post_maintenance import PostMaintenance
 from legion.host._post_notices import PostNotices
-from legion.host._post_refusal import post_refusal
-from legion.host._program_door import ProgramDoor
 from legion.host._program_events import ProgramEvents
 from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
-from legion.host._skill_channels import SkillChannels
 from legion.host._system_safe import SystemSafe
-from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.post import channels as post_channels
-from legion.services.post import letters as post_letters
+import legion.services.post.channels as post_channels
+import legion.services.post.letters as post_letters
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
@@ -116,107 +100,3 @@ def execute(command: str, selected: Optional[Path]) -> Result:
         return Result(code=1 if command == "run" else COMMAND_FAILED, message="Legion service command was interrupted")
     except OSError:
         return Result(code=1 if command == "run" else COMMAND_FAILED, message="Legion service command is unavailable")
-
-
-async def refused(_request: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, post_letters.PostError)
-    return post_refusal(error)
-
-
-async def post_work[T](workers: Executor, operation: Callable[[], T]) -> T:
-    future = asyncio.get_running_loop().run_in_executor(workers, operation)
-    try:
-        return await asyncio.shield(future)
-    except asyncio.CancelledError:
-        # A form may close its stage as soon as this call returns.
-        with contextlib.suppress(Exception):
-            await asyncio.shield(future)
-        raise
-
-
-@contextlib.contextmanager
-def open_app(
-    state: ServiceState,
-    stop: Callable[[], None],
-    stores: Stores,
-    opening: contextlib.AbstractContextManager[post_letters.PostServices | None],
-    notices: PostNotices,
-    events: ProgramEvents,
-    library: post_channels.SkillLibrary,
-    safe: post_channels.Safe,
-    clock: Callable[[], float],
-) -> Iterator[FastAPI]:
-    with contextlib.ExitStack() as resources:
-        startup_error = None
-        try:
-            post = resources.enter_context(opening)
-        except post_letters.PostError as error:
-            post = None
-            startup_error = str(error)
-            logging.getLogger("legion.host").info("Post storage is unavailable")
-        workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
-        work = partial(post_work, workers)
-
-        def available() -> bool:
-            return post is not None and post.index.available
-
-        def require[T](get: Callable[[post_letters.PostServices], T]) -> Callable[[], T]:
-            def checked() -> T:
-                if post is None or not post.index.available:
-                    raise post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable")
-                return get(post)
-
-            return checked
-
-        caller = GuardianCaller(stores.sessions, os.environ)
-        channels = require(lambda post: post.channels)
-        topics = require(lambda post: post.topics)
-        queue = require(lambda post: post.queue)
-        mailbox = require(lambda post: post.channel)
-        delivery = require(lambda post: post.delivery)
-        keys = require(lambda post: post.keys)
-        history = require(lambda post: post.history)
-        orders = require(lambda post: post.orders)
-        topic_post = require(lambda post: post.topic_post)
-        owner_inbox = require(lambda post: post.inbox)
-
-        def letters() -> post_letters.InboxListing:
-            return owner_inbox().list(post_letters.InboxRequest(action="list"))
-
-        letter_door = LetterDoor(stores, caller, work, notices, require(lambda post: post.letters), orders, channels, topic_post, history, lambda: owner_inbox().ids())
-        inbox_door = InboxDoor(letter_door.verify, work, notices, stores.guardians, owner_inbox, queue)
-        replies = MenuReplies(queue, MenuAnswers(stores, letters).text)
-        programs = ProgramDoor(channels, topics, keys, mailbox, queue, delivery, work, events, replies)
-        storage = post_channels.SkillStorage(stores.home, safe)
-
-        def start_runner(channel: str, answer: post_channels.MenuAnswer) -> post_channels.SkillRunner:
-            return post_channels.SkillRunner(channels(), mailbox(), queue(), delivery(), channel, library, storage, answer, work, events.change)
-
-        skills = SkillChannels(channels, work, available, replies, library, storage, start_runner, clock)
-        maintenance = PostMaintenance(stores.home, notices, work, post.maintain if post is not None else None, events, replies, skills)
-        app = FastAPI(
-            lifespan=maintenance.lifespan,
-            openapi_url=None,
-            docs_url=None,
-            redoc_url=None,
-            telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
-        )
-        app.state.stop_events = maintenance.stop_events
-        app.add_middleware(LocalGuard, state=state, programs=programs)
-        app.add_exception_handler(post_letters.PostError, refused)
-        letter_door.mount(app)
-        inbox_door.mount(app)
-        programs.mount(app)
-        skills.mount(app)
-        ChannelDoor(channels, topics, keys, queue, history, orders, programs, state.address, skills).mount(app)
-
-        @app.get("/status", response_model=Health)
-        async def status() -> Health:
-            return state.health.model_copy(update={"post_available": available(), "post_error": startup_error})
-
-        @app.post("/stop", status_code=204, response_class=Response)
-        async def shutdown() -> Response:
-            stop()
-            return Response(status_code=204)
-
-        yield app

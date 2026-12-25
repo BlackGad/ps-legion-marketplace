@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
@@ -169,7 +169,8 @@ def envelope(row: sqlite3.Row) -> Envelope:
 
 RESET_LETTER = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken_session = NULL,
     taken_conversation = NULL, taken_at = NULL"""
-_DELETED_SESSIONS = "SELECT value FROM json_each(?)"
+_DELETED_HOLDERS = "taken_session IN (SELECT value FROM json_each(?))"
+_RELEASE_DELETED = f"{RESET_LETTER} WHERE state = 'taken' AND {_DELETED_HOLDERS} AND (? IS NULL OR letter_id = ?)"
 _MATCH_REVISION = "letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision"
 
 
@@ -264,8 +265,9 @@ class MailIndex:
             receipt = self.receipts.find(db, "letter", source, message_id)
         return None if receipt is None else self.receipts.check("letter", receipt, content)
 
-    def finished_cutoff(self) -> float:
-        days = self.finished_days()
+    def finished_cutoff(self, days: int | None = None) -> float:
+        if days is None:
+            days = self.finished_days()
         return float("-inf") if days is None else self.receipts.clock() - days * 86400
 
     # One small pass in one write, so the owner's number is read just before the letters go.
@@ -278,15 +280,15 @@ class MailIndex:
                 {"cutoff": self.finished_cutoff(), "limit": limit},
             )
 
-    def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView, *, repair: bool = False) -> list[sqlite3.Row]:
+    def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (NOT :repair OR state = 'taken') AND (
+                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (
                        (:view IN ('all', 'taken') AND taken_session = :session)
-                    OR (:view IN ('all', 'waiting') AND (:repair OR :view = 'all' OR state = 'new') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
+                    OR (:view IN ('all', 'waiting') AND (:view = 'all' OR state = 'new') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
                     OR (:view IN ('all', 'others') AND taken_guardian = :guardian AND taken_session <> :session)
                 ) ORDER BY sequence LIMIT :limit""",
-                {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit, "repair": repair},
+                {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit},
             ).fetchall()
 
     def letter_ids(self) -> set[str]:
@@ -322,23 +324,25 @@ class MailIndex:
         except ValueError:
             raise PostError("Post could not check the letter's session", code="unavailable") from None
 
-    def release_deleted(self, rows: Iterable[sqlite3.Row]) -> bool:
-        sessions = {row["taken_session"] for row in rows if row["state"] == "taken"}
+    def release_deleted(self) -> None:
+        with self.connection() as db:
+            sessions = [row[0] for row in db.execute("SELECT DISTINCT taken_session FROM letters WHERE state = 'taken'")]
         deleted = []
         for session in sessions:
-            with suppress(PostError):  # An unreadable session is not evidence of deletion.
+            with suppress(PostError):
                 if not self._exists(session):
                     deleted.append(session)
         if deleted:
-            with self.connection() as db:
-                db.execute(f"{RESET_LETTER} WHERE state = 'taken' AND taken_session IN ({_DELETED_SESSIONS})", [json.dumps(deleted)])
-        return bool(deleted)
+            self._release(deleted)
+
+    def _release(self, sessions: list[str], letter_id: str | None = None) -> None:
+        with self.connection() as db:
+            db.execute(_RELEASE_DELETED, [json.dumps(sessions), letter_id, letter_id])
 
     def current(self, row: sqlite3.Row) -> sqlite3.Row | None:
         if row["state"] != "taken" or self._exists(row["taken_session"]):
             return row
-        with self.connection() as db:
-            db.execute(f"{RESET_LETTER} WHERE letter_id = ? AND state = 'taken' AND taken_session = ?", [row["letter_id"], row["taken_session"]])
+        self._release([row["taken_session"]], row["letter_id"])
         return self.lookup(row["letter_id"])
 
     def finish(self, letter_id: str, guardian: str, session: str, at: float, note: str | None) -> sqlite3.Row | None:
@@ -356,14 +360,6 @@ class MailIndex:
                      OR (:reply IS NULL AND (state = 'done') = :finished))
                    ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",
                 {"cutoff": cutoff, "finished": finished, "reply": reply_to},
-            ).fetchall()
-
-    def inbox_attention(self) -> list[sqlite3.Row]:
-        with self.connection() as db:
-            return db.execute(
-                """SELECT letter_id, destination, destination_key, state, taken_session, taken_at,
-                          COALESCE(waiting_since, saved_at) AS waiting_since
-                   FROM letters WHERE state IN ('new', 'taken') ORDER BY sequence DESC"""
             ).fetchall()
 
     def inbox_expiring(self, cutoff: float, new_cutoff: float) -> ExpiringLetters:

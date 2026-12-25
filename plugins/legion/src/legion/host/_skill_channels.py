@@ -35,9 +35,8 @@ async def stop_task(task: asyncio.Task[bool | None]) -> None:
 
 @dataclass(eq=False)
 class SkillChannels:
-    channels: Callable[[], Channels]
+    channels: Channels
     work: Work
-    available: Callable[[], bool]
     replies: MenuReplies
     library: SkillLibrary
     storage: SkillStorage
@@ -54,12 +53,11 @@ class SkillChannels:
         return list(self.library.kinds().values())
 
     async def start(self) -> None:
-        if self.available():
-            channels = await self.work(self.channels().channel_list)
-            await self.work(partial(self.storage.clean_folders, {channel.id for channel in channels if channel.binding}))
-            for channel in channels:
-                if channel.binding:
-                    self.launch(channel.id)
+        channels = await self.work(self.channels.channel_list)
+        await self.work(partial(self.storage.clean_folders, {channel.id for channel in channels if channel.binding}))
+        for channel in channels:
+            if channel.binding:
+                self.launch(channel.id)
 
     def launch(self, channel: str) -> None:
         self.runners[channel] = self.start_runner(channel, self.answer)
@@ -125,7 +123,7 @@ class SkillChannels:
 
     async def pair(self, request: Request) -> PairPage:
         data = await read_post_data(request, PairRequest)
-        channels = self.channels()
+        channels = self.channels
         await self.expire()
         if data.action == "start":
             kinds = await self.work(self.library.kinds)
@@ -159,7 +157,7 @@ class SkillChannels:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
         pairing.page = PairPage(session=session)
-        save = partial(self.storage.save, self.channels(), channel, pairing.secrets.copy(), pairing.request.replace)
+        save = partial(self.storage.save, self.channels, channel, pairing.secrets.copy(), pairing.request.replace)
         pairing.task = asyncio.create_task(self.work(save))
         resume = pairing.request.replace
         try:

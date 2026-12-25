@@ -30,6 +30,7 @@ from legion.services.post.letters import (
 )
 from legion.services.post.skill import Command
 from post_fixtures import (
+    TEST_BINDING,
     dropped_messages,
     open_test_post,
     replace_test_pairing,
@@ -120,10 +121,12 @@ class TestChannel:
             self.post.delivery.record(self.id, entry.id, Result(status="done", topic_id=f"remote-{entry.topic}"))
 
 
-def add_channel(post: PostServices, channel: str, *, writer: str = "owner") -> Channel:
+def add_channel(post: PostServices, channel: str, *, writer: str = "owner", own_program: bool = False) -> Channel:
     config = Channel(
         id=channel,
         name=channel,
+        binding=None if own_program else TEST_BINDING,
+        own_program=own_program,
         mode="topics",
         writer=writer,
         place="paired",
@@ -181,6 +184,7 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         channel = Channel(
             id="chat",
             name="Chat",
+            binding=TEST_BINDING,
             mode="topics",
             writer="owner",
             place="paired",

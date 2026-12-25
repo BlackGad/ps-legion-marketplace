@@ -43,7 +43,6 @@ _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
 class SkillSource:
     channel: str
     revision: str
-    file_ids: tuple[str, ...] = ()
 
 
 type ChannelSource = ProgramGrant | SkillSource
@@ -69,9 +68,8 @@ class ChannelMailbox:
     waiting_per_topic: int
 
     @contextmanager
-    def bring(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Iterator[Submission[OutsideReceipt]]:
-        file_ids = source.file_ids if isinstance(source, SkillSource) else ()
-        intake = self._inspect(source, message, manifest)
+    def bring(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest, *, file_ids: tuple[str, ...] = ()) -> Iterator[Submission[OutsideReceipt]]:
+        intake = self._inspect(source, message, manifest, file_ids)
         if isinstance(intake, OutsideReceipt):
             yield Submission(Upload(None, manifest), receipt=intake)
             return
@@ -106,8 +104,7 @@ class ChannelMailbox:
             paired = self._checked(db, source, message)
             return OutsideReceipt(status="dropped", answer=reason if paired else None)
 
-    def _inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Intake | OutsideReceipt:
-        file_ids = source.file_ids if isinstance(source, SkillSource) else ()
+    def _inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest, file_ids: tuple[str, ...]) -> Intake | OutsideReceipt:
         with self.index.connection() as db:
             config = self._checked(db, source, message)
             if config is None:

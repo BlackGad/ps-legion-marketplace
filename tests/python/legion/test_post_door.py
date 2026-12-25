@@ -48,6 +48,7 @@ from post_fixtures import (
     CALL_HEADER,
     LETTERS,
     PARTS,
+    TEST_BINDING,
     caller,
     mailbox,
     open_test_app,
@@ -256,6 +257,30 @@ def test_repository_mail_requires_a_completed_read_and_deleted_session_releases_
     reads = Reads(sessions, resumed)
     reads.record(place.key, "read-tag", reads.generation, repository=place.main)
     assert client.get(LETTERS, headers=proof(resumed)).json()[0]["state"] == "new"
+
+
+def test_guardian_inbox_checks_the_session_after_receiving_the_body(tmp_path: Path, app: FastAPI, state: ServiceState, client: TestClient) -> None:
+    repo = mailbox(tmp_path, "repo")
+    launch = caller(tmp_path, repo)
+    sent = client.post(LETTERS, data=pack(repo), files=PARTS, headers=proof(launch))
+    identifier = sent.json()["letter_id"]
+    query = {"action": "open", "letter_id": identifier}
+    opened = client.post("/post/owner/inbox", json=query).json()
+    selection = {"letter_id": identifier, "revision": opened["row"]["revision"]}
+    body = json.dumps({"action": "delete", "selection": selection}).encode()
+
+    async def request() -> httpx.Response:
+        async def chunks() -> AsyncIterator[bytes]:
+            yield body[:1]
+            SessionStore(tmp_path).delete(launch.session_id)
+            yield body[1:]
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"http://{state.address}") as transport:
+            return await transport.post("/post/guardian/inbox", headers={"Authorization": state.authorization, **proof(launch)}, content=chunks())
+
+    response = asyncio.run(request())
+    assert response.status_code == 403
+    assert client.post("/post/owner/inbox", json=query).status_code == 200
 
 
 def test_rejects_calls_without_a_guardian_id_and_bad_headers_and_forged_authority(tmp_path: Path, client: TestClient) -> None:
@@ -833,6 +858,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
         Channel(
             id="phone",
             name="Phone",
+            binding=TEST_BINDING,
             mode="simple",
             writer="owner",
             capabilities=Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"})),
@@ -868,7 +894,7 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     keeper = proof(caller(tmp_path, mailbox(tmp_path, "keeper-repo")))
     store: PostServices = app.state.mail
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
-    set_test_channel(store, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
+    set_test_channel(store, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities, binding=TEST_BINDING))
     set_test_topic(store, "fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
     with store.channel.bring(skill_source(store, "fern"), OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
         pass

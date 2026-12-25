@@ -49,8 +49,7 @@ class SkillInbox:
             manifest = await self.work(partial(self.prepare, incoming, secrets))
             files = incoming.files
             with ExitStack() as stage:
-                source = SkillSource(source.channel, source.revision, tuple(item.file_id for item in files))
-                context = self.mailbox.bring(source, incoming.message, manifest)
+                context = self.mailbox.bring(source, incoming.message, manifest, file_ids=tuple(item.file_id for item in files))
                 submission = await self.work(partial(stage.enter_context, context))
                 if submission.receipt is None:
                     upload = submission.upload

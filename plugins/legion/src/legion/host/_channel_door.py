@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
@@ -31,12 +30,12 @@ from legion.services.post.letters import PostError
 
 @dataclass(eq=False)
 class ChannelDoor:
-    channels: Callable[[], Channels]
-    topics: Callable[[], Topics]
-    keys: Callable[[], ProgramKeys]
-    queue: Callable[[], Queue]
-    history: Callable[[], History]
-    orders: Callable[[], OrderRights]
+    channels: Channels
+    topics: Topics
+    keys: ProgramKeys
+    queue: Queue
+    history: History
+    orders: OrderRights
     door: ProgramDoor
     address: str
     skills: SkillChannels
@@ -62,11 +61,11 @@ class ChannelDoor:
     def overviews(self) -> list[ChannelOverview]:
         channels = []
         # The topics first: a yes to a channel that changes in between then names an old revision.
-        topics = {config.id: self.topics().topic_statuses(config.id) for config in self.channels().channel_list()}
-        for config in self.channels().channel_list():
-            pending = self.queue().pending(config.id)
-            history = self.history().settled(config.id)
-            key = self.keys().status(config.id)
+        topics = {config.id: self.topics.topic_statuses(config.id) for config in self.channels.channel_list()}
+        for config in self.channels.channel_list():
+            pending = self.queue.pending(config.id)
+            history = self.history.settled(config.id)
+            key = self.keys.status(config.id)
             detail = self.skills.state(config.id) if config.binding else ""
             channels.append(
                 ChannelOverview(
@@ -86,12 +85,12 @@ class ChannelDoor:
     async def add(self, request: Request) -> JSONResponse:
         data = await read_post_data(request, NewProgram)
         config = Channel(id=data.id, name=data.name if data.name is not None else data.id, mode=data.mode, capabilities=data.capabilities, own_program=True)
-        key = await self.door.work(partial(self.keys().issue, config.id, create=config))
+        key = await self.door.work(partial(self.keys.issue, config.id, create=config))
         return self.access(config.id, key, 201)
 
     async def change(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, ChannelChange)
-        await self.door.work(partial(self.channels().change_channel, channel, data))
+        await self.door.work(partial(self.channels.change_channel, channel, data))
         logging.getLogger("legion.post").info("Channel settings saved")
         return Response(status_code=204)
 
@@ -99,7 +98,7 @@ class ChannelDoor:
         loop = asyncio.get_running_loop()
 
         def change_key() -> IssuedKey:
-            issued = self.keys().issue(channel)
+            issued = self.keys.issue(channel)
             if issued.revoked is not None:
                 loop.call_soon_threadsafe(partial(self.door.revoke, channel, grant=issued.revoked))
             return issued
@@ -112,7 +111,7 @@ class ChannelDoor:
 
     async def remove(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, Ends)
-        binding = await self.door.work(partial(self.channels().remove_channel, channel, data.ends))
+        binding = await self.door.work(partial(self.channels.remove_channel, channel, data.ends))
         self.door.revoke(channel)
         warning = await self.skills.remove(channel, binding) if binding else None
         logging.getLogger("legion.post").info("Channel removed")
@@ -122,7 +121,7 @@ class ChannelDoor:
 
     async def change_topic(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TopicChange)
-        await self.door.work(partial(self.topics().change_topic, channel, request.query_params.get("id"), data))
+        await self.door.work(partial(self.topics.change_topic, channel, request.query_params.get("id"), data))
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
@@ -130,26 +129,26 @@ class ChannelDoor:
         topic = request.query_params.get("id")
         if not topic:
             raise PostError("Choose a topic to delete")
-        await self.door.work(partial(self.topics().remove_topic, channel, topic))
+        await self.door.work(partial(self.topics.remove_topic, channel, topic))
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
     async def allow_orders(self, request: Request, channel: str) -> Response:
         consent = await read_post_data(request, OrderConsent)
-        await self.door.work(partial(self.orders().allow, channel, request.query_params.get("id"), consent.revision))
+        await self.door.work(partial(self.orders.allow, channel, request.query_params.get("id"), consent.revision))
         logging.getLogger("legion.post").info("Orders allowed")
         return Response(status_code=204)
 
     async def withdraw_orders(self, request: Request, channel: str) -> Response:
-        await self.door.work(partial(self.orders().withdraw, channel, request.query_params.get("id")))
+        await self.door.work(partial(self.orders.withdraw, channel, request.query_params.get("id")))
         logging.getLogger("legion.post").info("Orders switched off")
         return Response(status_code=204)
 
     async def resend(self, channel: str, entry: str) -> Response:
-        await self.door.work(partial(self.history().resend, channel, entry))
+        await self.door.work(partial(self.history.resend, channel, entry))
         return Response(status_code=204)
 
     async def test(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TestMessage)
-        await self.door.work(partial(self.queue().send_test, channel, data.topic, data.mode))
+        await self.door.work(partial(self.queue.send_test, channel, data.topic, data.mode))
         return Response(status_code=204)

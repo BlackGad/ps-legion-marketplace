@@ -417,6 +417,9 @@ with httpx.Client(base_url=f'http://{state.address}', headers={'Authorization': 
         assert client.get(LETTERS, headers=headers('recipient')).json() == []
     else:
         assert client.get(LETTERS, headers=headers('recipient')).status_code == 503
+        assert client.get(LETTERS).status_code == 503
+        assert client.get('/post/owner/channels/kinds').status_code == 503
+        assert client.get('/channel').status_code == 503
 """
 
 

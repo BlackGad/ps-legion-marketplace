@@ -23,9 +23,8 @@ from legion.host._post_refusal import VERIFIED_GUARDIAN_REQUIRED
 from legion.host._post_submission import PostSubmission, Reaction, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.post import channels as post_channels
+import legion.services.post.channels as post_channels
 from legion.services.post.letters import (
-    Attachment,
     Envelope,
     InboxAttention,
     Letter,
@@ -63,11 +62,11 @@ class LetterDoor:
     caller: GuardianCaller
     work: Work
     notices: PostNotices
-    letters: Callable[[], Letters]
-    orders: Callable[[], post_channels.OrderRights]
-    channels: Callable[[], post_channels.Channels]
-    topic_post: Callable[[], post_channels.TopicPost]
-    history: Callable[[], post_channels.History]
+    letters: Letters
+    orders: post_channels.OrderRights
+    channels: post_channels.Channels
+    topic_post: post_channels.TopicPost
+    history: post_channels.History
     attention: Callable[[], InboxAttention]
 
     def mount(self, app: FastAPI) -> None:
@@ -136,24 +135,22 @@ class LetterDoor:
         launch = await self.work(partial(self.verify, request))
         if launch.open_chat:
             raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
-        letters = self.letters()
 
         def waiting() -> bool:
-            return bool(letters.waiting(self.reader(launch), limit=1, view="waiting"))
+            return bool(self.letters.waiting(self.reader(launch), limit=1, view="waiting"))
 
         stream = self.notices.lines.stream(launch, partial(self.work, waiting))
         return StreamingResponse(stream, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def submit(self, request: Request) -> dict[str, str]:
         launch = await self.work(partial(self.verify, request))
-        letters = self.letters()
         destination: Mailbox | None = None
 
         def begin(submission: PostSubmission) -> AbstractContextManager[Upload]:
             nonlocal destination
             destination = submission.destination.known(self.stores.guardians)
             reader = self.reader(launch)
-            return letters.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
+            return self.letters.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
         form = PostForm(request, PostSubmission, begin)
         upload = await form.parse(self.work, partial(self.recheck, launch))
@@ -166,18 +163,13 @@ class LetterDoor:
 
     async def summary(self, request: Request) -> str:
         loop = asyncio.get_running_loop()
-        repository = await _post_metadata.read_json(request, _post_metadata.summary_place, "Post needs a repository path")
-
-        def identify() -> Reader:
-            return self.reader(self.verify(request), include_repositories=False)
-
-        reader = await self.work(identify)
-        letters = self.letters()
+        repository = await _post_metadata.read_place(request)
+        reader = await self.work(lambda: self.reader(self.verify(request), include_repositories=False))
         # Topic lines are read beside the letters.
         deadline = loop.time() + _OPTIONAL_SECONDS
-        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(self.topic_post(), self.history(), reader, repository, lambda: max(0, deadline - loop.time()))))
+        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(self.topic_post, self.history, reader, repository, lambda: max(0, deadline - loop.time()))))
         try:
-            summary = await self.work(partial(mail_summary, letters, self.channels, self.stores.sessions, reader, repository))
+            summary = await self.work(partial(mail_summary, self.letters, self.channels, self.stores.sessions, reader, repository))
             attention = await before(deadline, self.attention) if repository is None else None
             topics = await lookup
         finally:
@@ -201,47 +193,35 @@ class LetterDoor:
             view = request.query_params.get("view", "all")
             if view not in {"all", "waiting", "taken", "others"}:
                 raise PostError("Choose waiting, taken or others")
-            return self.letters().waiting(reader, after=int(after), limit=int(limit), view=cast(MailView, view))
+            return self.letters.waiting(reader, after=int(after), limit=int(limit), view=cast(MailView, view))
 
         return await self.work(read)
 
-    def _with_reader[T](self, request: Request, action: Callable[[Letters, Reader, str], T], letter_id: str) -> T:
-        reader = self.read_as(request)
-        return action(self.letters(), reader, letter_id)
-
     async def fetch(self, request: Request, letter_id: str) -> Letter:
-        return await self.work(lambda: self._with_reader(request, Letters.fetch, letter_id))
+        return await self.work(lambda: self.letters.fetch(self.read_as(request), letter_id))
 
     async def download(self, request: Request, letter_id: str, part_id: str) -> PostFile:
-        def open_file() -> Attachment:
-            reader = self.read_as(request)
-            return self.letters().attachment(reader, letter_id, part_id)
-
-        return await stream_file(request, self.work, open_file)
+        return await stream_file(request, self.work, lambda: self.letters.attachment(self.read_as(request), letter_id, part_id))
 
     async def take(self, request: Request, letter_id: str) -> Letter:
-        return await self.work(lambda: self._with_reader(request, Letters.take, letter_id))
+        return await self.work(lambda: self.letters.take(self.read_as(request), letter_id))
 
     async def order(self, request: Request, letter_id: str) -> post_channels.OrderAnswer:
-        reader = await self.work(partial(self.read_as, request))
         repository = await _post_metadata.read_place(request)
-        return await self.work(lambda: self.orders().check(reader, letter_id, repository))
+        return await self.work(lambda: self.orders.check(self.read_as(request), letter_id, repository))
 
     async def react(self, request: Request, letter_id: str) -> Response:
-        reader = await self.work(partial(self.read_as, request))
         data = await _post_metadata.read_post_data(request, Reaction)
-        await self.work(lambda: self.letters().react(reader, letter_id, data.emoji))
+        await self.work(lambda: self.letters.react(self.read_as(request), letter_id, data.emoji))
         return Response(status_code=204)
 
     async def put_back(self, request: Request, letter_id: str) -> Envelope:
-        reader = await self.work(partial(self.read_as, request))
-        at = await _post_metadata.read_json(request, _post_metadata.taken_time, "Post needs the taken_at from the letter")
-        return await self.work(lambda: self.letters().put_back(reader, letter_id, at))
+        data = await _post_metadata.read_post_data(request, _post_metadata.PutBack, "Post needs the taken_at from the letter")
+        return await self.work(lambda: self.letters.put_back(self.read_as(request), letter_id, data.taken_at))
 
     async def finish(self, request: Request, letter_id: str) -> Envelope:
-        reader = await self.work(partial(self.read_as, request))
-        note = await _post_metadata.read_json(request, _post_metadata.finish_note, "Post needs a JSON note or an empty body")
-        return await self.work(lambda: self.letters().finish(reader, letter_id, note))
+        data = await _post_metadata.read_post_data(request, _post_metadata.Finish, "Post needs a JSON note or an empty body", empty_object=True)
+        return await self.work(lambda: self.letters.finish(self.read_as(request), letter_id, data.note))
 
     async def filters(self, request: Request) -> post_channels.Filters:
         launch = await self.work(partial(self.verify, request))
@@ -249,7 +229,7 @@ class LetterDoor:
 
         def read() -> post_channels.Filters:
             self.recheck(launch)
-            return self.topic_post().filters(self.reader(launch), place)
+            return self.topic_post.filters(self.reader(launch), place)
 
         return await self.work(read)
 
@@ -260,7 +240,7 @@ class LetterDoor:
         @contextmanager
         def begin(body: TopicSubmission) -> Iterator[Upload]:
             nonlocal submitted
-            with self.topic_post().send(self.reader(launch), body, body.manifest) as submitted:
+            with self.topic_post.send(self.reader(launch), body, body.manifest) as submitted:
                 yield submitted.upload
 
         await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.recheck, launch))

@@ -21,7 +21,7 @@ REACT_HINT = "`react` of `inbox_write` puts an emoji on a channel letter instead
 TOPICS_LATE = "Topics were not read in time. Read `inbox` topics before deciding that none fits."
 
 
-def mail_summary(letters: Letters, channels: Callable[[], Channels], sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
+def mail_summary(letters: Letters, channels: Channels, sessions: SessionStore, reader: Reader, repository: Path | None) -> str:
     if repository is not None:
         repository = resolve_directory(repository)
         reader = replace(reader, repositories=frozenset({repository}))
@@ -29,23 +29,23 @@ def mail_summary(letters: Letters, channels: Callable[[], Channels], sessions: S
     own, new, others = groups["own"], groups["new"], groups["others"]
 
     lines = [] if repository is not None else [LETTER_RULE]
-    if own.letters:
+    if own:
         lines.append("You took these. Check first whether the work is already done, then continue, finish or put back.")
-        lines.extend(f"{preview(letter, reader)} · taken here in conversation {(letter.taken_conversation or '')[:8]}" for letter in own.letters)
-    if own.count > 5:
-        lines.append(f"{own.count - 5} more taken here.")
-    lines.extend([f"New letters: {new.count}.", *(preview(letter, reader) for letter in new.letters)])
-    if new.count > 5:
-        lines.append(f"{new.count - 5} more new.")
-    if others.letters:
+        lines.extend(f"{preview(letter, reader)} · taken here in conversation {(letter.taken_conversation or '')[:8]}" for letter in own[:5])
+    if len(own) > 5:
+        lines.append(f"{len(own) - 5} more taken here.")
+    lines.extend([f"New letters: {len(new)}.", *(preview(letter, reader) for letter in new[:5])])
+    if len(new) > 5:
+        lines.append(f"{len(new) - 5} more new.")
+    if others:
         lines.append("Taken by other sessions:")
-        for letter in others.letters:
+        for letter in others[:5]:
             holder = letter.taken_session or ""
             lines.append(f"{preview(letter, reader)} · {letter.taken_guardian}, session {holder} · {last_activity(sessions, holder)}")
-    if others.count > 5:
-        lines.append(f"{others.count - 5} more taken by other sessions.")
-    emojis = {channel.id for channel in channels().channel_list() if "emojis" in channel.capabilities.outgoing}
-    if any(letter.source_channel in emojis for letter in [*own.letters, *new.letters]):
+    if len(others) > 5:
+        lines.append(f"{len(others) - 5} more taken by other sessions.")
+    emojis = {channel.id for channel in channels.channel_list() if "emojis" in channel.capabilities.outgoing}
+    if any(letter.source_channel in emojis for letter in [*own[:5], *new[:5]]):
         lines.append(REACT_HINT)
     return "\n".join(lines)
 

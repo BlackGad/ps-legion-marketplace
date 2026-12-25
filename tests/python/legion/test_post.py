@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 from legion.core._home import settings_path
 from legion.core._plugin import PLUGIN_ROOT
+from legion.host._post_summary import mail_summary
 from legion.services.post.channels import Capabilities, Channel
 from legion.services.post.letters import (
     FORMAT_FILE,
@@ -28,6 +29,7 @@ from legion.services.post.letters import (
     PostServices,
     Reader,
 )
+from legion.services.sessions._session_store import SessionStore
 from post_fixtures import open_test_post, set_test_channel
 from pydantic import ValidationError
 
@@ -553,6 +555,25 @@ def test_attention_reasons_are_shared_by_listing_and_count(tmp_path: Path) -> No
         assert preview.ids == list(reversed(expected))
         assert attention.other_count == 1
         assert [row.letter_id for row in inbox.list(InboxRequest(action="all")).letters] == [*expected, recent]
+
+
+def test_unreadable_session_keeps_its_letter_taken_in_inbox_and_context(tmp_path: Path) -> None:
+    def unreadable(_session: str) -> bool:
+        raise OSError("Session record cannot be read")
+
+    clock = Clock()
+    with open_test_post(tmp_path, session_exists=unreadable, known=lambda _: True, clock=clock) as post:
+        identifier = send(post)
+        clock.now += _DAY
+        post.letters.take(_FIRST, identifier)
+
+        listing = post.inbox.list(InboxRequest(action="all"))
+        assert [(row.letter_id, row.state) for row in listing.letters] == [(identifier, "taken")]
+        attention = post.inbox.ids()
+        assert attention.count == 0
+        assert attention.ids == []
+        summary = mail_summary(post.letters, post.channels, SessionStore(tmp_path), _SECOND, None)
+        assert f"Taken by other sessions:\n- {identifier}" in summary
 
 
 def test_inbox_changes_hold_the_revision_and_preserve_repeat_addresses(tmp_path: Path) -> None:
