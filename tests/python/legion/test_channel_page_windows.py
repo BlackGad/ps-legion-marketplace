@@ -144,7 +144,7 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
         screen.step(ENTER, "Capabilities")
         screen.step(ENTER, "Channel name")
         switch_on("emojis")
-        screen.step("-two" + ENTER, "Fern-two")
+        screen.step("-two" + ENTER, "Delete this channel")
         # The other window switches files on while this one still shows them off: the owner asked for on.
         switch_on("files")
         screen.step(UP * 7 + ENTER, "✓ files")
