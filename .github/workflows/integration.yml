@@ -121,7 +121,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, macos-15, ubuntu-24.04]
-        shard: [contained, dispatch, rest]
+        shard: [contained, dispatch, install, rest]
         # Match the CPU counts of the standard public runners.
         include:
           - {os: windows-2025, workers: 4}
@@ -162,10 +162,18 @@ jobs:
             'tests/python/legion/test_run_lifecycle.py'
             'tests/python/legion/test_remote_dispatch.py'
           )
+          $install = @(
+            'tests/python/repository/test_bootstrap.py'
+            'tests/python/legion/test_container_setup.py'
+            'tests/python/legion/test_lifecycle.py'
+            'tests/python/legion/test_repository.py'
+            'tests/python/legion/test_target_git.py'
+          )
           $selection = switch ($env:PROCESS_SHARD) {
             'contained' { $contained }
             'dispatch' { $dispatch }
-            'rest' { ($contained + $dispatch) | ForEach-Object { "--ignore=$_" } }
+            'install' { $install }
+            'rest' { ($contained + $dispatch + $install) | ForEach-Object { "--ignore=$_" } }
             default { throw "Unknown process shard $env:PROCESS_SHARD" }
           }
           uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection
