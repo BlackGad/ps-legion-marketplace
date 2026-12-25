@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel part. The system safe still needs its platform adapter, so a key cannot yet be kept on this computer. Owner messages through [channels](channels.md) use their existing path.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel part. Their keys rest in the safe of the system. Owner messages through [channels](channels.md) use their existing path.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -825,7 +825,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Built** for own programs. For a skill the service requires a safe. The installed implementation reports a missing safe. Tests use a safe in memory.
+**Built** for own programs. For a skill, `SystemSafe` keeps the key through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
 
 Every call from a program carries its key:
 

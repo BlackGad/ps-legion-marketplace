@@ -25,7 +25,7 @@ from legion.cli._page_builders import start_page
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.host._door import make_app
-from legion.services.post._safe import MissingSafe
+from missing_safe import MissingSafe
 from legion.host._post_client import PostClient
 from legion.host._post_door import PostDoor
 from legion.host._service_folder import ServiceFolder

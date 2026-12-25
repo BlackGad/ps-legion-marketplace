@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.host._door import make_app
-from legion.services.post._safe import MissingSafe
+from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._post_summary import mail_summary
