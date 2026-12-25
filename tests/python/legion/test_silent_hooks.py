@@ -9,6 +9,7 @@ from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
     launch_path,
+    read_guardian_launch,
 )
 from legion.core._launch_writer import publish_launch
 from legion.hook._hook import mode_text
@@ -53,8 +54,6 @@ def guardian_answers(home: Path) -> list[str]:
 
 
 def call_id(home: Path) -> str:
-    from legion.core._launch_record import read_guardian_launch
-
     launch = read_guardian_launch(home, IDENTIFIER)
     assert launch is not None
     return launch.call_id
