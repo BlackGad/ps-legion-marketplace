@@ -23,6 +23,7 @@ from legion.services.post import (
     Mailbox,
     MailView,
     Manifest,
+    OrderAnswer,
     Part,
     PostError,
     SendReceipt,
@@ -139,6 +140,10 @@ class PostClient:
     def change(self, letter_id: str, action: str, data: dict[str, str | float | None]) -> Envelope:
         with self.request("POST", self.letter_path(letter_id) + "/" + action, json=data) as response:
             return Envelope.model_validate_json(response.read())
+
+    def order(self, letter_id: str, repository: Path | None) -> OrderAnswer:
+        with self.request("POST", self.letter_path(letter_id) + "/order", content=place_body(repository)) as response:
+            return OrderAnswer.model_validate_json(response.read())
 
     def react(self, letter_id: str, emoji: str) -> None:
         with self.request("POST", self.letter_path(letter_id) + "/emoji", json={"emoji": emoji}):

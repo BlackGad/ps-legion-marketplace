@@ -17,6 +17,7 @@ from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pa
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog
 from legion.services.post._topic_data import (
+    CLOCK_SECONDS,
     Channel,
     OutsideMessage,
     OutsideReceipt,
@@ -82,7 +83,7 @@ class ChannelMailbox:
             submission = Submission[OutsideReceipt](pack.upload)
             yield submission
             pack.upload.complete()
-            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting_epoch=item.epoch if item is not None else None, grant=grant)
+            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting=item, grant=grant)
 
     def accept(
         self,
@@ -93,7 +94,7 @@ class ChannelMailbox:
         choice: MenuChoice,
         sent: str,
         *,
-        starting_epoch: str | None,
+        starting: SavedTopic | None,  # The topic when the message began to arrive.
         grant: ProgramGrant | None = None,
     ) -> OutsideReceipt:
         addresses = self.catalog.addresses(channel)
@@ -117,7 +118,7 @@ class ChannelMailbox:
             self.check_message(db, config, message, manifest, at, item, current)
             written = message.written_at
             if written > at:
-                written = at - 60 if config.own_program else at
+                written = at - CLOCK_SECONDS if config.own_program else at
             quoted = self.quoted(db, channel, message)
             # A reply to Legion's answer from the menu is an ordinary message.
             answer = quoted if quoted is not None and quoted["purpose"] != "answer" else None
@@ -127,7 +128,7 @@ class ChannelMailbox:
                 receipt = _CHANGED
             elif item is None and message.topic is not None:
                 receipt = _UNREAD
-            elif starting_epoch != epoch or moved:
+            elif (starting.epoch if starting is not None else None) != epoch or moved:
                 receipt = _CHANGED
             elif current.report is not None:
                 receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
@@ -135,7 +136,8 @@ class ChannelMailbox:
                 receipt = _UNREAD
             else:
                 missing = message.answers is not None and quoted is None
-                receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, answer=answer, answer_missing=missing)
+                seen_right = starting.orders_id if starting is not None else None
+                receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
             self.index.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
@@ -148,7 +150,7 @@ class ChannelMailbox:
         return receipt
 
     def check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, item: SavedTopic | None, choice: MenuChoice) -> None:
-        if config.own_program and message.written_at > at + 60:
+        if config.own_program and message.written_at > at + CLOCK_SECONDS:
             raise PostError("The message time or topic is invalid")
         if (
             not config.capabilities.incoming
@@ -192,6 +194,7 @@ class ChannelMailbox:
         addresses: Addresses,
         item: SavedTopic,
         *,
+        seen_right: str | None,
         answer: sqlite3.Row | None,
         answer_missing: bool,
     ) -> OutsideReceipt:
@@ -225,6 +228,7 @@ class ChannelMailbox:
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
             owner_word=owner_word,
+            order_right=item.order_right(seen_right, message.written_at, at, choice.changed_at) if owner_word else None,
             answer_missing=answer_missing,
         )
         return OutsideReceipt(status="accepted", letter_id=pack.id)

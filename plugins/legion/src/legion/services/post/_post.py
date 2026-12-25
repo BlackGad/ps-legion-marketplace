@@ -15,6 +15,7 @@ from legion.services.post._letter import Letter
 from legion.services.post._mail_group import MailGroup
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
+from legion.services.post._order_rights import OrderRights
 from legion.services.post._outgoing import Outgoing
 from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._reader import Reader
@@ -32,6 +33,8 @@ class Post(Protocol):
     def outgoing(self) -> Outgoing: ...
     @property
     def keys(self) -> ProgramKeys: ...
+    @property
+    def orders(self) -> OrderRights: ...
     @property
     def topics(self) -> TopicPost: ...
 

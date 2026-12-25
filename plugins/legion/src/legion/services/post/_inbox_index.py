@@ -50,7 +50,7 @@ class InboxIndex:
                 db.execute(
                     f"""{RESET_LETTER}, waiting_since = :at,
                    destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
-                   reply_to = NULL, reply_session = NULL, authority = 'information'
+                   reply_to = NULL, reply_session = NULL, authority = 'information', order_right = NULL
                    WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
                     params,
                 ).rowcount

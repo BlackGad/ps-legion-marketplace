@@ -13,6 +13,7 @@ from pydantic import (
 
 from legion.core._home import same_path
 from legion.services.post._clean_text import one_line, short_name
+from legion.services.post._receipts import RECEIPT_SECONDS
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
@@ -21,6 +22,7 @@ CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete"
 ReportAction = Literal["status", "limits", "inbox"]
 MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
+CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
 
 
@@ -87,6 +89,20 @@ class Topic(PostData):
     repositories: frozenset[Path] | None = None
     what_to_send: str | None = None
     what_comes_in: str | None = None
+
+    def allows(self, guardian: str, repository: Path | None) -> bool:
+        return (self.guardians is None or guardian in self.guardians) and (self.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.repositories)))
+
+
+class OrderConsent(PostData):
+    # The yes of the owner, for the topic as this revision showed it.
+
+    revision: str
+
+
+class OrderAnswer(PostData):
+    allowed: bool
+    answer: str | None = None  # What to do when the action is not allowed.
 
 
 class TopicRef(PostData):
@@ -228,12 +244,18 @@ class SavedTopic:
     last_session: str | None
     established: bool
     provider_id: str | None
+    orders_id: str | None  # The right to give orders, when the owner allowed it.
+    orders_at: float | None
+
+    def order_right(self, seen: str | None, stated: float, arrived: float, menu_changed: float) -> str | None:
+        # The right that the owner's word is an order under, only when it was surely written under it.
+        # `seen` is the right when the message began to arrive. Clocks differ, so a stated time counts
+        # earlier by the difference allowed. A time further ahead than that tells nothing.
+        if self.orders_id is None or self.orders_at is None or self.orders_id != seen or stated > arrived + CLOCK_SECONDS:
+            return None
+        written = min(stated, arrived) - CLOCK_SECONDS
+        return self.orders_id if written > max(self.orders_at, menu_changed, arrived - RECEIPT_SECONDS) else None
 
     @property
     def ref(self) -> TopicRef:
         return TopicRef(channel=self.channel.id, id=self.topic.id, name=self.topic.name)
-
-    def allows(self, guardian: str, repository: Path | None) -> bool:
-        return (self.topic.guardians is None or guardian in self.topic.guardians) and (
-            self.topic.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.topic.repositories))
-        )

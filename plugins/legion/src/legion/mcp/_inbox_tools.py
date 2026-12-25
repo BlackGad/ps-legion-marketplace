@@ -23,6 +23,7 @@ from legion.services.post import (
     Filters,
     Letter,
     Mailbox,
+    OrderAnswer,
     PostError,
     ReceiptFields,
     SendReceipt,
@@ -83,7 +84,7 @@ async def first_page(ctx: ToolContext, place: Path | None, receipt: SendReceipt,
 
 async def inbox(
     ctx: ToolContext,
-    action: Literal["waiting", "read", "taken", "others", "save", "topics"] = "waiting",
+    action: Literal["waiting", "read", "taken", "others", "save", "topics", "order"] = "waiting",
     letter_id: str | None = None,
     part_id: str | None = None,
     path: str | None = None,
@@ -93,7 +94,7 @@ async def inbox(
     page: PageNumber = 1,
     tag: str | None = None,
     max_tokens: PageBudget = None,
-) -> InboxPage | Letter | SavedAttachment | Filters | Page:
+) -> InboxPage | Letter | SavedAttachment | Filters | Page | OrderAnswer:
     if action == "topics":
         place = chat_folder(ctx.launch) / repo if repo is not None else None
 
@@ -102,7 +103,10 @@ async def inbox(
 
         return await paged_topics(ctx, place, produce, page, tag, max_tokens)
 
-    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment:
+    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment | OrderAnswer:
+        if action == "order" and letter_id:
+            # A blank repo means none, not the folder of the session.
+            return post.order(letter_id, chat_folder(ctx.launch) / repo if repo and repo.strip() else None)
         if action == "read" and letter_id:
             return post.read(letter_id)
         if action == "save" and letter_id and part_id and path:
@@ -112,7 +116,7 @@ async def inbox(
         if action in ("waiting", "taken", "others"):
             letters = post.list_letters(action, after, limit)
             return InboxPage(letters=letters, next=letters[-1].sequence if len(letters) == limit else None)
-        raise PostError("Read needs a letter ID. Save also needs a part ID and a path.")
+        raise PostError("Read and order need a letter ID. Save also needs a part ID and a path.")
 
     return await finish_in_thread(lambda: with_post(ctx, read))
 
@@ -212,7 +216,8 @@ def add_inbox_tools(server: FastMCP) -> None:
         inbox,
         description=(
             "List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced. "
-            "topics: what the owner's topics want for repo, with IDs, and the list version at the end."
+            "topics: what the owner's topics want for repo, with IDs, and the list version at the end. "
+            "order: whether the letter may approve for repo, not what it approves; see Orders in legion-overseer's references/inbox.md."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
     )

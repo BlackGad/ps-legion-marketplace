@@ -7,6 +7,7 @@ TOPIC_SCHEMA = (
         channel TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
         revision TEXT NOT NULL, epoch TEXT NOT NULL, changed_at REAL NOT NULL,
         text_id TEXT, provider_id TEXT, last_session TEXT, established INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0,
+        orders_id TEXT, orders_at REAL,
         PRIMARY KEY (channel, id)
     )""",
     """CREATE TABLE sends (
