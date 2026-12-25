@@ -132,7 +132,9 @@ def _hook_outputs(plugin: Path, catalog: bytes) -> dict[Path, bytes | None]:
             # A backslash in a Windows hook path is doubled in the JSON template.
             for match in re.findall(rb"\$\{?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}?(?:/|\\\\)hooks(?:/|\\\\)", body):
                 variable = match.decode("ascii")
-                if variable != root_env:
+                # Codex's existing hook uses the Claude-compatible root variable. Keep the approved command text.
+                compatible_root = tool["id"] == "codex" and template.name == "codex-hooks.json" and variable == "CLAUDE_PLUGIN_ROOT"
+                if variable != root_env and not compatible_root:
                     raise ValueError(f"{template.name} uses {variable} as the plugin root. Make it match plugin.rootEnv in tool.json ({root_env or 'unset'}).")
             copies[output] = body
     if any(not owner_path_safe(path, plugin) or (path.exists() and not path.is_file()) for path in copies):

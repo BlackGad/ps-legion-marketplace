@@ -88,10 +88,10 @@ def test_distributed_cli_exposes_root_help() -> None:
 # repository/test_manifests.py::test_hook_commands_use_the_required_root_and_format asserts each full command line and its event; here only the exact script path must exist.
 def test_fixed_entry_points_exist() -> None:
     scripts = []
-    for name in ("hooks.json", "copilot-hooks.json"):
+    for name in ("hooks.json", "codex-hooks.json", "copilot-hooks.json"):
         text = (PLUGIN / "hooks" / name).read_text(encoding="utf-8")
         scripts += re.findall(r'PLUGIN_ROOT\}?[/\\]+(hooks[/\\]+session_start\.py)\\?"', text)
-    assert len(scripts) == 4
+    assert len(scripts) == 6
     for relative in scripts:
         assert (PLUGIN / relative.replace("\\", "/")).is_file(), relative
     console_command()

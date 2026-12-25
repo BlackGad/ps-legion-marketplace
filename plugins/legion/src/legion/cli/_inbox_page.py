@@ -16,7 +16,6 @@ from legion.reports._inbox_view import (
     letter_cells,
     letter_view,
     more_letters,
-    safe_text,
     subject,
 )
 from legion.cli._page_helpers import choose_option
@@ -31,6 +30,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
+from legion.core._output import safe_text
 from legion.host._post_client import PostClient
 from legion.host._post_refusal import PostRefusalError
 from legion.services.guardians._guardian_store import GuardianStore

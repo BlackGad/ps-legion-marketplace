@@ -3,7 +3,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from legion.reports._inbox_view import safe_text
+from legion.core._output import safe_text
 from legion.services.post._error import PostError
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._pack_files import POST_FOLDER, PackFiles

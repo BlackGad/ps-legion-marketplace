@@ -4,10 +4,20 @@ import signal
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from pathlib import Path
 
+import httpx
+import psutil
 import pytest
+from legion.core._launch_record import launch_path
+from legion.core._launch_writer import publish_launch
+from legion.core._process import end_tree
+from legion.core._stop_event import clear_stop, stop_all
+from legion.host._post_client import PostClient, post_http
+from legion.host._service_folder import ServiceFolder
+from legion.services.post import Mailbox
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import caller, mailbox
 from waiting import eventually
@@ -56,6 +66,136 @@ def running_host(env: dict[str, str], *entry: str) -> Iterator[subprocess.Popen[
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=10)
+
+
+@contextmanager
+def letter_hook(env: dict[str, str], launch_id: str = "", **markers: str) -> Iterator[subprocess.Popen[str]]:
+    program = Path(sys.prefix) / ("Scripts/legion.exe" if sys.platform == "win32" else "bin/legion")
+    with subprocess.Popen(
+        [str(program), "--home", env["LEGION_HOME"], "_wait-letters"],
+        env={name: value for name, value in env.items() if name != "LEGION_HOME"} | {"LEGION_LAUNCH_ID": launch_id} | markers,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdin is not None
+            process.stdin.write('{"hook_event_name":"Stop","stop_hook_active":true}')
+            process.stdin.close()
+            process.stdin = None
+            yield process
+        finally:
+            if process.poll() is None:
+                end_tree(psutil.Process(process.pid))
+            process.wait(timeout=10)
+
+
+def hook_ended(process: subprocess.Popen[str], code: int, stderr: str = "") -> None:
+    assert process.communicate(timeout=10) == ("", stderr)
+    assert process.returncode == code
+
+
+def test_letter_hook_replaces_the_old_line_and_only_reports_new_letters(service_env: dict[str, str]) -> None:
+    service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
+    result = subprocess.run(
+        [python_executable(), "-c", "import os; from test_service_host_process import exercise_letter_hook; exercise_letter_hook(dict(os.environ))"],
+        env=service_env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not result.stdout
+
+
+def exercise_letter_hook(service_env: dict[str, str]) -> None:
+    if sys.platform == "win32":
+        service_env["__PYVENV_LAUNCHER__"] = sys.executable
+    tmp_path = Path(service_env["LEGION_HOME"])
+    source = caller(tmp_path, mailbox(tmp_path, "source", "sender"), guardian="sender")
+    repo = mailbox(tmp_path, "target")
+    session = SessionStore(tmp_path).create_session("keeper", "claude", "fixture-account", repo)
+    recipient = caller(tmp_path, repo, session=session)
+    folder = ServiceFolder(tmp_path)
+    pointer = "A letter arrived. Read it with inbox and take it before working.\n"
+
+    with post_http(10) as http:
+
+        def open_line(call_id: str = recipient.call_id) -> AbstractContextManager[httpx.Response]:
+            state = folder.read()
+            headers = {"Authorization": state.authorization, "Legion-Call-Id": call_id}
+            return http.stream("GET", f"http://{state.address}/post/guardian/events", headers=headers)
+
+        sender = PostClient(http, tmp_path, source)
+        destination = Mailbox(guardian="keeper")
+        with running_host(service_env):
+            state = folder.read()
+            refused = http.get(f"http://{state.address}/post/guardian/events", headers={"Authorization": state.authorization})
+            assert refused.status_code == 403
+            with open_line() as probe:
+                assert probe.status_code == 200
+                lines = probe.iter_lines()
+                assert next(lines) == "ready"
+                with letter_hook(service_env, recipient.launch_id) as old:
+                    assert list(lines) == ["close"]
+                    with letter_hook(service_env, recipient.launch_id) as newest:
+                        hook_ended(old, 0)
+                        sender.send(destination, "First letter", [], "first", None)
+                        hook_ended(newest, 2, pointer)
+
+            second = sender.send(destination, "Second letter", [], "second", None)
+            with letter_hook(service_env, recipient.launch_id) as next_hook:
+                hook_ended(next_hook, 2, pointer)
+            assert sender.send(destination, "Second letter", [], "second", None).letter_id == second.letter_id
+
+            with open_line() as probe, letter_hook(service_env, recipient.launch_id) as idle:
+                assert list(probe.iter_lines()) == ["ready", "close"]
+                assert stop_all(tmp_path) == []
+                hook_ended(idle, 0)
+                clear_stop(tmp_path)
+
+            sessions = SessionStore(tmp_path)
+            conversation = sessions.create_conversation(session.id, recipient.tool, recipient.account, repo)
+            other = replace(recipient, launch_id="a" * 32, conversation_id=conversation.id)
+            publish_launch(tmp_path, other)
+            with open_line(other.call_id) as probe, letter_hook(service_env, other.launch_id) as alternate:
+                assert list(probe.iter_lines()) == ["ready", "close"]
+                sessions.touch_conversation(session.id, recipient.conversation_id)
+                assert sessions.read(session.id).conversations[0].id == recipient.conversation_id
+                sender.send(destination, "Letter for the open conversation", [], "alternate", None)
+                hook_ended(alternate, 2, pointer)
+            launch_path(tmp_path, other.launch_id).unlink()
+
+            assert command(service_env, "stop").returncode == 0
+
+        # A new service does not replay waiting mail.
+        with running_host(service_env), open_line() as probe, letter_hook(service_env, recipient.launch_id) as reconnecting:
+            lines = probe.iter_lines()
+            assert next(lines) == "ready"
+            assert list(lines) == ["close"]
+            assert command(service_env, "stop").returncode == 0
+            with running_host(service_env):
+                sender.send(destination, "Third letter", [], "third", None)
+                hook_ended(reconnecting, 2, pointer)
+
+
+def test_letter_hook_stays_quiet_for_members_and_foreign_sessions(service_env: dict[str, str], tmp_path: Path) -> None:
+    repo = mailbox(tmp_path, "target")
+    session = SessionStore(tmp_path).create_session("keeper", "claude", "fixture-account", repo)
+    recipient = caller(tmp_path, repo, session=session)
+    without_address = caller(tmp_path, repo, session=session)
+    publish_launch(tmp_path, replace(without_address, session_id="", conversation_id=""))
+    for launch_id, markers in (
+        (recipient.launch_id, {"LEGION_ROLE": "member"}),
+        (recipient.launch_id, {"LEGION_TASK": "fixture-task"}),
+        ("f" * 32, {}),
+        ("", {}),
+        (without_address.launch_id, {}),
+    ):
+        with letter_hook(service_env, launch_id, **markers) as hook:
+            hook_ended(hook, 0)
 
 
 def test_service_refuses_second_copy_and_bad_requests_then_stops_and_restarts(service_env: dict[str, str], tmp_path: Path) -> None:
@@ -353,6 +493,7 @@ from threading import Event
 
 from legion.host._host import Host
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._server import ServerRunner
 from legion.services.post._system_safe import SystemSafe
 from legion.host._service_folder import ServiceFolder
@@ -369,7 +510,7 @@ def wake(_launch, _pointer, home, _warn):
 home = Path(os.environ["LEGION_HOME"])
 stores = Stores(home)
 post = partial(MailStore, home, session_exists=stores.sessions.session_exists)
-runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), wake=wake), safe=SystemSafe())
+runner = ServerRunner(lambda ready: PostDoor.open(stores, partial(post, entries_ready=ready), notices=PostNotices(stores.sessions, wake)), safe=SystemSafe())
 result = Host(ServiceFolder(home), runner).run(pid=os.getpid(), version="1.2.3")
 raise SystemExit(result.code)
 """

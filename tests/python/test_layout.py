@@ -1,6 +1,7 @@
 import ast
 from pathlib import Path
 
+import click
 from legion import cli
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +19,7 @@ def test_runtime_modules_live_in_packages() -> None:
 
 
 def test_the_hidden_refresh_command_is_gone() -> None:
-    assert "refresh" not in cli.main.commands
+    assert cli.main.get_command(click.Context(cli.main), "refresh") is None
 
 
 def test_services_are_grouped_by_area() -> None:

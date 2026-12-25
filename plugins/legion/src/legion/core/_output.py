@@ -1,4 +1,9 @@
 from collections.abc import Sequence
+from unicodedata import category
+
+
+def safe_text(text: str) -> str:
+    return "".join(" " if char == "\t" or category(char) == "Zs" else char if char.isprintable() or char == "\u200d" else char.encode("unicode_escape").decode("ascii") for char in text)
 
 
 def no_accounts(command: str) -> str:

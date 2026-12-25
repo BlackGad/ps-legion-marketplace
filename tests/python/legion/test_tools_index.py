@@ -91,7 +91,7 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     scripts = plugin.parents[1] / "tools" / "README.md"
     assert scripts.read_bytes() == (REPO / "tools" / "README.md").read_bytes()
     assert "| [flaky.py](flaky.py) |" in scripts.read_text(encoding="utf-8")
-    hooks = [plugin / "hooks" / name for name in ("hooks.json", "copilot-hooks.json")]
+    hooks = [plugin / "hooks" / name for name in ("hooks.json", "codex-hooks.json", "copilot-hooks.json")]
     for hook in hooks:
         assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
     outputs = [index, scripts, *bootstraps, *hooks]
@@ -147,7 +147,7 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
 def test_invalid_hook_outputs_are_refused(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
     hooks = plugin / "skills/legion-codex/hooks"
-    hooks.mkdir()
+    hooks.mkdir(exist_ok=True)
     (hooks / name).write_text("{}", encoding="utf-8")
     result = CliRunner().invoke(generator.main)
     assert result.exit_code == 1

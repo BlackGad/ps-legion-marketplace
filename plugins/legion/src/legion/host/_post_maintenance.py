@@ -23,15 +23,21 @@ class PostMaintenance:
         self.events.start()
         self.replies.start()
         await self.skills.start()
+        self.door.notices.lines.start()
         task = asyncio.create_task(self.maintain())
         try:
             yield
         finally:
+            self.stop_events()
             await self.skills.stop()
             self.replies.stop()
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+
+    def stop_events(self) -> None:
+        self.events.stop()
+        self.door.notices.lines.stop()
 
     async def maintain(self) -> None:
         while True:

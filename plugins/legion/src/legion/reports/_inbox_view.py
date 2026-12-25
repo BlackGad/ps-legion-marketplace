@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from unicodedata import category
 
 from legion.console import (
     Cell,
@@ -9,14 +8,11 @@ from legion.console import (
     Section,
     View,
 )
+from legion.core._output import safe_text
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post._inbox_models import InboxLetter, InboxListing, InboxRow
 from legion.services.post._mailbox import Mailbox
 from legion.services.sessions._session import activity_text
-
-
-def safe_text(text: str) -> str:
-    return "".join(" " if char == "\t" or category(char) == "Zs" else char if char.isprintable() or char == "\u200d" else char.encode("unicode_escape").decode("ascii") for char in text)
 
 
 def subject(row: InboxRow) -> str:

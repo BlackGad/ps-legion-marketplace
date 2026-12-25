@@ -100,6 +100,8 @@ For an unconnected Claude Telegram pairing launch, the hook finishes pairing fro
 
 The event must match the launch's tool. Claude Code and Codex name it in `hook_event_name`. Copilot sends no event name (its payload has `sessionId`, `stopReason`, `stop_hook_active`, `cwd`, `transcriptPath` and `timestamp`), so only its `agentStop` manifest entry reaches the command and a Copilot launch accepts the stop reason `end_turn`. The hook answers `{}` when there is nothing to do. A dispatch reminder and a context reread share one `block` response. When a reread is due, the hook also reports a known older loaded plugin. The hook checks the session's completed reads against the base, its starting place, the other places it has read and the reread interval. The three-second budget starts at process creation and includes startup, input, attention and context. A busy journal lets the turn end. If the context check spends the rest of the budget, the hook still sends a dispatch reminder found within it. The reason names only run IDs shaped like dispatch IDs and counts the rest.
 
+Claude Code also runs `legion _wait-letters` at session start and every turn end. The hook uses `asyncRewake`, so it can wait in the background. It opens a Post line for a launched Guardian conversation with an address and ignores `stop_hook_active`. When a notice arrives, it writes the Inbox pointer to stderr and exits 2 so Claude Code wakes. It exits quietly when a newer line replaces it or the update stop signal arrives. Codex loads a separate hook manifest.
+
 The `preCompact` hook awaits verification of a real Copilot compaction payload.
 
 ### MCP server and strategy store

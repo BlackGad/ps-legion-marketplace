@@ -3,7 +3,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 
-from legion.reports._inbox_view import safe_text
 from legion.console import (
     Action,
     Cell,
@@ -13,6 +12,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
+from legion.core._output import safe_text
 from legion.services.post import PostError
 
 

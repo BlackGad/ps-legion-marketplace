@@ -469,6 +469,7 @@ class Hooks(CatalogHooks):
     expands_rule_imports: bool = False
     thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Conversation evidence (event field, matching values separated by |, and ID field).")] | None = None
     turn_end: Annotated[list[Text], Field(min_length=2, max_length=2, description="Event field and matching value.")] | None = None
+    letter_wake: bool = Field(default=False, description="The tool opens a Post notice line through a background hook.")
 
 
 class Platform(ToolModel):

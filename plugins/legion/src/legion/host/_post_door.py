@@ -19,13 +19,14 @@ from typing import Self, cast
 
 from fastapi import FastAPI, Request
 from pydantic import TypeAdapter, ValidationError
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from legion.core._launch_record import GuardianLaunch
+from legion.core._letter_notice import LETTER_EVENTS
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_metadata, read_post_data
-from legion.host._post_notices import PostNotices, Wake
+from legion.host._post_notices import PostNotices
 from legion.host._post_refusal import VERIFIED_GUARDIAN_REQUIRED, post_refusal
 from legion.host._post_submission import PostSubmission, Reaction, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
@@ -74,17 +75,17 @@ async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
 
 
 class PostDoor:
-    def __init__(self, stores: Stores, post: Post | None, workers: Executor, wake: Wake = nudge, *, startup_error: str | None = None) -> None:
+    def __init__(self, stores: Stores, post: Post | None, workers: Executor, *, notices: PostNotices | None = None, startup_error: str | None = None) -> None:
         self.stores = stores
         self.post = post
         self.workers = workers
         self.startup_error = startup_error
-        self.notices = PostNotices(stores.sessions, wake)
+        self.notices = notices if notices is not None else PostNotices(stores.sessions, nudge)
         self.caller = GuardianCaller(stores.sessions, os.environ)
 
     @classmethod
     @contextmanager
-    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, wake: Wake = nudge) -> Iterator[Self]:
+    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, notices: PostNotices | None = None) -> Iterator[Self]:
         with ExitStack() as resources:
             startup_error = None
             try:
@@ -94,7 +95,7 @@ class PostDoor:
                 startup_error = str(error)
                 logging.getLogger("legion.host").info("Post storage is unavailable")
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
-            yield cls(stores, post, workers, wake, startup_error=startup_error)
+            yield cls(stores, post, workers, notices=notices, startup_error=startup_error)
 
     @property
     def available(self) -> bool:
@@ -107,6 +108,7 @@ class PostDoor:
         app.add_api_route("/post/summary", self.summary, methods=["POST"])
         app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None)
         app.add_api_route("/post/guardian/inbox", self.guardian_inbox, methods=["POST"], response_model=None)
+        app.add_api_route(LETTER_EVENTS, self.letter_events, methods=["GET"])
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
         app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
@@ -184,6 +186,13 @@ class PostDoor:
         if self.post is None or not self.post.available:
             raise PostError(self.startup_error or "Post storage is unavailable", code="unavailable")
         return self.post
+
+    async def letter_events(self, request: Request) -> StreamingResponse:
+        launch = await self.work(partial(self.verify, request))
+        if launch.open_chat:
+            raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
+        self.require_post()
+        return StreamingResponse(self.notices.lines.stream(launch.conversation_id), media_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def submit(self, request: Request) -> dict[str, str]:
         launch = await self.work(partial(self.verify, request))

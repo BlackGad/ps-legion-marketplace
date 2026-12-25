@@ -70,7 +70,7 @@ class ServerRunner:
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS,
                 timeout_notify=1,
             )
-            self.server = Server(config, partial(ready, state), app.state.stop_program_events)
+            self.server = Server(config, partial(ready, state), app.state.stop_events)
             try:
                 # A signal before assignment sets interrupted. After it, the handler can also stop the server.
                 if not self.interrupted:

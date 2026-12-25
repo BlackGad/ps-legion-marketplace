@@ -3043,6 +3043,7 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     )
     assert "Results:" not in result.output
     assert result.output.count(QUESTION) == 1
+    assert "approve the legion hooks once with /hooks" in result.output
     for tool, folder in targets:
         env.assert_plugin(tool, folder, UPDATED)
     assert read_json(env.uv)["version"] == UPDATED

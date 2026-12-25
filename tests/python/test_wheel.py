@@ -93,6 +93,7 @@ for tool in tools:
 assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()
 assert (PLUGIN_ROOT / "hooks/session_start.py").is_file()
 assert (PLUGIN_ROOT / "hooks/hooks.json").is_file()
+assert (PLUGIN_ROOT / "hooks/codex-hooks.json").is_file()
 _check_templates()
 import mcp.server
 """

@@ -335,13 +335,14 @@ def install(
 
 
 def _update_result(entry: CatalogTool, before: PluginCopy, after: PluginCopy, before_digest: str | None, steps: list[list[str]], say: Say) -> str:
-    if before.version != after.version:
-        return f"{before.version} -> {after.version}"
-    update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
-    if steps == update_steps and before_digest == _targets.plugin_digest(after.root):
-        return "already done"
+    if before.version == after.version:
+        update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
+        if steps == update_steps and before_digest == _targets.plugin_digest(after.root):
+            return "already done"
     if entry.hooks.hint:
         say(entry.hooks.hint)
+    if before.version != after.version:
+        return f"{before.version} -> {after.version}"
     return f"installed legion {after.version}"
 
 
