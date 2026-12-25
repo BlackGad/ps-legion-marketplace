@@ -1,6 +1,6 @@
 from legion.services.post import Command, Result
 
-from .client import Client
+from .client import Client, RejectedError, UnchangedError
 from .state import Storage
 
 
@@ -10,50 +10,45 @@ class Commands:
         self.storage = storage
         self.chat = storage.state.chat
 
-    async def apply(self, command: Command, provider_topic: str | None) -> Result:
-        if self.client.key in command.model_dump_json():
-            return Result(status="failed", reason="rejected")
-        state = self.storage.state
+    async def apply(self, command: Command) -> Result:
         if command.kind == "mode_update":
             enabled = command.mode == "topics"
             await self.client.call("setMySettings", {"has_topics_enabled": enabled, "allows_users_to_create_topics": False})
-            state.enabled = enabled
-            if not enabled:
-                state.deleted.update(state.threads.values())
+            self.storage.state.enabled = enabled
+            self.storage.save()
         elif command.kind == "menu_update":
-            items = command.items or []
-            # Post already restricts names to the same alphabet and length.
-            menu = {item.name: item.name for item in items}
-            commands = [{"command": item.name, "description": item.text} for item in items]
+            # Telegram sends a tap as typed text. Post knows the names.
+            commands = [{"command": item.name, "description": item.text[:256]} for item in command.items or []]
             await self.client.call("setMyCommands", {"commands": commands, "scope": {"type": "chat", "chat_id": self.chat}})
-            state.menu = menu
-        else:
-            return await self.topic(command, provider_topic)
-        self.storage.save()
+        elif command.kind != "topic_delete":
+            return await self.topic(command)
+        # A deleted topic stays in Telegram. Post answers there that nobody reads it.
         return Result(status="done")
 
-    async def topic(self, command: Command, provider_topic: str | None) -> Result:
+    async def topic(self, command: Command) -> Result:
         state = self.storage.state
         topic = command.topic
         assert topic
-        thread = int(provider_topic) if provider_topic else state.threads.get(topic)
-        if command.kind == "topic_delete":
-            if thread is not None:
-                state.deleted.add(thread)
-                self.storage.save()
-            return Result(status="done")
+        assert command.name
         if not state.enabled:
             return Result(status="retry")
-        if command.kind == "topic_add":
-            if thread is None or thread in state.deleted:
-                created = await self.client.call("createForumTopic", {"chat_id": self.chat, "name": command.name})
-                thread = int(created["message_thread_id"])
-                state.threads[topic] = thread
-                self.storage.save()
-            return Result(status="done", topic_id=str(thread))
-        if thread is None:
+        name = command.name[:128]
+        thread = state.threads.get(topic)
+        if thread is not None:
+            try:
+                await self.client.call("editForumTopic", {"chat_id": self.chat, "message_thread_id": thread, "name": name})
+            except UnchangedError:
+                pass
+            except RejectedError:
+                if command.kind == "topic_update":
+                    raise
+                # The old topic is gone in Telegram.
+                thread = None
+        elif command.kind == "topic_update":
             return Result(status="failed", reason="unavailable")
-        await self.client.call("editForumTopic", {"chat_id": self.chat, "message_thread_id": thread, "name": command.name})
-        state.threads[topic] = thread
-        self.storage.save()
-        return Result(status="done")
+        if thread is None:
+            created = await self.client.call("createForumTopic", {"chat_id": self.chat, "name": name})
+            thread = int(created["message_thread_id"])
+            state.threads[topic] = thread
+            self.storage.save()
+        return Result(status="done", topic_id=str(thread) if command.kind == "topic_add" else None)

@@ -10,7 +10,7 @@ from pathlib import Path
 from secrets import choice
 from string import ascii_letters
 from threading import Event
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -159,6 +159,8 @@ class Telegram(httpx.AsyncBaseTransport):
             self.topics[thread] = data["name"]
             return success({"message_thread_id": thread})
         if method == "editForumTopic":
+            if self.topics[data["message_thread_id"]] == data["name"]:
+                return failure(400, "Bad Request: TOPIC_NOT_MODIFIED")
             self.topics[data["message_thread_id"]] = data["name"]
             return success(True)
         if method == "setMessageReaction":
@@ -166,7 +168,7 @@ class Telegram(httpx.AsyncBaseTransport):
             return success(True)
         assert method in {"sendMessage", "sendVoice", "sendPhoto", "sendDocument"}
         if method == "sendMessage":
-            if not 0 < len(data["text"].encode("utf-16-le")) <= 8192:
+            if not data["text"].strip() or len(data["text"].encode("utf-16-le")) > 8192:
                 return failure(400)
             if data.get("parse_mode") == "MarkdownV2" and "!" in data["text"]:
                 return failure(400, "Bad Request: can't parse entities")
@@ -332,29 +334,51 @@ async def test_topics_and_menu(tmp_path: Path, bot: Telegram) -> None:
     bot.add(3, text="unknown", message_thread_id=90)
     bot.add(4, text="gone", message_thread_id=20)
     choice = await accept(part)
-    assert choice.message.menu == "first_1"
-    assert not choice.text
+    assert choice.text == "/first_1"
     assert choice.message.answers is None
     assert choice.message.topic == "work"
     unknown = await accept(part)
     assert unknown.message.topic is None
     assert unknown.text == "/missing"
-    assert unknown.message.menu is None
     assert unknown.message.answers == "12"
     assert await part.send(command(Command(kind="topic_delete", topic="work"), "20")) == Result(status="done")
     assert bot.topics == {20: "Later"}
     await part.close()
     part = load(tmp_path)
     await part.open(bot.key, "9", tmp_path)
-    for number in (3, 4):
-        refusal = await part.read()
-        assert isinstance(refusal, Refusal)
-        assert refusal == Refusal(str(number), "7", "9", "Nobody reads this topic.")
-        await part.acknowledge(refusal, OutsideReceipt(status="dropped", answer=refusal.reason))
+    refusal = await part.read()
+    assert isinstance(refusal, Refusal)
+    assert refusal == Refusal("3", "7", "9", "Nobody reads this topic.")
+    await part.acknowledge(refusal, OutsideReceipt(status="dropped", answer=refusal.reason))
+    removed = await part.read()
+    assert isinstance(removed, Incoming)
+    assert removed.message.topic == "work"
+    await part.acknowledge(removed.message, OutsideReceipt(status="unread", answer="Nobody reads this topic."))
     assert bot.sent == [{"chat_id": 9, "message_thread_id": 20, "text": "Nobody reads this topic.", "reply_parameters": {"message_id": 4}}]
     assert await part.read() is None
     await part.close()
     hidden(bot, await asyncio.to_thread((tmp_path / "state.json").read_text))
+
+
+async def test_topics_come_back(opened: ChannelPart, bot: Telegram) -> None:
+    async def switch(mode: Literal["simple", "topics"]) -> None:
+        assert await opened.send(command(Command(kind="mode_update", mode=mode))) == Result(status="done")
+
+    async def add(name: str) -> Result:
+        return await opened.send(command(Command(kind="topic_add", topic="work", name=name)))
+
+    await switch("topics")
+    first = await add("Work")
+    # The first answer was lost, and the owner renamed the topic meanwhile.
+    assert await add("Later") == first
+    assert bot.topics == {20: "Later"}
+    await switch("simple")
+    await switch("topics")
+    assert await add("Later") == first
+    del bot.topics[20]
+    bot.topics[30] = "Other"
+    assert (await add("L" * 200)).topic_id == "21"
+    assert bot.topics[21] == "L" * 128
 
 
 async def test_mode_and_place(tmp_path: Path, bot: Telegram) -> None:
@@ -381,7 +405,7 @@ async def test_refusals_and_notes(opened: ChannelPart, bot: Telegram) -> None:
     bot.add(4, document={"file_size": 20 * 1024**2 + 1})
     bot.add(5, location={})
     bot.add(6, poll={})
-    bot.add(7, sticker={})
+    bot.add(7, document={"file_name": "odd"})
     for number in range(3, 8):
         refusal = await opened.read()
         assert isinstance(refusal, Refusal)
@@ -487,6 +511,10 @@ async def test_upload_limits_and_repeat(opened: ChannelPart, bot: Telegram) -> N
     assert bot.waits == [3]
 
 
+async def test_blank_pieces(opened: ChannelPart) -> None:
+    assert await opened.send(message("a" * 4096 + "\n")) == Result(status="arrived", message_ids=["1"])
+
+
 async def test_reaction(opened: ChannelPart, bot: Telegram) -> None:
     entry = Delivery(Entry(id="e", kind="reaction", topic=None, message="33", emoji="🌊"))
     assert await opened.send(entry) == Result(status="done")
@@ -501,6 +529,8 @@ async def test_errors(opened: ChannelPart, bot: Telegram, caplog: pytest.LogCapt
         bot.faults.append(fault)
         with pytest.raises(ChannelError if fault == 409 else KeyRefusedError) as caught:
             await opened.read()
+        bot.faults.append(fault)
+        assert await opened.send(message("x")) == Result(status="retry")
         if fault == 409:
             assert str(caught.value) == "Another program already reads this bot. Stop it there first."
         hidden(bot, repr(caught.value))

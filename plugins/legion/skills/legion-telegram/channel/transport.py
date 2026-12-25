@@ -1,7 +1,7 @@
 import re
 
 import httpx
-from legion.core._http import system_certificates
+from legion.core._http import system_certificates, system_proxy
 from legion.services.post.skill import KeyRefusedError
 
 
@@ -10,7 +10,7 @@ class BotTransport(httpx.AsyncBaseTransport):
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", key):
             raise KeyRefusedError
         self.key = key
-        self.transport = transport or httpx.AsyncHTTPTransport(verify=system_certificates(), trust_env=False)
+        self.transport = transport or httpx.AsyncHTTPTransport(verify=system_certificates(), proxy=system_proxy("api.telegram.org"))
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         # HTTPX logs the request after the transport returns. Restore even on errors.

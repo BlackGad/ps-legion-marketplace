@@ -18,6 +18,7 @@ from legion.services.post._topic_data import (
     Result,
 )
 from legion.services.post.skill import (
+    ChannelError,
     ChannelPart,
     Delivery,
     Incoming,
@@ -100,6 +101,13 @@ class SkillRunner:
                 for task in done:
                     task.result()
                 sending = {topic: task for topic, task in sending.items() if task not in done}
+        except ChannelError:
+            raise
+        except Exception:
+            # Reading noticed the lost connection first. Each delivery knows itself how far it came.
+            if sending:
+                await asyncio.wait(sending.values())
+            raise
         finally:
             tasks = [reading, *sending.values()]
             for task in tasks:

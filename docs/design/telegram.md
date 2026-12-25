@@ -17,7 +17,7 @@ The example offers “Telegram” with the description “A bot of yours. You ta
 ## Sending
 
 - The bot sends text first as MarkdownV2. It tries plain text once if Telegram cannot parse the formatting. Each piece fits 4,096 UTF-16 units. The part prefers a paragraph break, then a line break, then a space.
-- Each file follows separately without a caption. JPEG, PNG and WebP up to 10 MB go as photos. A refused photo goes as a document. Ogg, MP3 and M4A voice notes go as voice. Other files go as documents. A file over 50 MB fails the entire delivery before sending, with `max_bytes` for the Guardian.
+- Each file follows separately without a caption. JPEG, PNG and WebP up to 10 MB go as photos. Ogg, MP3 and M4A voice notes go as voice. Telegram gets a refused photo or voice note as a document. Other files go as documents. A file over 50 MB fails the entire delivery before sending, with `max_bytes` for the Guardian.
 - A rate limit pauses the current piece for Telegram's requested delay. A connection failure before the first piece can retry. An uncertain delivery is `unconfirmed`. The part returns known message IDs and does not restart a partial delivery.
 - The bot asks Telegram to set one reaction. Telegram decides whether it is allowed.
 
@@ -26,12 +26,12 @@ The example offers “Telegram” with the description “A bot of yours. You ta
 | Command | What happens in Telegram |
 | --- | --- |
 | `mode_update` | `setMySettings` switches topic mode and disables topic creation by users |
-| `topic_add`, `topic_update` | The bot creates or renames a topic. The part saves Telegram's thread ID and returns it to Post on creation |
-| `topic_delete` | The topic and messages stay in Telegram. The part remembers the deleted thread |
-| `menu_update` | The bot replaces the chat's commands. The part saves the mapping to Post's menu names, which already fit Telegram's alphabet and length limit |
+| `topic_add`, `topic_update` | The bot creates or renames a topic. After simple mode it uses the old topic again, or makes a new one if Telegram no longer has it. A name is cut at 128 characters. The part saves Telegram's thread ID and returns it to Post on creation |
+| `topic_delete` | The topic and messages stay in Telegram. Post answers there that nobody reads it |
+| `menu_update` | The bot replaces the chat's commands. Post's menu names already fit. Telegram sends a tap as the text `/name`, and Post knows it |
 
-Outside all threads is the unnamed topic. Unknown or deleted threads and old threads in simple mode get “Nobody reads this topic.” The bot's name and picture stay with @BotFather.
+Outside all threads is the unnamed topic. Unknown threads and old threads in simple mode get “Nobody reads this topic.” The bot's name and picture stay with @BotFather.
 
 ## Real bot checks still needed
 
-Before offering this channel, try the token format and account display, pairing, the menu, creating and renaming topics, switching modes, replies, reactions, file formats and limits, and recovery after a stop with a test bot. Check what remains visible and writable in simple mode.
+Before offering this channel, try the token format and account display, pairing, the menu, creating and renaming topics, switching modes, replies, reactions, file formats and limits, and recovery after a stop with a test bot. Check what remains visible and writable in simple mode, whether an answer in simple mode names a thread, whether old topics work again after simple mode, and whether topics are still there after the owner clears the chat.

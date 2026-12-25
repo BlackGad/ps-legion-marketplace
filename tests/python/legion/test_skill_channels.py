@@ -166,6 +166,9 @@ class Lamp:
         self.server.reads += 1
         if self.server.fault == "recover" and self.server.reads != 3:
             raise ValueError
+        if self.server.fault == "offline" and any(d.manifest for d in self.server.sent):
+            self.server.fault = "offline-send"
+            raise ValueError
         if self.server.fault == "bad-key" and any(d.manifest for d in self.server.sent):
             raise KeyRefusedError
         if self.server.fault == "slow":
@@ -184,6 +187,8 @@ class Lamp:
         self.server.sent.append(delivery)
         if self.server.fault == "wrong-result":
             return Result(status="done" if delivery.manifest else "arrived")
+        if self.server.fault == "offline" and delivery.manifest:
+            await asyncio.sleep(0.5)  # wait-ok: reading fails while this delivery runs
         if self.server.fault == "send-refused" and delivery.manifest:
             raise KeyRefusedError
         for stream in delivery.files.values():
@@ -639,6 +644,16 @@ def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI
         eventually(lambda: "key was refused" in client.get(BASE).text, "refusal shown", timeout=4)
     if fault == "bad-key":
         assert "send" in lantern.cancelled
+
+
+def test_a_failed_read_lets_a_running_delivery_finish(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
+    lantern.fault = "offline"
+    connect(client, lantern)
+    mail: MailStore = app.state.mail
+    talk(mail)
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: [entry for entry in mail.outgoing.history("fern") if entry.kind == "message"], "delivered", timeout=6)
+    assert not client.get(BASE).json()[0]["unconfirmed"]
 
 
 def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:

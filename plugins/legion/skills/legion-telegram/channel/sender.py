@@ -56,17 +56,13 @@ class Sender:
         entry = delivery.entry
         try:
             if entry.command:
-                return await self.commands.apply(entry.command, entry.provider_topic)
+                return await self.commands.apply(entry.command)
             if entry.kind == "reaction":
                 await self.client.call("setMessageReaction", {"chat_id": self.chat, "message_id": int(entry.message or ""), "reaction": [{"type": "emoji", "emoji": entry.emoji}]})
                 return Result(status="done")
             return await self.message(delivery, ids)
-        except ChannelError:
-            if not ids:
-                raise
-            # The next call reports the lost connection.
-            return Result(status="failed", message_ids=ids, reason="unavailable")
-        except OfflineError:
+        except (OfflineError, ChannelError):
+            # Reading reports a refused key or a second reader.
             return Result(status="failed", message_ids=ids, reason="unavailable") if ids else Result(status="retry")
         except RejectedError:
             return Result(status="failed", reason="unsupported" if entry.kind == "reaction" else "rejected", message_ids=ids)
@@ -87,10 +83,12 @@ class Sender:
         topic = delivery.entry.topic
         if topic is not None:
             thread = self.state.threads.get(topic)
-            if not self.state.enabled or thread is None or thread in self.state.deleted:
+            if not self.state.enabled or thread is None:
                 return Result(status="retry")
             fields["message_thread_id"] = thread
         for text in pieces(manifest.text):
+            if not text.strip():
+                continue
             try:
                 sent = await self.client.call("sendMessage", {**fields, "text": text, "parse_mode": "MarkdownV2"})
             except FormattingError:
@@ -102,7 +100,7 @@ class Sender:
             try:
                 sent = await self.client.call(action, fields, upload)
             except RejectedError:
-                if action != "sendPhoto":
+                if action == "sendDocument":
                     raise
                 sent = await self.client.call("sendDocument", fields, upload)
             ids.append(str(int(sent["message_id"])))

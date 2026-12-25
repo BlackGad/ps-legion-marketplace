@@ -21,23 +21,7 @@ SERVICE = {
     "forum_topic_edited",
     "forum_topic_closed",
     "forum_topic_reopened",
-    "general_forum_topic_hidden",
-    "general_forum_topic_unhidden",
-    "new_chat_members",
-    "left_chat_member",
-    "new_chat_title",
-    "new_chat_photo",
-    "delete_chat_photo",
-    "group_chat_created",
-    "supergroup_chat_created",
-    "channel_chat_created",
     "message_auto_delete_timer_changed",
-    "migrate_to_chat_id",
-    "migrate_from_chat_id",
-    "video_chat_started",
-    "video_chat_ended",
-    "video_chat_scheduled",
-    "video_chat_participants_invited",
     "write_access_allowed",
 }
 
@@ -86,11 +70,14 @@ class Reader:
         topic = None
         if thread is not None:
             topic = next((key for key, value in state.threads.items() if value == thread), None)
-            if not state.enabled or topic is None or thread in state.deleted:
+            if not state.enabled or topic is None:
                 return refuse("Nobody reads this topic.")
         if edited:
             return refuse("Send it as a new message.")
-        item = self.attachment(message)
+        try:
+            item = self.attachment(message)
+        except (KeyError, TypeError, ValueError):
+            item = "Legion cannot carry this kind of message."
         if isinstance(item, str):
             return refuse(item)
         if not item and "text" not in message:
@@ -98,9 +85,8 @@ class Reader:
         reply = message.get("reply_to_message", {})
         answers = str(reply["message_id"]) if "message_id" in reply and "forum_topic_created" not in reply else None
         text = message.get("text", message.get("caption", ""))
-        menu = state.menu.get(text.strip()[1:]) if not item and text.strip().startswith("/") else None
-        outside = OutsideMessage(id=identifier, writer=writer, place=place, written_at=message["date"], topic=topic, answers=answers, menu=menu, **sender(message))
-        return Incoming(outside, "" if menu else text, [item] if item else [])
+        outside = OutsideMessage(id=identifier, writer=writer, place=place, written_at=message["date"], topic=topic, answers=answers, **sender(message))
+        return Incoming(outside, text, [item] if item else [])
 
     def attachment(self, message: dict) -> IncomingFile | str | None:
         if photos := message.get("photo"):

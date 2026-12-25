@@ -27,6 +27,10 @@ class FormattingError(RejectedError):
     pass
 
 
+class UnchangedError(RejectedError):
+    pass
+
+
 def check(code: int, description: str) -> None:
     if code in {401, 404}:
         raise KeyRefusedError
@@ -36,6 +40,8 @@ def check(code: int, description: str) -> None:
         raise UnknownResultError
     if code == 400 and "can't parse entities" in description.lower():
         raise FormattingError
+    if "TOPIC_NOT_MODIFIED" in description:
+        raise UnchangedError
     raise RejectedError
 
 
@@ -43,7 +49,6 @@ class Client:
     def __init__(self, key: str, transport: httpx.AsyncBaseTransport | None, wait: Wait) -> None:
         self.http = httpx.AsyncClient(base_url="https://api.telegram.org/bot/", transport=BotTransport(key, transport), timeout=httpx.Timeout(45, connect=10), trust_env=False)
         self.wait = wait
-        self.key = key
 
     async def call(self, method: str, fields: dict, upload: Upload | None = None, *, once: bool = False) -> Any:
         while True:
@@ -76,7 +81,7 @@ class Client:
     async def download(self, file_id: str, block_bytes: int) -> AsyncGenerator[bytes]:
         try:
             info = await self.call("getFile", {"file_id": file_id})
-            if self.key in info["file_path"] or info.get("file_size", 0) > 20 * MB:
+            if info.get("file_size", 0) > 20 * MB:
                 raise FileUnavailableError
             async with self.http.stream("GET", "https://api.telegram.org/file/bot/" + info["file_path"]) as response:
                 if response.status_code == 404:

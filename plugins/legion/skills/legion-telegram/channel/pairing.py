@@ -1,6 +1,8 @@
+from contextlib import suppress
+
 from legion.services.post.skill import Identity, Steps
 
-from .client import Client
+from .client import Client, OfflineError, RejectedError, UnknownResultError
 
 
 def person(user: dict) -> str:
@@ -12,7 +14,7 @@ async def pair(client: Client, steps: Steps) -> Identity:
     bot = await client.call("getMe", {})
     address = "@" + bot["username"]
     steps.show(person(bot))
-    expected = steps.code("Send this code to the bot in a private chat.")
+    expected = steps.code("Send this code to the bot in a private chat. Legion does not read other messages to the bot until you finish.")
     steps.wait("Waiting for the code…")
     offset = 0
     while True:
@@ -27,5 +29,6 @@ async def pair(client: Client, steps: Steps) -> Identity:
                 continue
             place = message["chat"]["id"]
             await client.updates(offset, confirm=True)
-            await client.call("sendMessage", {"chat_id": place, "text": "Continue in Legion and send again anything you wrote before the code."})
+            with suppress(OfflineError, RejectedError, UnknownResultError):
+                await client.call("sendMessage", {"chat_id": place, "text": "Continue in Legion and send again anything you wrote before the code."})
             return Identity(str(bot["id"]), address, str(user["id"]), person(user), str(place), code)

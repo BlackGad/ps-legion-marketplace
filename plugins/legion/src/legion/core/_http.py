@@ -2,6 +2,7 @@
 
 import ssl
 from pathlib import Path
+from urllib.request import getproxies, proxy_bypass
 from typing import Optional
 
 import httpx
@@ -31,6 +32,12 @@ def _require_https(request: httpx.Request) -> None:
 
 def system_certificates() -> ssl.SSLContext:
     return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+def system_proxy(host: str) -> Optional[str]:
+    # A client with its own transport does not look for the proxy itself.
+    proxy = None if proxy_bypass(host) else getproxies().get("https")
+    return f"http://{proxy}" if proxy and "://" not in proxy else proxy
 
 
 def https_client(timeout: float, transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:

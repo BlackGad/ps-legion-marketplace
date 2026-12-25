@@ -9,8 +9,6 @@ class State(BaseModel):
     offset: int = 0
     enabled: bool = False
     threads: dict[str, int] = Field(default_factory=dict)
-    deleted: set[int] = Field(default_factory=set)
-    menu: dict[str, str] = Field(default_factory=dict)
 
 
 class Storage:
