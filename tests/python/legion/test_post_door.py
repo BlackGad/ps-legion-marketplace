@@ -493,8 +493,15 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
         PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists)) as post,
         TestClient(make_app(state, lambda: stopped.append(True), post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
     ):
-        assert client.get(LETTERS, headers=proof(caller(tmp_path, repo))).status_code == 503
-        assert client.get("/status").json()["post_available"] is False
+        response = client.get(LETTERS, headers=proof(caller(tmp_path, repo)))
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert f"Legion could not read the letter store in {root}." in detail
+        assert "Install the Legion version that wrote it, or stop the service and move that folder away." in detail
+        assert "Moving the folder gives up its letters." in detail
+        health = client.get("/status").json()
+        assert health["post_available"] is False
+        assert health["post_error"] == detail
         assert client.post("/stop").status_code == 204
         assert stopped == [True]
 
@@ -643,6 +650,38 @@ def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClien
     assert response.json()["letters"][0]["letter_id"] == letter_id
     assert f"1 letter in the Inbox needs you. IDs: {letter_id}" in client.post("/post/summary", content="null", headers=headers).json()
     assert client.post("/post/owner/inbox", json={"action": "list"}, headers=headers).status_code == 403
+
+
+def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
+    repo = mailbox(tmp_path, "repo")
+    headers = proof(caller(tmp_path, repo))
+    post: MailStore = app.state.mail
+    caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
+    post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
+    post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
+    [command] = post.outgoing.ready("chat")
+    owner_route = "/post/owner/inbox"
+    assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
+    post.outgoing.record("chat", command.id, Result(status="done", topic_id="remote-room"))
+    post.outgoing.send_test("chat", "room", "topics")
+    [message] = post.outgoing.ready("chat")
+    post.outgoing.manifest("chat", message.id)
+    post.catalog.save_topic("chat", Topic(id="other", name="Other Room", purpose="talk", guardians=frozenset({"keeper"})))
+    [pending_command] = [entry for entry in post.outgoing.pending("chat") if entry.kind == "command"]
+    listed = client.post(owner_route, json={"action": "list"}).json()
+    assert listed["outgoing_count"] == 1
+    discard = {"action": "delete_outgoing", "read_at": listed["read_at"]}
+    refused = client.post("/post/guardian/inbox", json=discard, headers=headers)
+    assert refused.status_code >= 400
+    assert post.outgoing.pending("chat")
+    assert client.post(owner_route, json=discard).json()["changed"]
+    assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
+    assert [entry.id for entry in post.outgoing.pending("chat")] == [pending_command.id]
+    [discarded] = [entry for entry in post.outgoing.history("chat") if entry.id == message.id]
+    assert discarded.result is not None
+    assert discarded.result.status == "unconfirmed"
+    with pytest.raises(PostError, match="Only a failed message or change can be sent again"):
+        post.outgoing.resend("chat", message.id)
 
 
 def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_path: Path, client: TestClient) -> None:

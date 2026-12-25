@@ -45,3 +45,5 @@ Use `legion dismiss [--yes]` inside the repository, from a Guardian session or t
 ## Update Legion
 
 Tell the owner “Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository.”
+
+If the update asks you to clear stored mail, finish or delete the open letters and waiting messages in Inbox. Review the list of channels and own programs to connect again before approving the update.

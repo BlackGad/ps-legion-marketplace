@@ -42,6 +42,7 @@ class InboxListing(BaseModel):
     total: int = 0
     finished_bytes: int = 0
     read_at: float | None = None
+    outgoing_count: int = 0
     # None while the owner's number cannot be read.
     keep_days: int | None = None
 
@@ -61,7 +62,7 @@ class InboxSelection(BaseModel):
 class InboxRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    action: Literal["count", "list", "all", "finished", "open", "give", "put_back", "delete", "delete_finished", "expiring", "file"]
+    action: Literal["count", "list", "all", "finished", "open", "give", "put_back", "delete", "delete_finished", "delete_outgoing", "expiring", "file"]
     selection: InboxSelection | None = None
     letter_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     guardian: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]*$")
@@ -69,7 +70,7 @@ class InboxRequest(BaseModel):
     # None lists the whole time that finished letters are kept.
     days: int | None = Field(default=None, ge=1, le=MAX_FINISHED_LETTER_DAYS)
     part_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
-    # Deleting all finished letters takes only those that the page counted.
+    # Bulk deletion takes only entries that the page counted.
     oldest: float | None = Field(default=None, allow_inf_nan=False)
     read_at: float | None = Field(default=None, allow_inf_nan=False)
 

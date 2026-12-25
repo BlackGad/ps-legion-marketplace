@@ -16,7 +16,6 @@ from legion.reports._inbox_view import (
     letter_cells,
     letter_view,
     more_letters,
-    safe_text,
     subject,
 )
 from legion.cli._page_helpers import choose_option
@@ -31,6 +30,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
+from legion.core._text import safe_text
 from legion.host._post_client import PostClient
 from legion.host._post_refusal import PostRefusalError
 from legion.services.guardians._guardian_store import GuardianStore
@@ -128,6 +128,10 @@ class InboxPage:
                     ],
                 )
             )
+            if data.outgoing_count:
+                count = Cell(f"{data.outgoing_count} waiting", role="side")
+                delete = Action("delete-outgoing", Cell("Delete waiting messages", role="danger"), partial(self.delete_outgoing, data), [count], enter="Delete")
+                groups.append(ActionGroup([delete], "Outgoing"))
         return Page(View([Section(title)], note=message), groups, color=self.color)
 
     def open_list(self, mode: str) -> InboxResult:
@@ -214,6 +218,12 @@ class InboxPage:
         oldest = min(row.done_at for row in data.letters if row.done_at is not None)
         return self.apply(InboxRequest(action="delete_finished", oldest=oldest, read_at=data.read_at), "delete-finished")
 
+    def delete_outgoing(self, data: InboxListing) -> InboxResult:
+        box = DangerBox("Delete waiting messages?", {"Messages": str(data.outgoing_count)}, "A message the channel already picked up may still arrive.", "delete")
+        if not confirm_danger(box, color=self.color):
+            return InboxResult(selected="delete-outgoing")
+        return self.apply(InboxRequest(action="delete_outgoing", read_at=data.read_at), "delete-outgoing")
+
     def change(self, row: InboxRow, action: InboxMutation, *, guardian: str | None = None) -> InboxResult:
         return self.apply(InboxRequest(action=action, selection=selection(row), guardian=guardian), row.letter_id)
 
@@ -228,9 +238,12 @@ class InboxPage:
                 "put_back": "Put back",
                 "delete": "Deleted",
                 "delete_finished": "Deleted the finished letters",
+                "delete_outgoing": "Deleted the waiting messages",
             }[query.action]
         elif query.action == "delete_finished":
             message = "There are no finished letters left to delete."
+        elif query.action == "delete_outgoing":
+            message = "There are no waiting messages left to delete."
         elif change.reason:
             message = change.reason
         elif (current := change.current) is None:

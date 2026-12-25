@@ -8,12 +8,16 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from textwrap import dedent
 from threading import Barrier
 from uuid import uuid4
 
 import pytest
 from legion.core._home import settings_path
+from legion.core._plugin import PLUGIN_ROOT
 from legion.services.post import (
+    Capabilities,
+    Channel,
     Mailbox,
     MailStore,
     Manifest,
@@ -25,6 +29,7 @@ from legion.services.post import (
 )
 from legion.services.post._inbox import Inbox
 from legion.services.post._inbox_models import InboxRequest, InboxSelection
+from legion.services.post._store_format import FORMAT_FILE, STORE_FORMAT
 from ps.di import DI
 from pydantic import ValidationError
 
@@ -338,9 +343,9 @@ def test_maintenance_retries_a_file_that_is_held_open(tmp_path: Path, monkeypatc
     ("fault", "message"),
     [
         ("missing", "Post index is missing beside stored packs"),
-        ("damaged", "Post index is damaged or incompatible"),
-        ("incompatible", "Post index is damaged or incompatible"),
-        ("no tables", "Post index is damaged or incompatible"),
+        ("damaged", "Legion could not read the letter store"),
+        ("incompatible", "This version of Legion cannot open the letter store"),
+        ("no tables", "Post storage is unavailable"),
     ],
 )
 def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str, message: str) -> None:
@@ -357,10 +362,46 @@ def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str
             if fault == "no tables":
                 db.execute("DROP TABLE letters")
             else:
-                db.execute("PRAGMA user_version = 2")
+                db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
     with pytest.raises(PostError, match=message):
         MailStore(tmp_path, session_exists=lambda _: True)
     assert (root / f"pack-{letter}/manifest.json").is_file()
+
+
+def test_post_store_format_fingerprints_the_written_schema(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True), closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        statements = [row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    _, _, fingerprint = (PLUGIN_ROOT / FORMAT_FILE).read_text(encoding="ascii").partition("\n")
+    actual = hashlib.sha256("\n".join(statements).encode("utf-8")).hexdigest()
+    assert version == STORE_FORMAT
+    assert fingerprint.strip() == actual, f"Post store format {version} changed. Raise the number in post-format.txt and record the new schema fingerprint."
+
+
+def test_post_uses_the_version_to_reopen_a_compatible_index(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
+        db.execute("CREATE INDEX extra ON letters(source)")
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        assert post.fetch(_FIRST, letter).envelope.letter_id == letter
+
+
+def test_post_starts_fresh_after_a_format_change_without_pending_mail(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+        post.take(_FIRST, letter)
+        post.finish(_FIRST, letter)
+        post.catalog.save_channel(Channel(id="demo", name="Demo", mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))))
+    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
+        db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
+    pack = storage(tmp_path) / f"pack-{letter}"
+    assert pack.is_dir()
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        assert not post.inbox_envelopes(finished=True)
+        assert not post.catalog.channel_list()
+        assert not pack.exists()
+        assert send(post) != letter
 
 
 def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> None:
@@ -376,6 +417,59 @@ def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> Non
         assert send(post)
     with pytest.raises(PostError, match="unavailable"):
         post.waiting(_FIRST)
+
+
+def make_format_two_index(home: Path) -> Path:
+    root = storage(home)
+    root.mkdir(parents=True, mode=0o700)
+    index = root / "index.sqlite3"
+    # The complete index schema shipped in Legion 0.54.0.
+    with closing(sqlite3.connect(index)) as db:
+        db.executescript(
+            dedent("""\
+        CREATE TABLE letters (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            letter_id TEXT NOT NULL UNIQUE CHECK(length(letter_id) = 32 AND letter_id NOT GLOB '*[^0-9a-f]*'),
+            source TEXT NOT NULL,
+            destination TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            reply_to TEXT,
+            state TEXT NOT NULL CHECK(state IN ('incoming', 'pending', 'delivered', 'handled')),
+            saved_at REAL CHECK((state = 'incoming') = (saved_at IS NULL)),
+            manifest_digest TEXT NOT NULL,
+            size INTEGER NOT NULL CHECK(size >= 0),
+            part_count INTEGER NOT NULL CHECK(part_count BETWEEN 0 AND 16),
+            delivered_at REAL,
+            delivered_by TEXT,
+            handled_at REAL,
+            handled_by TEXT
+        );
+        CREATE INDEX pending ON letters(destination, sequence) WHERE state IN ('pending', 'delivered');
+        CREATE INDEX handled ON letters(handled_at) WHERE handled_at IS NOT NULL;
+        CREATE UNIQUE INDEX repeats ON letters(source, message_id) WHERE state != 'incoming';
+        PRAGMA user_version = 2;""")
+        )
+    return index
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_post_opens_only_an_empty_format_two_store(tmp_path: Path, empty: bool) -> None:
+    index = make_format_two_index(tmp_path)
+    if not empty:
+        with closing(sqlite3.connect(index)) as db, db:
+            db.execute(
+                """INSERT INTO letters(letter_id, source, destination, message_id, state, manifest_digest, size, part_count)
+                   VALUES (?, 'sender', 'keeper', 'one', 'incoming', 'fixture', 0, 0)""",
+                ["a" * 32],
+            )
+        with pytest.raises(PostError, match="This version of Legion cannot open the letter store"):
+            MailStore(tmp_path, session_exists=lambda _: True)
+        with closing(sqlite3.connect(index)) as db:
+            assert db.execute("SELECT count(*) FROM letters").fetchone()[0] == 1
+        return
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+        assert [item.letter_id for item in post.waiting(_FIRST)] == [letter]
 
 
 @pytest.mark.parametrize(

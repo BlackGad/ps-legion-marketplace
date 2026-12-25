@@ -54,7 +54,7 @@ def make_app(
 
     @app.get("/status", response_model=Health)
     async def status() -> Health:
-        return state.health.model_copy(update={"post_available": post.available})
+        return state.health.model_copy(update={"post_available": post.available, "post_error": post.startup_error})
 
     @app.post("/stop", status_code=204, response_class=Response)
     async def shutdown() -> Response:

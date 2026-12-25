@@ -73,7 +73,7 @@ class MailStore:
         self._session_exists = session_exists
         try:
             self._files = PackFiles(home)
-            self._index = MailIndex(self._files.index(), Receipts(clock), has_packs=self._files.has_packs())
+            self._index = MailIndex(self._files.index(), Receipts(clock), has_packs=PackFiles.has_packs(self._files.root))
             self._files.recover(self._index.letter_ids())
             entries = Entries()
             self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready, entries)

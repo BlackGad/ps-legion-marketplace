@@ -35,6 +35,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel.force-include]
 "plugin.json" = "legion/_plugin_data/plugin.json"
+"post-format.txt" = "legion/_plugin_data/post-format.txt"
 "tools.json" = "legion/_plugin_data/tools.json"
 "helpers.json" = "legion/_plugin_data/helpers.json"
 "skills" = "legion/_plugin_data/skills"
@@ -44,4 +45,4 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 default-groups = ["installed"]
-cache-keys = [{ file = "pyproject.toml" }, { file = "plugin.json" }, { file = "hatch_build.py" }, { dir = "src" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "plugin.json" }, { file = "post-format.txt" }, { file = "hatch_build.py" }, { dir = "src" }]

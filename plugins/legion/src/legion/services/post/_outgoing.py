@@ -42,6 +42,7 @@ _FAILURE_TEXT = {
     "message_unsupported": "The channel cannot carry this message",
     "interrupted": "The connection ended during delivery",
     "pairing_changed": "The pairing changed",
+    "discarded": "The owner deleted it from the Inbox",
     "replaced": "Replaced by a newer one",
     "resent": "Sent again",
     "unavailable": "The channel is unavailable",
@@ -468,6 +469,22 @@ class Outgoing:
     def pending(self, channel: str) -> list[Entry]:
         with self.index.connection() as db:
             return [self.view(row, None) for row in db.execute("SELECT * FROM entries WHERE channel = ? AND settled IS NULL ORDER BY rowid", [channel])]
+
+    def waiting_count(self, read_at: float) -> int:
+        with self.index.connection() as db:
+            return db.execute("SELECT count(*) FROM post_update_outgoing WHERE created <= ?", [read_at]).fetchone()[0]
+
+    def discard_waiting(self, read_at: float) -> bool:
+        with self.index.transaction() as db:
+            rows = db.execute(
+                """UPDATE entries SET outcome = CASE WHEN handed THEN 'unconfirmed' ELSE 'failed' END,
+                       settled = ?, result_data = NULL, failure_code = 'discarded'
+                   WHERE id IN (SELECT id FROM post_update_outgoing WHERE created <= ?) RETURNING channel""",
+                [self.clock(), read_at],
+            ).fetchall()
+        for channel in {row["channel"] for row in rows}:
+            self.catalog.signal(channel)
+        return bool(rows)
 
     def maintain(self) -> None:
         at = self.clock()

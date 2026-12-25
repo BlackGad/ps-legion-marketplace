@@ -74,10 +74,11 @@ async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
 
 
 class PostDoor:
-    def __init__(self, stores: Stores, post: Post | None, workers: Executor, wake: Wake = nudge) -> None:
+    def __init__(self, stores: Stores, post: Post | None, workers: Executor, wake: Wake = nudge, *, startup_error: str | None = None) -> None:
         self.stores = stores
         self.post = post
         self.workers = workers
+        self.startup_error = startup_error
         self.notices = PostNotices(stores.sessions, wake)
         self.caller = GuardianCaller(stores.sessions, os.environ)
 
@@ -85,13 +86,15 @@ class PostDoor:
     @contextmanager
     def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, wake: Wake = nudge) -> Iterator[Self]:
         with ExitStack() as resources:
+            startup_error = None
             try:
                 post = resources.enter_context(open_post())
-            except PostError:
+            except PostError as error:
                 post = None
+                startup_error = str(error)
                 logging.getLogger("legion.host").info("Post storage is unavailable")
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
-            yield cls(stores, post, workers, wake)
+            yield cls(stores, post, workers, wake, startup_error=startup_error)
 
     @property
     def available(self) -> bool:
@@ -179,7 +182,7 @@ class PostDoor:
 
     def require_post(self) -> Post:
         if self.post is None or not self.post.available:
-            raise PostError("Post storage is unavailable", code="unavailable")
+            raise PostError(self.startup_error or "Post storage is unavailable", code="unavailable")
         return self.post
 
     async def submit(self, request: Request) -> dict[str, str]:
@@ -371,6 +374,8 @@ class PostDoor:
                 return post.inbox_expiring(query.days)
             if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
                 return InboxChanged(changed=post.inbox_delete_finished(query.oldest, query.read_at))
+            if owner and action == "delete_outgoing" and query.read_at is not None:
+                return InboxChanged(changed=post.outgoing.discard_waiting(query.read_at))
             if action == "open" and query.letter_id:
                 return inbox.open(query.letter_id)
             if action in ("give", "put_back", "delete") and query.selection:

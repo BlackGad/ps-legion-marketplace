@@ -84,7 +84,11 @@ class HostClient:
 def read_service(home: Path) -> ServiceReading:
     health = HostClient(ServiceFolder(home)).health()
     if isinstance(health, Health):
-        return ServiceReading(service=ServiceStatus(state="running", started_at=health.started_at, version=health.version), post_available=health.post_available)
+        return ServiceReading(
+            service=ServiceStatus(state="running", started_at=health.started_at, version=health.version),
+            post_available=health.post_available,
+            post_error=health.post_error,
+        )
     if health.code != 1:
         return ServiceReading(service=ServiceStatus(), message=health.message)
 

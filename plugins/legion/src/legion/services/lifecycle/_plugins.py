@@ -51,6 +51,7 @@ COMMAND_SECONDS = 180.0
 class Installation:
     existing_copy: PluginCopy | None
     commands: list[list[str]]
+    destination: Path | MarketplaceOrigin | None = None
 
 
 @dataclass(frozen=True)
@@ -271,14 +272,18 @@ def installation_steps(
         ready = registered = False
     if ready and state.enabled:
         if updating and not (isinstance(origin, Path) and before and _targets.plugin_digest(origin / _targets.LEGION_PATH) == _targets.plugin_digest(before.root)):
-            return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
+            destination = origin / _targets.LEGION_PATH if isinstance(origin, Path) else origin
+            return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args], destination)
         return Installation(before, [])
     if not registered:
         steps.append(add)
     if plugin.marketplace_update and not checkout:
         steps.append(plugin.marketplace_update)
     steps.append(plugin.install)
-    return Installation(before, steps)
+    destination = origin if registered else checkout or MarketplaceOrigin(str(source.location), branch)
+    if isinstance(destination, Path):
+        destination = destination / _targets.LEGION_PATH
+    return Installation(before, steps, destination)
 
 
 @dataclass(frozen=True)

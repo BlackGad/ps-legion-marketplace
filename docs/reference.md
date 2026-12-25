@@ -101,6 +101,10 @@ If the command is unavailable, use the PowerShell bootstrap to update, uninstall
 
 Run `legion update --check` to compare the installed version with the published release on the `stable` branch. `--force` refreshes the result in `~/.legion/temp/update.json` and reports check failures. The check leaves the installation untouched. An update follows the registered track unless you select a different one.
 
+A plugin update in your coding tool changes the skills. Run `legion update` to update the command, service and Post.
+
+Install and update check the letter store before asking and again before replacing the command. If a new format needs an empty queue, finish or delete open letters and waiting messages in **legion > Inbox > Show all letters**, then run the update again. If Post cannot open the store, install the Legion version that wrote it, or stop the service and move the Post folder named in the error. Moving the folder gives up its letters. When a check detects a format change that can proceed, it lists any channels and own programs to reconnect after Post starts fresh. Finished letters and receipts are removed when the new Post starts.
+
 The default release source uses the bundled `tools.json`. Other remote sources or branches (including `-Ref main`) use their remote catalog. Dry runs read it once. Local checkouts use their own catalog.
 
 With knowledge enabled, update reports accounts whose tools are absent from the selected catalog and continues checking the other targets. A preview with any failed checks exits with an error.
@@ -231,7 +235,7 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
-On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read.
+On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Use Delete waiting messages to clear the outgoing messages shown on the page. Channel commands stay in the queue. A message the channel already picked up is marked unconfirmed and may still arrive. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read.
 
 On Start, open **Options** to choose how long finished letters can be read: 1 to 365 days, 3 by default. It counts at once. When fewer days would delete letters, Legion shows their number and size and asks first. It needs the running Legion service to count them.
 

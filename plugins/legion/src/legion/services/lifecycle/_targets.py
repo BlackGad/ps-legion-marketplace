@@ -251,7 +251,22 @@ def is_default_folder(home: Path, tool: CatalogTool | ToolDescriptor, folder: Pa
 # Hash shipped plugin files without build and CLI cache metadata.
 def plugin_digest(root: Path) -> str:
     digest = hashlib.sha256()
-    for name in (".claude-plugin", ".codex-plugin", ".mcp.json", "hatch_build.py", "helpers.json", "hooks", "plugin.json", "pyproject.toml", "schemas", "skills", "src", "tools.json", "uv.lock"):
+    for name in (
+        ".claude-plugin",
+        ".codex-plugin",
+        ".mcp.json",
+        "hatch_build.py",
+        "helpers.json",
+        "hooks",
+        "plugin.json",
+        "post-format.txt",
+        "pyproject.toml",
+        "schemas",
+        "skills",
+        "src",
+        "tools.json",
+        "uv.lock",
+    ):
         item = root / name
         files = sorted(item.rglob("*")) if item.is_dir() else [item]
         for file in files:

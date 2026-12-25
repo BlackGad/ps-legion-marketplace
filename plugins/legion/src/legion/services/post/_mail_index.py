@@ -12,10 +12,11 @@ from legion.services.post._inbox_index import (
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
+from legion.services.post._store_format import STORE_FORMAT
+from legion.services.post._store_summary import SUMMARY_SCHEMA, StoreSummary, store_recovery
 from legion.services.post._topic_data import SavedTopic
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
-_VERSION = 13
 BUSY_SECONDS = 5.0
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,7 +63,26 @@ _STATEMENTS = (
     *TOPIC_SCHEMA,
     *RECEIPTS_SCHEMA,
     _ORDERS_END,
+    *SUMMARY_SCHEMA,
 )
+
+
+def _initialize(db: sqlite3.Connection) -> None:
+    for statement in _STATEMENTS:
+        db.execute(statement)
+    db.execute(f"PRAGMA user_version = {STORE_FORMAT}")
+
+
+def _reset(db: sqlite3.Connection) -> None:
+    # The new index commits before recovery removes packs. An interrupted reset keeps a usable index.
+    objects = db.execute(
+        """SELECT type, name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'
+           AND type IN ('view', 'trigger', 'table') ORDER BY type DESC, name"""
+    ).fetchall()
+    for kind, name in objects:
+        identifier = name.replace('"', '""')
+        db.execute(f'DROP {kind} IF EXISTS "{identifier}"')
+    _initialize(db)
 
 
 def insert_letter(
@@ -152,23 +172,31 @@ class MailIndex:
         if path.exists():
             try:
                 with self.connection() as db:
-                    schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")}
+                    db.execute("BEGIN")
                     version = db.execute("PRAGMA user_version").fetchone()[0]
-                    if db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and version == _VERSION and schema == set(_STATEMENTS):
-                        return
+                    if db.execute("PRAGMA integrity_check").fetchone()[0] == "ok":
+                        if version == STORE_FORMAT:
+                            return
+                        if version:
+                            try:
+                                summary = StoreSummary.read(db, version, has_packs=has_packs)
+                            except (ValueError, sqlite3.Error):
+                                raise store_recovery(path.parent, version=version) from None
+                            if summary is not None and summary.has_pending:
+                                raise store_recovery(path.parent, version=version)
+                            _reset(db)
+                            return
             except PostError:
                 if self.available:
                     raise
             if has_packs:
-                raise PostError("Post index is damaged or incompatible", code="unavailable")
+                raise store_recovery(path.parent)
             for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
                 file.unlink(missing_ok=True)
             self.available = True
         with self.connection(create=True) as db:
             db.execute("BEGIN")
-            for statement in _STATEMENTS:
-                db.execute(statement)
-            db.execute(f"PRAGMA user_version = {_VERSION}")
+            _initialize(db)
 
     @contextmanager
     def connection(self, *, create: bool = False, wait: float = BUSY_SECONDS) -> Iterator[sqlite3.Connection]:
