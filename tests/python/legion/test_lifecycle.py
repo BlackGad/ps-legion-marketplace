@@ -1018,7 +1018,7 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
 
     settings = settings_for(*agents)
     settings.workers = [Worker(id="build-box", identity="a" * 32, os="linux")]
-    assert _targets.folders(lifecycle.home, entry, settings) == [(outlander, tool), (managed, tool)]
+    assert _targets.folders(lifecycle.home, entry, settings) == [_targets.ToolFolder(outlander, tool), _targets.ToolFolder(managed, tool)]
 
 
 @pytest.mark.integration

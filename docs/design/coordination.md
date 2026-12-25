@@ -165,4 +165,4 @@ The CLI and MCP look up the calling Guardian for each operation. Repair checks t
 
 The takeover brief reports the newest tag. The session pages list saved sessions and their latest activity. Turn-end reminders about runs cover the launch place and this Guardian's own runs in every repository. Reminders to read cover the launch place and the places the session has read. Each session reads its own base and each place where it works. An unconnected Telegram launch finishes pairing first. Each conversation has its own tool chat ID. The launcher can record a chosen chat ID and matching hook events can update it. A repeated `startup` event keeps the recorded ID.
 
-The owner's own shell commands can run alongside awake Guardians, subject to the dismissal rule above.
+The owner's own shell commands can run alongside Guardians, subject to the dismissal rule above.

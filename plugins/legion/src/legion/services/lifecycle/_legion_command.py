@@ -21,7 +21,7 @@ from legion.services.installation import _uv_tool
 from legion.services.installation._command_plan import CommandPlan
 from legion.services.installation._installed_host import START_SERVICE, InstalledHost
 from legion.services.installation._update import compare_versions
-from legion.services.lifecycle import _plugins
+from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._version_stamp import VersionStamp
 
 COMMAND_TARGET = "legion command"
@@ -33,16 +33,16 @@ class LegionCommandPlanner:
         self._home = home
         self._source = source
         # The plugin copies on disk before the plan, and the copies that its steps leave.
-        self._found: list[_plugins.Copy] = []
-        self._installed: list[_plugins.Copy] = []
+        self._found: list[_targets.PluginCopy] = []
+        self._installed: list[_targets.PluginCopy] = []
         self._finishing = finishing
         self._checkout_root = source.checkout / "plugins/legion" if source.checkout else None
         self._stamp = VersionStamp(home)
 
-    def record_found(self, copy: _plugins.Copy) -> None:
+    def record_found(self, copy: _targets.PluginCopy) -> None:
         self._found.append(copy)
 
-    def record_installed(self, copy: _plugins.Copy) -> None:
+    def record_installed(self, copy: _targets.PluginCopy) -> None:
         self._installed.append(copy)
 
     def add_steps(self, *, fallback: bool, plugins_may_change: bool) -> None:
@@ -67,7 +67,7 @@ class LegionCommandPlanner:
             if not updating:
                 changes.notices.append("skip: legion command (no successful plugin copy)")
             return
-        expected_root = self._checkout_root or (_newest(self._found)[1] if self._found else PLUGIN_ROOT)
+        expected_root = self._checkout_root or (_newest(self._found).root if self._found else PLUGIN_ROOT)
         receipt = f"{self._checkout_root}\n{source.digest}" if self._checkout_root else None
         try:
             plan = _uv_tool.plan_command(uv, expected_root, home, receipt, updating=updating, update_shell=not updating)
@@ -83,7 +83,7 @@ class LegionCommandPlanner:
 
     def _installed_root(self, fallback: bool) -> Path | None:
         if self._installed or fallback:
-            return self._checkout_root or (_newest(self._installed)[1] if self._installed else PLUGIN_ROOT)
+            return self._checkout_root or (_newest(self._installed).root if self._installed else PLUGIN_ROOT)
         return None
 
     def _add_command_steps(self, plan: CommandPlan, expected_root: Path, *, fallback: bool, conditional: bool) -> None:
@@ -149,5 +149,5 @@ def _command_description(plan: CommandPlan, *, conditional: bool, stamp: bool) -
     return f"{line} and record the installed version" if stamp else line
 
 
-def _newest(roots: list[_plugins.Copy]) -> _plugins.Copy:
-    return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left[0], right[0])))
+def _newest(roots: list[_targets.PluginCopy]) -> _targets.PluginCopy:
+    return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left.version, right.version)))

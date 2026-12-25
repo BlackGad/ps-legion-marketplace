@@ -27,4 +27,4 @@ Omit scope for a personal repository choice. If the owner's words leave the reac
 - Saving to `repo` scope after dismissal reports `This folder has no usable .legion setup. In a Git repository, legion repository setup creates it.`
 - A refusal (missing Guardian receipt, a member session, a changed launch receipt) stops the save. The overseer follows the takeover checks in [legion-overseer](../../legion-overseer/SKILL.md) before retrying. Use that skill's Reflect flow to remove handled candidates.
 - Follow the [lesson filing route](../../legion-knowledge/SKILL.md#consult-or-file) for candidates.
-- Put tone, persona, format, question style, message preferences and voice in the awake Guardian's `profile.md`. The overseer keeps current work state, rulings and next action in its handoff or the milestone spec or plan.
+- Put tone, persona, format, question style, message preferences and voice in the Guardian's `profile.md`. The overseer keeps current work state, rulings and next action in its handoff or the milestone spec or plan.

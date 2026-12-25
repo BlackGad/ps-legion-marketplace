@@ -1,5 +1,5 @@
 from legion.core import _home
-from legion.core._output import NO_ACCOUNTS
+from legion.core._output import no_accounts
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._accounts import require_agent
 from legion.services.accounts._overseer_eligibility import can_lead, require_overseer
@@ -11,7 +11,7 @@ from legion.services.launch._request import LaunchRequest
 from legion.services.stores import Stores
 
 
-def _select(settings: PersonalisationSettings, account: str | None, tool: str | None, channels: tuple[str, ...], guardian: str) -> Agent:
+def _select(settings: PersonalisationSettings, account: str | None, tool: str | None, channels: list[str], guardian: str) -> Agent:
     if account:
         selected = require_agent(settings, account, tool)
         if tool and selected.tool != tool:
@@ -28,7 +28,7 @@ def _select(settings: PersonalisationSettings, account: str | None, tool: str | 
             raise OverseerError(f"channel '{channel.id}' does not support tool '{tool}'")
         eligible = [agent for agent in eligible if agent.tool in supported and agent.provider is None]
     if not settings.agents:
-        raise OverseerError(NO_ACCOUNTS, accounts=[])
+        raise OverseerError(no_accounts("legion"), accounts=[])
     if not eligible:
         raise OverseerError("no account fits. Run legion account list to see your accounts or use legion account add <tool> to add a suitable local account.", accounts=[])
     if len(eligible) == 1:
@@ -41,7 +41,7 @@ def select_account(request: LaunchRequest, settings: PersonalisationSettings, st
         check_pairing_rows(settings, pairing, guardian)
         required = _channel.channel_descriptor(pairing.kind).pairing_tool
         eligible = settings.model_copy(update={"agents": pairing_agents(settings, required)})
-        return _select(eligible, request.account, required, (), guardian)
+        return _select(eligible, request.account, required, [], guardian)
     try:
         return _select(settings, request.account, request.tool, request.channels, guardian)
     except OverseerError as error:

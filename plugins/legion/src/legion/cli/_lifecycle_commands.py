@@ -58,6 +58,7 @@ def _run_lifecycle(
     dry_run: bool = False,
     knowledge: bool | None = None,
 ) -> None:
+    from legion.core._apply import apply
     from legion.core._run import bound_commands
     from legion.core._settings_io import load_or_empty
     from legion.services.installation import _tool_install
@@ -69,7 +70,6 @@ def _run_lifecycle(
     from legion.services.lifecycle._version_stamp import VersionStamp
 
     home = context.meta["session_home"]
-    from legion.core._apply import apply
 
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...", err=True)

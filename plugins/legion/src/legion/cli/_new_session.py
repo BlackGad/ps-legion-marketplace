@@ -9,7 +9,7 @@ from legion.cli._new_session_page import NewSessionPage
 from legion.cli._output_options import color_enabled
 from legion.console._page import discard_terminal_input
 from legion.core import _settings_io, _stop_event
-from legion.core._output import NO_ACCOUNTS, error_line
+from legion.core._output import error_line, no_accounts
 from legion.services.channels._pairing import pairing_options
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._overseer_error import OverseerError
@@ -41,7 +41,7 @@ def new_session(
         raise OverseerError(missing_options)
     settings = _settings_io.load_or_empty(home)
     if not settings.agents and explicit_pair is None:
-        message = NO_ACCOUNTS.replace("legion account add", f"{owner_command} account add")
+        message = no_accounts(owner_command)
         if not fully_specified:
             pages.no_accounts(message, first=first)
             if not first:

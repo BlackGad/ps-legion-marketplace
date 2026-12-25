@@ -32,6 +32,7 @@ from legion.services.strategy._write_inputs import (
     MOVES,
     Group,
     Target,
+    WriteInput,
 )
 from legion.services.strategy._write_models import (
     Change,
@@ -108,7 +109,8 @@ class ChangePlanner:
     def __init__(self, places: Places) -> None:
         self._places = places
 
-    def plan(self, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
+    def plan(self, group: Group, action: str, item: WriteInput, why: str | None, intent: str | None) -> Outcome:
+        kind, raw, target = item.kind, item.fields, item.target
         self._change = Change()
         if action == "add":
             assert kind is not None

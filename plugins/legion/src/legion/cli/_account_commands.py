@@ -36,28 +36,10 @@ _account_id_option = click.option("--id", "account_id", required=True, help="the
 @account.command("list", help="List the accounts: ID, tool, placement and plugin version")
 @report_options("Print the account rows as JSON.")
 def account_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.reports._roster_view import account_list_piece
-    from legion.reports._report import Reading, report_errors
-    from legion.reports._roster import RosterReport
-    from legion.services.status._accounts import account_status
-    from legion.services.status._checks import Checks
-    from legion.services.status._models import AccountStatus, IssueCode
-    from legion.services.status._settings import settings_status
+    from legion.reports._accounts import AccountsReport
 
     select_home(context, as_json=as_json)
-    home = context.meta["session_home"]
-
-    def read() -> Reading[list[AccountStatus]]:
-        with report_errors(OSError, ValueError):
-            configuration = settings_status(home)
-        checks = Checks()
-        rows = account_status(home, configuration.settings, configuration.tools, checks) if configuration.settings else []
-        count = len(configuration.problems) + int(not configuration.descriptors_ready)
-        count += sum(issue.code == IssueCode.CHECK_FAILED for issue in checks.issues)
-        note = f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else ""
-        return Reading(rows, note=note)
-
-    show_report(context, RosterReport("Accounts", read, account_list_piece), as_json, no_color, width)
+    show_report(context, AccountsReport(context.meta["session_home"], owner_hint(context)), as_json, no_color, width)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")

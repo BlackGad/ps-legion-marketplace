@@ -16,7 +16,7 @@ from legion.services.strategy._write_inputs import Group, validate_write
 
 
 def write_request(group: Group, arguments: dict[str, object], stores: Stores, caller: GuardianLaunch | None) -> dict[str, object]:
-    kind, raw, target = validate_write(group, arguments)
+    item = validate_write(group, arguments)
     action = cast(str, arguments["action"])
     tags = cast(dict[str, str], arguments["tags"])
     repo = Path(path) if (path := cast(str | None, arguments.get("repo"))) is not None else Path.cwd()
@@ -24,7 +24,7 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
     with _activity.session(repo, stores, operation="write", caller=caller) as current:
         state = current.state
         try:
-            outcome = ChangePlanner(Places(state)).plan(group, action, kind, raw, target, why, intent)
+            outcome = ChangePlanner(Places(state)).plan(group, action, item, why, intent)
         except RevisionChangedError as error:
             seen = tags.get(error.file)
             if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:
@@ -36,11 +36,11 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
             snapshot = files.take_snapshot()
             files.check_tags(current, snapshot, tags)
             files.check_saved(snapshot.files)
-            tag, hashes = current.begin_write(outcome.subject, change, snapshot)
+            pending = current.begin_write(outcome.subject, change, snapshot)
             files.apply(snapshot)
-            publish(state, change, snapshot, outcome.subject, outcome.why, tag)
-            current.record_write(hashes)
-            outcome.result["tags"] = dict.fromkeys(hashes, tag)
+            publish(state, change, snapshot, outcome.subject, outcome.why, pending.tag)
+            current.record_write(pending.hashes)
+            outcome.result["tags"] = dict.fromkeys(pending.hashes, pending.tag)
         if change.companions:
             outcome.result["markdown"] = str(next(iter(change.companions)))
         return outcome.result

@@ -32,18 +32,14 @@ class GuardianCaller:
                 raise ValueError(REATTACH)
         elif session:
             launch = self._session_call(session)
-        if launch is not None:
-            self._touch(launch)
+        if launch is not None and launch.session_id:
+            if self.sessions.session_removed(launch.session_id):
+                raise SessionRemovedError(launch.session_id)
+            self.sessions.touch_conversation(launch.session_id, launch.conversation_id)
         return launch
 
     def service_call(self, call_id: str) -> GuardianLaunch:
         return self._session_call(call_id, session_launches(self.sessions.home))
-
-    def _touch(self, launch: GuardianLaunch) -> None:
-        if launch.session_id:
-            if self.sessions.session_removed(launch.session_id):
-                raise SessionRemovedError(launch.session_id)
-            self.sessions.touch_conversation(launch.session_id, launch.conversation_id)
 
     def _session_call(self, session: str, launches: Iterable[GuardianLaunch] = ()) -> GuardianLaunch:
         if not CALL_ID_PATTERN.fullmatch(session):

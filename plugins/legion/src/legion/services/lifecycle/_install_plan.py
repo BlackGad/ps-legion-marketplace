@@ -118,7 +118,7 @@ class InstallPlanner:
                         key = _targets.folder_key(_targets.account_folder(home, agent))
                         account_folders[key] = account_folders.get(key, False) or agent.command is None
             folders = _targets.folders(home, entry, settings, include_stock=not self._finishing)
-            show_probe = updating or any(command and _targets.installed_version(folder, entry) is None for folder, command in folders)
+            show_probe = updating or any(item.command and _targets.installed_version(item.path, entry) is None for item in folders)
             problem = None if self._finishing else _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
             stock_command = _targets.account_command(home, entry, None)
             if problem:
@@ -132,12 +132,13 @@ class InstallPlanner:
                 changes.steps.append(cli_step(home, entry))
                 stock = _targets.default_folder(home, entry)
                 if not self._finishing and stock is not None and _targets.folder_key(stock) not in account_folders:
-                    folders.insert(0, (stock, None))
+                    folders.insert(0, _targets.ToolFolder(stock, None))
                     offered_folders.add(_targets.folder_key(stock))
-            elif not problem and not updating and not any(command for _, command in folders):
+            elif not problem and not updating and not any(item.command for item in folders):
                 changes.notices.extend(filter(None, (f"skip: {entry.id} (not installed)", _install_hint(entry))))
             has_targets |= bool(folders)
-            for folder, command in folders:
+            for item in folders:
+                folder, command = item.path, item.command
                 key = _targets.folder_key(folder)
                 target = _targets.UpdateTarget.for_folder(home, entry, folder, settings) if updating else None
                 reason = problem if command == stock_command else None
@@ -183,7 +184,7 @@ class InstallPlanner:
             if not needs_plugin:
                 self._command.record_installed(before)
                 changes.current_targets.add(tool.id)
-                changes.notices.append(f"skip: legion {before[0]} in {folder} (already done)")
+                changes.notices.append(f"skip: legion {before.version} in {folder} (already done)")
         if not (needs_plugin or edits):
             changes.notices.extend(f"skip: {notice} (already done)" for notice in notices)
             return False
@@ -236,10 +237,10 @@ class InstallPlanner:
         prepared: _plugins.Installation | None = None,
         target: _targets.UpdateTarget | None = None,
     ) -> str:
-        copy, result = _plugins.install(entry, folder, self._source, say, updating=updating, prepared=prepared, target=target)
-        if copy:
-            self._command.record_installed(copy)
-        return result
+        result = _plugins.install(entry, folder, self._source, say, updating=updating, prepared=prepared, target=target)
+        if result.copy:
+            self._command.record_installed(result.copy)
+        return result.summary
 
 
 def _install_hint(entry: CatalogTool) -> str:

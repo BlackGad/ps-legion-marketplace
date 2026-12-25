@@ -20,10 +20,10 @@ class SessionRow(BaseModel):
     folder: Path | None
     last_activity: datetime
     pinned: bool = Field(default=False, exclude=True)
-    conversations: tuple[Conversation, ...]
+    conversations: list[Conversation]
 
     @field_serializer("conversations")
-    def public_conversations(self, conversations: tuple[Conversation, ...]) -> list[dict[str, str | datetime | Path]]:
+    def public_conversations(self, conversations: list[Conversation]) -> list[dict[str, str | datetime | Path]]:
         return [{"id": item.id, "account": item.account, "tool": item.tool, "folder": item.folder, "created": item.created, "last_activity": item.last_activity} for item in conversations]
 
 

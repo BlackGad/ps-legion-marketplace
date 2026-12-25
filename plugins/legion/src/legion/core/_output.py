@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 
-NO_ACCOUNTS = "No accounts yet. Run legion account add to see the tools."
+
+def no_accounts(command: str) -> str:
+    return f"No accounts yet. Run {command} account add to see the tools."
 
 
 def list_lines(section: str | None, rows: Sequence[Sequence[str]]) -> list[str]:

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from legion.core import _home
@@ -14,10 +14,10 @@ class LaunchRequest:
     account: str | None = None
     tool: str | None = None
     session_id: str | None = None
-    channels: tuple[str, ...] = ()
+    channels: list[str] = field(default_factory=list)
     no_channel: bool = False
     pairing: Pairing | None = None
-    arguments: tuple[str, ...] = ()
+    arguments: list[str] = field(default_factory=list)
 
     def check_channels(self) -> None:
         if self.pairing is not None and (self.channels or self.no_channel):

@@ -11,7 +11,6 @@ from legion.core._home import (
     footprint_index,
     full_path,
     home_path,
-    is_under,
     owner_path_safe,
     same_path,
 )
@@ -80,31 +79,21 @@ def _write(home: Path, data: FootprintIndex) -> None:
     atomic_write_bytes(index, (data.model_dump_json(by_alias=True, indent=2) + "\n").encode("utf-8"), keep_mode=False)
 
 
-def stored_path(home: Path, path: Path | str) -> str:
-    if str(path) == "user PATH":
-        return "user PATH"
-    full = full_path(home_path(str(path), home))
-    if is_under(full, home):
-        return "~/" + full.relative_to(full_path(home)).as_posix()
-    return str(full)
-
-
-def add(home: Path, kind: FootprintKind, path: Path | str, owner: str, key: str = "", value: str = "") -> None:
-    stored = stored_path(home, path)
+def add(home: Path, kind: FootprintKind, path: str, owner: str, key: str = "", value: str = "") -> None:
     with lock(home):
         data = read(home)
         for entry in data.entries:
-            if entry.kind == kind and same_path(Path(entry.path), Path(stored)) and entry.key == key and entry.value == value:
+            if entry.kind == kind and same_path(Path(entry.path), Path(path)) and entry.key == key and entry.value == value:
                 if owner not in entry.owners:
                     entry.owners.append(owner)
                     _write(home, data)
                 return
-        data.entries.append(Footprint(kind=kind, path=stored, key=key, value=value, owners=[owner]))
+        data.entries.append(Footprint(kind=kind, path=path, key=key, value=value, owners=[owner]))
         _write(home, data)
 
 
-def remove_exact(home: Path, kind: FootprintKind, path: Path | str, key: str, value: str) -> None:
-    target = full_path(home_path(str(path), home))
+def remove_exact(home: Path, kind: FootprintKind, path: str, key: str, value: str) -> None:
+    target = full_path(home_path(path, home))
     with lock(home):
         data = read(home)
         kept = [entry for entry in data.entries if entry.kind != kind or not same_path(full_path(home_path(entry.path, home)), target) or entry.key != key or entry.value != value]

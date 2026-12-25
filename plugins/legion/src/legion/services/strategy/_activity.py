@@ -133,7 +133,7 @@ def _read_state(state: Path) -> _read.StateFiles:
                 continue
             except OSError:
                 raise StrategyError(f"could not read {prefix + name}") from None
-    return files, folders
+    return _read.StateFiles(files, folders)
 
 
 def _hashes(files: dict[str, bytes]) -> dict[str, str]:
@@ -214,6 +214,12 @@ def _dirty_path(state: Path) -> str:
     return status[3:].partition("\0")[0]
 
 
+@dataclass(frozen=True)
+class PendingWrite:
+    tag: str
+    hashes: dict[str, str]
+
+
 @dataclass
 class StrategySession:
     state: Path
@@ -259,7 +265,7 @@ class StrategySession:
             raise StrategyError(f"read fresh: {since} is no longer in the activity log")
         return [entry for entry in entries if entry.tag >= since]
 
-    def begin_write(self, what: str, change: "Change", snapshot: "Snapshot") -> tuple[str, dict[str, str]]:
+    def begin_write(self, what: str, change: "Change", snapshot: "Snapshot") -> PendingWrite:
         assert self.activity is not None
         hashes = {path.relative_to(self.state).as_posix(): bytes_digest(data) for path, data in (change.companions | change.writes).items()}
         removed = snapshot.files.removed
@@ -277,7 +283,7 @@ class StrategySession:
         files = sorted(hashes.keys() | {path.as_posix() for path in removed})
         tag = self.next_tag()
         self.save_head(tag, Pending(tag=tag, by=self.author, what=what, files=files))
-        return tag, hashes
+        return PendingWrite(tag, hashes)
 
     def record_write(self, hashes: dict[str, str]) -> None:
         assert self.head.pending is not None
@@ -292,7 +298,7 @@ class StrategySession:
 
     def scan(self) -> None:
         self.state_files = _read_state(self.state)
-        hashes = _hashes(self.state_files[0])
+        hashes = _hashes(self.state_files.files)
         rows = self.activity.files if self.activity is not None else {}
         missing = self.activity is None
         changed = sorted(name for name in hashes.keys() | rows.keys() if name not in rows or hashes.get(name) != rows[name].hash)
@@ -464,7 +470,7 @@ def repair(repo: Path, stores: Stores, caller: GuardianLaunch | Callable[[], Gua
         else:
             tag = current.next_tag()
             current.save_head(tag, pending)
-            current.append(ActivityEntry(tag=tag, by=current.author, what="repaired by hand", files=pending.files), _hashes(_read_state(current.state)[0]))
+            current.append(ActivityEntry(tag=tag, by=current.author, what="repaired by hand", files=pending.files), _hashes(_read_state(current.state).files))
             count = len(pending.files)
         current.save_head(current.head.last)
         if not restart_log:
@@ -519,7 +525,7 @@ def goal_show_files(current: StrategySession, report: GoalShow) -> list[str]:
     if report.goal is None or current.state_files is None:
         return []
     base = f"goals/{report.goal.id}"
-    files = sorted(name for name in current.state_files[0] if os.path.normcase(name).startswith(os.path.normcase(base + "/")))
+    files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(base + "/")))
     files.append(f"{base}/milestones/order.json")
     files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
     return files

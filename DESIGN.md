@@ -18,7 +18,7 @@ flowchart LR
     Owner <-->|Telegram| Channel["Channel plugin or listener"]
     Channel <--> Overseer
 
-    subgraph Session["Overseer session (one per repository)"]
+    subgraph Session["Overseer session"]
         Hook["Session-start hook"] -.->|mode and context| Overseer["Overseer agent<br/>follows skills"]
     end
 
@@ -35,7 +35,7 @@ flowchart LR
 
 The brief, attachments and checkout supply everything a member needs ([member boundary](docs/design/members.md)).
 
-The owner opens the start page with `legion`. They choose a recent session or start a new one in a repository. The tool receives the Guardian’s supported channels. Where the tool provides a startup hook, it tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
+The owner opens the start page with `legion`. They choose a recent session or start a new one in any folder. The tool receives the Guardian’s supported channels. Where the tool provides a startup hook, it tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
 
 ## The parts
 
@@ -184,7 +184,7 @@ Each `~/.legion/guardians/<id>/` directory uses the same ID pattern as accounts.
 
 Guardian storage replaces character and notes only when the text tag still matches and keeps the file's UTF-8 BOM and CRLF line endings when present. Record edits retry against the latest `guardian.json` and can run with a missing profile. Deletion removes channel bindings first. It clears readable sessions belonging to the Guardian with `session.json` last, then clears the Guardian directory in place with `profile.md` last. Empty Guardian and session directories reserve their IDs.
 
-Every owner-facing message follows the awake Guardian’s profile for persona and tone, question and acknowledgement style, message length, format per medium and voice. The profile takes precedence over notes for those topics. The base context includes the Guardian’s profile and notes in full and gives one line per other Guardian. The Guardian listing carries file problems to the launcher, status and context. Guardian notes take precedence over global notes and follow the personal repository notes. The page tag covers the whole answer. The session’s completed base read excludes the section on other Guardians and the size warning, so peer edits leave the read current.
+Every owner-facing message follows the Guardian’s profile for persona and tone, question and acknowledgement style, message length, format per medium and voice. The profile takes precedence over notes for those topics. The base context includes the Guardian’s profile and notes in full and gives one line per other Guardian. The Guardian listing carries file problems to the launcher, status and context. Guardian notes take precedence over global notes and follow the personal repository notes. The page tag covers the whole answer. The session’s completed base read excludes the section on other Guardians and the size warning, so peer edits leave the read current.
 
 A Guardian can have several live sessions in any folder. The launcher verifies the Guardian and account, creates any new Guardian in an exclusive folder and publishes its profile after saving its details. It then records the session. It checks for the profile again after recording the session. Deletion clears the Guardian’s sessions before removing the profile. Registration precedes the launch note. It records the launcher PID, tool, account and launch ID. The watcher also checks the Guardian and repository key to keep the receiver with its launcher. Update and uninstall use the PID to stop the launcher. The registration stays until receiver shutdown. Member registrations keep their `member` marker on line four, and limits snapshots count those members across the home.
 

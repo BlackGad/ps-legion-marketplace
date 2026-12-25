@@ -33,7 +33,7 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 
 ## Colours
 
-A colour says what something is or how much attention it needs. Each kind of name has a colour of its own, the same on every page. Titles of work and topics are ordinary bright text, so they stand out.
+**Built** in the terminal with the colours for dark. A colour says what something is or how much attention it needs. Each kind of name has a colour of its own, the same on every page. Titles of work and topics are ordinary bright text, so they stand out.
 
 | Role | On dark | On light | Used for |
 | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ There are no rounded frames, circuit boards, chrome, strong gradients or realist
 
 ## A page in the terminal
 
-A page is a tool, not a picture of a command centre. The look belongs to its header, lines, pointer and states.
+**Built.** Each page uses the parts it needs. A page is a tool, not a picture of a command centre. The look belongs to its header, lines, pointer and states.
 
 ```text
 ◆ L E G I O N ═════════════════════════════════════════════════════════
@@ -398,7 +398,7 @@ New session / Which account should River use? ───────────�
 
 ### Actions
 
-What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
+**Built.** What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
 
 | Page | Actions |
 | --- | --- |

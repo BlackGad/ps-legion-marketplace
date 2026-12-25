@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import dataclass
 from functools import partial
 
 import click
@@ -16,22 +17,29 @@ from legion.core._output import error_line
 from legion.services.workers import _setup
 
 
-def apply_approved(changes: Plan, apply_command: str, binding: list[str], *, yes: bool, approval: str | None, errors: tuple[type[Exception], ...], remote: bool = False) -> int:
-    lines = [step.line for step in changes.steps]
-    fingerprint = hashlib.sha256(json.dumps([apply_command, *binding, *changes.notices, *lines]).encode()).hexdigest()
-    if remote:
-        return _apply_remote_plan(changes, f"{apply_command} --approval {fingerprint} --yes", yes=yes, changed=approval is not None and approval != fingerprint)
-    if changes.steps:
-        changes.notices.append(f"Apply with: {apply_command} --approval {fingerprint} --yes")
-    if approval is not None and approval != fingerprint:
-        click.echo(error_line("The add plan changed. Review the current plan before applying."), err=True)
-        for line in [*changes.notices, *lines]:
-            click.echo(line)
-        return 1
-    for step in changes.steps:
-        step.needs_yes = True
-        step.stop_on_failure = True
-    return apply(changes, yes=yes, errors=errors).exit_code
+@dataclass(frozen=True)
+class Approval:
+    yes: bool
+    fingerprint: str | None
+
+    def apply(self, changes: Plan, apply_command: str, binding: list[str], *, errors: tuple[type[Exception], ...], remote: bool = False) -> int:
+        lines = [step.line for step in changes.steps]
+        fingerprint = hashlib.sha256(json.dumps([apply_command, *binding, *changes.notices, *lines]).encode()).hexdigest()
+        changed = self.fingerprint is not None and self.fingerprint != fingerprint
+        command = f"{apply_command} --approval {fingerprint} --yes"
+        if remote:
+            return _apply_remote_plan(changes, command, yes=self.yes, changed=changed)
+        if changes.steps:
+            changes.notices.append(f"Apply with: {command}")
+        if changed:
+            click.echo(error_line("The add plan changed. Review the current plan before applying."), err=True)
+            for line in [*changes.notices, *lines]:
+                click.echo(line)
+            return 1
+        for step in changes.steps:
+            step.needs_yes = True
+            step.stop_on_failure = True
+        return apply(changes, yes=self.yes, errors=errors).exit_code
 
 
 def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool) -> int:

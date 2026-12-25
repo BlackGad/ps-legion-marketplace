@@ -5,10 +5,10 @@ import re
 import stat
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
-from os import fstat, utime
+from os import utime
 from os.path import lexists
 from pathlib import Path
 from uuid import uuid4
@@ -90,15 +90,15 @@ class SessionStore:
                 continue
             session = Session(session_id, guardian, datetime.now(UTC))
             try:
-                self._write_session(session, verify=None)
+                self._write_session(session)
                 conversation = self.create_conversation(session_id, tool, account, folder, open_chat=open_chat, thread=thread)
-                return replace(session, conversations=(conversation,))
+                return replace(session, conversations=[conversation])
             except (OSError, ValueError):
                 self._remove_unstarted_session(session_id)
                 raise
         raise ValueError("no short session IDs available")
 
-    def _save_session(self, session: Session, *, previous: bytes) -> None:
+    def _write_session(self, session: Session, *, previous: bytes | None = None) -> None:
         path = self._record_path(session.id, "session.json")
 
         def unchanged() -> bool:
@@ -106,10 +106,6 @@ class SessionStore:
                 return path.read_bytes() == previous
             return False
 
-        self._write_session(session, verify=unchanged)
-
-    def _write_session(self, session: Session, *, verify: Callable[[], bool] | None) -> None:
-        path = self._record_path(session.id, "session.json")
         if not path.parent.is_dir():
             raise ValueError(f"session {session.id} is missing")
         data = {
@@ -120,7 +116,7 @@ class SessionStore:
             "title_by_owner": session.title_by_owner,
             "pinned": session.pinned,
         }
-        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
+        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=unchanged if previous is not None else None)
 
     def edit_session(self, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
         while True:
@@ -129,7 +125,7 @@ class SessionStore:
             if updated == snapshot.session:
                 return None
             try:
-                retry_busy(partial(self._save_session, updated, previous=snapshot.data))
+                retry_busy(partial(self._write_session, updated, previous=snapshot.data))
             except FileChangedError:
                 continue
             return updated
@@ -162,9 +158,8 @@ class SessionStore:
             self.discard_unstarted_conversation(session.id, session.conversations[0])
 
     def _remove_unstarted_session(self, session_id: str) -> None:
-        record = self._record_path(session_id, "session.json")
-        clear_folder(record.parent, last=record.name)
-        record.parent.rmdir()
+        self.delete(session_id)
+        (self.sessions_folder() / session_id).rmdir()
 
     def read(self, session_id: str, *, warn: Callable[[str], None] | None = None) -> Session:
         session = self._read_session_snapshot(session_id).session
@@ -228,52 +223,18 @@ class SessionStore:
             raise ValueError("invalid conversation ID")
         return self._record_path(session_id, f"conversations/{conversation_id}.json")
 
-    def _conversations(self, session_id: str, warn: Callable[[str], None] | None) -> tuple[Conversation, ...]:
+    def _conversations(self, session_id: str, warn: Callable[[str], None] | None) -> list[Conversation]:
         folder = self._record_path(session_id, "conversations")
         conversations = []
         for path in folder.glob("*.json"):
             try:
-                conversations.append(self.read_conversation(session_id, path.stem))
+                conversations.append(Conversation.read(self._conversation_path(session_id, path.stem)))
             except FileNotFoundError:
                 continue
             except (OSError, ValueError, OverflowError, RecursionError):
                 if warn is not None:
                     warn(f"session {session_id} conversation record is unreadable; check or restore {path}")
-        return tuple(sorted(conversations, key=lambda item: (item.last_activity, item.created, item.id), reverse=True))
-
-    def read_conversation(self, session_id: str, conversation_id: str) -> Conversation:
-        path = self._conversation_path(session_id, conversation_id)
-        return self._read_conversation(path)
-
-    def _read_conversation(self, path: Path) -> Conversation:
-        conversation_id = path.stem
-        with retry_busy(lambda: path.open("rb")) as record:
-            used_at = datetime.fromtimestamp(fstat(record.fileno()).st_mtime, UTC)
-            data = json.load(record)
-        match data:
-            case {
-                "id": str(identifier),
-                "account": str(account),
-                "tool": str(tool),
-                "folder": str(folder),
-                "created": str(created),
-                "thread": str(thread),
-                "open_launch_id": str(open_launch_id),
-            } if identifier == conversation_id:
-                pass
-            case _:
-                raise ValueError("invalid conversation record")
-        created_at = datetime.fromisoformat(created)
-        if not tool or not Path(folder).is_absolute() or created_at.tzinfo is None:
-            raise ValueError("invalid conversation record")
-        if (open_launch_id and not LAUNCH_ID_PATTERN.fullmatch(open_launch_id)) or not (account or open_launch_id):
-            raise ValueError("invalid conversation record")
-        return Conversation(conversation_id, account, tool, Path(folder), created_at, used_at, thread, open_launch_id)
-
-    def _write_conversation(self, path: Path, conversation: Conversation, *, verify: Callable[[], bool]) -> None:
-        data = asdict(conversation) | {"folder": str(conversation.folder), "created": conversation.created.isoformat()}
-        del data["last_activity"]
-        retry_busy(lambda: atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify))
+        return sorted(conversations, key=lambda item: (item.last_activity, item.created, item.id), reverse=True)
 
     def create_conversation(self, session_id: str, tool: str, account: str, folder: Path, *, open_chat: bool = False, thread: str = "") -> Conversation:
         record = self._record_path(session_id, "session.json")
@@ -282,12 +243,13 @@ class SessionStore:
         now = datetime.now(UTC)
         conversation = Conversation(uuid4().hex, account, tool, resolve_directory(folder), now, now, thread, uuid4().hex if open_chat else "")
         path = self._conversation_path(session_id, conversation.id)
-        self._write_conversation(path, conversation, verify=record.is_file)
+        conversation.write(path, verify=record.is_file)
         return replace(conversation, last_activity=datetime.fromtimestamp(path.stat().st_mtime, UTC))
 
     def discard_unstarted_conversation(self, session_id: str, conversation: Conversation) -> None:
         with suppress(FileNotFoundError):
-            if self.read_conversation(session_id, conversation.id) == conversation:
+            path = self._conversation_path(session_id, conversation.id)
+            if Conversation.read(path) == conversation:
                 self._conversation_path(session_id, conversation.id).unlink(missing_ok=True)
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
@@ -298,8 +260,8 @@ class SessionStore:
     def save_conversation_thread(self, session_id: str, conversation_id: str, thread: str) -> None:
         path = self._conversation_path(session_id, conversation_id)
         with suppress(FileNotFoundError):
-            conversation = self._read_conversation(path)
-            self._write_conversation(path, replace(conversation, thread=thread), verify=path.is_file)
+            conversation = replace(Conversation.read(path), thread=thread)
+            conversation.write(path, verify=path.is_file)
 
     def rename_session(self, prefix: str, title: str, *, list_command: str = "legion session list", by_owner: bool = True) -> Session | None:
         validate_title(title)
@@ -337,9 +299,14 @@ class SessionStore:
     def read_handoff(self, session_id: str) -> SessionHandoff:
         path = self._handoff_path(session_id)
 
+        def read() -> bytes:
+            self._check_handoff_file(path)
+            with path.open("rb") as stream:
+                return stream.read(_HANDOFF_MAX_BYTES + 1)
+
         text = None
         try:
-            data = self._read_handoff_bytes(session_id, limit=_HANDOFF_MAX_BYTES + 1)
+            data = retry_busy(read)
             text = data.decode("utf-8")
             _check_size(data)
             if not text:
@@ -388,13 +355,3 @@ class SessionStore:
         except (OSError, ValueError):
             raise ValueError(f"Could not save the handoff at {path}. Check that the session folder and file are writable and free of links.") from None
         return {HANDOFF_FILE: text_tag(text)}
-
-    def _read_handoff_bytes(self, session_id: str, *, limit: int = -1) -> bytes:
-        path = self._handoff_path(session_id)
-
-        def read() -> bytes:
-            self._check_handoff_file(path)
-            with path.open("rb") as stream:
-                return stream.read(limit)
-
-        return retry_busy(read)

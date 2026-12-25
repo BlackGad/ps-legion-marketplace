@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from unicodedata import category
 
@@ -48,7 +48,7 @@ class Session:
     title: str | None = None
     title_by_owner: bool = False
     pinned: bool = False
-    conversations: tuple[Conversation, ...] = ()
+    conversations: list[Conversation] = field(default_factory=list)
 
     @property
     def latest(self) -> Conversation | None:

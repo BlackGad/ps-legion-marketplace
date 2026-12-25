@@ -33,7 +33,7 @@ class LaunchPlan:
     thread: str = ""
     new_conversation: bool = False
     channels: dict[str, str] = field(default_factory=dict)
-    required_channels: tuple[str, ...] = ()
+    required_channels: list[str] = field(default_factory=list)
     pairing: Pairing | None = None
     launch_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
@@ -66,10 +66,10 @@ def build_plan(
 ) -> LaunchPlan:
     saved = conversation.thread if conversation else ""
     resume_plan = _session_plan(agent, saved, home) if session_id else None
-    required_channels = () if request.pairing is not None else request.channels
+    required_channels = [] if request.pairing is not None else request.channels
     channels = required_channels
     if not request.no_channel and request.pairing is None:
-        channels = (*channels, *default_channels(settings, agent, guardian))
+        channels = [*channels, *default_channels(settings, agent, guardian)]
     tool = get_tool(agent.tool)
     thread, arguments = resume_plan if resume_plan is not None else _session_plan(agent, "", home)
     new_conversation = bool(session_id) and not (saved and thread == saved and arguments)

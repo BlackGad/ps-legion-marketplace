@@ -188,7 +188,7 @@ class KnowledgePlanner:
         if command is None:
             raise LifecycleError(f"{entry.id} command is missing")
         tool = entry.model_copy(update={"command": command})
-        return _plugins.install(tool, folder, _plugins.Source(pin.source, pin.tag), say, pin=pin, target=target, prepared=prepared)[1]
+        return _plugins.install(tool, folder, _plugins.Source(pin.source, pin.tag), say, pin=pin, target=target, prepared=prepared).summary
 
 
 def _wiki_removal_error(error: Exception) -> LifecycleError:

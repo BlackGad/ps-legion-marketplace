@@ -5,8 +5,7 @@ from typing import Annotated, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from legion.reports._backlog import BacklogReport
-from legion.reports._goals import GoalsReport
+from legion.reports._strategy import StrategyReport
 from legion.core._home import checked_home, legion_home
 from legion.core._launch_record import GuardianLaunch
 from legion.core._strategy_models import ActivityLog
@@ -32,8 +31,7 @@ ROADMAP_WRITES: dict[str, Group] = {"goals_write": "goals", "backlog_write": "ba
 async def _read_strategy(
     home: Path | None,
     launch: GuardianLaunch | None,
-    group: str,
-    report: type[GoalsReport] | type[BacklogReport],
+    group: Group,
     action: str,
     identifier: str | None,
     all_items: bool,
@@ -48,7 +46,7 @@ async def _read_strategy(
     selected_home = await finish_in_thread(lambda: checked_home(home))
 
     async def produce() -> dict[str, object]:
-        reading = await finish_in_thread(lambda: report(folder, all_items, identifier, home=selected_home).read())
+        reading = await finish_in_thread(lambda: StrategyReport(group, folder, all_items, identifier, home=selected_home).read())
         return reading.data.model_dump(mode="json", by_alias=True)
 
     scope = [action, identifier, all_items, await folder_key_of(folder), page_launch(launch)]
@@ -70,7 +68,7 @@ def add_roadmap_tools(server: FastMCP, home: Path | None) -> None:
         tag: str | None = None,
         max_tokens: PageBudget = None,
     ) -> dict[str, object] | Page:
-        return await _read_strategy(home, ctx.launch, "goals", GoalsReport, action, id, all, repo, page, tag, max_tokens)
+        return await _read_strategy(home, ctx.launch, "goals", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="List the backlog, or show one item by id, with the tag of each file read. all=true adds closed items from history.",
@@ -86,7 +84,7 @@ def add_roadmap_tools(server: FastMCP, home: Path | None) -> None:
         tag: str | None = None,
         max_tokens: PageBudget = None,
     ) -> dict[str, object] | Page:
-        return await _read_strategy(home, ctx.launch, "backlog", BacklogReport, action, id, all, repo, page, tag, max_tokens)
+        return await _read_strategy(home, ctx.launch, "backlog", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
