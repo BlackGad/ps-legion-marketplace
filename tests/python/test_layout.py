@@ -38,8 +38,8 @@ def test_core_services_and_console_import_only_lower_layers() -> None:
     entry_points = ("legion.cli", "legion.hook", "legion.host", "legion.mcp")
     below_console = ("legion.services", *entry_points)
     for layer, forbidden in (
-        ("core", ("legion.console", *below_console)),
-        ("services", ("legion.console", *entry_points)),
+        ("core", ("legion.console", "legion.reports", *below_console)),
+        ("services", ("legion.console", "legion.reports", *entry_points)),
         ("console", below_console),
     ):
         for source in (PACKAGE / layer).rglob("*.py"):

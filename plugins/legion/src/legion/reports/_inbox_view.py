@@ -8,7 +8,7 @@ from legion.console import (
     Section,
     View,
 )
-from legion.core._output import safe_text
+from legion.core._text import safe_text
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post._inbox_models import InboxLetter, InboxListing, InboxRow
 from legion.services.post._mailbox import Mailbox

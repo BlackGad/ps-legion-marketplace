@@ -30,7 +30,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
-from legion.core._output import safe_text
+from legion.core._text import safe_text
 from legion.host._post_client import PostClient
 from legion.host._post_refusal import PostRefusalError
 from legion.services.guardians._guardian_store import GuardianStore

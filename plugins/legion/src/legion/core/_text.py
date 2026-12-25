@@ -4,10 +4,15 @@ import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from unicodedata import category
 
 
 def text_tag(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
+
+
+def safe_text(text: str) -> str:
+    return "".join(" " if char == "\t" or category(char) == "Zs" else char if char.isprintable() or char == "\u200d" else char.encode("unicode_escape").decode("ascii") for char in text)
 
 
 OVERRIDES_HEADING = "Overrides"

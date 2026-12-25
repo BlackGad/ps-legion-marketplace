@@ -12,7 +12,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core._output import safe_text
+from legion.core._text import safe_text
 from legion.services.post import PostError
 
 

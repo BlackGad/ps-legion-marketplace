@@ -6,7 +6,7 @@ from uuid import uuid4
 from legion.console import DangerBox, Section, View
 from legion.console._page import Page, confirm_danger
 from legion.core._home import owner_path_safe
-from legion.core._output import safe_text
+from legion.core._text import safe_text
 from legion.host._post_client import PostClient
 from legion.services.post._part import Part
 
