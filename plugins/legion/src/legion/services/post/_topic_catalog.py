@@ -403,6 +403,10 @@ class TopicCatalog:
     def addresses(self, channel: str | None = None) -> Addresses:
         with self.index.connection() as db:
             topics = self.topics(db, channel=channel)
+        return self.addresses_of(topics)
+
+    def addresses_of(self, topics: list[SavedTopic]) -> Addresses:
+        # Which Guardians and folders that these topics name exist now.
         guardians: dict[str, bool | None] = {}
         repositories: set[Path] = set()
         for item in topics:

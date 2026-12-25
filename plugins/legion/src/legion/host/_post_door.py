@@ -61,7 +61,7 @@ from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
 # How long the lines beside the letters may take, counted once the caller is known.
-_OPTIONAL_SECONDS = 0.5
+_OPTIONAL_SECONDS = 0.25
 
 
 async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:

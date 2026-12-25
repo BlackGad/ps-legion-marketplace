@@ -457,9 +457,9 @@ def test_context_reports_stopped_post_and_a_slow_reply(tmp_path: Path, monkeypat
     def context() -> str:
         return str(asyncio.run(read_context(stores, launch, None, 1, None, None)))
 
-    def slow_http(timeout: float) -> httpx.Client:
+    def slow_http(_timeout: float) -> httpx.Client:
         def slow(_request: httpx.Request) -> httpx.Response:
-            Event().wait(timeout * 2)  # wait-ok: simulate a Post reply past the context deadline
+            Event().wait(0.75)  # wait-ok: a stalled service may cost a context call half a second
             return httpx.Response(200, json="Late mail")
 
         return httpx.Client(transport=httpx.MockTransport(slow))
