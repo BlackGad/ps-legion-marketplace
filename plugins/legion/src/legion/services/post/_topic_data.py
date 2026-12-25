@@ -1,4 +1,5 @@
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from pydantic import (
 
 from legion.core._home import same_path
 from legion.services.post._clean_text import one_line, short_name
+from legion.services.post._error import PostError
 from legion.services.post._receipts import RECEIPT_SECONDS
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
@@ -104,6 +106,22 @@ class Channel(PostData):
     def shown_menu(self) -> list[ProgramMenuItem]:
         return [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu] if self.has_menu else []
 
+    def validate_configuration(self, *, check_mode: bool = True) -> None:
+        if not self.capabilities.modes or not (self.capabilities.incoming or self.capabilities.outgoing):
+            raise PostError("A channel needs a direction and mode")
+        if check_mode and self.mode not in self.capabilities.modes:
+            raise PostError("The channel cannot use that mode")
+
+    def supports(self, purpose: str) -> bool:
+        caps = self.capabilities
+        if self.mode not in caps.modes:
+            return False
+        if purpose == "talk":
+            return bool(caps.incoming and caps.outgoing)
+        if purpose == "follow":
+            return bool(caps.outgoing)
+        return bool(caps.incoming)
+
 
 class Topic(PostData):
     id: str | None = None
@@ -116,6 +134,16 @@ class Topic(PostData):
 
     def allows(self, guardian: str, repository: Path | None) -> bool:
         return (self.guardians is None or guardian in self.guardians) and (self.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.repositories)))
+
+    def validate_purpose(self) -> None:
+        guardians = self.guardians
+        repositories = self.repositories
+        if self.purpose == "talk" and (guardians is None or len(guardians) > 1 or (repositories is not None and len(repositories) > 1) or self.what_to_send or self.what_comes_in):
+            raise PostError("A talk topic needs one Guardian and any or one repository")
+        if self.purpose == "follow" and self.what_comes_in:
+            raise PostError("A follow topic cannot take messages in")
+        if self.purpose == "leave" and (guardians is not None or repositories is None or len(repositories) > 1 or self.what_to_send):
+            raise PostError("A repository topic needs one repository")
 
 
 class OrderConsent(PostData):
@@ -262,11 +290,33 @@ class ChannelEnds:
     def ids(self) -> frozenset[str | None]:
         return frozenset(topic.id for topic in [*self.deleted, *self.stopped])
 
+    @classmethod
+    def between(cls, old: Channel, new: Channel, topics: Sequence[Topic]) -> "ChannelEnds":
+        deleted = [topic for topic in topics if topic.id is not None] if old.mode != "simple" and new.mode == "simple" else []
+        stopped = [topic for topic in topics if (new.mode == "topics" or topic.id is None) and topic.purpose and old.supports(topic.purpose) and not new.supports(topic.purpose)]
+        return cls(deleted, stopped)
+
 
 @dataclass(frozen=True)
 class ReadyEntry:
     id: str
     due: float
+
+
+@dataclass(frozen=True)
+class Addresses:
+    guardians: dict[str, bool | None]
+    repositories: frozenset[Path]
+    revisions: frozenset[str]
+
+
+class TopicStatus(Topic):
+    stopped: bool
+    reason: str | None
+    command_waiting: bool
+    orders: bool = False  # The owner can give orders here.
+    orders_at: float | None = None  # When the owner allowed it.
+    revision: str = ""  # Changes with anything that the owner is shown before allowing orders.
 
 
 @dataclass(frozen=True)
@@ -296,3 +346,41 @@ class SavedTopic:
     @property
     def ref(self) -> TopicRef:
         return TopicRef(channel=self.channel.id, id=self.topic.id, name=self.topic.name)
+
+    @property
+    def active(self) -> bool:
+        return self.stopped_reason is None
+
+    @property
+    def stopped_reason(self) -> str | None:
+        topic = self.topic
+        if topic.purpose is None:
+            return "Nobody reads this topic"
+        if not self.channel.supports(topic.purpose):
+            return self._switch_on(topic.purpose)
+        if topic.guardians == frozenset():
+            return "This topic needs a Guardian"
+        if topic.repositories == frozenset():
+            return "This topic needs a repository"
+        return None
+
+    def _switch_on(self, purpose: str) -> str:
+        # What the owner has to switch on for the channel to carry the purpose again.
+        channel = self.channel
+        caps = channel.capabilities
+        if channel.binding:
+            return "Choose a supported mode" if channel.mode not in caps.modes else "The skill cannot carry this purpose"
+        if channel.mode not in caps.modes:
+            return f"Switch on the {channel.mode} mode"
+        directions = []
+        if purpose in {"talk", "leave"} and not caps.incoming:
+            directions.append("To Legion")
+        if purpose in {"talk", "follow"} and not caps.outgoing:
+            directions.append("From Legion")
+        return f"Switch on something under {' and '.join(directions)}"
+
+    def usable(self, addresses: Addresses, guardian: str | None = None, repository: Path | None = None) -> bool:
+        topic = self.topic
+        return (topic.guardians is None or any(addresses.guardians.get(name) and (guardian is None or name == guardian) for name in topic.guardians)) and (
+            topic.repositories is None or any(path in addresses.repositories and (repository is None or same_path(path, repository)) for path in topic.repositories)
+        )

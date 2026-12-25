@@ -393,14 +393,14 @@ def test_post_starts_fresh_after_a_format_change_without_pending_mail(tmp_path: 
         letter = send(post)
         post.take(_FIRST, letter)
         post.finish(_FIRST, letter)
-        post.catalog.save_channel(Channel(id="demo", name="Demo", mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))))
+        post.channels.save_channel(Channel(id="demo", name="Demo", mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))))
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
         db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
     pack = storage(tmp_path) / f"pack-{letter}"
     assert pack.is_dir()
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         assert not post.inbox_envelopes(finished=True)
-        assert not post.catalog.channel_list()
+        assert not post.channels.channel_list()
         assert not pack.exists()
         assert send(post) != letter
 

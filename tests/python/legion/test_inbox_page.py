@@ -315,7 +315,7 @@ def test_topic_letter_is_visible_on_pages_and_in_json(
     add_channel(post, "example")
     repo = inbox.client.home / "project"
     repo.mkdir()
-    post.catalog.save_topic("example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
+    post.topics.save_topic("example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
     channel = TestChannel(post, "example")
     channel.establish_topics()
     message = OutsideMessage(id="reports-1", topic="bug", writer="owner", place="paired", sender="Site forms", written_at=datetime.now(UTC).timestamp())

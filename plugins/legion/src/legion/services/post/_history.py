@@ -1,33 +1,39 @@
 import sqlite3
 from collections.abc import Callable
+from typing import TypedDict
 
+from legion.services.post._channels import Channels
 from legion.services.post._entries import FAILURE_TEXT, Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
 from legion.services.post._queue import Queue
-from legion.services.post._topic_catalog import (
-    Addresses,
-    TopicCatalog,
-)
+from legion.services.post._topic_data import Addresses
 from legion.services.post._topic_data import (
     Command,
     Entry,
     FailedEmoji,
 )
+from legion.services.post._topics import Topics
+
+
+class ReceiptCounts(TypedDict):
+    failed: int
+    unconfirmed: int
 
 
 class History:
-    def __init__(self, index: MailIndex, catalog: TopicCatalog, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, channels: Channels, topics: Topics, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
-        self.catalog = catalog
+        self.channels = channels
+        self.topics = topics
         self.clock = clock
         self.entries = entries
         self.queue = queue
 
     def settled(self, channel: str) -> list[Entry]:
-        addresses = self.catalog.addresses(channel)
+        addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
-            topics = {item.topic.id or "": item for item in self.catalog.refresh(db, addresses, channel=channel)}
+            topics = {item.topic.id or "": item for item in self.topics.refresh(db, addresses, channel=channel)}
             rows = db.execute(
                 """SELECT * FROM entries WHERE channel = ? AND settled IS NOT NULL AND superseded IS NULL
                          AND (kind != 'command' OR NOT EXISTS (SELECT 1 FROM entries AS newer WHERE newer.channel = entries.channel
@@ -38,13 +44,14 @@ class History:
             return [self.entries.view(row, topics.get(row["topic"])) for row in rows]
 
     @staticmethod
-    def counts(db: sqlite3.Connection, guardian: str) -> dict[str, int]:
-        rows = db.execute(
-            """SELECT outcome, count(*) AS total FROM entries
-               WHERE guardian = ? AND settled IS NOT NULL AND outcome IN ('failed', 'unconfirmed') AND superseded IS NULL GROUP BY outcome""",
+    def counts(db: sqlite3.Connection, guardian: str) -> ReceiptCounts:
+        row = db.execute(
+            """SELECT count(*) FILTER (WHERE outcome = 'failed') AS failed,
+                      count(*) FILTER (WHERE outcome = 'unconfirmed') AS unconfirmed
+               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND outcome IN ('failed', 'unconfirmed') AND superseded IS NULL""",
             [guardian],
-        )
-        return {row["outcome"]: row["total"] for row in rows}
+        ).fetchone()
+        return {"failed": row["failed"], "unconfirmed": row["unconfirmed"]}
 
     def failed_emojis(self, guardian: str, wait: float) -> list[FailedEmoji]:
         # The same entries that `counts` calls failed.
@@ -60,7 +67,7 @@ class History:
             return [FailedEmoji(letter_id=row["letter_id"], emoji=row["emoji"], reason=self.entries.failure(row, self.entries.result(row))) for row in rows]
 
     def resend(self, channel: str, entry_id: str) -> None:
-        addresses = self.catalog.addresses(channel)
+        addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
             row = db.execute(
                 """SELECT rowid, * FROM entries WHERE id = ? AND channel = ? AND outcome = 'failed'
@@ -73,11 +80,11 @@ class History:
                 self._repeat_message(db, row, addresses)
             else:
                 self._repeat_command(db, row)
-        self.catalog.signal(channel)
+        self.entries.signal(channel)
 
     def _repeat_message(self, db: sqlite3.Connection, row: sqlite3.Row, addresses: Addresses) -> None:
         channel, at = row["channel"], self.clock()
-        topics = {item.topic.id or "": item for item in self.catalog.refresh(db, addresses, channel=channel)}
+        topics = {item.topic.id or "": item for item in self.topics.refresh(db, addresses, channel=channel)}
         # A new entry ID, so a program does not take the message for the one that failed.
         entry_id = self.entries.insert(
             db,
@@ -99,7 +106,7 @@ class History:
             ),
         )
         copy = db.execute("SELECT * FROM entries WHERE id = ?", [entry_id]).fetchone()
-        self.queue.check(db, copy, at, topics.get(row["topic"]), addresses, self.catalog.channel(db, channel))
+        self.queue.check(db, copy, at, topics.get(row["topic"]), addresses, self.channels.channel(db, channel))
         refused = db.execute("SELECT failure_code FROM entries WHERE id = ?", [entry_id]).fetchone()["failure_code"]
         if refused is not None:
             raise PostError(f"Not sent. {FAILURE_TEXT[refused]}", code="conflict")
@@ -113,8 +120,8 @@ class History:
         ).fetchone():
             raise PostError("Choose the latest failed command", code="conflict")
         command = Command.model_validate_json(row["command"])
-        topic = self.catalog.topic(db, channel, command.topic)
-        config = self.catalog.channel(db, channel)
+        topic = self.topics.topic(db, channel, command.topic)
+        config = self.channels.channel(db, channel)
         if config is None or not self.queue.command_allowed(config, command, topic):
             raise PostError("The channel cannot carry this command")
         if command.kind == "menu_update":

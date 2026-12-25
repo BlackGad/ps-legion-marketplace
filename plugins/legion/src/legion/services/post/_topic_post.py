@@ -8,7 +8,7 @@ from pathlib import Path
 from legion.core._home import resolve_directory
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
-from legion.services.post._history import History
+from legion.services.post._history import History, ReceiptCounts
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
@@ -17,8 +17,8 @@ from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPT_SECONDS, fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
-from legion.services.post._topic_catalog import Addresses, TopicCatalog
 from legion.services.post._topic_data import (
+    Addresses,
     Filters,
     FilterText,
     Message,
@@ -26,39 +26,37 @@ from legion.services.post._topic_data import (
     SendReceipt,
     SkippedTopic,
 )
+from legion.services.post._topics import Topics
 
 
 class TopicPost:
-    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], history: History, entries: Entries) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, topics: Topics, clock: Callable[[], float], history: History, entries: Entries) -> None:
         self.index = index
         self.files = files
-        self.catalog = catalog
+        self.topics = topics
         self.clock = clock
         self.history = history
         self.entries = entries
 
     # Only reads, so a session's context never holds up a writer.
     def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
-        repository = self.catalog.repository(place)
+        repository = self.topics.repository(place)
         with self.index.connection(wait=wait) as db:
-            topics = self.catalog.topics(db)
-            return self.current(db, reader, repository, self.reachable(topics, self.catalog.addresses_of(topics), reader, repository))
+            topics = self.topics.list(db)
+            return self.current(db, reader, repository, self.reachable(topics, self.topics.addresses_of(topics), reader, repository))
 
     def filters(self, reader: Reader, place: Path | None) -> Filters:
-        repository = self.catalog.repository(place)
-        addresses = self.catalog.addresses()
+        repository = self.topics.repository(place)
+        addresses = self.topics.addresses()
         with self.index.transaction() as db:
-            topics = self.catalog.refresh(db, addresses)
+            topics = self.topics.refresh(db, addresses)
             return self.current(db, reader, repository, self.reachable(topics, addresses, reader, repository))
 
     def reachable(self, topics: list[SavedTopic], addresses: Addresses, reader: Reader, repository: Path | None) -> list[SavedTopic]:
         return [
             item
             for item in topics
-            if item.topic.purpose in {"talk", "follow"}
-            and item.topic.allows(reader.guardian, repository)
-            and self.catalog.active(item)
-            and self.catalog.usable(item, addresses, reader.guardian, repository)
+            if item.topic.purpose in {"talk", "follow"} and item.topic.allows(reader.guardian, repository) and item.active and item.usable(addresses, reader.guardian, repository)
         ]
 
     def current(self, db: sqlite3.Connection, reader: Reader, repository: Path | None, topics: list[SavedTopic]) -> Filters:
@@ -88,12 +86,12 @@ class TopicPost:
         with self.index.connection() as db:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
-        repository = self.catalog.repository(message.repository)
-        addresses = self.catalog.addresses()
+        repository = self.topics.repository(message.repository)
+        addresses = self.topics.addresses()
         with self.index.transaction() as db:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
-            topics = self.catalog.refresh(db, addresses)
+            topics = self.topics.refresh(db, addresses)
             route = None
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
@@ -101,11 +99,12 @@ class TopicPost:
                 if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
                     return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, failed=current.failed, unconfirmed=current.unconfirmed)
-                counts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
+                counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
             else:
                 counts = self.history.counts(db, reader.guardian)
-                route = self.way_back(db, reader, message.reply_to, addresses)
+                original = held_letter(db, reader, message.reply_to)
+                route = self.topics.way_back(db, original, reader.guardian, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
                 if not carries(route.channel.capabilities.outgoing, manifest):
@@ -145,7 +144,7 @@ class TopicPost:
                     db.execute("UPDATE topics SET last_session = ? WHERE channel = ? AND id = ?", [reader.session, item.channel.id, topic])
             self.index.receipts.save(db, "topic", reader.guardian, message.id, digest, receipt.model_dump_json(), at=at)
         for channel in {item.channel.id for item in targets}:
-            self.catalog.signal(channel)
+            self.entries.signal(channel)
         return receipt
 
     def repeat(self, db: sqlite3.Connection, reader: Reader, message_id: str, digest: str, cutoff: float) -> SendReceipt | None:
@@ -154,9 +153,3 @@ class TopicPost:
             return None
         saved = json.loads(self.index.receipts.check("topic", row, digest))
         return SendReceipt.model_validate({key: value for key, value in saved.items() if key in SendReceipt.model_fields})
-
-    def way_back(self, db: sqlite3.Connection, reader: Reader, reply_to: str, addresses: Addresses) -> SavedTopic | None:
-        original = held_letter(db, reader, reply_to)
-        if original["source_channel"] is None:
-            return None
-        return self.catalog.way_back(db, original, reader.guardian, addresses)

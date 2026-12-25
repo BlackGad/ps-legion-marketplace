@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from legion.services.post._channels import Channels
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, envelope, insert_letter
 from legion.services.post._mailbox import Mailbox
@@ -16,14 +17,15 @@ from legion.services.post._queue import carries
 from legion.services.post._receipts import fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
-from legion.services.post._topic_catalog import Addresses, TopicCatalog
 from legion.services.post._topic_data import (
+    Addresses,
     CLOCK_SECONDS,
     Channel,
     OutsideMessage,
     OutsideReceipt,
     SavedTopic,
 )
+from legion.services.post._topics import Topics
 from legion.services.post._upload import Upload
 from legion.services.post.skill import Refusal
 
@@ -47,7 +49,8 @@ class ChannelMailbox:
         self,
         index: MailIndex,
         files: PackFiles,
-        catalog: TopicCatalog,
+        channels: Channels,
+        topics: Topics,
         clock: Callable[[], float],
         notice: LetterNotice,
         *,
@@ -56,7 +59,8 @@ class ChannelMailbox:
     ) -> None:
         self.index = index
         self.files = files
-        self.catalog = catalog
+        self.channels = channels
+        self.topics = topics
         self.clock = clock
         self.notice = notice
         self.messages_per_minute = messages_per_minute
@@ -88,7 +92,7 @@ class ChannelMailbox:
     def checked(self, db: sqlite3.Connection, channel: str, message: OutsideMessage | Refusal, revision: str | None, grant: ProgramGrant | None) -> Channel | None:
         if grant is not None:
             ProgramKeys.check(db, grant)
-        config = self.catalog.channel(db, channel)
+        config = self.channels.channel(db, channel)
         if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
             raise PostError("Channel not found", code="missing")
         if config.writer != message.writer or config.place != message.place:
@@ -108,7 +112,7 @@ class ChannelMailbox:
                 return OutsideReceipt(status="dropped")
             prepared = PackManifest.prepare(manifest)
             content = fingerprint(message.model_dump_json(), prepared.digest, *(file_ids or []))
-            item = self.catalog.topic(db, channel, message.topic)
+            item = self.topics.topic(db, channel, message.topic)
             choice = MenuChoice(manifest) if file_ids else MenuChoice.read(config, message, manifest)
             if prior := self.index.receipts.find(db, "channel", channel, message.id):
                 # A program still sends the whole multipart body.
@@ -136,7 +140,7 @@ class ChannelMailbox:
         revision: str | None = None,
         grant: ProgramGrant | None = None,
     ) -> OutsideReceipt:
-        addresses = self.catalog.addresses(channel)
+        addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
             config = self.checked(db, channel, message, revision, grant)
             if config is None:
@@ -144,8 +148,8 @@ class ChannelMailbox:
             at = self.clock()
             if prior := self.index.receipts.find(db, "channel", channel, message.id):
                 return self.repeat(prior, content)
-            self.catalog.refresh(db, addresses, channel=channel)
-            item = self.catalog.topic(db, channel, message.topic)
+            self.topics.refresh(db, addresses, channel=channel)
+            item = self.topics.topic(db, channel, message.topic)
             current = MenuChoice.read(config, message, manifest)
             self.check_message(db, config, message, manifest, at, item, current)
             written = message.written_at
@@ -198,7 +202,7 @@ class ChannelMailbox:
         recent = self.index.receipts.count_since(db, "channel", config.id, at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
-        if item is not None and choice.report is None and self.catalog.active(item) and (item.topic.purpose != "follow" or choice.item_message):
+        if item is not None and choice.report is None and item.active and (item.topic.purpose != "follow" or choice.item_message):
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",
                 [config.id, item.topic.id],
@@ -234,7 +238,7 @@ class ChannelMailbox:
     ) -> OutsideReceipt:
         manifest = choice.manifest
         follow = item.topic.purpose == "follow"
-        if not self.catalog.active(item) or not self.catalog.usable(item, addresses) or (follow and not choice.item_message):
+        if not item.active or not item.usable(addresses) or (follow and not choice.item_message):
             return _UNREAD
         repositories = item.topic.repositories or frozenset()
         # With none or several the letter has no address, and the owner gives it to a Guardian.

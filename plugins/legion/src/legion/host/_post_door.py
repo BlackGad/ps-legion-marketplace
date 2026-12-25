@@ -421,7 +421,7 @@ class PostDoor:
 
         def read() -> Filters:
             self.recheck(launch)
-            return self.require_post().topics.filters(self.reader(launch), place)
+            return self.require_post().topic_post.filters(self.reader(launch), place)
 
         return await self.work(read)
 
@@ -432,7 +432,7 @@ class PostDoor:
         @contextmanager
         def begin(body: TopicSubmission) -> Iterator[Upload]:
             nonlocal submitted
-            with self.require_post().topics.send(self.reader(launch), body, body.manifest) as submitted:
+            with self.require_post().topic_post.send(self.reader(launch), body, body.manifest) as submitted:
                 yield submitted.upload
 
         await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.recheck, launch))

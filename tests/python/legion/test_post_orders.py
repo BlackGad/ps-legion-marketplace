@@ -43,13 +43,13 @@ class Orders:
         self.clock = clock
         self.id = channel
         add_channel(post, channel)
-        post.catalog.save_topic(channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
+        post.topics.save_topic(channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
         self.channel = TestChannel(post, channel)
         self.channel.establish_topics()
         self.sent = 0
 
     def revision(self, topic: str | None = "talk") -> str:
-        [status] = [item for item in self.post.catalog.topic_statuses(self.id) if item.id == topic]
+        [status] = [item for item in self.post.topics.topic_statuses(self.id) if item.id == topic]
         return status.revision
 
     def grant(self) -> None:
@@ -215,7 +215,7 @@ def test_a_topic_that_moved_to_another_guardian_gives_no_advice_to_the_old_holde
     orders = Orders(post, clock)
     early = orders.write()
     post.take(_RIVER, early)
-    post.catalog.change_topic(orders.id, "talk", TopicChange(guardians=Pick(action="only", value="stone")))
+    post.topics.change_topic(orders.id, "talk", TopicChange(guardians=Pick(action="only", value="stone")))
     orders.allow()
 
     assert "write it again" not in (post.orders.check(_RIVER, early, None).answer or "")
@@ -292,8 +292,8 @@ def test_a_time_far_ahead_of_the_arrival_is_not_an_order(post: MailStore, clock:
 
 def test_a_program_clock_that_is_ahead_does_not_make_an_order_of_an_older_message(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
-    config = post.catalog.configuration("example")
-    post.catalog.save_channel(config.model_copy(update={"own_program": True}))
+    config = post.channels.configuration("example")
+    post.channels.save_channel(config.model_copy(update={"own_program": True}))
     clock.now += 120
     orders.grant()
     clock.now += 30
@@ -304,14 +304,14 @@ def test_a_program_clock_that_is_ahead_does_not_make_an_order_of_an_older_messag
 
 def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
-    config = post.catalog.configuration("example")
+    config = post.channels.configuration("example")
     capabilities = config.capabilities.model_copy(update={"incoming": frozenset({"text", "menu"})})
-    post.catalog.save_channel(config.model_copy(update={"capabilities": capabilities}))
-    post.catalog.change_channel("example", ChannelChange(menu=MenuChange(id="merge", add=True, command="merge", description="Merge", text="Merge it")))
+    post.channels.save_channel(config.model_copy(update={"capabilities": capabilities}))
+    post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", add=True, command="merge", description="Merge", text="Merge it")))
     orders.allow()
     assert orders.level(orders.write("/merge", menu="merge")) == "order"
     assert orders.level(orders.write("/merge", menu="merge", sender="Another person")) == "information"
-    post.catalog.change_channel("example", ChannelChange(menu=MenuChange(id="merge", text="Release it")))
+    post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", text="Release it")))
     clock.now += 60
     assert orders.level(orders.write("/merge", menu="merge")) == "owner_word"
     clock.now += 1
@@ -322,7 +322,7 @@ Act = Callable[[Orders, Path], None]
 
 
 def _topic(change: TopicChange) -> Act:
-    return lambda orders, _: orders.post.catalog.change_topic(orders.id, "talk", change)
+    return lambda orders, _: orders.post.topics.change_topic(orders.id, "talk", change)
 
 
 def _another_repository(orders: Orders, home: Path) -> None:
@@ -330,18 +330,18 @@ def _another_repository(orders: Orders, home: Path) -> None:
 
 
 def _pair_again(orders: Orders, _: Path) -> None:
-    config = orders.post.catalog.configuration(orders.id)
-    orders.post.catalog.save_channel(config.model_copy(update={"writer": "another"}))
+    config = orders.post.channels.configuration(orders.id)
+    orders.post.channels.save_channel(config.model_copy(update={"writer": "another"}))
 
 
 def _remove_channel(orders: Orders, _: Path) -> None:
-    assert orders.post.catalog.remove_channel(orders.id, frozenset({"talk"})) is None
+    assert orders.post.channels.remove_channel(orders.id, frozenset({"talk"})) is None
 
 
 def _switch_text_back(orders: Orders, on: bool) -> None:
     for value in ("files", "text"):
         switch = CapabilitySwitch(group="outgoing", value=value, on=on)
-        orders.post.catalog.change_channel(orders.id, ChannelChange(capability=switch, ends=frozenset({None, "talk"})))
+        orders.post.channels.change_channel(orders.id, ChannelChange(capability=switch, ends=frozenset({None, "talk"})))
 
 
 ENDS: dict[str, Act] = {
@@ -350,9 +350,9 @@ ENDS: dict[str, Act] = {
     "purpose": _topic(TopicChange(purpose="follow")),
     "pairing": _pair_again,
     "capability": lambda orders, _: _switch_text_back(orders, False),
-    "topic removed": lambda orders, _: orders.post.catalog.remove_topic(orders.id, "talk"),
+    "topic removed": lambda orders, _: orders.post.topics.remove_topic(orders.id, "talk"),
     "channel removed": _remove_channel,
-    "simple mode": lambda orders, _: orders.post.catalog.change_channel(orders.id, ChannelChange(mode="simple", ends=frozenset({"talk"}))),
+    "simple mode": lambda orders, _: orders.post.channels.change_channel(orders.id, ChannelChange(mode="simple", ends=frozenset({"talk"}))),
     "switched off": lambda orders, _: orders.post.orders.withdraw(orders.id, "talk"),
 }
 
@@ -404,7 +404,7 @@ def test_a_new_right_does_not_revive_old_orders(post: MailStore, clock: Clock, t
 def test_a_new_name_and_a_second_yes_keep_the_right(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
     _, taken, _ = open_orders(orders)
-    orders.post.catalog.change_topic("example", "talk", TopicChange(name="Releases"))
+    orders.post.topics.change_topic("example", "talk", TopicChange(name="Releases"))
     orders.allow()
     assert orders.level(taken) == "order"
     assert orders.allowed(taken)
@@ -413,8 +413,8 @@ def test_a_new_name_and_a_second_yes_keep_the_right(post: MailStore, clock: Cloc
 def test_a_new_key_turns_open_orders_into_information_and_keeps_the_right(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
     other = Orders(post, clock, channel="other")
-    config = post.catalog.configuration("example")
-    post.catalog.save_channel(config.model_copy(update={"own_program": True}))
+    config = post.channels.configuration("example")
+    post.channels.save_channel(config.model_copy(update={"own_program": True}))
     new, taken, done = open_orders(orders)
     other.allow()
     elsewhere = other.write()
@@ -441,16 +441,16 @@ Change = Callable[[MailStore, Path], None]
 
 
 def _outside(change: TopicChange) -> Change:
-    return lambda post, _: post.catalog.change_topic("example", None, change)
+    return lambda post, _: post.topics.change_topic("example", None, change)
 
 
 def _channel(change: ChannelChange) -> Change:
-    return lambda post, _: post.catalog.change_channel("example", change)
+    return lambda post, _: post.channels.change_channel("example", change)
 
 
 SHOWN: dict[str, Change] = {
     "mode": _channel(ChannelChange(mode="simple", ends=frozenset({"talk"}))),
-    "pairing": lambda post, _: post.catalog.save_channel(post.catalog.configuration("example").model_copy(update={"writer": "another"})),
+    "pairing": lambda post, _: post.channels.save_channel(post.channels.configuration("example").model_copy(update={"writer": "another"})),
     "capability": _channel(ChannelChange(capability=CapabilitySwitch(group="incoming", value="files", on=False))),
     "guardian": _outside(TopicChange(guardians=Pick(action="only", value="stone"))),
     "repository": lambda post, home: _outside(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(post, home),
@@ -462,37 +462,37 @@ SHOWN: dict[str, Change] = {
 @pytest.mark.parametrize("change", SHOWN)
 def test_a_yes_to_what_another_window_changed_switches_nothing_on(post: MailStore, clock: Clock, tmp_path: Path, change: str) -> None:
     orders = Orders(post, clock)
-    post.catalog.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
+    post.topics.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
     seen = orders.revision(None)
     SHOWN[change](post, tmp_path)
     with pytest.raises(PostError, match="Nothing was switched on") as refused:
         post.orders.allow("example", None, seen)
     assert refused.value.code == "conflict"
-    assert not any(topic.orders for topic in post.catalog.topic_statuses("example"))
+    assert not any(topic.orders for topic in post.topics.topic_statuses("example"))
 
 
 @pytest.mark.parametrize("mode", ["simple", "topics"])
 def test_a_change_of_mode_ends_the_right_outside_the_topics(post: MailStore, clock: Clock, mode: Literal["simple", "topics"]) -> None:
     orders = Orders(post, clock)
     before: Literal["simple", "topics"] = "topics" if mode == "simple" else "simple"
-    post.catalog.change_channel("example", ChannelChange(mode=before, ends=frozenset({"talk"})))
-    post.catalog.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
+    post.channels.change_channel("example", ChannelChange(mode=before, ends=frozenset({"talk"})))
+    post.topics.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
     post.orders.allow("example", None, orders.revision(None))
     clock.now += 61
     message = orders.message().model_copy(update={"topic": None})
     order = orders.bring(message)
     assert orders.level(order) == "order"
-    post.catalog.change_channel("example", ChannelChange(mode=mode, ends=frozenset({"talk"})))
+    post.channels.change_channel("example", ChannelChange(mode=mode, ends=frozenset({"talk"})))
     assert orders.level(order) == "information"
-    assert not any(topic.orders for topic in post.catalog.topic_statuses("example"))
+    assert not any(topic.orders for topic in post.topics.topic_statuses("example"))
 
 
 def test_only_a_working_talk_topic_takes_orders(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
-    post.catalog.save_topic("example", Topic(id="news", name="News", purpose="follow"))
+    post.topics.save_topic("example", Topic(id="news", name="News", purpose="follow"))
     with pytest.raises(PostError, match="Only a talk topic"):
         post.orders.allow("example", "news", orders.revision("news"))
     capabilities = Capabilities(incoming=frozenset(), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
-    post.catalog.save_channel(post.catalog.configuration("example").model_copy(update={"capabilities": capabilities}))
+    post.channels.save_channel(post.channels.configuration("example").model_copy(update={"capabilities": capabilities}))
     with pytest.raises(PostError, match="Only a talk topic"):
         orders.grant()

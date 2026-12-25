@@ -79,6 +79,8 @@ A Guardian sends one message and does not name topics. Post finds them. Three ch
 
 The first two say what is **allowed**. The third says what is **interesting**. A wrong judgement about the text cannot carry a new message past the first two checks. A reply has [its own way back](#the-way-back).
 
+`Channels` keeps channel configuration and pairing. `Topics` keeps topic settings and resolves their addresses.
+
 Post knows the Guardian from the [session](guardians.md#the-session-id) that sends. The repository is the path the Guardian gives with the message. Post finds the repository of that path and refuses a folder without one, but only the Guardian knows what the message is about.
 
 ### What to send, and its ID
@@ -835,7 +837,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 
 #### Results and message IDs
 
-Queue decides what is ready and in which order. Delivery hands over packs and records results. History shows settled entries and resends failures.
+`Queue` decides what is ready and in which order. `Delivery` hands over packs and records results. `History` shows settled entries and resends failures.
 
 Each outgoing entry records its kind, such as a reply or a test, and its delivery outcome. Post also records when a newer entry replaces it or the owner sends it again. The queue and counts use these values, and the pages turn them into words.
 

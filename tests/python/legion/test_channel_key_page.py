@@ -152,7 +152,7 @@ def test_the_key_stays_reachable_in_a_small_window(monkeypatch: pytest.MonkeyPat
 def test_a_long_red_box_scrolls_and_still_takes_yes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
     add(channels, client, mode="topics")
     for number in range(8):
-        store.catalog.save_topic("fern", Topic(id=f"t{number}", name=f"topic-{number}", purpose="follow"))
+        store.topics.save_topic("fern", Topic(id=f"t{number}", name=f"topic-{number}", purpose="follow"))
     size = [30, 8]
 
     def act(screen: Screen) -> None:

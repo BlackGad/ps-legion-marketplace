@@ -497,8 +497,8 @@ def test_a_reply_to_an_answer_is_an_ordinary_message(door: Door, tmp_path: Path)
     access = connect(owner)
     places(owner, tmp_path, access)
     guardian = Reader("keeper", "guardian-session", "conversation")
-    message = PostMessage(id="news", version=store.topics.filters(guardian, None).version)
-    with store.topics.send(guardian, message, Manifest(text="News")):
+    message = PostMessage(id="news", version=store.topic_post.filters(guardian, None).version)
+    with store.topic_post.send(guardian, message, Manifest(text="News")):
         pass
     for entry in owner.get(_ENTRIES, headers=access).json():
         assert owner.post(f"{_ENTRIES}/{entry['id']}/result", headers=access, json={"status": "arrived"}).status_code == 204
@@ -570,8 +570,8 @@ def test_a_failed_menu_sent_again_is_the_present_one(door: Door) -> None:
     [update] = owner.get(_ENTRIES, headers=access).json()
     assert owner.post(f"{_ENTRIES}/{update['id']}/result", headers=access, json={"status": "failed", "reason": "rejected"}).status_code == 204
     # The program moves to a new place, where an empty menu queues nothing.
-    moved: Channel = store.catalog.configuration("bridge").model_copy(update={"menu": [], "place": "elsewhere"})
-    store.catalog.save_channel(moved)
+    moved: Channel = store.channels.configuration("bridge").model_copy(update={"menu": [], "place": "elsewhere"})
+    store.channels.save_channel(moved)
     [failed] = [entry for entry in store.history.settled("bridge") if entry.command is not None and entry.command.kind == "menu_update"]
 
     store.history.resend("bridge", failed.id)

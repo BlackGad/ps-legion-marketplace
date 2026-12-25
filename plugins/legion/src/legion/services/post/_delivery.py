@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from legion.services.post._attachment import Attachment
+from legion.services.post._channels import Channels
 from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
@@ -13,13 +14,11 @@ from legion.services.post._pack_files import PackFiles
 from legion.services.post._part import Part
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._queue import Queue
-from legion.services.post._topic_catalog import (
-    TopicCatalog,
-)
 from legion.services.post._topic_data import (
     Command,
     Result,
 )
+from legion.services.post._topics import Topics
 
 RETRY_SECONDS = 5
 
@@ -31,10 +30,11 @@ class OutgoingPack:
 
 
 class Delivery:
-    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, channels: Channels, topics: Topics, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
         self.files = files
-        self.catalog = catalog
+        self.channels = channels
+        self.topics = topics
         self.clock = clock
         self.entries = entries
         self.queue = queue
@@ -101,7 +101,7 @@ class Delivery:
             if grant is not None:
                 ProgramKeys.check(db, grant)
             row = db.execute("SELECT * FROM entries WHERE channel = ? AND id = ?", [channel, entry_id]).fetchone()
-            config = self.catalog.channel(db, channel)
+            config = self.channels.channel(db, channel)
             if row is None or config is None:
                 raise PostError("Choose an entry offered to this channel", code="forbidden" if grant else "missing")
             command = Command.model_validate_json(row["command"]) if row["kind"] == "command" else None
@@ -153,7 +153,7 @@ class Delivery:
                                WHERE channel = ? AND topic = ? AND settled IS NULL AND kind = 'command' AND json_extract(command, '$.kind') = 'topic_add'""",
                             [result.topic_id, channel, topic],
                         )
-                    if result.topic_id is not None and config.mode == "topics" and self.catalog.topic(db, channel, topic) is None:
+                    if result.topic_id is not None and config.mode == "topics" and self.topics.topic(db, channel, topic) is None:
                         self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), at, provider_id=result.topic_id)
                 db.executemany(
                     """INSERT INTO message_ids(channel, topic, id, entry) VALUES (?, ?, ?, ?)
@@ -162,7 +162,7 @@ class Delivery:
                              (SELECT rowid FROM entries WHERE id = message_ids.entry)""",
                     ((channel, row["topic"], identifier, entry_id) for identifier in result.message_ids),
                 )
-        self.catalog.signal(channel)
+        self.entries.signal(channel)
 
     @staticmethod
     def _validate_result(message: bool, result: Result, *, topic_added: bool) -> None:

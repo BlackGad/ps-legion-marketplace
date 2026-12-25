@@ -11,9 +11,9 @@ from legion.services.post._skill_calls import problem
 from legion.services.post._skill_library import Kind, SkillLibrary
 from legion.services.post._skill_runner import SkillRunner
 from legion.services.post._skill_storage import CLEANUP_WARNING, SkillStorage
-from legion.services.post._topic_catalog import TopicCatalog, TopicStatus
 from legion.services.post._topic_change import Pick, TopicChange
 from legion.services.post._topic_data import (
+    TopicStatus,
     Binding,
     Capabilities,
     Channel,
@@ -83,7 +83,6 @@ __all__ = [
     "SkillStorage",
     "switched",
     "Topic",
-    "TopicCatalog",
     "TopicChange",
     "TopicStatus",
 ]

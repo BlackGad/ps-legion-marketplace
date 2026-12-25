@@ -13,6 +13,7 @@ from legion.core._home import resolve_directory
 from legion.core._settings_io import finished_letter_days
 from legion.services.post._attachment import Attachment
 from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
+from legion.services.post._channels import Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._entries import Entries
 from legion.services.post._envelope import Envelope, MailView
@@ -38,8 +39,8 @@ from legion.services.post._reactions import Reactions
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import Receipts, fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
-from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
+from legion.services.post._topics import Topics
 from legion.services.post._upload import Upload
 
 # Maintenance deletes this many at a time, so a long backlog leaves room for other calls.
@@ -80,16 +81,17 @@ class MailStore:
             self._files = PackFiles(home)
             self._index = MailIndex(self._files.index(), Receipts(clock), has_packs=PackFiles.has_packs(self._files.root))
             self._files.recover(self._index.letter_ids())
-            entries = Entries()
-            self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready, entries)
-            self.keys = ProgramKeys(self._index, self.catalog, clock)
-            self.orders = OrderRights(self._index, self.catalog, clock)
-            self.queue = Queue(self._index, self._files, self.catalog, clock, entries)
-            self.delivery = Delivery(self._index, self._files, self.catalog, self.queue, clock, entries)
-            self.history = History(self._index, self.catalog, self.queue, clock, entries)
-            self.reactions = Reactions(self._index, self.catalog, clock, entries)
-            self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.history, entries)
-            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
+            entries = Entries(entries_ready)
+            self.topics = Topics(self._index, clock, guardian_exists, repository_root, Channels.channel, entries)
+            self.channels = Channels(self._index, self.topics, clock, entries)
+            self.keys = ProgramKeys(self._index, self.channels, clock)
+            self.orders = OrderRights(self._index, self.topics, clock)
+            self.queue = Queue(self._index, self._files, self.channels, self.topics, clock, entries)
+            self.delivery = Delivery(self._index, self._files, self.channels, self.topics, self.queue, clock, entries)
+            self.history = History(self._index, self.channels, self.topics, self.queue, clock, entries)
+            self.reactions = Reactions(self._index, self.channels, self.topics, clock, entries)
+            self.topic_post = TopicPost(self._index, self._files, self.topics, clock, self.history, entries)
+            self.channel = ChannelMailbox(self._index, self._files, self.channels, self.topics, clock, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
             self.maintain()
         except OSError as error:
             raise storage_error(error) from None

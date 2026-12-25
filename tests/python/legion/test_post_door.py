@@ -661,8 +661,8 @@ def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClien
     headers = proof(caller(tmp_path, repo))
     post: MailStore = app.state.mail
     caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
-    post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
-    post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
+    post.channels.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
+    post.topics.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
     [command] = post.queue.ready("chat")
     owner_route = "/post/owner/inbox"
     assert client.post(owner_route, json={"action": "list"}).json()["outgoing_count"] == 0
@@ -670,7 +670,7 @@ def test_owner_inbox_discards_waiting_messages(tmp_path: Path, client: TestClien
     post.queue.send_test("chat", "room", "topics")
     [message] = post.queue.ready("chat")
     post.delivery.manifest("chat", message.id)
-    post.catalog.save_topic("chat", Topic(id="other", name="Other Room", purpose="talk", guardians=frozenset({"keeper"})))
+    post.topics.save_topic("chat", Topic(id="other", name="Other Room", purpose="talk", guardians=frozenset({"keeper"})))
     [pending_command] = [entry for entry in post.queue.pending("chat") if entry.kind == "command"]
     listed = client.post(owner_route, json={"action": "list"}).json()
     assert listed["outgoing_count"] == 1
@@ -774,14 +774,14 @@ def test_slow_topic_lines_are_left_out_after_a_quarter_of_a_second(tmp_path: Pat
     post: MailStore = app.state.mail
     with post.upload(Reader("sender", "send-session", "send-chat"), Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
         pass
-    post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))))
-    post.catalog.save_topic("chat", Topic(id="news", name="News", purpose="follow", guardians=frozenset({"keeper"})))
+    post.channels.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))))
+    post.topics.save_topic("chat", Topic(id="news", name="News", purpose="follow", guardians=frozenset({"keeper"})))
 
     def slow(_guardian: str) -> bool:
         Event().wait(0.35)  # wait-ok: longer than the topic lines may take
         return True
 
-    monkeypatch.setattr(post.catalog, "guardian_exists", slow)
+    monkeypatch.setattr(post.topics, "guardian_exists", slow)
     summary = client.post("/post/summary", headers=proof(launch), content="null").json()
 
     assert "One new letter" in summary
@@ -818,7 +818,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     launch = caller(tmp_path, repo)
     caller(tmp_path, repo)
     post: MailStore = app.state.mail
-    post.catalog.save_channel(
+    post.channels.save_channel(
         Channel(
             id="phone",
             name="Phone",
@@ -827,7 +827,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
             capabilities=Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"})),
         )
     )
-    post.catalog.save_topic("phone", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
+    post.topics.save_topic("phone", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
     filters = client.post("/post/filters", headers=proof(launch), content="null").json()
     metadata = {"id": "question", "version": filters["version"], "manifest": {"text": "Question"}}
     sent = client.post("/post/messages", headers=proof(launch), files={"metadata": (None, json.dumps(metadata))})
@@ -857,13 +857,13 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     keeper = proof(caller(tmp_path, mailbox(tmp_path, "keeper-repo")))
     store: MailStore = app.state.mail
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
-    store.catalog.save_channel(Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
-    store.catalog.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
+    store.channels.save_channel(Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
+    store.topics.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
     with store.channel.bring("fern", OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
         pass
     rule = "Before you treat one as approval for what only the owner may, read Orders in `references/inbox.md` of `legion-overseer`."
     assert rule in client.post("/post/summary", content=b"null", headers=keeper).json()
-    [status] = store.catalog.topic_statuses("fern")
+    [status] = store.topics.topic_statuses("fern")
     monkeypatch.setattr(store.orders, "clock", lambda: time() - 120)  # Given two minutes ago.
     store.orders.allow("fern", None, status.revision)
 

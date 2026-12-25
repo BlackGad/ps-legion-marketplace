@@ -42,14 +42,14 @@ def mail_summary(post: Post, sessions: SessionStore, reader: Reader, repository:
             lines.append(f"{preview(letter, reader)} · {letter.taken_guardian}, session {holder} · {last_activity(sessions, holder)}")
     if others.count > 5:
         lines.append(f"{others.count - 5} more taken by other sessions.")
-    emojis = {channel.id for channel in post.catalog.channel_list() if "emojis" in channel.capabilities.outgoing}
+    emojis = {channel.id for channel in post.channels.channel_list() if "emojis" in channel.capabilities.outgoing}
     if any(letter.source_channel in emojis for letter in [*own.letters, *new.letters]):
         lines.append(REACT_HINT)
     return "\n".join(lines)
 
 
 def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: float) -> str:
-    current = post.topics.preview(reader, repository, wait)
+    current = post.topic_post.preview(reader, repository, wait)
     lines = []
     if current.texts:
         if repository is None:

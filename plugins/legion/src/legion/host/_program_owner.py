@@ -51,8 +51,8 @@ class ProgramOwner:
         post = self.post()
         channels = []
         # The topics first: a yes to a channel that changes in between then names an old revision.
-        topics = {config.id: post.catalog.topic_statuses(config.id) for config in post.catalog.channel_list()}
-        for config in post.catalog.channel_list():
+        topics = {config.id: post.topics.topic_statuses(config.id) for config in post.channels.channel_list()}
+        for config in post.channels.channel_list():
             pending = post.queue.pending(config.id)
             history = post.history.settled(config.id)
             key = post.keys.status(config.id)
@@ -80,7 +80,7 @@ class ProgramOwner:
 
     async def change(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, ChannelChange)
-        await self.door.work(partial(self.post().catalog.change_channel, channel, data))
+        await self.door.work(partial(self.post().channels.change_channel, channel, data))
         logging.getLogger("legion.post").info("Channel settings saved")
         return Response(status_code=204)
 
@@ -101,7 +101,7 @@ class ProgramOwner:
 
     async def remove(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, Ends)
-        binding = await self.door.work(partial(self.post().catalog.remove_channel, channel, data.ends))
+        binding = await self.door.work(partial(self.post().channels.remove_channel, channel, data.ends))
         self.door.revoke(channel)
         warning = await self.skills.remove(channel, binding) if binding else None
         logging.getLogger("legion.post").info("Channel removed")
@@ -111,7 +111,7 @@ class ProgramOwner:
 
     async def change_topic(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TopicChange)
-        await self.door.work(partial(self.post().catalog.change_topic, channel, request.query_params.get("id"), data))
+        await self.door.work(partial(self.post().topics.change_topic, channel, request.query_params.get("id"), data))
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
@@ -119,7 +119,7 @@ class ProgramOwner:
         topic = request.query_params.get("id")
         if not topic:
             raise PostError("Choose a topic to delete")
-        await self.door.work(partial(self.post().catalog.remove_topic, channel, topic))
+        await self.door.work(partial(self.post().topics.remove_topic, channel, topic))
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 

@@ -64,15 +64,15 @@ class ProgramDoor:
         channel = self.grant(request).channel
 
         def wanted() -> dict[str, object]:
-            catalog = self.post().catalog
-            config = catalog.configuration(channel)
+            post = self.post()
+            config = post.channels.configuration(channel)
             menu = {"menu": config.shown_menu} if config.has_menu else {}
             return {
                 **menu,
                 "id": config.id,
                 "mode": config.mode,
                 "capabilities": config.capabilities,
-                "topics": [{"id": topic.id, "name": topic.name} for topic in catalog.saved_topics(channel)],
+                "topics": [{"id": topic.id, "name": topic.name} for topic in post.topics.saved_topics(channel)],
             }
 
         return await self.work(wanted)

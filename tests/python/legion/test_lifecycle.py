@@ -1306,8 +1306,8 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
     with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
         if state in ("outgoing", "command"):
             caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
-            post.catalog.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
-            post.catalog.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
+            post.channels.save_channel(Channel(id="chat", name="Example", mode="topics", place="paired", writer="owner", capabilities=caps))
+            post.topics.save_topic("chat", Topic(id="room", name="Room", purpose="talk", guardians=frozenset({"keeper"})))
             if state == "outgoing":
                 [command] = post.queue.ready("chat")
                 post.delivery.record("chat", command.id, DeliveryResult(status="done", topic_id="remote-room"))
@@ -1320,8 +1320,8 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
             if state == "done":
                 post.finish(keeper, letter)
                 caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
-                post.catalog.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps))
-                post.catalog.save_channel(Channel(id="program", name="Demo", mode="simple", own_program=True, capabilities=caps))
+                post.channels.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps))
+                post.channels.save_channel(Channel(id="program", name="Demo", mode="simple", own_program=True, capabilities=caps))
     if state == "unreadable":
         index.write_bytes(b"not an index")
     args = ("update", "--source", str(lifecycle.source))
@@ -1559,7 +1559,7 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first") if skill_channel else None
-        post.catalog.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding))
+        post.channels.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding))
 
     output = lifecycle.invoke("update", "--yes").output
     ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")

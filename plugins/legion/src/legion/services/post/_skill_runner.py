@@ -49,7 +49,7 @@ class SkillRunner:
             secrets: dict[str, str] = {}
             try:
                 await self.work(partial(self.post.delivery.interrupted, self.channel))
-                channel = await self.work(partial(self.post.catalog.configuration, self.channel))
+                channel = await self.work(partial(self.post.channels.configuration, self.channel))
                 assert channel.binding
                 kinds = await self.work(self.library.kinds)
                 kind = kinds.get(channel.binding.kind)
@@ -57,7 +57,7 @@ class SkillRunner:
                     self.state = "Install the channel skill"
                     await asyncio.sleep(2)
                     continue
-                config = await self.work(partial(self.post.catalog.update_capabilities, self.channel, kind.capabilities))
+                config = await self.work(partial(self.post.channels.update_capabilities, self.channel, kind.capabilities))
                 if config.mode not in kind.capabilities.modes:
                     self.state = "Choose a supported mode"
                     await asyncio.sleep(2)

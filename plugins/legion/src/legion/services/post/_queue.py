@@ -3,6 +3,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from legion.services.post._channels import Channels
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
@@ -10,10 +11,7 @@ from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._receipts import RECEIPT_SECONDS
 from legion.services.post._staged_pack import PackManifest, stage_pack
-from legion.services.post._topic_catalog import (
-    Addresses,
-    TopicCatalog,
-)
+from legion.services.post._topic_data import Addresses
 from legion.services.post._topic_data import (
     Channel,
     Command,
@@ -22,6 +20,7 @@ from legion.services.post._topic_data import (
     ReadyEntry,
     SavedTopic,
 )
+from legion.services.post._topics import Topics
 
 TEST_TEXT = "This is a test message from Legion."
 
@@ -31,10 +30,11 @@ def carries(capabilities: frozenset[str], manifest: Manifest) -> bool:
 
 
 class Queue:
-    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, channels: Channels, topics: Topics, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
         self.files = files
-        self.catalog = catalog
+        self.channels = channels
+        self.topics = topics
         self.clock = clock
         self.entries = entries
         # Entry ID and due time, so a short retry counts as a change.
@@ -65,7 +65,7 @@ class Queue:
                 self.entries.fail(db, row["id"], at, "message_unsupported")
                 return False
             return not row["topic"] or (target is not None and target.established)
-        if target is None or not self.catalog.active(target):
+        if target is None or not target.active:
             self.entries.fail(db, row["id"], at, "topic_stopped")
             return False
         repository = Path(row["repository"]) if row["repository"] is not None else None
@@ -78,12 +78,7 @@ class Queue:
         if (row["needs_text"] and "text" not in capabilities) or (row["needs_files"] and "files" not in capabilities) or (row["kind"] == "reaction" and "emojis" not in capabilities):
             self.entries.fail(db, row["id"], at, "message_unsupported")
             return False
-        return (not row["topic"] or target.established) and self.catalog.usable(
-            target,
-            addresses,
-            row["guardian"],
-            None if follows_epoch else repository,
-        )
+        return (not row["topic"] or target.established) and target.usable(addresses, row["guardian"], None if follows_epoch else repository)
 
     def ready(self, channel: str) -> list[Entry]:
         return self._read(channel)
@@ -95,11 +90,11 @@ class Queue:
         return item
 
     def _read(self, channel: str, *, entry_id: str | None = None) -> list[Entry]:
-        addresses = self.catalog.addresses(channel)
+        addresses = self.topics.addresses(channel)
         at = self.clock()
         with self.index.transaction() as db:
-            topics = {item.topic.id or "": item for item in self.catalog.refresh(db, addresses, channel=channel)}
-            config = self.catalog.channel(db, channel)
+            topics = {item.topic.id or "": item for item in self.topics.refresh(db, addresses, channel=channel)}
+            config = self.channels.channel(db, channel)
             rows = db.execute(
                 """SELECT * FROM entries WHERE channel = :channel AND (:id IS NULL OR id = :id)
                    AND settled IS NULL AND (:id IS NOT NULL OR due <= :at) ORDER BY rowid""",
@@ -112,8 +107,8 @@ class Queue:
         with stage_pack(self.files, PackManifest.prepare(Manifest(text=text))) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
-                config = self.catalog.channel(db, channel)
-                target = self.catalog.topic(db, channel, topic)
+                config = self.channels.channel(db, channel)
+                target = self.topics.topic(db, channel, topic)
                 if config is None or not config.has_menu or (target.epoch if target is not None else None) != epoch:
                     return
                 self.files.publish(pack.folder, pack.id)
@@ -122,25 +117,25 @@ class Queue:
                     db,
                     NewEntry(kind="answer", channel=channel, topic=topic or "", pack=pack.id, epoch=epoch, needs_text=True, at=self.clock()),
                 )
-        self.catalog.signal(channel)
+        self.entries.signal(channel)
 
     def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:
         # Queue one test message for one place, the normal way out. None is the part outside the topics.
         manifest = Manifest(text=TEST_TEXT)
-        addresses = self.catalog.addresses(channel)
+        addresses = self.topics.addresses(channel)
         with stage_pack(self.files, PackManifest.prepare(manifest)) as pack:
             pack.upload.complete()
             with self.index.transaction() as db:
-                config = self.catalog.channel(db, channel)
+                config = self.channels.channel(db, channel)
                 if config is None:
                     raise PostError("This channel was deleted.", code="missing")
-                target = next((item for item in self.catalog.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
+                target = next((item for item in self.topics.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
                 if (
                     config.mode != mode
                     or target is None
                     or target.topic.purpose not in {"talk", "follow"}
-                    or not self.catalog.active(target)
-                    or not self.catalog.usable(target, addresses)
+                    or not target.active
+                    or not target.usable(addresses)
                     or not carries(target.channel.capabilities.outgoing, manifest)
                 ):
                     raise PostError("This place cannot receive a message any more.")
@@ -150,7 +145,7 @@ class Queue:
                     db,
                     NewEntry(kind="test", channel=channel, topic=topic or "", pack=pack.id, epoch=target.epoch, needs_text=True, at=self.clock()),
                 )
-        self.catalog.signal(channel)
+        self.entries.signal(channel)
 
     def pending(self, channel: str) -> list[Entry]:
         with self.index.connection() as db:
@@ -169,16 +164,16 @@ class Queue:
                 [self.clock(), read_at],
             ).fetchall()
         for channel in {row["channel"] for row in rows}:
-            self.catalog.signal(channel)
+            self.entries.signal(channel)
         return bool(rows)
 
     def maintain(self) -> None:
         at = self.clock()
         cutoff = at - RECEIPT_SECONDS
-        addresses = self.catalog.addresses()
+        addresses = self.topics.addresses()
         ready: dict[str, set[ReadyEntry]] = {}
         with self.index.transaction() as db:
-            topics = {(item.channel.id, item.topic.id or ""): item for item in self.catalog.refresh(db, addresses)}
+            topics = {(item.channel.id, item.topic.id or ""): item for item in self.topics.refresh(db, addresses)}
             channels = {row["id"]: Channel.model_validate_json(row["data"]) for row in db.execute("SELECT id, data FROM channels WHERE removed = 0")}
             for row in db.execute("SELECT * FROM entries WHERE settled IS NULL").fetchall():
                 channel = row["channel"]
@@ -196,4 +191,4 @@ class Queue:
         self._ready_entries = ready
         for channel in ready.keys() | previous.keys():
             if ready.get(channel) != previous.get(channel):
-                self.catalog.signal(channel)
+                self.entries.signal(channel)

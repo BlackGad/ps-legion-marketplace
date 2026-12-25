@@ -126,7 +126,7 @@ def found(channels: ChannelClient, channel: str = "fern") -> ChannelOverview:
 
 def save_topic(home: Path, topic: Topic) -> None:
     with MailStore(home, session_exists=lambda _: True) as post:
-        post.catalog.save_topic("fern", topic)
+        post.topics.save_topic("fern", topic)
 
 
 def play(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, columns: int = 100, rows: int = 60) -> str:
