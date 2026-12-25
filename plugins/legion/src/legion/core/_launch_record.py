@@ -47,6 +47,7 @@ class GuardianLaunch:
     thread: str = ""
     open_chat: bool = False
     conversation_id: str = ""
+    hook_reported: bool = False  # The start hook of this launch ran and named its conversation.
 
     @property
     def call_id(self) -> str:
@@ -137,6 +138,7 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
                 session_id,
                 thread,
                 conversation_id=conversation_id,
+                hook_reported=data.get("hookReported") is True,
             )
     except (OSError, ValueError, TypeError):
         pass

@@ -152,7 +152,7 @@ copilot plugin marketplace add BlackGad/ps-legion-marketplace#stable
 copilot plugin install legion@ps-legion-marketplace
 ```
 
-Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. If Codex asks for review after an update, open `/hooks` in the affected account, inspect the Legion commands and approve them there. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
+Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. If Codex asks for review after an update, open `/hooks` in the affected account, inspect the Legion commands and approve them there. When a session's start hook did not run, the Guardian tells you that letters cannot wake the session. Approve the hooks and start the session again. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
 
 ## Uninstall
 

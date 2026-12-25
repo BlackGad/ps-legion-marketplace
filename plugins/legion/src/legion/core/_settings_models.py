@@ -464,6 +464,7 @@ class CatalogHooks(ToolModel):
 
 class Hooks(CatalogHooks):
     model_config = ConfigDict(extra="forbid")
+    approve: str = Field(default="", description="How the owner approves the hooks, in the words after 'approve them'.")
     rules_file: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.md$")] | None = None
     import_prefix: Text | None = None
     expands_rule_imports: bool = False

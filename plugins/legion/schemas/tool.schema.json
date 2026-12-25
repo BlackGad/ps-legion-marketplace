@@ -103,6 +103,11 @@
         "hint": {
           "type": "string"
         },
+        "approve": {
+          "default": "",
+          "description": "How the owner approves the hooks, in the words after 'approve them'.",
+          "type": "string"
+        },
         "rulesFile": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$",
           "type": "string"

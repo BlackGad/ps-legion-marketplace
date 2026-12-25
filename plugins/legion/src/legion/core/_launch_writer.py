@@ -20,6 +20,8 @@ def publish_launch(home: Path, launch: GuardianLaunch) -> Path:
             receipt["conversationId"] = launch.conversation_id
         if launch.thread:
             receipt["thread"] = launch.thread
+        if launch.hook_reported:
+            receipt["hookReported"] = True
     path = launch_path(home, launch.launch_id)
     atomic_write_bytes(path, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
     return path
