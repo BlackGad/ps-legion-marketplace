@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._goals import roadmap_folder, strategy_reading
-from legion.cli.reports._report import Reading, report_errors
+from legion.reports._goals import roadmap_folder, strategy_reading
+from legion.reports._report import Reading, report_errors
 
 if TYPE_CHECKING:
     from legion.console import View
@@ -27,6 +27,6 @@ class BacklogReport:
         return strategy_reading(data)
 
     def view(self, reading: Reading[BacklogList]) -> View:
-        from legion.cli._strategy_view import backlog_view
+        from legion.reports._strategy_view import backlog_view
 
         return backlog_view(reading.data)

@@ -34,7 +34,7 @@ from launch_fakes import (
     seed_guardian,
 )
 from legion.cli import main
-from legion.cli._limits_view import limits_view
+from legion.reports._limits_view import limits_view
 from legion.console import Renderer
 from legion.core import (
     _lifetime,

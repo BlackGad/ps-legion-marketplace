@@ -28,7 +28,7 @@ from launch_fakes import (
     start_prepared,
 )
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
-from legion.cli._limits_view import limits_details_view, limits_view
+from legion.reports._limits_view import limits_details_view, limits_view
 from legion.console import Renderer
 from legion.core._generated import owner_shell_literal
 from legion.core._home import (

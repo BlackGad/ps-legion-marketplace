@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from legion.cli._name_cells import activity_cell
+from legion.reports._name_cells import activity_cell
 from legion.console import (
     Cell,
     Lines,

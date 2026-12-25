@@ -19,7 +19,7 @@ def channel() -> None:
 @channel.command("list", help="List the channel bindings and the own program channels with their topics")
 @report_options("Print the channel rows as JSON.")
 def channel_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._channels import ChannelsReport
+    from legion.reports._channels import ChannelsReport
 
     select_home(context, as_json=as_json)
     show_report(context, ChannelsReport(command_stores(context)), as_json, no_color, width)

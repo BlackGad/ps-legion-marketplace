@@ -14,7 +14,7 @@ def backlog() -> None:
 @backlog.command("list", help="List backlog items: ordered first, then not ordered")
 @report_options("Print the typed result as JSON.", history=True)
 def backlog_list(context: click.Context, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._backlog import BacklogReport
+    from legion.reports._backlog import BacklogReport
 
     select_home(context, as_json=as_json)
     show_report(context, BacklogReport(Path.cwd(), all_items, home=context.meta["session_home"]), as_json, no_color, width)
@@ -24,7 +24,7 @@ def backlog_list(context: click.Context, as_json: bool, all_items: bool, no_colo
 @click.argument("item")
 @report_options("Print the typed result as JSON.", history=True)
 def backlog_show(context: click.Context, item: str, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._backlog import BacklogReport
+    from legion.reports._backlog import BacklogReport
 
     select_home(context, as_json=as_json)
     show_report(context, BacklogReport(Path.cwd(), all_items, item, home=context.meta["session_home"]), as_json, no_color, width)

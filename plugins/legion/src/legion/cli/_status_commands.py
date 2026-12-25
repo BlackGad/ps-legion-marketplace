@@ -9,7 +9,7 @@ from legion.cli._report_command import report_options, show_report
 @click.command("status", help="Check the health of Legion, accounts and workers")
 @report_options("Print the typed status report as JSON.")
 def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._status import StatusReport
+    from legion.reports._status import StatusReport
 
     select_home(context, as_json=as_json)
     stores = command_stores(context)
@@ -33,7 +33,7 @@ def _limit_check_progress(account: str) -> None:
 @click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text list.")
 @report_options("Print typed limits as JSON. Use --id to name accounts.")
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._limits import LimitsReport
+    from legion.reports._limits import LimitsReport
 
     select_home(context, as_json=as_json)
     report = LimitsReport(context.meta["session_home"], accounts, all_accounts=not as_json, progress=_limit_check_progress, command=owner_hint(context), details=details)

@@ -4,9 +4,9 @@ from typing import TextIO
 import click
 from pydantic import BaseModel, JsonValue
 
-from legion.cli._answer import Answer, failure
+from legion.reports._answer import Answer, failure
 from legion.cli._output_options import color_enabled, terminal_width
-from legion.cli.reports._report import Report, ReportError
+from legion.reports._report import Report, ReportError
 from legion.console import Lines, Renderer, View
 from legion.core._output import error_line
 

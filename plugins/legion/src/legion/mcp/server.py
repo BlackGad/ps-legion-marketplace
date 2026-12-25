@@ -12,7 +12,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import Implementation, TextContent
 from pydantic import JsonValue
 
-from legion.cli._answer import Answer, failure
+from legion.reports._answer import Answer, failure
 from legion.core import _stop_event
 from legion.core._home import checked_home, legion_home
 from legion.core._launch_record import MEMBER, is_member

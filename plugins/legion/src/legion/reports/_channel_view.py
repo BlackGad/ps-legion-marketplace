@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Literal
 
-from legion.cli._inbox_view import guardian_name
+from legion.reports._inbox_view import guardian_name
 from legion.console import Action, Cell, CellRole
 from legion.console._action_group import ActionGroup
 from legion.services.post import (

@@ -2,9 +2,9 @@ from collections.abc import Callable
 from functools import partial
 
 from legion.cli._channel_page import ChannelPage
-from legion.cli._channel_view import LEGEND, ChannelRow, channel_rows
+from legion.reports._channel_view import LEGEND, ChannelRow, channel_rows
 from legion.cli._connect_page import ConnectPage
-from legion.cli._inbox_view import guardian_names
+from legion.reports._inbox_view import guardian_names
 from legion.cli._page_helpers import row_of, show_problem
 from legion.cli._topic_page import TopicPage
 from legion.console import (

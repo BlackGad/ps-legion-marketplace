@@ -3,7 +3,7 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
-from legion.cli._inbox_view import safe_text
+from legion.reports._inbox_view import safe_text
 from legion.console import DangerBox, Section, View
 from legion.console._page import Page, confirm_danger
 from legion.core._home import owner_path_safe

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import ModuleType
 
-from legion.cli._name_cells import account_cell, account_tools
+from legion.reports._name_cells import account_cell, account_tools
 from legion.console import (
     Cell,
     CellRole,

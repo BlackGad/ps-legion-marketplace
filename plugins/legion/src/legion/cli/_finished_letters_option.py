@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from legion.cli._inbox_view import (
+from legion.reports._inbox_view import (
     days_count,
     file_size,
 )

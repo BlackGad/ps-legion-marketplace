@@ -11,7 +11,7 @@ import pytest
 import test_post_door
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.cli._answer import Answer
+from legion.reports._answer import Answer
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState

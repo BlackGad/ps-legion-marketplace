@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from functools import partial
 
-from legion.cli._channel_view import (
+from legion.reports._channel_view import (
     PURPOSES,
     ARROWS,
     can_receive,
@@ -17,7 +17,7 @@ from legion.cli._channel_view import (
     stopped_text,
     topic_label,
 )
-from legion.cli._inbox_view import guardian_names
+from legion.reports._inbox_view import guardian_names
 from legion.cli._page_helpers import (
     PageStep,
     attempt,

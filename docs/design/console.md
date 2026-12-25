@@ -38,7 +38,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 ## How a view becomes output
 
-- A report in `cli/reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
+- A report in `reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
 - `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
@@ -269,7 +269,7 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## Adding a view
 
-1. Return typed data from the service. Add a report with `read()` and `view(reading)` in `cli/reports/`.
+1. Return typed data from the service. Add a report with `read()` and `view(reading)` in `reports/`.
 2. Build the view from the existing pieces. Give values semantic roles and provide shorter text where it helps.
 3. Give the report to the command's shared output and reference it from any page that shows it. Add page actions alongside the other actions in that page.
 4. Check wide, narrow, colour, plain text and JSON output.

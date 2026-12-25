@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._report import Reading
+from legion.reports._report import Reading
 from legion.core._generated import legion_hint
 from legion.services.stores import Stores
 
@@ -24,6 +24,6 @@ class StatusReport:
         return Reading(status(self.stores, read_service, command=self.command))
 
     def view(self, reading: Reading[StatusData]) -> View:
-        from legion.cli._status_view import status_view
+        from legion.reports._status_view import status_view
 
         return status_view(reading.data, legion=self.command, chat=self.chat)

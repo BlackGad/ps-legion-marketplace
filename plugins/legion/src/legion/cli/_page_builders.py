@@ -13,10 +13,10 @@ from legion.cli._output_options import color_enabled
 from legion.cli._report_page import ReportPage
 from legion.cli._session_actions import SessionActions
 from legion.cli._start_page import StartEntry, StartPage
-from legion.cli.reports._guardians import GuardiansReport
-from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._sessions import SessionsReport
-from legion.cli.reports._status import StatusReport
+from legion.reports._guardians import GuardiansReport
+from legion.reports._limits import LimitsReport
+from legion.reports._sessions import SessionsReport
+from legion.reports._status import StatusReport
 from legion.console import Cell
 from legion.core._settings_models import Agent
 from legion.services.stores import Stores
@@ -110,7 +110,7 @@ def _status_problems(report: StatusReport) -> Cell:
 
 
 def _inbox_count(home: Path) -> Cell:
-    from legion.cli._inbox_view import count_text
+    from legion.reports._inbox_view import count_text
     from legion.host._post_client import PostClient, post_http
     from legion.services.post._inbox_models import InboxListing, InboxRequest
 
@@ -120,7 +120,7 @@ def _inbox_count(home: Path) -> Cell:
 
 
 def _channels_preview(home: Path) -> Cell:
-    from legion.cli._channel_view import preview_cell
+    from legion.reports._channel_view import preview_cell
     from legion.host._channel_client import ChannelClient
     from legion.host._post_client import PostClient, post_http
 

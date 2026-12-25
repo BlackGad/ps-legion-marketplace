@@ -12,7 +12,7 @@ def guardian() -> None:
 @guardian.command("list", help="List Guardians and their sessions")
 @report_options("Print Guardian rows as JSON.")
 def guardian_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._guardians import GuardiansReport
+    from legion.reports._guardians import GuardiansReport
 
     select_home(context, as_json=as_json)
     stores = command_stores(context)

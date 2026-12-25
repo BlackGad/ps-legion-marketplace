@@ -36,9 +36,9 @@ _account_id_option = click.option("--id", "account_id", required=True, help="the
 @account.command("list", help="List the accounts: ID, tool, placement and plugin version")
 @report_options("Print the account rows as JSON.")
 def account_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli._roster_view import account_list_piece
-    from legion.cli.reports._report import Reading, report_errors
-    from legion.cli.reports._roster import RosterReport
+    from legion.reports._roster_view import account_list_piece
+    from legion.reports._report import Reading, report_errors
+    from legion.reports._roster import RosterReport
     from legion.services.status._accounts import account_status
     from legion.services.status._checks import Checks
     from legion.services.status._models import AccountStatus, IssueCode

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from legion.cli._name_cells import account_cell, account_tools
+from legion.reports._name_cells import account_cell, account_tools
 from legion.console import (
     Cell,
     Lines,

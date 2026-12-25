@@ -10,7 +10,7 @@ from cli_runner import run, terminal
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
-from legion.cli.reports._guardians import GuardiansReport
+from legion.reports._guardians import GuardiansReport
 from legion.core._home import settings_path
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch

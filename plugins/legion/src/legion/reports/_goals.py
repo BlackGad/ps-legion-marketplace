@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._report import Reading, ReportError, report_errors
+from legion.reports._report import Reading, ReportError, report_errors
 from legion.core._home import legion_home
 from legion.core._place import find_place
 from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, repository_mode
@@ -43,7 +43,7 @@ class GoalsReport:
         return strategy_reading(data)
 
     def view(self, reading: Reading[GoalList | GoalShow]) -> View:
-        from legion.cli._strategy_view import goal_list_view, goal_show_view
+        from legion.reports._strategy_view import goal_list_view, goal_show_view
         from legion.core._strategy_models import GoalList
 
         data = reading.data

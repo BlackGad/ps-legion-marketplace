@@ -5,8 +5,8 @@ from typing import Annotated, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from legion.cli.reports._backlog import BacklogReport
-from legion.cli.reports._goals import GoalsReport
+from legion.reports._backlog import BacklogReport
+from legion.reports._goals import GoalsReport
 from legion.core._home import checked_home, legion_home
 from legion.core._launch_record import GuardianLaunch
 from legion.core._strategy_models import ActivityLog
