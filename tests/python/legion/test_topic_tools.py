@@ -181,10 +181,31 @@ def test_a_changed_text_is_noticed_and_failures_are_seen(post: PostServices, ses
     after = session.data("inbox_write", action="tell_topics", version=version, text="Done")
     assert (after["failed"], after["unconfirmed"]) == (2, 1)
     assert "size_limits" not in after
-    assert "size_limits" not in session.data("inbox", action="topics")
+    listing = session.data("inbox", action="topics")
+    assert "size_limits" not in listing
+    reason = "The entry exceeds the channel's size limit"
+    assert listing["failures"] == [
+        {"channel": "example", "preview": "(files only)", "reason": reason},
+        {"channel": "example", "preview": "Version 2 is out", "reason": reason},
+    ]
+    assert "failures" not in after
     context = session.context_with("Messages of this Guardian")
     assert "Messages of this Guardian to topics: 2 failed, 1 unconfirmed (may have arrived)." in context
-    assert context.count("Channel example: The entry exceeds the channel's size limit.") == 1
+    lines = [f'Channel {item["channel"]}: "{item["preview"]}" failed: {item["reason"]}.' for item in listing["failures"]]
+    assert " ".join(lines) in context
+
+    for number in range(4):
+        session.data("inbox_write", action="tell_topics", version=version, text_ids=text_ids(listing, "bills"), text=f"Notice {number}\nFull text")
+        [entry] = post.queue.ready("example")
+        post.delivery.record("example", entry.id, Result(status="failed", reason="rejected"))
+    recent = session.data("inbox", action="topics")
+    assert (recent["failed"], recent["unconfirmed"]) == (6, 1)
+    assert [item["preview"] for item in recent["failures"]] == ["Notice 3", "Notice 2", "Notice 1", "Notice 0", "(files only)"]
+
+    stale = session.data("inbox_write", action="tell_topics", version="old", text="Done")
+    assert (stale["status"], stale["failed"], stale["unconfirmed"]) == ("current", 6, 1)
+    assert "failures" not in stale
+    assert "failures" not in stale["current"]
 
 
 def test_context_shows_quoted_short_texts_for_its_place(post: PostServices, session: Session) -> None:
@@ -267,6 +288,7 @@ def test_a_long_list_comes_in_pages_with_the_version_last(post: PostServices, se
     assert stale["status"] == "current"
     assert "action topics" in stale["answer"]
     current = whole(stale["current"])
+    assert listing.pop("failures") == []
     assert current == listing
     sent = session.data("inbox_write", action="tell_topics", version=current["version"], text_ids=text_ids(current, texts[-1]), text="The build failed")
     assert names(sent) == ["topic-49"]

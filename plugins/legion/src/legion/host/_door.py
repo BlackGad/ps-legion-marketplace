@@ -98,7 +98,7 @@ def open_app(
                 return services.inbox.list(post_letters.InboxRequest(action="list"))
 
             caller = GuardianCaller(stores.sessions, os.environ)
-            letter_door = LetterDoor(stores, caller, work, notices, services.letters, services.orders, services.channels, services.topic_post, services.history, services.inbox.ids)
+            letter_door = LetterDoor(stores, caller, work, notices, services.letters, services.orders, services.channels, services.topic_post, services.inbox.ids)
             replies = MenuReplies(services.queue, MenuAnswers(stores, letters).text)
             programs = ProgramDoor(services.channels, services.topics, services.keys, services.channel, services.queue, services.delivery, work, events, replies)
             storage = post_channels.SkillStorage(stores.home, safe)

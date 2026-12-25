@@ -66,7 +66,6 @@ class LetterDoor:
     orders: post_channels.OrderRights
     channels: post_channels.Channels
     topic_post: post_channels.TopicPost
-    history: post_channels.History
     attention: Callable[[], InboxAttention]
 
     def mount(self, app: FastAPI) -> None:
@@ -167,7 +166,7 @@ class LetterDoor:
         reader = await self.work(lambda: self.reader(self.verify(request), include_repositories=False))
         # Topic lines are read beside the letters.
         deadline = loop.time() + _OPTIONAL_SECONDS
-        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(self.topic_post, self.history, reader, repository, lambda: max(0, deadline - loop.time()))))
+        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(self.topic_post, reader, repository, max(0, deadline - loop.time()))))
         try:
             summary = await self.work(partial(mail_summary, self.letters, self.channels, self.stores.sessions, reader, repository))
             attention = await before(deadline, self.attention) if repository is None else None

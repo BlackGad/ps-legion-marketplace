@@ -68,7 +68,7 @@ def open_post(
         entries = Entries(entries_ready)
         topics = Topics(index, clock, guardian_exists, repository_root, entries)
         queue = Queue(index, files, topics, clock, entries)
-        history = History(index, topics, queue, clock, entries)
+        history = History(index, topics, queue, clock, entries, files)
 
         def maintain() -> None:
             if index.available:

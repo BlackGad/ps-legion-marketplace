@@ -184,18 +184,19 @@ class FilterText(PostData):
     text: Annotated[str, AfterValidator(one_line)]
 
 
+class FailedMessage(PostData):
+    channel: str
+    preview: str
+    reason: str | None
+
+
 class Filters(PostData):
     texts: list[FilterText]
     failed: int = 0
     unconfirmed: int = 0
+    failures: list[FailedMessage] | None = Field(default=None, exclude_if=lambda value: value is None)
     # Last, so a list read in pages gives its version at the end.
     version: str
-
-
-class FailedEmoji(PostData):
-    letter_id: str | None  # None when the letter is gone.
-    emoji: str
-    reason: str | None
 
 
 class Message(PostData):

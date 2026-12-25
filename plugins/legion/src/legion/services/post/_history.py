@@ -1,5 +1,6 @@
 import sqlite3
 from collections.abc import Callable
+from contextlib import suppress
 from typing import TypedDict
 
 from legion.services.post._entries import Entries, NewEntry
@@ -11,14 +12,20 @@ from legion.services.post._entry_view import (
 )
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, read_channel
+from legion.services.post._pack_files import PackFiles
 from legion.services.post._queue import Queue
 from legion.services.post._saved_topic import Addresses
 from legion.services.post._topic_data import (
     Command,
     Entry,
-    FailedEmoji,
+    FailedMessage,
 )
 from legion.services.post._topics import Topics
+
+_SETTLED = "FROM entries WHERE guardian = ? AND settled IS NOT NULL AND superseded IS NULL"
+_RECEIPT_COUNTS = f"""SELECT count(*) FILTER (WHERE outcome = 'failed') AS failed,
+                             count(*) FILTER (WHERE outcome = 'unconfirmed') AS unconfirmed
+                      {_SETTLED} AND outcome IN ('failed', 'unconfirmed')"""
 
 
 class ReceiptCounts(TypedDict):
@@ -27,12 +34,13 @@ class ReceiptCounts(TypedDict):
 
 
 class History:
-    def __init__(self, index: MailIndex, topics: Topics, queue: Queue, clock: Callable[[], float], entries: Entries) -> None:
+    def __init__(self, index: MailIndex, topics: Topics, queue: Queue, clock: Callable[[], float], entries: Entries, files: PackFiles) -> None:
         self.index = index
         self.topics = topics
         self.clock = clock
         self.entries = entries
         self.queue = queue
+        self.files = files
 
     def settled(self, channel: str) -> list[Entry]:
         addresses = self.topics.addresses(channel)
@@ -49,39 +57,36 @@ class History:
 
     @staticmethod
     def counts(db: sqlite3.Connection, guardian: str) -> ReceiptCounts:
-        row = db.execute(
-            """SELECT count(*) FILTER (WHERE outcome = 'failed') AS failed,
-                      count(*) FILTER (WHERE outcome = 'unconfirmed') AS unconfirmed
-               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND outcome IN ('failed', 'unconfirmed') AND superseded IS NULL""",
-            [guardian],
-        ).fetchone()
+        row = db.execute(_RECEIPT_COUNTS, [guardian]).fetchone()
         return {"failed": row["failed"], "unconfirmed": row["unconfirmed"]}
 
-    def failed_emojis(self, guardian: str, wait: float) -> list[FailedEmoji]:
-        # The same entries that `counts` calls failed.
-        with self.index.connection(wait=wait) as db:
-            rows = db.execute(
-                """SELECT entries.*, letters.letter_id FROM entries
-                   LEFT JOIN letters ON letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
-                   WHERE entries.guardian = ? AND entries.settled IS NOT NULL AND entries.kind = 'reaction' AND entries.outcome = 'failed'
-                     AND entries.superseded IS NULL
-                   ORDER BY entries.settled DESC LIMIT 5""",
-                [guardian],
-            )
-            return [FailedEmoji(letter_id=row["letter_id"], emoji=row["emoji"], reason=failure(row, read_result(row))) for row in rows]
+    @staticmethod
+    def recent(db: sqlite3.Connection, guardian: str) -> list[sqlite3.Row]:
+        return db.execute(
+            f"""WITH counts AS ({_RECEIPT_COUNTS}), recent AS (
+                   SELECT rowid, * {_SETTLED} AND outcome = 'failed'
+                   ORDER BY settled DESC, rowid DESC LIMIT 5
+               )
+               SELECT counts.*, recent.*, outgoing_packs.digest,
+                      (SELECT letter_id FROM letters WHERE recent.reacts_to IS NOT NULL AND source_channel = recent.channel AND message_id = recent.reacts_to
+                       ORDER BY sequence DESC LIMIT 1) AS letter_id
+               FROM counts LEFT JOIN recent ON TRUE LEFT JOIN outgoing_packs ON outgoing_packs.id = recent.pack
+               ORDER BY recent.settled DESC, recent.rowid DESC""",  # noqa: S608 - Only fixed SQL clauses are interpolated.
+            [guardian, guardian],
+        ).fetchall()
 
-    def failed_files(self, guardian: str, wait: float) -> dict[str, set[str]]:
-        reasons: dict[str, set[str]] = {}
-        with self.index.connection(wait=wait) as db:
-            rows = db.execute(
-                """SELECT * FROM entries WHERE guardian = ? AND settled IS NOT NULL AND outcome = 'failed'
-                   AND needs_files AND superseded IS NULL""",
-                [guardian],
-            )
-            for row in rows:
-                if reason := failure(row, read_result(row)):
-                    reasons.setdefault(row["channel"], set()).add(reason)
-        return reasons
+    def failures(self, rows: list[sqlite3.Row]) -> list[FailedMessage]:
+        failures = []
+        for row in rows:
+            preview = "(message unavailable)"
+            if row["kind"] == "reaction":
+                letter = f"letter {row['letter_id']}" if row["letter_id"] else "a letter that is gone"
+                preview = f"Emoji {row['emoji']} on {letter}"
+            elif row["digest"] is not None:
+                with suppress(PostError):
+                    preview = self.files.manifest(row["pack"], row["digest"]).first_line
+            failures.append(FailedMessage(channel=row["channel"], preview=preview, reason=failure(row, read_result(row))))
+        return failures
 
     def resend(self, channel: str, entry_id: str) -> None:
         addresses = self.topics.addresses(channel)

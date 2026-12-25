@@ -402,7 +402,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count and one sentence per known reason on each channel.
+A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure in the topic list and in context.
 
 ## Saving a letter
 
@@ -701,7 +701,7 @@ The owner is told on the computer when a right changes. **Built** on the page of
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
-For private Guardian calls, Post includes the number of failed and unconfirmed messages in a filter list or new send receipt. The answer lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
+The topic list and context show the Guardian's failed and unconfirmed counts and up to five failures, newest first. Each failure shows the channel, the start of the message or the emoji and its letter, and the reason when known. A send receipt includes the counts and names the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. A change that rules out the message ends the entry. A folder or Guardian that cannot be checked leaves the entry waiting.
 - A temporary failure stays in the queue. An entry that is not delivered within three days ends.

@@ -85,7 +85,8 @@ def test_design_routing_example(tmp_path: Path) -> None:
                 pass
             assert sent.receipt is not None
             assert sent.receipt.status == "current"
-            assert sent.receipt.current == topics.filters(river, shop)
+            assert sent.receipt.current is not None
+            assert sent.receipt.current.model_dump() == topics.filters(river, shop).model_dump(exclude={"failures"})
 
 
 _DAY = 24 * 60 * 60

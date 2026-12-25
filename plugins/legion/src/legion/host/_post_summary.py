@@ -1,10 +1,9 @@
 import json
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 from legion.core._home import resolve_directory
-from legion.services.post.channels import Channels, History, TopicPost
+from legion.services.post.channels import Channels, TopicPost
 from legion.services.post.letters import (
     Envelope,
     Letters,
@@ -50,8 +49,8 @@ def mail_summary(letters: Letters, channels: Channels, sessions: SessionStore, r
     return "\n".join(lines)
 
 
-def topic_summary(topic_post: TopicPost, history: History, reader: Reader, repository: Path | None, remaining: Callable[[], float]) -> str:
-    current = topic_post.preview(reader, repository, remaining())
+def topic_summary(topic_post: TopicPost, reader: Reader, repository: Path | None, wait: float) -> str:
+    current = topic_post.preview(reader, repository, wait)
     lines = []
     if current.texts:
         if repository is None:
@@ -67,13 +66,10 @@ def topic_summary(topic_post: TopicPost, history: History, reader: Reader, repos
             lines.append(f"Topic list version: {current.version}")
     if current.failed or current.unconfirmed:
         line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
-        if current.failed:
-            for failed in history.failed_emojis(reader.guardian, remaining()):
-                letter = f"letter {failed.letter_id}" if failed.letter_id else "a letter that is gone"
-                reason = f": {failed.reason}" if failed.reason else ""
-                line += f" Emoji {failed.emoji} on {letter} failed{reason}."
-            for channel, reasons in sorted(history.failed_files(reader.guardian, remaining()).items()):
-                line += "".join(f" Channel {channel}: {reason}." for reason in sorted(reasons))
+        for failed in current.failures or []:
+            shown = json.dumps(failed.preview, ensure_ascii=False)
+            reason = f": {failed.reason}" if failed.reason else ""
+            line += f" Channel {failed.channel}: {shown} failed{reason}."
         lines.append(line)
     return "\n".join(lines)
 

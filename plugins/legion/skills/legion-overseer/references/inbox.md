@@ -32,7 +32,7 @@ Open chats pass their call ID as `session`. If Post is down, continue other work
 
 Topics that fit without a text get the message too. The answer names the topics that took it and those left out, with the reason. On `nobody` no topic took it. On `current` the list changed and nothing was sent. For news, judge again and stop if your reason to send is gone.
 
-`accepted` means queued. `failed` and `unconfirmed` count all messages of this Guardian for about three days, not this send.
+`accepted` means queued. `failed` and `unconfirmed` count this Guardian's messages for about three days. To see which messages failed and why, read `inbox` with `action: topics`. Its `failures` list shows up to five failures, newest first, with the channel, a short preview and the reason when known.
 
 ## Owner Inbox actions
 

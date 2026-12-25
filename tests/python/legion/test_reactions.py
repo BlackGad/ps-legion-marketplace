@@ -106,7 +106,12 @@ def test_only_the_guardian_that_put_a_failed_emoji_reads_the_letter_and_why(clie
 
     report(client, access, entry["id"], "failed", reason="unsupported")
 
-    line = f"Emoji a_very_long_custom_emoji_name_of_this_channel on letter {letter} failed: The channel does not support this entry."
+    preview = f"Emoji a_very_long_custom_emoji_name_of_this_channel on letter {letter}"
+    reason = "The channel does not support this entry"
+    filters = client.post("/post/filters", headers=keeper, content=b"null").json()
+    assert filters["failures"] == [{"channel": "fern", "preview": preview, "reason": reason}]
+    assert client.post("/post/filters", headers=other, content=b"null").json()["failures"] == []
+    line = f'Channel fern: "{preview}" failed: {reason}.'
     assert line in summary(client, keeper)
     assert "Emoji" not in summary(client, other)
 
@@ -119,7 +124,7 @@ def test_a_failed_emoji_without_a_reason_is_a_whole_sentence(client: TestClient,
 
     report(client, access, entry["id"], "failed")
 
-    assert f"Emoji 🦄 on letter {letter} failed." in summary(client, keeper)
+    assert f'"Emoji 🦄 on letter {letter}" failed.' in summary(client, keeper)
 
 
 def test_an_emoji_that_legion_gave_up_is_named_and_a_replaced_one_is_not(client: TestClient, keeper: dict[str, str]) -> None:
@@ -133,7 +138,7 @@ def test_an_emoji_that_legion_gave_up_is_named_and_a_replaced_one_is_not(client:
 
     text = summary(client, keeper)
 
-    assert f"Emoji new on letter {letter} failed: The topic changed." in text
+    assert f'"Emoji new on letter {letter}" failed: The topic changed.' in text
     assert "Emoji old" not in text
 
 
