@@ -9,7 +9,7 @@ from app_fakes import make_link
 
 
 def test_add_records_home_relative_path_and_merges_owners(tmp_path: Path) -> None:
-    target = tmp_path / ".legion" / "bin" / "tool"
+    target = "~/.legion/bin/tool"
     _footprints.add(tmp_path, "file", target, "first")
     _footprints.add(tmp_path, "file", target, "second")
     data = json.loads(_footprints.footprint_index(tmp_path).read_text(encoding="utf-8"))
@@ -36,7 +36,7 @@ def test_linked_index_parent_refuses_before_write(tmp_path: Path) -> None:
     link = tmp_path / ".legion"
     make_link(link, outside)
     with pytest.raises(_footprints.FootprintError, match="Footprint index contains a link"):
-        _footprints.add(tmp_path, "file", link / "bin" / "tool", "account:a")
+        _footprints.add(tmp_path, "file", "~/.legion/bin/tool", "account:a")
     assert list(outside.iterdir()) == []
 
 
@@ -47,6 +47,6 @@ def test_adding_an_owner_keeps_unfamiliar_owners_verbatim(tmp_path: Path) -> Non
     index = _footprints.footprint_index(tmp_path)
     index.write_text(json.dumps({"schemaVersion": 1, "entries": [{"kind": "folder", "path": "~/.legion/shared", "owners": old_owners}]}), encoding="utf-8")
 
-    _footprints.add(tmp_path, "folder", folder, "account:a")
-    _footprints.add(tmp_path, "folder", folder, "account:a")
+    _footprints.add(tmp_path, "folder", "~/.legion/shared", "account:a")
+    _footprints.add(tmp_path, "folder", "~/.legion/shared", "account:a")
     assert _footprints.read(tmp_path).entries[0].owners == [*old_owners, "account:a"]
