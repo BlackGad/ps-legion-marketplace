@@ -12,7 +12,6 @@ from legion.services.post._mail_index import MailIndex, drop_orders
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_data import Channel
 
-
 KEY_LIFETIME = 600
 _KEY = re.compile(r"Bearer (ps-[A-Za-z0-9_-]{43})")
 _LOG = logging.getLogger("legion.post")
@@ -55,15 +54,13 @@ class ProgramKeys:
             config = self.catalog.channel(db, channel)
             if config is None or not config.own_program:
                 raise PostError("Choose an own program channel", code="missing")
-            previous = db.execute("SELECT json_extract(data, '$.program.fingerprint') FROM channels WHERE id = ?", [channel]).fetchone()[0]
+            previous = db.execute("SELECT program_key_hash FROM channels WHERE id = ?", [channel]).fetchone()[0]
+            issued = self.clock()
             db.execute(
-                """UPDATE channels SET data = json_set(data, '$.program', json_object('fingerprint', ?, 'issued', ?))
-                   WHERE id = ?""",
-                [fingerprint, self.clock(), channel],
+                "UPDATE channels SET program_key_hash = ?, key_issued = ?, key_connected = 0 WHERE id = ?",
+                [fingerprint, issued, channel],
             )
             drop_orders(db, channel)  # Somebody else may have sent them with the old key.
-            # The saved number, which every later read gives: SQLite keeps fewer digits of it than Python.
-            issued = db.execute("SELECT json_extract(data, '$.program.issued') FROM channels WHERE id = ?", [channel]).fetchone()[0]
         _LOG.info("Program key issued")
         return IssuedKey(key, issued, ProgramGrant(channel, previous) if previous else None)
 
@@ -73,30 +70,28 @@ class ProgramKeys:
             fingerprint = sha256(match[1].encode("ascii")).hexdigest()
             with self.index.connection() as db:
                 rows = db.execute(
-                    """SELECT id, json_extract(data, '$.program.fingerprint') AS fingerprint,
-                              json_extract(data, '$.program.connected') AS connected
+                    """SELECT id, program_key_hash, key_connected
                        FROM channels WHERE removed = 0 AND json_extract(data, '$.own_program') = 1
-                       AND json_extract(data, '$.program') IS NOT NULL"""
+                       AND program_key_hash IS NOT NULL"""
                 ).fetchall()
             current = None
             for row in rows:
-                if compare_digest(row["fingerprint"], fingerprint):
+                if compare_digest(row["program_key_hash"], fingerprint):
                     current = row
             if current is not None:
                 grant = ProgramGrant(current["id"], fingerprint)
-                if current["connected"]:
+                if current["key_connected"]:
                     return grant
                 with self.index.transaction() as db:
                     self.check(db, grant)
                     row = db.execute(
-                        """SELECT json_extract(data, '$.program.issued') AS issued,
-                                  json_extract(data, '$.program.connected') AS connected FROM channels WHERE id = ?""",
+                        "SELECT key_issued, key_connected FROM channels WHERE id = ?",
                         [grant.channel],
                     ).fetchone()
-                    if row["connected"]:
+                    if row["key_connected"]:
                         return grant
-                    if row["issued"] + KEY_LIFETIME > self.clock():
-                        db.execute("UPDATE channels SET data = json_set(data, '$.program.connected', 1) WHERE id = ?", [grant.channel])
+                    if row["key_issued"] + KEY_LIFETIME > self.clock():
+                        db.execute("UPDATE channels SET key_connected = 1 WHERE id = ?", [grant.channel])
                         _LOG.info("Program connected")
                         return grant
         raise PostError("Use the current program key", code="unauthorized")
@@ -104,11 +99,11 @@ class ProgramKeys:
     @staticmethod
     def check(db: sqlite3.Connection, grant: ProgramGrant) -> None:
         row = db.execute(
-            """SELECT json_extract(data, '$.program.fingerprint') AS fingerprint FROM channels
+            """SELECT program_key_hash FROM channels
                WHERE id = ? AND removed = 0 AND json_extract(data, '$.own_program') = 1""",
             [grant.channel],
         ).fetchone()
-        if row is None or not compare_digest(row["fingerprint"] or "", grant.fingerprint):
+        if row is None or not compare_digest(row["program_key_hash"] or "", grant.fingerprint):
             raise PostError("Use the current program key", code="unauthorized")
 
     def verify(self, grant: ProgramGrant) -> None:
@@ -118,12 +113,11 @@ class ProgramKeys:
     def status(self, channel: str) -> KeyStatus:
         with self.index.connection() as db:
             row = db.execute(
-                """SELECT json_extract(data, '$.program.issued') AS issued,
-                          json_extract(data, '$.program.connected') AS connected FROM channels WHERE id = ? AND removed = 0""",
+                "SELECT key_issued, key_connected FROM channels WHERE id = ? AND removed = 0",
                 [channel],
             ).fetchone()
-        issued = row["issued"] if row is not None else None
-        if row is not None and row["connected"]:
+        issued = row["key_issued"] if row is not None else None
+        if row is not None and row["key_connected"]:
             return KeyStatus("connected", issued)
         if issued is None:
             return KeyStatus("off")

@@ -26,6 +26,7 @@ _SCHEMA = """CREATE TABLE letters (
     destination_key TEXT NOT NULL,
     message_id TEXT NOT NULL,
     reply_to TEXT,
+    quoted_message_id TEXT,
     reply_session TEXT,
     first_line TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('new', 'taken', 'done')),
@@ -78,6 +79,7 @@ def insert_letter(
     at: float,
     reply_to: str | None = None,
     reply_session: str | None = None,
+    quoted_message_id: str | None = None,
     source_name: str | None = None,
     source_topic: SavedTopic | None = None,
     owner_word: bool = False,
@@ -86,9 +88,9 @@ def insert_letter(
 ) -> None:
     db.execute(
         """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
-                   reply_to, reply_session, first_line, state, saved_at, manifest_digest, size,
+                   reply_to, quoted_message_id, reply_session, first_line, state, saved_at, manifest_digest, size,
                    source_name, topic_name, source_channel, source_topic, source_epoch, what_comes_in, authority, order_right, answer_missing)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             letter_id,
             source,
@@ -97,6 +99,7 @@ def insert_letter(
             destination.key,
             message_id,
             reply_to,
+            quoted_message_id,
             reply_session,
             first_line,
             at,
@@ -133,6 +136,8 @@ def held_letter(db: sqlite3.Connection, reader: Reader, letter_id: str) -> sqlit
 def envelope(row: sqlite3.Row) -> Envelope:
     data = dict(row)
     data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
+    if row["source_channel"] is not None:
+        data["reply_to"] = row["quoted_message_id"]
     data["answer_missing"] = bool(row["answer_missing"])
     data["destination"] = Mailbox.model_validate_json(row["destination"])
     return Envelope.model_validate(data)
@@ -190,8 +195,8 @@ class MailIndex:
 
     def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, size: int, at: float, content: str) -> str:
         with self.transaction() as db:
-            if receipt := self.receipts.find(db, reader.guardian, message_id):
-                return self.receipts.check(receipt, content)["letter_id"]
+            if receipt := self.receipts.find(db, "letter", reader.guardian, message_id):
+                return self.receipts.check("letter", receipt, content)
             reply_session = None
             if reply_to is not None:
                 original = held_letter(db, reader, reply_to)
@@ -212,13 +217,13 @@ class MailIndex:
                 reply_to=reply_to,
                 reply_session=reply_session,
             )
-            self.receipts.save(db, reader.guardian, message_id, content, status="accepted", letter_id=letter_id)
+            self.receipts.save(db, "letter", reader.guardian, message_id, content, letter_id)
             return letter_id
 
     def repeat(self, source: str, message_id: str, content: str) -> str | None:
         with self.connection() as db:
-            receipt = self.receipts.find(db, source, message_id)
-        return None if receipt is None else self.receipts.check(receipt, content)["letter_id"]
+            receipt = self.receipts.find(db, "letter", source, message_id)
+        return None if receipt is None else self.receipts.check("letter", receipt, content)
 
     # One small pass in one write, so the owner's number is read just before the letters go.
     def clean(self, cutoff: Callable[[], float], limit: int) -> list[str]:

@@ -26,8 +26,8 @@ from legion.services.post._topic_data import (
     Message,
     SavedTopic,
     SendReceipt,
-    SkippedTopic,
     SizeLimit,
+    SkippedTopic,
 )
 
 
@@ -133,26 +133,16 @@ class TopicPost:
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
                 for item in targets:
                     queue_message(db, item, pack, reader, repository, at, manifest=manifest, way_back=item == route, message_id=message.id)
-            db.execute(
-                """INSERT INTO sends VALUES (?, ?, ?, ?, ?) ON CONFLICT(guardian, message_id)
-                   DO UPDATE SET fingerprint = excluded.fingerprint, receipt = excluded.receipt, saved_at = excluded.saved_at""",
-                [reader.guardian, message.id, digest, receipt.model_dump_json(), at],
-            )
+            self.index.receipts.save(db, "topic", reader.guardian, message.id, digest, receipt.model_dump_json(), at=at)
         for channel in {item.channel.id for item in targets}:
             self.catalog.signal(channel)
         return receipt
 
-    @staticmethod
-    def repeat(db: sqlite3.Connection, reader: Reader, message_id: str, digest: str, cutoff: float) -> SendReceipt | None:
-        row = db.execute(
-            "SELECT fingerprint, receipt FROM sends WHERE guardian = ? AND message_id = ? AND saved_at > ?",
-            [reader.guardian, message_id, cutoff],
-        ).fetchone()
+    def repeat(self, db: sqlite3.Connection, reader: Reader, message_id: str, digest: str, cutoff: float) -> SendReceipt | None:
+        row = self.index.receipts.find(db, "topic", reader.guardian, message_id, cutoff=cutoff)
         if row is None:
             return None
-        if row["fingerprint"] != digest:
-            raise PostError("This message ID already names a different message", code="conflict")
-        return SendReceipt.model_validate_json(row["receipt"])
+        return SendReceipt.model_validate_json(self.index.receipts.check("topic", row, digest))
 
     def way_back(self, db: sqlite3.Connection, reader: Reader, reply_to: str, addresses: Addresses) -> SavedTopic | None:
         original = held_letter(db, reader, reply_to)

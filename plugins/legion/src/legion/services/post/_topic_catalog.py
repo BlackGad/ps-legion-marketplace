@@ -1,4 +1,3 @@
-import json
 import logging
 import sqlite3
 from collections.abc import Callable, Sequence
@@ -13,9 +12,9 @@ from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders
 from legion.services.post._topic_change import TopicChange
 from legion.services.post._topic_data import (
-    Channel,
-    Capabilities,
     Binding,
+    Capabilities,
+    Channel,
     ChannelEnds,
     Command,
     Result,
@@ -35,12 +34,6 @@ class Addresses:
     guardians: dict[str, bool | None]
     repositories: frozenset[Path]
     revisions: frozenset[str]
-
-
-def read_channel(data: str) -> Channel:
-    fields = json.loads(data)
-    fields.pop("program", None)
-    return Channel.model_validate(fields)
 
 
 def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
@@ -82,11 +75,11 @@ class TopicCatalog:
     @staticmethod
     def channel(db: sqlite3.Connection, channel: str) -> Channel | None:
         row = db.execute("SELECT data FROM channels WHERE id = ? AND removed = 0", [channel]).fetchone()
-        return read_channel(row["data"]) if row is not None else None
+        return Channel.model_validate_json(row["data"]) if row is not None else None
 
     def channel_list(self) -> list[Channel]:
         with self.index.connection() as db:
-            return [read_channel(row["data"]) for row in db.execute("SELECT data FROM channels WHERE removed = 0 ORDER BY id")]
+            return [Channel.model_validate_json(row["data"]) for row in db.execute("SELECT data FROM channels WHERE removed = 0 ORDER BY id")]
 
     def configuration(self, channel: str) -> Channel:
         with self.index.connection() as db:
@@ -212,7 +205,7 @@ class TopicCatalog:
         # Return whether a command for the program now waits.
         db.execute(
             """INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
-               data = json_patch(excluded.data, json_object('program', json_extract(channels.data, '$.program')))""",
+               data = excluded.data""",
             [channel.id, channel.model_dump_json()],
         )
         if previous is None or previous == channel:
@@ -352,7 +345,7 @@ class TopicCatalog:
             used = frozenset(item.topic.id for item in self.topics(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
             self._agreed(used, agreed)
             config = self.channel(db, channel)
-            db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0 WHERE id = ?", [channel])
+            db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0, program_key_hash = NULL, key_issued = NULL, key_connected = 0 WHERE id = ?", [channel])
             db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0", [channel])
         return config.binding if config else None
 
@@ -470,7 +463,7 @@ class TopicCatalog:
         )
         return [
             SavedTopic(
-                read_channel(row["channel_data"]),
+                Channel.model_validate_json(row["channel_data"]),
                 Topic.model_validate_json(row["data"]),
                 row["revision"],
                 row["epoch"],

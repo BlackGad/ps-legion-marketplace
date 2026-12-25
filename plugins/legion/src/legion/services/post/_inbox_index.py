@@ -18,7 +18,7 @@ class InboxIndex:
         with self.connection() as db:
             return db.execute(
                 """SELECT * FROM letters WHERE (done_at IS NULL OR done_at > :cutoff)
-                   AND ((:reply IS NOT NULL AND reply_to = :reply)
+                   AND ((:reply IS NOT NULL AND COALESCE(reply_to, quoted_message_id) = :reply)
                      OR (:reply IS NULL AND (state = 'done') = :finished))
                    ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",
                 {"cutoff": cutoff, "finished": finished, "reply": reply_to},
@@ -50,7 +50,7 @@ class InboxIndex:
                 db.execute(
                     f"""{RESET_LETTER}, waiting_since = :at,
                    destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
-                   reply_to = NULL, reply_session = NULL, authority = 'information', order_right = NULL
+                   reply_to = NULL, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
                    WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
                     params,
                 ).rowcount

@@ -1,4 +1,6 @@
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from threading import Barrier, Event
@@ -140,6 +142,23 @@ def write_part(upload: Upload, data: bytes) -> None:
     upload.start("file")
     upload.write(data)
     upload.end()
+
+
+def test_letter_and_topic_message_keep_separate_receipts(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        add_channel(post, "chat")
+        post.catalog.save_topic("chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        letter = Manifest(text="A letter")
+        with post.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as first:
+            pass
+        sent = submit(post, _RIVER, "same-id")
+        assert sent.status == "accepted"
+        with post.upload(_RIVER, Mailbox(guardian="stone"), "same-id", letter) as repeat:
+            pass
+        assert repeat.letter_id == first.letter_id
+        assert submit(post, _RIVER, "same-id") == sent
+        with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
+            assert {row[0] for row in db.execute("SELECT kind FROM receipts WHERE message_id = 'same-id'")} == {"letter", "topic"}
 
 
 def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_path: Path) -> None:

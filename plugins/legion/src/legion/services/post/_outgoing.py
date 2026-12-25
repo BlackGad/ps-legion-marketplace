@@ -22,7 +22,6 @@ from legion.services.post._topic_catalog import (
     Addresses,
     TopicCatalog,
     queue_command,
-    read_channel,
 )
 from legion.services.post._topic_data import (
     Channel,
@@ -35,7 +34,6 @@ from legion.services.post._topic_data import (
     SavedTopic,
     SizeLimit,
 )
-
 
 RETRY_SECONDS = 5
 SENT_AGAIN = "Sent again"
@@ -479,13 +477,12 @@ class Outgoing:
         ready: dict[str, set[ReadyEntry]] = {}
         with self.index.transaction() as db:
             topics = {(item.channel.id, item.topic.id or ""): item for item in self.catalog.refresh(db, addresses)}
-            channels = {row["id"]: read_channel(row["data"]) for row in db.execute("SELECT id, data FROM channels WHERE removed = 0")}
+            channels = {row["id"]: Channel.model_validate_json(row["data"]) for row in db.execute("SELECT id, data FROM channels WHERE removed = 0")}
             for row in db.execute("SELECT * FROM entries WHERE settled IS NULL").fetchall():
                 channel = row["channel"]
                 if self.check(db, row, at, topics.get((channel, row["topic"])), addresses, channels.get(channel)) and row["due"] <= at:
                     ready.setdefault(channel, set()).add(ReadyEntry(row["id"], row["due"]))
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
-            db.execute("DELETE FROM sends WHERE saved_at <= ?", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
             packs = db.execute("SELECT id FROM outgoing_packs WHERE NOT EXISTS (SELECT 1 FROM entries WHERE pack = outgoing_packs.id)").fetchall()
             for row in packs:

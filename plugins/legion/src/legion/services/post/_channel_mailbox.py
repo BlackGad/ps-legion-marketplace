@@ -8,8 +8,8 @@ from pathlib import Path
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, envelope, insert_letter
 from legion.services.post._mailbox import Mailbox
-from legion.services.post._menu_choice import MenuChoice
 from legion.services.post._manifest import Manifest, first_line_preview
+from legion.services.post._menu_choice import MenuChoice
 from legion.services.post._outgoing import Outgoing, carries
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
@@ -32,7 +32,6 @@ type LetterNotice = Callable[[Mailbox, str, str | None], object]
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
-_ANSWERS = {receipt.status: receipt for receipt in (_CHANGED, _UNREAD)}
 
 
 def source(channel: str) -> str:
@@ -117,7 +116,7 @@ class ChannelMailbox:
             content = fingerprint(message.model_dump_json(), prepared.digest, *(file_ids or []))
             item = self.catalog.topic(db, channel, message.topic)
             choice = MenuChoice(manifest) if file_ids else MenuChoice.read(config, message, manifest)
-            if prior := self.index.receipts.find(db, source(channel), message.id):
+            if prior := self.index.receipts.find(db, "channel", channel, message.id):
                 # A program still sends the whole multipart body.
                 if revision is not None:
                     return self.repeat(prior, content)
@@ -128,8 +127,7 @@ class ChannelMailbox:
             return Intake(prepared, content, item, choice)
 
     def repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
-        status = self.index.receipts.check(prior, content)["status"]
-        return _ANSWERS.get(status) or OutsideReceipt(status=status, letter_id=prior["letter_id"])
+        return OutsideReceipt.model_validate_json(self.index.receipts.check("channel", prior, content))
 
     def accept(
         self,
@@ -150,7 +148,7 @@ class ChannelMailbox:
             if config is None:
                 return OutsideReceipt(status="dropped")
             at = self.clock()
-            if prior := self.index.receipts.find(db, source(channel), message.id):
+            if prior := self.index.receipts.find(db, "channel", channel, message.id):
                 return self.repeat(prior, content)
             self.catalog.refresh(db, addresses, channel=channel)
             item = self.catalog.topic(db, channel, message.topic)
@@ -178,7 +176,9 @@ class ChannelMailbox:
                 missing = message.answers is not None and quoted is None
                 seen_right = starting.orders_id if starting is not None else None
                 receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
-            self.index.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
+            # A repeated menu choice returns its receipt without starting another answer.
+            saved = receipt.model_dump_json(exclude={"action", "epoch"})
+            self.index.receipts.save(db, "channel", channel, message.id, content, saved)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
             if row is not None:
@@ -201,7 +201,7 @@ class ChannelMailbox:
             or (message.menu is not None and not config.has_menu)
         ):
             raise PostError("Choose a topic and message format allowed for this channel", code="forbidden")
-        recent = self.index.receipts.count_since(db, source(config.id), at - 60)
+        recent = self.index.receipts.count_since(db, "channel", config.id, at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
         if item is not None and choice.report is None and self.catalog.active(item) and (item.topic.purpose != "follow" or choice.item_message):
@@ -263,7 +263,7 @@ class ChannelMailbox:
             digest=pack.digest,
             size=manifest.size,
             at=at,
-            reply_to=answer["message_id"] if answer is not None else None,
+            quoted_message_id=answer["message_id"] if answer is not None else None,
             reply_session=(answer["session"] if answer is not None else item.last_session) if talk else None,
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,

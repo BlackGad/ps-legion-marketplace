@@ -139,7 +139,7 @@ flowchart TD
 
 **Sending is one step.** Post saves the receipt and all destinations in one transaction, so a stop cannot leave half of them. A refused message saves nothing.
 
-The Guardian gives each new message an ID and uses it again only to repeat that message, for example after a lost connection. Post then returns the first result. If the text, files, repository or the letter that it answers differ, Post refuses the repeat. The list and the text IDs may differ. Post keeps the send receipt for three days.
+The Guardian gives each new message an ID and uses it again only to repeat that message, for example after a lost connection. Post then returns the first result. If the text, files, repository or the letter that it answers differ, Post refuses the repeat. The list and the text IDs may differ. One receipts table keeps the sender, kind, message ID, fingerprint and answer for three days. Letters, messages to topics and messages from channels each have their own set of IDs.
 
 ### The way back
 
@@ -821,7 +821,7 @@ A final result from the channel stands. A `failed` result can include `max_bytes
 
 One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post keeps the IDs with the entry. When a channel reuses an ID, the newer entry takes it.
 
-`answers` holds a message ID from a result. Post looks for it only in the topic that the message names. The letter carries the Guardian’s original message ID, so the session knows which question the answer is for. A channel that does not know it leaves it out, and then the session asks again.
+`answers` holds a message ID from a result. Post looks for it only in the topic that the message names. The letter stores the Guardian’s original message ID in a quote column, so the session knows which question the answer is for. A reply between Guardians stores the ID of the letter it answers. A channel that does not know the provider’s message ID leaves out `answers`, and then the session asks again.
 
 ## Keys
 
@@ -844,7 +844,7 @@ The key alone says which channel is calling. A name inside a message proves noth
 
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
-| `ps-` key of a program | No, it only checks it | A fingerprint. The key cannot be read back |
+| `ps-` key of a program | No, it only checks it | A fingerprint in a dedicated column of the channel row. The key cannot be read back |
 | Key of a provider, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
 
 Legion keeps the provider key out of settings, state, logs and errors. It replaces the key in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its part. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
