@@ -660,9 +660,12 @@ def test_a_waiting_message_does_not_repeat_the_warning(client: TestClient, lante
     mail: MailStore = app.state.mail
     talk(mail)
     mail.outgoing.send_test("fern", None, "simple")
-    for left in (8, 7, 6):
-        eventually(lambda left=left: len(lantern.results) <= left, "tried", timeout=8)
-        lantern.now += 6
+
+    def tried_three_times() -> bool:
+        lantern.now += 1  # A retry is planned only after its attempt, so the clock runs while waiting.
+        return len(lantern.results) <= 6
+
+    eventually(tried_three_times, "tried", timeout=16)
     assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 1
 
 
