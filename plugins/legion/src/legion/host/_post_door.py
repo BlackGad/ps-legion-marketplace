@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Self, cast
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from pydantic import TypeAdapter, ValidationError
 from starlette.responses import JSONResponse, Response
 
@@ -26,6 +26,7 @@ from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_metadata, read_post_data
 from legion.host._post_notices import PostNotices, Wake
+from legion.host._post_refusal import VERIFIED_GUARDIAN_REQUIRED, post_refusal
 from legion.host._post_submission import PostSubmission, Reaction, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
@@ -116,8 +117,7 @@ class PostDoor:
     @staticmethod
     async def refused(_request: Request, error: Exception) -> JSONResponse:
         assert isinstance(error, PostError)
-        status = {"invalid": 400, "missing": 404, "conflict": 409, "full": 507, "unavailable": 503, "unauthorized": 401, "forbidden": 403, "rate": 429, "backlog": 429}[error.code]
-        return JSONResponse({"detail": str(error)}, status_code=status)
+        return post_refusal(error)
 
     async def work[T](self, operation: Callable[[], T]) -> T:
         future = asyncio.get_running_loop().run_in_executor(self.workers, operation)
@@ -132,16 +132,16 @@ class PostDoor:
     def verify(self, request: Request) -> GuardianLaunch:
         values = request.headers.getlist("Legion-Call-Id")
         if len(values) != 1:
-            raise HTTPException(403, "Post needs a verified Guardian session")
+            raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
         try:
             launch = self.caller.service_call(values[0])
             if self.registered(launch):
                 return launch
-        except SessionRemovedError as error:
-            raise HTTPException(403, str(error)) from None
+        except SessionRemovedError:
+            raise PostError("The Guardian session was removed.", code="forbidden") from None
         except (OSError, ValueError, RecursionError):
             pass
-        raise HTTPException(403, "Post needs a verified Guardian session")
+        raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
 
     def registered(self, launch: GuardianLaunch) -> bool:
         if launch.pairing is not None or not launch.session_id or not launch.conversation_id:
@@ -164,11 +164,11 @@ class PostDoor:
                 and self.registered(current)
             ):
                 return
-        except SessionRemovedError as error:
-            raise HTTPException(403, str(error)) from None
+        except SessionRemovedError:
+            raise PostError("The Guardian session was removed.", code="forbidden") from None
         except (OSError, ValueError, RecursionError):
             pass
-        raise HTTPException(403, "Post needs a verified Guardian session")
+        raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
 
     def reader(self, launch: GuardianLaunch, *, include_repositories: bool = True) -> Reader:
         try:
