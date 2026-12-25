@@ -13,7 +13,7 @@ from legion.core._apply import (
 )
 from legion.core._output import error_line
 from legion.services.dispatch import DispatchError
-from legion.services.lifecycle._approval import apply_approved
+from legion.services.lifecycle._approval import Approval
 from legion.services.lifecycle._errors import ERRORS
 from legion.services.workers import WorkerError, _deploy, _setup
 
@@ -35,7 +35,7 @@ def remote_deploy(home: Path, alias: str, tools: list[str], ref: str, *, yes: bo
         changes.steps.append(Step(target.line(), alias, home, prepare))
         tool_flags = "".join(f" --tool {tool}" for tool in sorted(set(tools)))
         ref_flag = " --ref main" if ref == "main" else ""
-        return apply_approved(changes, f"{legion} remote deploy {alias}{tool_flags}{ref_flag}", target.binding(), yes=yes, approval=approval, errors=errors, remote=True)
+        return Approval(yes, approval).apply(changes, f"{legion} remote deploy {alias}{tool_flags}{ref_flag}", target.binding(), errors=errors, remote=True)
     except errors as error:
         click.echo(error_line(str(error)), err=True)
         return 1

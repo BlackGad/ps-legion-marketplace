@@ -14,7 +14,7 @@ from legion.core._validate import placement_refusal
 from legion.services.accounts import _accounts
 from legion.services.dispatch import DispatchError
 from legion.services.lifecycle._account_profile import AccountProfilePlanner
-from legion.services.lifecycle._approval import apply_approved
+from legion.services.lifecycle._approval import Approval
 from legion.services.lifecycle._errors import INSTALL_ERRORS, LifecycleError
 from legion.services.lifecycle._home_files import add_notes_step
 from legion.services.lifecycle._saved_path import saved_path
@@ -44,6 +44,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
     add_command = partial(_add_command, legion, tool_id, flags)
     retry = add_command(account)
     changes = Plan("add")
+    decision = Approval(yes, approval)
     binding: list[str] = []
     try:
         with saved_path():
@@ -61,14 +62,14 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 if changes.steps:
                     changes.summary = "\n".join(sign_in_lines(legion, account))
                 retry = add_command(account)
-                return apply_approved(changes, retry, binding, yes=yes, approval=approval, errors=errors, remote=True)
+                return decision.apply(changes, retry, binding, errors=errors, remote=True)
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
             binding.append(agent.model_dump_json())
             AccountProfilePlanner(changes, home, settings, tool, agent).add_steps(source)
             changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             add_notes_step(changes, home)
-            code = apply_approved(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
+            code = decision.apply(changes, add_command(account), binding, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
         click.echo(f"{error_line(str(error))} Retry: {add_command(None)}", err=True)
         return 1
