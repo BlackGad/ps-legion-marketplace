@@ -78,6 +78,10 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
             if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise ValueError("Post index failed its check")
             summary = StoreSummary.read(db, version, has_packs=PackFiles.has_packs(index.parent))
+            # These formats record a skill binding in channel data. The update view has only names and program flags.
+            skill_channels = bool(
+                summary and summary.channels and version in {15, 16} and db.execute("SELECT 1 FROM channels WHERE removed = 0 AND json_extract(data, '$.binding') IS NOT NULL LIMIT 1").fetchone()
+            )
     except (OSError, ValueError, sqlite3.Error):
         raise store_recovery(folder) from None
     if summary is None:
@@ -97,4 +101,6 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
     notice = f"{FORMAT_CHANGE} When Post starts, it will remove finished letters and receipts."
     if summary.channels:
         notice += f" Connect these again after updating ({safe_text(', '.join(summary.channels))})."
+        if skill_channels:
+            notice += " Stop their old keys at the provider."
     return notice

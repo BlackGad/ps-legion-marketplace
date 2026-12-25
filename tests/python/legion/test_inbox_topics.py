@@ -27,7 +27,7 @@ def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         channel.establish_topics()
         letter_id = send(post, sender=stone, destination=Mailbox(guardian="river"))
         post.take(river, letter_id)
@@ -51,7 +51,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         channel.establish_topics()
         message = OutsideMessage(id="from-outside", topic="talk", writer="owner", place="paired", written_at=clock.now)
         manifest = Manifest(text="Fixture private incoming text")

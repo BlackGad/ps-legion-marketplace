@@ -29,7 +29,7 @@ class Pairing:
         self.pending: asyncio.Future[str] | None = None
         self.secrets = secrets if secrets is not None else {}
         self.channel: Channel | None = None
-        self.task = asyncio.create_task(self.run(library, safe, failed))
+        self.task: asyncio.Task[bool | None] = asyncio.create_task(self.run(library, safe, failed))
 
     async def ask(self, label: str, help_text: str, *, secret_name: str | None = None) -> str:
         if secret_name is not None:

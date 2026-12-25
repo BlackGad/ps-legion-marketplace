@@ -26,7 +26,7 @@ from legion.services.post.channels import (
 from legion.services.post.letters import PostError
 
 
-async def stop_task(task: asyncio.Task[None]) -> None:
+async def stop_task(task: asyncio.Task[bool | None]) -> None:
     if not task.cancelling():
         task.cancel()
     await asyncio.gather(task, return_exceptions=True)
@@ -160,7 +160,7 @@ class SkillChannels:
         pairing.task = asyncio.create_task(self.door.work(save))
         resume = pairing.request.replace
         try:
-            await pairing.task
+            removed = await pairing.task
             resume = True
         except SafeLockedError as error:
             pairing.page = PairPage(session=session, step="locked", text=problem(error))
@@ -175,4 +175,4 @@ class SkillChannels:
                 if self.pairings.pop(session, None) and resume:
                     self.launch(channel.id)
         logging.getLogger("legion.post").info("Channel paired")
-        return PairPage(session=session, step="connected")
+        return PairPage(session=session, step="connected", text="" if removed else CLEANUP_WARNING)

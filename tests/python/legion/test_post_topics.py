@@ -10,8 +10,6 @@ import pytest
 from legion.services.post.channels import (
     Capabilities,
     Channel,
-    ChannelPost,
-    Command,
     Message,
     OutsideMessage,
     OutsideReceipt,
@@ -24,10 +22,12 @@ from legion.services.post.letters import (
     MailStore,
     Manifest,
     Part,
+    Post,
     PostError,
     Reader,
     Upload,
 )
+from legion.services.post.skill import Command
 
 
 def test_design_routing_example(tmp_path: Path) -> None:
@@ -92,12 +92,12 @@ class Clock:
 class TestChannel:
     __test__ = False
 
-    def __init__(self, post: ChannelPost, channel: str) -> None:
+    def __init__(self, post: Post, channel: str) -> None:
         self.post = post
         self.id = channel
 
     def bring(self, message: OutsideMessage, manifest: Manifest | None = None) -> OutsideReceipt:
-        with self.post.bring(self.id, message, manifest or Manifest(text="Can you look?")) as submission:
+        with self.post.channel.bring(self.id, message, manifest or Manifest(text="Can you look?")) as submission:
             pass
         assert submission.receipt is not None
         return submission.receipt
@@ -181,7 +181,7 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         command = next(entry for entry in outgoing.ready("chat") if entry.topic == "main")
         outgoing.record("chat", command.id, Result(status="done", topic_id="remote-main"))
 
-        channel_mail = TestChannel(post.channel, "chat")
+        channel_mail = TestChannel(post, "chat")
         incoming = OutsideMessage(id="incoming", topic="main", writer="owner", place="paired", written_at=clock.now)
         receipt = channel_mail.bring(incoming)
         assert receipt.letter_id is not None
@@ -244,7 +244,7 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         post.catalog.save_topic("example", talk)
         post.catalog.save_topic("example", Topic(id="notes", name="notes", purpose="leave", repositories=frozenset({shop}), what_comes_in="code issues"))
         post.catalog.save_topic("example", Topic(id="follow", name="follow", purpose="follow"))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         channel.establish_topics()
         assert submit(post, _RIVER, "question", shop).status == "accepted"
         question = next(e for e in channel.post.outgoing.ready(channel.id) if e.topic == "talk")
@@ -296,7 +296,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
         add_channel(post, "example")
         for name in ("slow", "fast"):
             post.catalog.save_topic("example", Topic(id=name, name=name, purpose="follow"))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         assert submit(post, _RIVER, "first", manifest=manifest, data=payload).status == "accepted"
         channel.establish_topics()
         slow, fast = post.outgoing.ready(channel.id)
@@ -375,7 +375,7 @@ def test_empty_selections_and_lost_capability_stop_topics(tmp_path: Path) -> Non
         post.catalog.save_topic("example", Topic(id="any", name="Any", purpose="follow"))
         post.catalog.save_topic("example", Topic(id="empty", name="None", purpose="follow", guardians=frozenset()))
         post.catalog.save_topic("example", Topic(id="chosen", name="Chosen", purpose="follow", guardians=frozenset({"river"}), repositories=frozenset({shop})))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         first = submit(post, _RIVER, "first", shop)
         assert [t.id for t in first.topics] == ["any", "chosen"]
         guardians.clear()
@@ -391,7 +391,7 @@ def test_concurrent_repeats_save_one_receipt_and_all_destinations(tmp_path: Path
         add_channel(post, "example")
         for name in ("one", "two"):
             post.catalog.save_topic("example", Topic(id=name, name=name, purpose="follow"))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         current = post.topics.filters(_RIVER, None)
         message = Message(id="repeat", version=current.version)
         both_staged = Barrier(2, timeout=10)
@@ -429,7 +429,7 @@ def test_late_delivery_result_replaces_post_expiry(tmp_path: Path) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         entry = post.outgoing.ready("example")[0]
         clock.now += 3 * _DAY
@@ -456,14 +456,14 @@ def test_only_channels_that_can_carry_the_manifest_get_an_entry(tmp_path: Path) 
         post.catalog.save_topic("files", Topic(id="follow", name="Files", purpose="follow"))
         post.catalog.save_topic("text", Topic(id="talk", name="Text", purpose="talk", guardians=frozenset({"river"})))
         for name in ("files", "text"):
-            TestChannel(post.channel, name).establish_topics()
+            TestChannel(post, name).establish_topics()
         receipt = submit(post, _RIVER, "files", manifest=manifest, data=payload)
         assert [topic.name for topic in receipt.topics] == ["Files"]
         assert [(topic.name, topic.reason) for topic in receipt.skipped] == [("Text", "The channel cannot carry this message.")]
         outgoing = post.outgoing.ready("files")[0]
         assert post.outgoing.manifest("files", outgoing.id) == manifest
         assert post.outgoing.ready("text") == []
-        question = TestChannel(post.channel, "text").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=clock.now))
+        question = TestChannel(post, "text").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=clock.now))
         assert question.letter_id
         post.take(_RIVER, question.letter_id)
         answer = submit(post, _RIVER, "answer", reply_to=question.letter_id, manifest=manifest, data=payload)
@@ -483,7 +483,7 @@ def test_delivery_results_after_edits_and_reused_ids_keep_the_latest_question(tm
         follow = Topic(id="follow", name="Follow", purpose="follow")
         post.catalog.save_topic("example", follow)
         post.catalog.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         channel.establish_topics()
         submit(post, _RIVER, "first")
         old = {entry.topic: entry for entry in post.outgoing.ready("example")}
@@ -523,7 +523,7 @@ def test_folder_returns_and_uncheckable_guardian_does_not_block_other_mail(tmp_p
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="repo", name="Repo", purpose="follow", repositories=frozenset({shop}), guardians=frozenset({"river"})))
         post.catalog.save_topic("example", Topic(id="any", name="Any", purpose="follow"))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "waiting", shop)
         shop.rmdir()
         damaged = True
@@ -610,7 +610,7 @@ def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path
         config = add_channel(post, "example")
         talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
         post.catalog.save_topic("example", talk)
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         channel.establish_topics()
         assert submit(post, _RIVER, "question").message_id == "question"
         post.outgoing.record("example", post.outgoing.ready("example")[0].id, Result(status="arrived", message_ids=["7"]))
@@ -642,7 +642,7 @@ def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None
     with MailStore(tmp_path, session_exists=lambda _: True, guardian_exists=guardian_exists) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", talk)
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         known = False
         post.maintain()
         assert submit(post, _RIVER, "work").status == "accepted"
@@ -653,7 +653,7 @@ def test_outside_repeat_precedes_capability_checks_and_forwarded_text_is_informa
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         config = add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         message = OutsideMessage(id="forward", topic="talk", writer="owner", place="paired", written_at=clock.now + 120, forwarded=True, sender="Reader")
         receipt = channel.bring(message)
         assert receipt.letter_id
@@ -675,7 +675,7 @@ def test_entries_ready_callback_sees_committed_queue(tmp_path: Path) -> None:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
         assert signals == [[Command(kind="topic_add", topic="one", name="One")]]
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "send")
         assert signals[-1] == [None]
         count = len(signals)
@@ -717,7 +717,7 @@ def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_
         add_channel(post, "example")
         for name in ("taken", "left"):
             post.catalog.save_topic("example", Topic(id=name, name=name, purpose="follow"))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         entries = {entry.topic: entry for entry in post.outgoing.ready("example")}
         post.outgoing.manifest("example", entries["taken"].id)
@@ -736,7 +736,7 @@ def test_a_message_counts_as_taken_only_when_its_content_was_read(tmp_path: Path
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         [entry] = post.outgoing.ready("example")
         # Neither names a file that exists, nor reads the text.
@@ -754,7 +754,7 @@ def test_a_message_taken_before_its_topic_changed_may_have_arrived(tmp_path: Pat
         add_channel(post, "example")
         topic = Topic(id="one", name="One", purpose="follow")
         post.catalog.save_topic("example", topic)
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         [entry] = post.outgoing.ready("example")
         post.outgoing.manifest("example", entry.id)
@@ -769,7 +769,7 @@ def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> N
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="one", name="One", purpose="follow"))
-        TestChannel(post.channel, "example").establish_topics()
+        TestChannel(post, "example").establish_topics()
         submit(post, _RIVER, "question")
         [original] = post.outgoing.ready("example")
         clock.now += 3 * _DAY

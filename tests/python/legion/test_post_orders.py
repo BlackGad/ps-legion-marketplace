@@ -44,7 +44,7 @@ class Orders:
         self.id = channel
         add_channel(post, channel)
         post.catalog.save_topic(channel, Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"}), repositories=repositories))
-        self.channel = TestChannel(post.channel, channel)
+        self.channel = TestChannel(post, channel)
         self.channel.establish_topics()
         self.sent = 0
 

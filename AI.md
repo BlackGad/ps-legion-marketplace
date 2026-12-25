@@ -114,7 +114,7 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 
 With knowledge enabled, update reports a planning failure for each host account whose tool is absent from the selected catalog and continues independent checks. The CLI also reports unexpected update errors in the final result.
 
-Install and update check a Post format change in the plan and again after the service stops. They exit 1 if the store is unreadable or has open letters or waiting messages. Dry runs report the plan check. A stop after applying plugin changes leaves the old command installed. When a check detects a format change that can proceed, it lists any channels and own programs the owner must reconnect. Channel commands do not count as waiting messages.
+Install and update check a Post format change in the plan and again after the service stops. They exit 1 if the store is unreadable or has open letters or waiting messages. Dry runs report the plan check. A stop after applying plugin changes leaves the old command installed. When a check detects a format change that can proceed, it lists any channels and own programs the owner must reconnect. It asks the owner to stop old skill channel keys at their providers. Channel commands do not count as waiting messages.
 
 Python callers use `legion.services.post.letters`, `legion.services.post.channels` and `legion.services.post.skill`. A channel part imports from `legion.services.post.skill` and receives the named secrets it asked for during pairing.
 

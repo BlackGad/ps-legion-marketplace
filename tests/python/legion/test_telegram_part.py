@@ -23,7 +23,6 @@ from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
 from legion.services.post.channels import (
-    Command,
     Entry,
     OutsideReceipt,
     Result,
@@ -33,6 +32,7 @@ from legion.services.post.letters import MailStore, Manifest, Part
 from legion.services.post.skill import (
     ChannelError,
     ChannelPart,
+    Command,
     Delivery,
     FileUnavailableError,
     Incoming,

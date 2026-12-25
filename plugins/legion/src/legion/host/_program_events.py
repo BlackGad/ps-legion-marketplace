@@ -16,6 +16,7 @@ class ProgramEvents:
         self.stopping = True
         for event in list(self.changed.values()):
             event.set()
+        self.changed.clear()
 
     def signal(self, channel: str) -> None:
         if self.loop is not None:

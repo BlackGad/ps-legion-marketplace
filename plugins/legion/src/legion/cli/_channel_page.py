@@ -239,8 +239,8 @@ class ChannelPage:
                 kind = next((item for item in self.client.kinds() if item.id == channel.kind), None)
                 if not kind:
                     return PageStep("Install the channel skill")
-                changed = PairPageFlow(self.client, kind, color=self.color).show(channel.id, channel.channel.name, replace=True)
-                return PageStep("Key changed" if changed else "")
+                page = PairPageFlow(self.client, kind, color=self.color).show(channel.id, channel.channel.name, replace=True)
+                return PageStep(page.text or "Key changed") if page else PageStep()
             access = self.client.replace_key(channel.id)
         except PostError as error:
             return PageStep(str(error))

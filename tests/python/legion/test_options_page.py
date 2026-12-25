@@ -231,7 +231,7 @@ def test_a_channel_repeat_is_recognised_for_three_days_from_arrival(tmp_path: Pa
     with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
         add_channel(post, "example")
         post.catalog.save_topic("example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
-        channel = TestChannel(post.channel, "example")
+        channel = TestChannel(post, "example")
         message = OutsideMessage(id="one", topic="talk", writer="owner", place="paired", written_at=clock.now)
         receipt = channel.bring(message)
         unread = channel.bring(message.model_copy(update={"id": "lost", "topic": "missing"}))

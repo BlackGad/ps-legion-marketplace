@@ -1,5 +1,4 @@
 import json
-import logging
 import shutil
 from collections.abc import Mapping
 from contextlib import suppress
@@ -58,14 +57,11 @@ class SkillStorage:
         if not saved:
             raise KeyRefusedError
         try:
-            secrets = json.loads(saved)
+            return json.loads(saved)
         except ValueError:
             raise KeyRefusedError from None
-        if not isinstance(secrets, dict) or not secrets or any(not name.strip() or not isinstance(value, str) or not value for name, value in secrets.items()):
-            raise KeyRefusedError
-        return secrets
 
-    def save(self, catalog: TopicCatalog, channel: Channel, secrets: Mapping[str, str], replace_key: bool) -> None:
+    def save(self, catalog: TopicCatalog, channel: Channel, secrets: Mapping[str, str], replace_key: bool) -> bool:
         binding = channel.binding
         assert binding
         self.safe.save(binding.reference, json.dumps(dict(secrets)))
@@ -75,5 +71,4 @@ class SkillStorage:
             if not self.delete_key(binding):
                 raise PostError(CLEANUP_WARNING) from None
             raise
-        if previous and not self.delete_key(previous):
-            logging.getLogger("legion.post").warning("Could not remove the previous key from the safe")
+        return previous is None or self.delete_key(previous)

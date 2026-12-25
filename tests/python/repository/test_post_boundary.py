@@ -1,7 +1,23 @@
 import ast
 import json
+from importlib.util import resolve_name
 
 from conftest import REPO
+
+POST = "legion.services.post"
+
+
+def imported_modules(node: ast.Import | ast.ImportFrom, package: str) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    module = node.module or ""
+    if node.level:
+        if not package:
+            return []
+        module = resolve_name("." * node.level + module, package)
+    if module == "legion.services" and any(alias.name == "post" for alias in node.names):
+        return [POST]
+    return [module]
 
 
 def test_post_and_its_host_have_no_provider_names() -> None:
@@ -12,9 +28,12 @@ def test_post_and_its_host_have_no_provider_names() -> None:
 
 
 def test_post_imports_use_public_modules() -> None:
-    post = "legion.services.post"
-    public = {f"{post}.{name}" for name in ("letters", "channels", "skill")}
     source = REPO / "plugins/legion/src/legion"
+    public: dict[str, set[str]] = {}
+    for name in ("letters", "channels", "skill"):
+        tree = ast.parse((source / "services/post" / f"{name}.py").read_text(encoding="utf-8"))
+        exports = next(node.value for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets))
+        public[f"{POST}.{name}"] = set(ast.literal_eval(exports))
     skills = REPO / "plugins/legion/skills"
     channel_parts = set(skills.glob("*/channel"))
     for descriptor in skills.glob("*/channel.json"):
@@ -27,23 +46,19 @@ def test_post_imports_use_public_modules() -> None:
             if path.is_relative_to(source / "services/post"):
                 continue
             channel_part = any(path.is_relative_to(folder) for folder in channel_parts)
+            package = ".".join(path.parent.relative_to(source.parent).parts) if path.is_relative_to(source) else ""
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"))):
-                if isinstance(node, ast.ImportFrom) and node.level == 0:
-                    module = node.module or ""
-                    modules = [module]
-                    if module == "legion.services" and any(alias.name == "post" for alias in node.names):
-                        modules = [post]
-                elif isinstance(node, ast.Import):
-                    modules = [alias.name for alias in node.names]
-                else:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
                     continue
-                for module in modules:
+                for module in imported_modules(node, package):
                     if channel_part and (module == "legion" or module.startswith("legion.")):
-                        allowed = module == f"{post}.skill"
-                    elif module == post or module.startswith(f"{post}."):
+                        allowed = module == f"{POST}.skill"
+                    elif module == POST or module.startswith(f"{POST}."):
                         allowed = module in public
                     else:
                         continue
                     if not allowed:
                         violations.append(f"{path.relative_to(REPO)}:{node.lineno} {module}")
+                    elif isinstance(node, ast.ImportFrom):
+                        violations.extend(f"{path.relative_to(REPO)}:{node.lineno} {module}.{alias.name}" for alias in node.names if alias.name not in public[module])
     assert violations == []

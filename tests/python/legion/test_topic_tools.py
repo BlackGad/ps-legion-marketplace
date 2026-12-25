@@ -97,7 +97,7 @@ def text_only_channel(post: MailStore) -> None:
 
 def establish(post: MailStore, *channels: str) -> None:
     for channel in channels:
-        TestChannel(post.channel, channel).establish_topics()
+        TestChannel(post, channel).establish_topics()
 
 
 def text_ids(listing: dict[str, Any], *wanted: str) -> list[str]:
@@ -218,7 +218,7 @@ def test_a_name_from_a_topic_stays_one_quoted_line(post: MailStore, session: Ses
     post.catalog.save_topic("example", Topic(id="talk", name=name, purpose="talk", guardians=frozenset({"keeper"})))
     establish(post, "example")
     message = OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock(), sender="Reader\x01\u202e" + "y" * 200)
-    TestChannel(post.channel, "example").bring(message)
+    TestChannel(post, "example").bring(message)
 
     context = session.context_with("Can you look?")
     [line] = [line for line in context.splitlines() if "Can you look?" in line]
@@ -264,7 +264,7 @@ def test_a_reply_after_a_changed_list_is_retried_unchanged(post: MailStore, sess
     add_channel(post, "example")
     post.catalog.save_topic("example", Topic(id="talk", name="talk", purpose="talk", guardians=frozenset({"keeper"})))
     establish(post, "example")
-    letter = TestChannel(post.channel, "example").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock())).letter_id
+    letter = TestChannel(post, "example").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock())).letter_id
     assert letter is not None
     session.data("inbox_write", action="take", letter_id=letter)
     filters: Callable[..., Any] = post.topics.filters

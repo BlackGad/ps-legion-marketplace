@@ -7,7 +7,7 @@ from typing import BinaryIO, ClassVar, Protocol
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._http import system_certificates, system_proxy
-from legion.services.post._manifest import BLOCK_BYTES, Manifest
+from legion.services.post._manifest import BLOCK_BYTES as _BLOCK_BYTES, Manifest
 from legion.services.post._part import Part
 from legion.services.post._topic_data import (
     Command,
@@ -20,7 +20,6 @@ from legion.services.post._topic_data import (
 __all__ = [
     "Ask",
     "atomic_write_bytes",
-    "BLOCK_BYTES",
     "ChannelError",
     "ChannelPart",
     "Command",
@@ -105,7 +104,7 @@ class Refusal:
 
 @dataclass(frozen=True)
 class Delivery:
-    block_bytes: ClassVar[int] = BLOCK_BYTES
+    block_bytes: ClassVar[int] = _BLOCK_BYTES
     entry: Entry
     manifest: Manifest | None = None
     files: dict[str, BinaryIO] = field(default_factory=dict, repr=False)

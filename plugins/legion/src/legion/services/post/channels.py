@@ -2,7 +2,6 @@
 
 from legion.services.post._channel_change import CapabilitySwitch, ChannelChange, switched
 from legion.services.post._channel_overview import ChannelOverview
-from legion.services.post._channel_post import ChannelOutbox, ChannelPost
 from legion.services.post._menu_change import MenuChange
 from legion.services.post._pair_data import PairPage, PairRequest
 from legion.services.post._pairing import Pairing
@@ -19,7 +18,6 @@ from legion.services.post._topic_data import (
     Capabilities,
     Channel,
     ChannelEnds,
-    Command,
     COMMAND_PATTERN,
     Ends,
     Entry,
@@ -48,11 +46,8 @@ __all__ = [
     "Channel",
     "ChannelChange",
     "ChannelEnds",
-    "ChannelOutbox",
     "ChannelOverview",
-    "ChannelPost",
     "CLEANUP_WARNING",
-    "Command",
     "COMMAND_PATTERN",
     "Ends",
     "Entry",

@@ -316,7 +316,7 @@ def test_topic_letter_is_visible_on_pages_and_in_json(
     repo = inbox.client.home / "project"
     repo.mkdir()
     post.catalog.save_topic("example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
-    channel = TestChannel(post.channel, "example")
+    channel = TestChannel(post, "example")
     channel.establish_topics()
     message = OutsideMessage(id="reports-1", topic="bug", writer="owner", place="paired", sender="Site forms", written_at=datetime.now(UTC).timestamp())
     letter = channel.bring(message, Manifest(text="Search\tresults\u00a0are missing 👩\u200d💻."))

@@ -252,9 +252,13 @@ def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
 
 
 @pytest.fixture
-def app(tmp_path: Path, state: ServiceState, lantern: Lantern) -> Iterator[FastAPI]:
+def events() -> ProgramEvents:
+    return ProgramEvents()
+
+
+@pytest.fixture
+def app(tmp_path: Path, state: ServiceState, lantern: Lantern, events: ProgramEvents) -> Iterator[FastAPI]:
     stores = Stores(tmp_path)
-    events = ProgramEvents()
     with (
         MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, entries_ready=events.signal, messages_per_minute=1) as mail,
         PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
@@ -464,6 +468,26 @@ def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pyte
         pytest.fail("New key was not saved")
 
 
+@pytest.mark.usefixtures("channels")
+def test_key_change_warns_when_the_old_key_stays_in_the_safe(client: TestClient, lantern: Lantern, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    connect(client, lantern)
+    lantern.safe.broken = True
+    lantern.key = token_hex(16)
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _: nullcontext(client))
+
+    def change(screen: pages.Screen) -> None:
+        screen.step(pages.ENTER + pages.UP * 3 + pages.ENTER, "Change the key?")
+        screen.step("yes" + pages.ENTER, "Paste the key")
+        screen.step(lantern.key + pages.ENTER, "Send this code")
+        lantern.reply(re.findall(r"[0-9]{3} [0-9]{3}", screen.output.getvalue())[-1])
+        screen.see("Is this you?")
+        screen.step(pages.ENTER, "The key may still be in the safe, so stop it at the provider.")
+        screen.press(pages.ESC + pages.ESC)
+
+    check_hidden(lantern, pages.drive(monkeypatch, tmp_path, change))
+    eventually(lambda: lantern.opened_with.get(API_KEY) == lantern.key, "new key in use", timeout=4)
+
+
 def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     # The file contains this same run of bytes and must arrive unchanged.
     lantern.key = "x" * 32
@@ -610,30 +634,35 @@ def test_orders_and_menu_on_replacement(client: TestClient, lantern: Lantern, ap
     assert mail.catalog.configuration("fern").menu[0].command == "hello"
 
 
-def test_idle_channel_waits_for_new_entries(client: TestClient, lantern: Lantern, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_idle_channel_waits_for_new_entries(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
     mail: MailStore = app.state.mail
-    wrote = Event()
-    connect_db = sqlite3.connect
-
-    def trace(statement: str) -> None:
-        if statement == "BEGIN IMMEDIATE":
-            wrote.set()
-
-    def observed_connect(database: str | Path, *, uri: bool = False, timeout: float = 5) -> sqlite3.Connection:
-        db = connect_db(database, uri=uri, timeout=timeout)
-        db.set_trace_callback(trace)
-        return db
-
-    monkeypatch.setattr(sqlite3, "connect", observed_connect)
     connect(client, lantern)
     talk(mail)
     eventually(lambda: not mail.outgoing.pending("fern"), "initial entries settled", timeout=4)
     reads = lantern.reads
     eventually(lambda: lantern.reads >= reads + 2, "channel idle", timeout=4)
-    wrote.clear()
-    assert not wrote.wait(1.2)  # wait-ok: covers the former one-second queue poll
+    database = next(tmp_path.rglob("index.sqlite3"))
+    contents = database.read_bytes()
+    modified = database.stat().st_mtime_ns
+    mail.maintain()
+    assert database.read_bytes() == contents
+    assert database.stat().st_mtime_ns == modified
     mail.outgoing.send_test("fern", None, "simple")
     assert lantern.delivered.wait(0.75)  # wait-ok: delivery must wake before the periodic sweep
+
+
+def test_stopping_events_releases_the_wait_for_an_idle_channel(client: TestClient, lantern: Lantern, events: ProgramEvents) -> None:
+    connect(client, lantern)
+    eventually(lambda: lantern.reads >= 2, "idle channel", timeout=4)
+
+    def stop() -> None:
+        waiting = events.change("fern")
+        events.stop()
+        assert waiting.is_set()
+        assert not events.change("fern").is_set()
+
+    assert client.portal is not None
+    client.portal.call(stop)
 
 
 def test_retry_and_final_failure(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
