@@ -7,9 +7,8 @@ from legion.services.post._topic_data import Channel, Entry
 
 
 class ChannelOverview(BaseModel, frozen=True):
-    # An own program channel as the owner sees it.
-
     channel: Channel
+    detail: str = ""
     state: Literal["connected", "waiting", "expired", "off"]
     key_issued: float | None
     topics: list[TopicStatus]
@@ -26,4 +25,9 @@ class ChannelOverview(BaseModel, frozen=True):
     @computed_field
     @property
     def kind(self) -> str:
-        return "own-program"
+        return self.channel.binding.kind if self.channel.binding else "own-program"
+
+    @property
+    def provider(self) -> str:
+        binding = self.channel.binding
+        return f"{binding.title} · {binding.address}" if binding else "Own program"

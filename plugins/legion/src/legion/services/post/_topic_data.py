@@ -61,7 +61,17 @@ class ProgramMenuItem(PostData):
     text: str
 
 
+class Binding(PostData):
+    kind: str
+    title: str
+    account: str
+    address: str
+    reference: str = Field(pattern=r"^[0-9a-f]{32}$")
+    revision: str
+
+
 class Channel(PostData):
+    binding: Binding | None = None
     id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
     name: str
     capabilities: Capabilities

@@ -257,6 +257,12 @@ class Outgoing:
                 return row
         raise PostError("Choose an entry offered to this channel", code="forbidden")
 
+    def interrupted(self, channel: str) -> None:
+        # After a service interruption a handed message may already be there.
+        with self.index.transaction() as db:
+            for row in db.execute("SELECT id FROM entries WHERE channel = ? AND handed AND settled IS NULL", [channel]):
+                self.fail(db, row["id"], self.clock(), "The connection ended during delivery")
+
     def hand_over(self, channel: str, entry_id: str) -> None:
         # From here on the program has the text or a file, so the message may arrive.
         with self.index.transaction() as db:
@@ -286,7 +292,7 @@ class Outgoing:
                 if result == previous and at < row["due"]:
                     return
                 due = at + RETRY_SECONDS if result.retry_at is None or result.retry_at <= at else result.retry_at
-                db.execute("UPDATE entries SET due = ?, result = ? WHERE id = ?", [due, result.model_dump_json(), entry_id])
+                db.execute("UPDATE entries SET due = ?, result = ?, handed = CASE WHEN ? THEN 0 ELSE handed END WHERE id = ?", [due, result.model_dump_json(), bool(config.binding), entry_id])
             else:
                 if result.status in {"done", "arrived"}:
                     result = result.model_copy(update={"reason": None})

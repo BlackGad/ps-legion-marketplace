@@ -60,12 +60,12 @@ class ChannelMailbox:
         self.waiting_per_topic = waiting_per_topic
 
     @contextmanager
-    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest, *, grant: ProgramGrant | None = None) -> Iterator[Submission[OutsideReceipt]]:
+    def bring(self, channel: str, message: OutsideMessage, manifest: Manifest, *, revision: str | None = None, grant: ProgramGrant | None = None) -> Iterator[Submission[OutsideReceipt]]:
         with self.index.connection() as db:
             if grant is not None:
                 ProgramKeys.check(db, grant)
             config = self.catalog.channel(db, channel)
-            if config is None:
+            if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
                 raise PostError("Channel not found", code="missing")
             item = self.catalog.topic(db, channel, message.topic)
             choice = MenuChoice.read(config, message, manifest)
@@ -83,7 +83,7 @@ class ChannelMailbox:
             submission = Submission[OutsideReceipt](pack.upload)
             yield submission
             pack.upload.complete()
-            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting=item, grant=grant)
+            submission.receipt = self.accept(channel, message, manifest, pack, choice, prepared.digest, starting=item, revision=revision, grant=grant)
 
     def accept(
         self,
@@ -95,6 +95,7 @@ class ChannelMailbox:
         sent: str,
         *,
         starting: SavedTopic | None,  # The topic when the message began to arrive.
+        revision: str | None = None,
         grant: ProgramGrant | None = None,
     ) -> OutsideReceipt:
         addresses = self.catalog.addresses(channel)
@@ -102,7 +103,7 @@ class ChannelMailbox:
             if grant is not None:
                 ProgramKeys.check(db, grant)
             config = self.catalog.channel(db, channel)
-            if config is None:
+            if config is None or (revision is not None and (config.binding is None or revision != config.binding.revision)):
                 raise PostError("Channel not found", code="missing")
             if config.writer != message.writer or config.place != message.place:
                 db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ?", [channel])

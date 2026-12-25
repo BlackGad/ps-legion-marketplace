@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from pydantic import TypeAdapter
+from legion.services.post._pair_data import PairPage
+from legion.services.post._skill_library import Kind
 
 from legion.host._post_client import PostClient
 from legion.host._program_data import (
@@ -22,7 +24,7 @@ CHANNELS = "/post/owner/channels"
 
 
 class ChannelClient:
-    # The owner's calls about own program channels.
+    # The owner's calls about Post channels.
 
     def __init__(self, client: PostClient) -> None:
         self.client = client
@@ -30,6 +32,14 @@ class ChannelClient:
     @property
     def address_file(self) -> Path:
         return ServiceFolder(self.client.home).address
+
+    def kinds(self) -> list[Kind]:
+        with self.client.request("GET", f"{CHANNELS}/kinds") as response:
+            return TypeAdapter(list[Kind]).validate_json(response.read())
+
+    def pair(self, **data: str | float | None) -> PairPage:
+        with self.client.request("POST", f"{CHANNELS}/pairing", json=data) as response:
+            return PairPage.model_validate_json(response.read())
 
     def channels(self) -> list[ChannelOverview]:
         with self.client.request("GET", CHANNELS) as response:

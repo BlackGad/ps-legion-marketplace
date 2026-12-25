@@ -1,4 +1,8 @@
 from collections.abc import Callable
+from time import monotonic
+from legion.host._skill_channels import SkillChannels
+from legion.services.post._safe import Safe, MissingSafe
+from legion.services.post._skill_library import SkillLibrary
 
 from fastapi import FastAPI, Response
 
@@ -15,7 +19,16 @@ from legion.host._service_state import ServiceState
 from legion.services.post._inbox_models import InboxListing, InboxRequest
 
 
-def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor, events: ProgramEvents | None = None) -> FastAPI:
+def make_app(
+    state: ServiceState,
+    stop: Callable[[], None],
+    post: PostDoor,
+    events: ProgramEvents | None = None,
+    *,
+    library: SkillLibrary | None = None,
+    safe: Safe | None = None,
+    clock: Callable[[], float] = monotonic,
+) -> FastAPI:
     events = events if events is not None else ProgramEvents()
 
     def letters() -> InboxListing:
@@ -23,8 +36,9 @@ def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor, even
 
     replies = MenuReplies(post.require_post, MenuAnswers(post.stores, letters).text)
     programs = ProgramDoor(post.require_post, post.work, events, replies)
+    skills = SkillChannels(post, replies, library or SkillLibrary(), safe or MissingSafe(), clock)
     app = FastAPI(
-        lifespan=PostMaintenance(post, events, replies).lifespan,
+        lifespan=PostMaintenance(post, events, replies, skills).lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
@@ -34,7 +48,8 @@ def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor, even
     app.add_middleware(LocalGuard, state=state, programs=programs)
     post.mount(app)
     programs.mount(app)
-    ProgramOwner(post.require_post, programs, state.address).mount(app)
+    skills.mount(app)
+    ProgramOwner(post.require_post, programs, state.address, skills).mount(app)
 
     @app.get("/status", response_model=Health)
     async def status() -> Health:

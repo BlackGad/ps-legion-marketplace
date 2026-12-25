@@ -124,8 +124,12 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
     return finding(f"{file} {where}: {message}" if where else f"{file}: {message}", fix)
 
 
-def read_channel(path: Path) -> ChannelDescriptor:
-    channel = ChannelDescriptor.model_validate_json(path.read_text(encoding="utf-8"))
+def read_channel(path: Path) -> ChannelDescriptor | None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "part" in data:
+        # A Post channel has no session binding in settings.
+        return None
+    channel = ChannelDescriptor.model_validate(data)
     for file in sorted((path.parent / "references/tools").glob("*.md")):
         ref = ChannelTool.model_validate_json(read_channel_tool(file))
         if ref.pairing and (channel.pairing_tool or not (ref.state or channel.state)):
@@ -142,7 +146,7 @@ def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: 
     if file_name == "tool.json":
         return [model.model_validate(load_tool_descriptor(tool_id)) for tool_id in packaged_skills(PLUGIN_ROOT)]
     paths = sorted((PLUGIN_ROOT / "skills").glob(f"legion-*/{file_name}"))
-    return [model.model_validate(read_channel(path)) for path in paths]
+    return [model.model_validate(channel) for path in paths if (channel := read_channel(path)) is not None]
 
 
 def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
