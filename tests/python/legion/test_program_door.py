@@ -1,7 +1,9 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
@@ -13,7 +15,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.host._door import make_app
-from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._post_summary import mail_summary
@@ -34,6 +35,7 @@ from legion.services.post import (
     Message as PostMessage,
 )
 from legion.services.stores import Stores
+from missing_safe import MissingSafe
 from pydantic import SecretStr
 from starlette.types import Message
 
@@ -121,14 +123,22 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
 
 
 def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_path: Path) -> None:
-    now = 1000
+    now = 1000.1234567890123
     config = Channel(id="bridge", name="Bridge", own_program=True, mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"})))
     with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: now) as store:
         first = store.keys.issue(config.id, create=config)
-        saved = (tmp_path / ".legion/service/post/index.sqlite3").read_bytes()
+        index = tmp_path / ".legion/service/post/index.sqlite3"
+        saved = index.read_bytes()
         if first.value.encode() in saved:
             pytest.fail("raw program key was stored")
-        assert sha256(first.value.encode()).hexdigest().encode() in saved
+        digest = sha256(first.value.encode()).hexdigest()
+        with closing(sqlite3.connect(index)) as db:
+            stored = db.execute("SELECT program_key_hash FROM channels WHERE id = ?", [config.id]).fetchone()[0]
+            matches = [line for line in db.iterdump() if digest in line]
+        if stored != digest or len(matches) != 1 or saved.count(digest.encode()) != 1:
+            pytest.fail("program key fingerprint was not stored in exactly one place")
+        assert store.keys.status(config.id).issued == first.issued == now
+        assert store.catalog.configuration(config.id) == config
         now += 600
         with pytest.raises(PostError, match="Use the current program key"):
             store.keys.authenticate(auth(first.value)["Authorization"])

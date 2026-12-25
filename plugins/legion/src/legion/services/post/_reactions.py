@@ -1,19 +1,20 @@
 import sqlite3
 from collections.abc import Callable
-from uuid import uuid4
 
+from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
-from legion.services.post._topic_catalog import REPLACED, TopicCatalog
+from legion.services.post._topic_catalog import TopicCatalog
 
 
 class Reactions:
     # The emojis that Guardians put on letters that came through a channel.
 
-    def __init__(self, index: MailIndex, catalog: TopicCatalog, clock: Callable[[], float]) -> None:
+    def __init__(self, index: MailIndex, catalog: TopicCatalog, clock: Callable[[], float], entries: Entries) -> None:
         self.index = index
         self.catalog = catalog
         self.clock = clock
+        self.entries = entries
 
     def put(self, guardian: str, session: str, letter: sqlite3.Row, emoji: str) -> None:
         channel = letter["source_channel"]
@@ -30,13 +31,12 @@ class Reactions:
             at = self.clock()
             topic = target.topic.id or ""
             db.execute(
-                """UPDATE entries SET settled = ?, failure = ?
-                   WHERE channel = ? AND topic = ? AND guardian = ? AND reacts_to = ? AND settled IS NULL""",
-                [at, REPLACED, channel, topic, guardian, letter["message_id"]],
+                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
+                   WHERE channel = ? AND topic = ? AND kind = 'reaction' AND guardian = ? AND reacts_to = ? AND settled IS NULL""",
+                [at, channel, topic, guardian, letter["message_id"]],
             )
-            db.execute(
-                """INSERT INTO entries(id, channel, topic, guardian, session, purpose, way_back, epoch, needs_text, needs_files, emoji, reacts_to, created, due)
-                   VALUES (?, ?, ?, ?, ?, 'talk', 1, ?, 0, 0, ?, ?, ?, ?)""",
-                [uuid4().hex, channel, topic, guardian, session, target.epoch, emoji, letter["message_id"], at, at],
+            self.entries.insert(
+                db,
+                NewEntry(kind="reaction", channel=channel, topic=topic, guardian=guardian, session=session, epoch=target.epoch, emoji=emoji, reacts_to=letter["message_id"], at=at),
             )
         self.catalog.signal(channel)

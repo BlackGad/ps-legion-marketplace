@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import TypedDict
 
 from legion.core._home import resolve_directory
+from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
     Outgoing,
     carries,
-    queue_message,
 )
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
@@ -26,8 +26,8 @@ from legion.services.post._topic_data import (
     Message,
     SavedTopic,
     SendReceipt,
-    SkippedTopic,
     SizeLimit,
+    SkippedTopic,
 )
 
 
@@ -38,12 +38,13 @@ class ReceiptCounts(TypedDict):
 
 
 class TopicPost:
-    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], outgoing: Outgoing) -> None:
+    def __init__(self, index: MailIndex, files: PackFiles, catalog: TopicCatalog, clock: Callable[[], float], outgoing: Outgoing, entries: Entries) -> None:
         self.index = index
         self.files = files
         self.catalog = catalog
         self.clock = clock
         self.outgoing = outgoing
+        self.entries = entries
 
     # Only reads, so a session's context never holds up a writer.
     def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
@@ -132,27 +133,38 @@ class TopicPost:
                 self.files.publish(pack.folder, pack.id)
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
                 for item in targets:
-                    queue_message(db, item, pack, reader, repository, at, manifest=manifest, way_back=item == route, message_id=message.id)
-            db.execute(
-                """INSERT INTO sends VALUES (?, ?, ?, ?, ?) ON CONFLICT(guardian, message_id)
-                   DO UPDATE SET fingerprint = excluded.fingerprint, receipt = excluded.receipt, saved_at = excluded.saved_at""",
-                [reader.guardian, message.id, digest, receipt.model_dump_json(), at],
-            )
+                    topic = item.topic.id or ""
+                    is_reply = item == route
+                    self.entries.insert(
+                        db,
+                        NewEntry(
+                            kind="reply" if is_reply else "message",
+                            channel=item.channel.id,
+                            topic=topic,
+                            pack=pack.id,
+                            guardian=reader.guardian,
+                            session=reader.session,
+                            repository=str(repository) if repository is not None else None,
+                            purpose=None if is_reply else item.topic.purpose,
+                            text_id=None if is_reply else item.text_id,
+                            message_id=message.id,
+                            epoch=item.epoch,
+                            needs_text=bool(manifest.text),
+                            needs_files=bool(manifest.parts),
+                            at=at,
+                        ),
+                    )
+                    db.execute("UPDATE topics SET last_session = ? WHERE channel = ? AND id = ?", [reader.session, item.channel.id, topic])
+            self.index.receipts.save(db, "topic", reader.guardian, message.id, digest, receipt.model_dump_json(), at=at)
         for channel in {item.channel.id for item in targets}:
             self.catalog.signal(channel)
         return receipt
 
-    @staticmethod
-    def repeat(db: sqlite3.Connection, reader: Reader, message_id: str, digest: str, cutoff: float) -> SendReceipt | None:
-        row = db.execute(
-            "SELECT fingerprint, receipt FROM sends WHERE guardian = ? AND message_id = ? AND saved_at > ?",
-            [reader.guardian, message_id, cutoff],
-        ).fetchone()
+    def repeat(self, db: sqlite3.Connection, reader: Reader, message_id: str, digest: str, cutoff: float) -> SendReceipt | None:
+        row = self.index.receipts.find(db, "topic", reader.guardian, message_id, cutoff=cutoff)
         if row is None:
             return None
-        if row["fingerprint"] != digest:
-            raise PostError("This message ID already names a different message", code="conflict")
-        return SendReceipt.model_validate_json(row["receipt"])
+        return SendReceipt.model_validate_json(self.index.receipts.check("topic", row, digest))
 
     def way_back(self, db: sqlite3.Connection, reader: Reader, reply_to: str, addresses: Addresses) -> SavedTopic | None:
         original = held_letter(db, reader, reply_to)

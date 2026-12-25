@@ -378,6 +378,30 @@ def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> Non
         post.waiting(_FIRST)
 
 
+@pytest.mark.parametrize(
+    ("kind", "pack", "outcome", "settled", "superseded", "failure"),
+    [
+        pytest.param("command", None, "pending", None, None, None, id="command-without-command"),
+        pytest.param("reaction", None, "pending", None, None, None, id="reaction-without-emoji-or-target"),
+        pytest.param("message", None, "pending", None, None, None, id="message-without-pack"),
+        pytest.param("message", "pack", "retry", 1, None, None, id="retry-already-settled"),
+        pytest.param("message", "pack", "pending", None, "replaced", None, id="replaced-while-waiting"),
+        pytest.param("message", "pack", "arrived", 1, None, "expired", id="arrived-with-failure"),
+    ],
+)
+def test_entries_reject_inconsistent_rows(tmp_path: Path, kind: str, pack: str | None, outcome: str, settled: int | None, superseded: str | None, failure: str | None) -> None:
+    with (
+        MailStore(tmp_path, session_exists=lambda _: True),
+        closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db,
+        pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"),
+    ):
+        db.execute(
+            """INSERT INTO entries(id, channel, topic, needs_text, needs_files, created, due, kind, pack, outcome, settled, superseded, failure_code)
+               VALUES ('entry', 'channel', 'topic', 0, 0, 1, 1, ?, ?, ?, ?, ?, ?)""",
+            [kind, pack, outcome, settled, superseded, failure],
+        )
+
+
 def test_post_recovers_when_index_becomes_readable_again(tmp_path: Path) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
