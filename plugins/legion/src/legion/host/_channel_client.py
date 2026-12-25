@@ -1,0 +1,75 @@
+from pathlib import Path
+
+from pydantic import TypeAdapter
+
+from legion.host._post_client import PostClient
+from legion.host._program_data import (
+    NewProgram,
+    ProgramAccess,
+    TestMessage,
+)
+from legion.host._service_folder import ServiceFolder
+from legion.services.post import (
+    ChannelChange,
+    ChannelOverview,
+    Ends,
+    Mode,
+    TopicChange,
+)
+
+CHANNELS = "/post/owner/channels"
+
+
+class ChannelClient:
+    # The owner's calls about own program channels.
+
+    def __init__(self, client: PostClient) -> None:
+        self.client = client
+
+    @property
+    def address_file(self) -> Path:
+        return ServiceFolder(self.client.home).address
+
+    def channels(self) -> list[ChannelOverview]:
+        with self.client.request("GET", CHANNELS) as response:
+            return TypeAdapter(list[ChannelOverview]).validate_json(response.read())
+
+    def find(self, channel: str) -> ChannelOverview | None:
+        return next((item for item in self.channels() if item.id == channel), None)
+
+    def add(self, program: NewProgram) -> ProgramAccess:
+        with self.client.request("POST", CHANNELS, content=program.model_dump_json(by_alias=True).encode()) as response:
+            return ProgramAccess.model_validate_json(response.read())
+
+    def change(self, channel: str, change: ChannelChange) -> None:
+        with self.client.request("PATCH", f"{CHANNELS}/{channel}", content=change.model_dump_json(by_alias=True).encode()):
+            pass
+
+    def replace_key(self, channel: str) -> ProgramAccess:
+        with self.client.request("POST", f"{CHANNELS}/{channel}/key") as response:
+            return ProgramAccess.model_validate_json(response.read())
+
+    def remove(self, channel: str, ends: frozenset[str | None]) -> None:
+        with self.client.request("DELETE", f"{CHANNELS}/{channel}", content=Ends(ends=ends).model_dump_json().encode()):
+            pass
+
+    def change_topic(self, channel: str, topic: str | None, change: TopicChange) -> None:
+        with self.client.request("PATCH", f"{CHANNELS}/{channel}/topics", params=_topic(topic), content=change.model_dump_json().encode()):
+            pass
+
+    def remove_topic(self, channel: str, topic: str) -> None:
+        with self.client.request("DELETE", f"{CHANNELS}/{channel}/topics", params=_topic(topic)):
+            pass
+
+    def resend(self, channel: str, entry: str) -> None:
+        with self.client.request("POST", f"{CHANNELS}/{channel}/entries/{entry}/resend"):
+            pass
+
+    def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:
+        with self.client.request("POST", f"{CHANNELS}/{channel}/test", content=TestMessage(topic=topic, mode=mode).model_dump_json().encode()):
+            pass
+
+
+def _topic(topic: str | None) -> dict[str, str | int]:
+    # No ID names the part outside the topics.
+    return {} if topic is None else {"id": topic}

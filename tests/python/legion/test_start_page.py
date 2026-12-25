@@ -42,6 +42,7 @@ from legion.services.status._models import ServiceReading, ServiceStatus, Status
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
+from vt_screen import shown
 from waiting import eventually
 
 
@@ -290,7 +291,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(limits, "configured_accounts", accounts)
     try:
-        with terminal(monkeypatch, "\x1b[B\x1b[B\r\x1b\x1b[B\x1b[B\x1b[B\x1b[B\r") as screen:
+        with terminal(monkeypatch, "\x1b[B\x1b[B\x1b[B\r\x1b\x1b[B\x1b[B\x1b[B\x1b[B\r") as screen:
             assert run(["--home", str(tmp_path)]) == 0
         eventually(started.is_set, "limits read started")
         assert not finished.is_set()
@@ -424,7 +425,7 @@ def test_start_page_opens_the_status_report(monkeypatch: pytest.MonkeyPatch, tmp
         def visit() -> None:
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
-                pipe.send_text("\x1b[B" * 4 + "\r")
+                pipe.send_text("\x1b[B" * 5 + "\r")
                 eventually(lambda: "Next: add your first account" in screen.getvalue(), "finished report", timeout=5)
             finally:
                 pipe.send_text("\x1b\x1b\r")
@@ -481,7 +482,7 @@ def test_status_command_and_page_show_the_same_issue(
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
                 start = len(screen.getvalue())
-                pipe.send_text("\x1b[B" * 3 + "\r")
+                pipe.send_text("\x1b[B" * 4 + "\r")
                 eventually(lambda: warning in screen.getvalue() and "No accounts yet." in screen.getvalue(), "status page with its warning", timeout=5)
                 shown = screen.getvalue()[start:]
                 assert shown.index(warning) < shown.index("No accounts yet.")
@@ -516,6 +517,25 @@ def test_status_details_scroll_to_the_end_of_a_long_error(monkeypatch: pytest.Mo
                     before_back = len(screen.getvalue())
                     pipe.send_text("\r")
                     eventually(lambda: "Check failed" in screen.getvalue()[before_back:], "Status is open again", timeout=5)
+            finally:
+                pipe.send_text("\x1b")
+
+        checking = driver.submit(visit)
+        page.show()
+        checking.result()
+
+
+def test_status_page_keeps_the_whole_folder_in_a_narrow_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "a-legion-home-with-a-long-folder-name"
+    home.mkdir()
+    monkeypatch.setattr("legion.host._host_client.read_service", stopped_service)
+    page = StatusPage(StatusPageReport(Stores(home)), lambda _: pytest.fail("no repair expected"), color=False)
+    with terminal(monkeypatch, None, columns=40, rows=60) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def visit() -> None:
+            try:
+                eventually(lambda: str(home.resolve()) in "".join(line.strip() for line in shown(screen.getvalue(), 40, 60)), "the whole folder", timeout=5)
             finally:
                 pipe.send_text("\x1b")
 

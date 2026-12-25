@@ -161,7 +161,7 @@ class ProgramDoor:
 
 
 def entry_view(item: Entry) -> dict[str, object]:
-    view = item.model_dump(exclude={"command", "result", "failure", "sender_session"}, exclude_none=True)
+    view = item.model_dump(exclude={"command", "result", "failure", "sender_session", "at"}, exclude_none=True)
     if item.command is not None:
         view.update(item.command.model_dump(exclude={"kind", "topic"}, exclude_none=True), command=item.command.kind)
     return view

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
+from typing import Literal
 
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
@@ -26,7 +27,14 @@ class ProgramGrant:
 @dataclass(frozen=True)
 class IssuedKey:
     value: str = field(repr=False)
+    issued: float  # Tells one key of a channel from another and is no secret.
     revoked: ProgramGrant | None = None
+
+
+@dataclass(frozen=True)
+class KeyStatus:
+    state: Literal["connected", "waiting", "expired", "off"]
+    issued: float | None = None
 
 
 class ProgramKeys:
@@ -53,8 +61,10 @@ class ProgramKeys:
                    WHERE id = ?""",
                 [fingerprint, self.clock(), channel],
             )
+            # The saved number, which every later read gives: SQLite keeps fewer digits of it than Python.
+            issued = db.execute("SELECT json_extract(data, '$.program.issued') FROM channels WHERE id = ?", [channel]).fetchone()[0]
         _LOG.info("Program key issued")
-        return IssuedKey(key, ProgramGrant(channel, previous) if previous else None)
+        return IssuedKey(key, issued, ProgramGrant(channel, previous) if previous else None)
 
     def authenticate(self, authorization: str) -> ProgramGrant:
         match = _KEY.fullmatch(authorization)
@@ -104,18 +114,16 @@ class ProgramKeys:
         with self.index.connection() as db:
             self.check(db, grant)
 
-    def state(self, channel: str) -> str:
+    def status(self, channel: str) -> KeyStatus:
         with self.index.connection() as db:
             row = db.execute(
                 """SELECT json_extract(data, '$.program.issued') AS issued,
                           json_extract(data, '$.program.connected') AS connected FROM channels WHERE id = ? AND removed = 0""",
                 [channel],
             ).fetchone()
-        if row is None:
-            return "off"
-        if row["connected"]:
-            return "connected"
-        issued = row["issued"]
+        issued = row["issued"] if row is not None else None
+        if row is not None and row["connected"]:
+            return KeyStatus("connected", issued)
         if issued is None:
-            return "off"
-        return "expired" if issued + KEY_LIFETIME <= self.clock() else "waiting"
+            return KeyStatus("off")
+        return KeyStatus("expired" if issued + KEY_LIFETIME <= self.clock() else "waiting", issued)

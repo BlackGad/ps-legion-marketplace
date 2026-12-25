@@ -137,6 +137,23 @@ class Entry(PostData):
     command: Command | None = None
     result: Result | None = None
     failure: str | None = None
+    at: float | None = None  # When delivery ended.
+
+
+class Ends(PostData):
+    ends: frozenset[str | None]  # The topics that the owner agreed to delete with the channel.
+
+
+@dataclass(frozen=True)
+class ChannelEnds:
+    # The topics that a change of a channel deletes or stops.
+
+    deleted: list[Topic]
+    stopped: list[Topic]
+
+    @property
+    def ids(self) -> frozenset[str | None]:
+        return frozenset(topic.id for topic in [*self.deleted, *self.stopped])
 
 
 @dataclass(frozen=True)

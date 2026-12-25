@@ -25,7 +25,11 @@ def run(arguments: list[str]) -> int:
 
 
 @contextmanager
-def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str | None = "", answers: str = "", *, columns: int = 100, rows: int = 15, color: bool = False) -> Iterator[io.StringIO]:
+def terminal(
+    monkeypatch: pytest.MonkeyPatch, keystrokes: str | None = "", answers: str = "", *, columns: int = 100, rows: int = 15, color: bool = False, size: list[int] | None = None
+) -> Iterator[io.StringIO]:
+    # `size` holds the columns and rows, for a test that changes them while a page is open.
+    size = size or [columns, rows]
     # Keep the page's keystrokes separate from answers to plain prompts.
     with monkeypatch.context() as patch, create_pipe_input() as keys:
         stdin = io.StringIO(answers)
@@ -37,7 +41,7 @@ def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str | None = "", answe
         else:
             patch.setenv("NO_COLOR", "1")
         output = io.StringIO()
-        screen = Vt100_Output(output, lambda: Size(rows=rows, columns=columns), term="xterm", enable_cpr=False, default_color_depth=ColorDepth.TRUE_COLOR if color else None)
+        screen = Vt100_Output(output, lambda: Size(rows=size[1], columns=size[0]), term="xterm", enable_cpr=False, default_color_depth=ColorDepth.TRUE_COLOR if color else None)
         with create_app_session(input=keys, output=screen):
             if keystrokes is not None:
                 keys.send_text(keystrokes + "\x03")

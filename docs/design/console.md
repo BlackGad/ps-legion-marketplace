@@ -137,7 +137,7 @@ Each interactive page that shows something has a command with the same view:
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
 | Status | `legion status` | **Built**, with Legion, accounts, workers and typed issues in `--json` |
-| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
+| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md) and for own programs with their topics |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
@@ -178,7 +178,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Inbox and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. **Not built.** Channels with connection and failure counts | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
+| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
@@ -186,14 +186,14 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty when another remains. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
-| Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
-| One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
-| One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
+| Channels | **Built** for own programs. Each channel with its topics, what they are used for and what needs the owner. **Not built.** Channels of [an installed skill](post.md#a-channel-from-a-skill), whose page texts the skill brings | Open a channel or a topic. Connect an own program. [The pages](visual-identity.md#connecting-a-channel) |
+| One channel | **Built** without the menu. Its ID and name, its topics, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities). The menu is **not built** | Change its name, add a topic, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
+| One topic | **Built.** Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the [time they are kept](post.md#looking-back), filtered by days, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |
 | Options | **Built.** Each choice about Legion with its present value and what it means. [How long finished letters are kept](post.md#looking-back) | Enter changes the value. Esc goes back |
 
 - **Built.** Start shows up to five sessions, pinned ones first. Earlier accounts appear under the session row. Show all opens the full list. A narrow terminal shortens the title.
-- A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
+- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 
 ```mermaid
@@ -226,7 +226,7 @@ Pages follow the same rules everywhere:
 - What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
 - An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians and duties. The box names what will be deleted and asks for `yes`. Guardian deletion includes any channel links. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
+- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians, duties and channels. The box names what will be deleted and asks for `yes`. Guardian deletion includes any channel links. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls, with a rule above when there is room. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are grey. Only the caption for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.

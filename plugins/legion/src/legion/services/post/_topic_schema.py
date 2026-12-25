@@ -20,7 +20,7 @@ TOPIC_SCHEMA = (
         id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL, pack TEXT,
         guardian TEXT, session TEXT, repository TEXT, purpose TEXT, text_id TEXT, message_id TEXT,
         way_back INTEGER, epoch TEXT, needs_text INTEGER, needs_files INTEGER, command TEXT, provider_id TEXT, created REAL NOT NULL,
-        due REAL NOT NULL, settled REAL, result TEXT, failure TEXT
+        due REAL NOT NULL, settled REAL, result TEXT, failure TEXT, handed INTEGER NOT NULL DEFAULT 0
     )""",
     "CREATE INDEX due_entries ON entries(channel, due) WHERE settled IS NULL",
     "CREATE INDEX entry_age ON entries(settled)",

@@ -113,7 +113,10 @@ def test_channel_list_json_includes_supported_tools(parity_home: tuple[Path, Pat
     ("words", "line"),
     [
         (["account", "list"], "No accounts yet. Run legion account add to see the tools."),
-        (["channel", "list"], "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
+        (
+            ["channel", "list"],
+            ("No channels yet. Connect a program in legion, or add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
+        ),
         (["guardian", "list"], "No Guardians yet. Run {legion} to set one up."),
         (["session", "list"], "No sessions yet. Run {legion} to start one."),
     ],

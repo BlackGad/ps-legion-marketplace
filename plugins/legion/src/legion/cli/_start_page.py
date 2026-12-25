@@ -86,6 +86,51 @@ def _inbox_count(home: Path) -> Cell:
     return Cell(count_text(count) if count else "", role="owner")
 
 
+def _channels_preview(home: Path) -> Cell:
+    from legion.cli._channel_view import preview_cell
+    from legion.host._channel_client import ChannelClient
+    from legion.host._post_client import PostClient, post_http
+
+    with post_http(1) as http:
+        return preview_cell(ChannelClient(PostClient(http, home)).channels())
+
+
+def _other_channels(stores: Stores, command: str) -> str:
+    # How to manage the channels that the Channels page does not show.
+    from legion.services.status._settings import settings_status
+
+    settings = settings_status(stores.home).parsed_settings
+    if settings is None or not settings.channels:
+        return ""
+    kinds = " and ".join(sorted({channel.kind.title() for channel in settings.channels}))
+    return f"{kinds} channels: {command} channel list, add, remove"
+
+
+def open_channels(stores: Stores, command: str, color: bool) -> None:
+    from legion.cli._channel_page import ChannelPage
+    from legion.cli._channels_page import ChannelsPage
+    from legion.cli._connect_page import ConnectPage
+    from legion.cli._key_page import KeyPage
+    from legion.cli._repository_prompt import RepositoryPrompt
+    from legion.cli._topic_page import TopicPage
+    from legion.host._channel_client import ChannelClient
+    from legion.host._post_client import PostClient, post_http
+
+    with post_http(10) as http:
+        client = ChannelClient(PostClient(http, stores.home))
+        key = KeyPage(client, color=color)
+        topic = TopicPage(client, stores.guardians, RepositoryPrompt(stores.home, color=color), color=color)
+        ChannelsPage(
+            client,
+            stores.guardians,
+            ChannelPage(client, stores.guardians, topic, key, color=color),
+            topic,
+            ConnectPage(client, key, topic, color=color),
+            partial(_other_channels, stores, command),
+            color=color,
+        ).show()
+
+
 def _open_inbox(stores: Stores, color: bool) -> None:
     from legion.cli._inbox_files import InboxFiles
     from legion.cli._inbox_page import InboxPage
@@ -161,12 +206,18 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
 
-    readers = {"Guardians": guardian_names, "Status": partial(_status_problems, status), "Inbox": partial(_inbox_count, stores.home)}
+    readers = {
+        "Guardians": guardian_names,
+        "Channels": partial(_channels_preview, stores.home),
+        "Status": partial(_status_problems, status),
+        "Inbox": partial(_inbox_count, stores.home),
+    }
     refresh_previews = partial(_refresh_previews, readers, previews, pending_previews)
 
     reports = ActionGroup(
         [
             Action("Guardians", Cell("Guardians", role="hint"), partial(actions.run, "Guardians", guardians_page.show), enter="Open"),
+            Action("Channels", Cell("Channels", role="hint"), partial(actions.run, "Channels", partial(open_channels, stores, command, color)), enter="Open"),
             report_action("Limits", LimitsReport(stores.home, command=command)),
             Action("Status", Cell("Status", role="hint"), partial(actions.run, "Status", open_status), enter="Open"),
             Action("Inbox", Cell("Inbox", role="hint"), partial(actions.run, "Inbox", partial(_open_inbox, stores, color)), enter="Open"),

@@ -28,5 +28,5 @@ def account_list_piece(accounts: list[AccountStatus]) -> ListPiece:
 
 def channel_list_piece(channels: list[ChannelStatus]) -> ListPiece:
     rows = [[Cell(channel.id, role="channel"), Cell(channel.kind), Cell(channel.guardian, role="guardian"), Cell(", ".join(channel.tools) or "none")] for channel in channels]
-    empty = "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"
+    empty = "No channels yet. Connect a program in legion, or add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"
     return ListPiece(["Channel", "Kind", "Guardian", "Supports"], rows, empty)

@@ -15,9 +15,10 @@ from legion.services.post._part import Part
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPT_SECONDS
-from legion.services.post._staged_pack import StagedPack
+from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._topic_catalog import (
     REPLACED_COMMAND,
+    UNCONFIRMED,
     Addresses,
     TopicCatalog,
     queue_command,
@@ -27,6 +28,7 @@ from legion.services.post._topic_data import (
     Channel,
     Command,
     Entry,
+    Mode,
     ReadyEntry,
     Result,
     SavedTopic,
@@ -34,6 +36,8 @@ from legion.services.post._topic_data import (
 
 
 RETRY_SECONDS = 5
+SENT_AGAIN = "Sent again"
+TEST_TEXT = "This is a test message from Legion."
 _RESULT_REASONS = {
     "unavailable": "The channel is unavailable",
     "unsupported": "The channel does not support this entry",
@@ -50,13 +54,13 @@ def queue_message(
     db: sqlite3.Connection,
     target: SavedTopic,
     pack: StagedPack,
-    reader: Reader,
+    reader: Reader | None,
     repository: Path | None,
     at: float,
     *,
     manifest: Manifest,
     way_back: bool,
-    message_id: str,
+    message_id: str | None,
 ) -> None:
     db.execute(
         """INSERT INTO entries(id, channel, topic, pack, guardian, session, repository, purpose, text_id, way_back, epoch, needs_text, needs_files, created, due, message_id)
@@ -66,8 +70,8 @@ def queue_message(
             target.channel.id,
             target.topic.id or "",
             pack.id,
-            reader.guardian,
-            reader.session,
+            reader.guardian if reader else None,
+            reader.session if reader else None,
             str(repository) if repository is not None else None,
             target.topic.purpose,
             target.text_id,
@@ -80,7 +84,8 @@ def queue_message(
             message_id,
         ],
     )
-    db.execute("UPDATE topics SET last_session = ? WHERE channel = ? AND id = ?", [reader.session, target.channel.id, target.topic.id or ""])
+    if reader is not None:
+        db.execute("UPDATE topics SET last_session = ? WHERE channel = ? AND id = ?", [reader.session, target.channel.id, target.topic.id or ""])
 
 
 @dataclass(frozen=True)
@@ -102,8 +107,8 @@ class Outgoing:
     def counts(db: sqlite3.Connection, guardian: str) -> dict[str, int]:
         rows = db.execute(
             """SELECT COALESCE(json_extract(result, '$.status'), 'failed') AS status, count(*) AS total
-               FROM entries WHERE guardian = ? AND settled IS NOT NULL GROUP BY status""",
-            [guardian],
+               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND failure IS NOT ? GROUP BY status""",
+            [guardian, SENT_AGAIN],
         )
         return {row["status"]: row["total"] for row in rows if row["status"] in {"failed", "unconfirmed"}}
 
@@ -117,9 +122,10 @@ class Outgoing:
 
     @staticmethod
     def fail(db: sqlite3.Connection, entry_id: str, now: float, reason: str) -> None:
+        # What the program already took may have arrived, so it is not called failed.
         db.execute(
-            "UPDATE entries SET settled = ?, result = NULL, failure = ? WHERE id = ? AND settled IS NULL",
-            [now, reason, entry_id],
+            "UPDATE entries SET settled = ?, result = CASE WHEN handed THEN ? END, failure = ? WHERE id = ? AND settled IS NULL",
+            [now, UNCONFIRMED, reason, entry_id],
         )
 
     def check(self, db: sqlite3.Connection, row: sqlite3.Row, at: float, target: SavedTopic | None, addresses: Addresses, config: Channel | None) -> bool:
@@ -165,6 +171,7 @@ class Outgoing:
             sender_session=row["session"],
             result=result,
             failure=row["failure"],
+            at=row["settled"],
         )
 
     def ready(self, channel: str) -> list[Entry]:
@@ -187,21 +194,31 @@ class Outgoing:
             config = self.catalog.channel(db, channel)
             rows = db.execute(
                 """SELECT * FROM entries WHERE channel = :channel AND (:id IS NULL OR id = :id)
-                   AND ((:history AND settled IS NOT NULL AND failure IS NOT :replaced)
+                   AND ((:history AND settled IS NOT NULL AND failure IS NOT :replaced AND failure IS NOT :again
+                         AND (command IS NULL OR NOT EXISTS (SELECT 1 FROM entries AS newer WHERE newer.channel = entries.channel
+                              AND newer.topic = entries.topic AND newer.command IS NOT NULL AND newer.rowid > entries.rowid)))
                         OR (NOT :history AND settled IS NULL AND (:id IS NOT NULL OR due <= :at))) ORDER BY rowid""",
-                {"channel": channel, "id": entry_id, "history": history, "at": at, "replaced": REPLACED_COMMAND},
+                {"channel": channel, "id": entry_id, "history": history, "at": at, "replaced": REPLACED_COMMAND, "again": SENT_AGAIN},
             ).fetchall()
             return [self.view(row, topics.get(row["topic"])) for row in rows if history or self.check(db, row, at, topics.get(row["topic"]), addresses, config)]
 
     def manifest(self, channel: str, entry_id: str) -> Manifest:
-        return self.pack(channel, entry_id).manifest
+        manifest = self.pack(channel, entry_id).manifest
+        self.hand_over(channel, entry_id)
+        return manifest
 
     def pack(self, channel: str, entry_id: str) -> OutgoingPack:
         row = self.read_pack(channel, entry_id)
         pack_id = row["pack"]
 
         def open_part(index: int, part: Part) -> Attachment:
-            return self.files.open_part(pack_id, index, part)
+            attachment = self.files.open_part(pack_id, index, part)
+            try:
+                self.hand_over(channel, entry_id)
+            except PostError:
+                attachment.stream.close()
+                raise
+            return attachment
 
         return OutgoingPack(self.files.manifest(pack_id, row["digest"]), open_part)
 
@@ -228,6 +245,12 @@ class Outgoing:
             if row is not None:
                 return row
         raise PostError("Choose an entry offered to this channel", code="forbidden")
+
+    def hand_over(self, channel: str, entry_id: str) -> None:
+        # From here on the program has the text or a file, so the message may arrive.
+        with self.index.transaction() as db:
+            if not db.execute("UPDATE entries SET handed = 1 WHERE channel = ? AND id = ? AND settled IS NULL", [channel, entry_id]).rowcount:
+                raise PostError("Choose an entry offered to this channel", code="forbidden")
 
     def record(self, channel: str, entry_id: str, result: Result, *, grant: ProgramGrant | None = None) -> None:
         with self.index.transaction() as db:
@@ -257,7 +280,11 @@ class Outgoing:
                 if result.status in {"done", "arrived"}:
                     result = result.model_copy(update={"reason": None})
                 failure = _RESULT_REASONS.get(result.reason) if result.reason is not None else None
-                db.execute("UPDATE entries SET result = ?, settled = ?, failure = ? WHERE id = ?", [result.model_dump_json(), at, failure, entry_id])
+                # "Sent again" stays on the original whatever the program reports late.
+                db.execute(
+                    "UPDATE entries SET result = ?, settled = ?, failure = CASE WHEN failure IS ? THEN failure ELSE ? END WHERE id = ?",
+                    [result.model_dump_json(), at, SENT_AGAIN, failure, entry_id],
+                )
                 if added:
                     topic = row["topic"]
                     established = bool(
@@ -294,29 +321,79 @@ class Outgoing:
             raise PostError("Result does not fit this entry")
 
     def resend(self, channel: str, entry_id: str) -> None:
+        addresses = self.catalog.addresses(channel)
         with self.index.transaction() as db:
             row = db.execute(
-                """SELECT rowid, * FROM entries WHERE id = ? AND channel = ? AND command IS NOT NULL AND settled IS NOT NULL
+                """SELECT rowid, * FROM entries WHERE id = ? AND channel = ? AND settled IS NOT NULL AND failure IS NOT ?
                    AND ((result IS NULL AND failure != ?) OR json_extract(result, '$.status') = 'failed')""",
-                [entry_id, channel, REPLACED_COMMAND],
+                [entry_id, channel, SENT_AGAIN, REPLACED_COMMAND],
             ).fetchone()
-            if (
-                row is None
-                or db.execute(
-                    "SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND command IS NOT NULL AND rowid > ?",
-                    [channel, row["topic"], row["rowid"]],
-                ).fetchone()
-            ):
-                raise PostError("Choose the latest failed command", code="conflict")
-            command = Command.model_validate_json(row["command"])
-            topic = self.catalog.topic(db, channel, command.topic)
-            if not self.command_allowed(self.catalog.channel(db, channel), command, topic):
-                raise PostError("The channel cannot carry this command")
-            provider_id = row["provider_id"]
-            if command.kind == "topic_add" and topic is not None and topic.established:
-                command = command.model_copy(update={"kind": "topic_update"})
-                provider_id = topic.provider_id
-            queue_command(db, channel, command, self.clock(), provider_id=provider_id)
+            if row is None:
+                raise PostError("Only a failed message or change can be sent again", code="conflict")
+            if row["command"] is None:
+                self.repeat_message(db, row, addresses)
+            else:
+                self.repeat_command(db, row)
+        self.catalog.signal(channel)
+
+    def repeat_message(self, db: sqlite3.Connection, row: sqlite3.Row, addresses: Addresses) -> None:
+        channel, entry_id, at = row["channel"], uuid4().hex, self.clock()
+        topics = {item.topic.id or "": item for item in self.catalog.refresh(db, addresses, channel=channel)}
+        # A new entry ID, so a program does not take the message for the one that failed.
+        db.execute(
+            """INSERT INTO entries(id, channel, topic, pack, guardian, session, repository, purpose, text_id, message_id, way_back, epoch, needs_text, needs_files, created, due)
+               SELECT ?, channel, topic, pack, guardian, session, repository, purpose, text_id, message_id, way_back, epoch, needs_text, needs_files, ?, ?
+               FROM entries WHERE id = ?""",
+            [entry_id, at, at, row["id"]],
+        )
+        copy = db.execute("SELECT * FROM entries WHERE id = ?", [entry_id]).fetchone()
+        self.check(db, copy, at, topics.get(row["topic"]), addresses, self.catalog.channel(db, channel))
+        refused = db.execute("SELECT failure FROM entries WHERE id = ?", [entry_id]).fetchone()["failure"]
+        if refused is not None:
+            raise PostError(f"Not sent. {refused}", code="conflict")
+        db.execute("UPDATE entries SET failure = ? WHERE id = ?", [SENT_AGAIN, row["id"]])
+
+    def repeat_command(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
+        channel = row["channel"]
+        if db.execute(
+            "SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND command IS NOT NULL AND rowid > ?",
+            [channel, row["topic"], row["rowid"]],
+        ).fetchone():
+            raise PostError("Choose the latest failed command", code="conflict")
+        command = Command.model_validate_json(row["command"])
+        topic = self.catalog.topic(db, channel, command.topic)
+        if not self.command_allowed(self.catalog.channel(db, channel), command, topic):
+            raise PostError("The channel cannot carry this command")
+        provider_id = row["provider_id"]
+        if command.kind == "topic_add" and topic is not None and topic.established:
+            command = command.model_copy(update={"kind": "topic_update"})
+            provider_id = topic.provider_id
+        queue_command(db, channel, command, self.clock(), provider_id=provider_id)
+
+    def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:
+        # Queue one test message for one place, the normal way out. None is the part outside the topics.
+        manifest = Manifest(text=TEST_TEXT)
+        addresses = self.catalog.addresses(channel)
+        with stage_pack(self.files, PackManifest.prepare(manifest)) as pack:
+            pack.upload.complete()
+            with self.index.transaction() as db:
+                config = self.catalog.channel(db, channel)
+                if config is None:
+                    raise PostError("This channel was deleted.", code="missing")
+                target = next((item for item in self.catalog.refresh(db, addresses, channel=channel) if item.topic.id == topic), None)
+                if (
+                    config.mode != mode
+                    or target is None
+                    or target.topic.purpose not in {"talk", "follow"}
+                    or not self.catalog.active(target)
+                    or not self.catalog.usable(target, addresses)
+                    or not carries(target.channel.capabilities.outgoing, manifest)
+                ):
+                    raise PostError("This place cannot receive a message any more.")
+                self.files.publish(pack.folder, pack.id)
+                db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
+                # The way back checks only that the topic is unchanged, not who sends or about what.
+                queue_message(db, target, pack, None, None, self.clock(), manifest=manifest, way_back=True, message_id=None)
         self.catalog.signal(channel)
 
     def pending(self, channel: str) -> list[Entry]:

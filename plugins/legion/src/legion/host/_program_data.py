@@ -1,4 +1,4 @@
-from pydantic import Field, FiniteFloat
+from pydantic import Field, FiniteFloat, SecretStr
 
 from legion.services.post import (
     Capabilities,
@@ -18,14 +18,24 @@ class ProgramMessage(PostData):
     manifest: Manifest
 
 
-class ProgramSettings(PostData):
-    name: str | None = None
-    mode: Mode | None = None
-    capabilities: Capabilities | None = None
-
-
 class NewProgram(PostData):
     id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
     name: str | None = None
     mode: Mode
     capabilities: Capabilities
+
+
+class ProgramAccess(PostData):
+    # What a program needs to connect. The key is returned only when it is made.
+
+    id: str
+    address: str
+    key: SecretStr
+    issued: float  # When the key was made. It tells whether the channel still has this key.
+
+
+class TestMessage(PostData):
+    __test__ = False
+
+    topic: str | None  # None is the part outside the topics.
+    mode: Mode  # The mode that the owner saw. In simple mode that part is the whole channel.

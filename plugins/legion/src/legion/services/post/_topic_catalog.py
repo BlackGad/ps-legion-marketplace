@@ -1,23 +1,29 @@
 import json
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 from legion.core._home import same_path
+from legion.services.post._channel_change import ChannelChange
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
+from legion.services.post._topic_change import TopicChange
 from legion.services.post._topic_data import (
     Channel,
+    ChannelEnds,
     Command,
+    Result,
     SavedTopic,
     Topic,
 )
 
 REPLACED_COMMAND = "Replaced by a newer command"
+# The result of a message that the program took and never answered for: it may have arrived.
+UNCONFIRMED = Result(status="unconfirmed").model_dump_json()
 _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
     text_id = NULL, provider_id = NULL, established = 0, last_session = NULL WHERE channel = ?"""
 
@@ -118,116 +124,172 @@ class TopicCatalog:
             raise PostError("The channel cannot use that mode")
 
     def save_channel(self, channel: Channel) -> None:
-        caps = channel.capabilities
-        queued = False
         with self.index.transaction() as db:
             old = db.execute("SELECT * FROM channels WHERE id = ?", [channel.id]).fetchone()
             previous = self.channel(db, channel.id)
             if old is not None and previous is None:
                 raise PostError("This channel ID has been removed", code="conflict")
             self.validate_channel(channel, check_mode=channel.own_program or previous is None or previous.mode != channel.mode)
-            db.execute(
-                """INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
-                   data = json_patch(excluded.data, json_object('program', json_extract(channels.data, '$.program')))""",
-                [channel.id, channel.model_dump_json()],
-            )
-            if previous is None or previous == channel:
-                return
-            at = self.clock()
-            pairing_changed = previous.writer != channel.writer or previous.place != channel.place
-            if pairing_changed or previous.capabilities != caps or previous.mode != channel.mode:
-                db.execute("UPDATE topics SET revision = ? WHERE channel = ? AND removed = 0", [uuid4().hex, channel.id])
-            if pairing_changed:
-                db.execute(
-                    "UPDATE topics SET epoch = ?, changed_at = ?, last_session = NULL WHERE channel = ? AND removed = 0",
-                    [uuid4().hex, at, channel.id],
-                )
-                db.execute(
-                    """UPDATE entries SET settled = COALESCE(settled, ?), result = NULL, failure = 'The pairing changed'
-                       WHERE channel = ? AND (settled IS NULL OR failure = ?) AND (command IS NULL OR ?)""",
-                    [at, channel.id, REPLACED_COMMAND, previous.place != channel.place],
-                )
-            if previous.mode != channel.mode and channel.mode == "simple":
-                db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
-                db.execute(
-                    """UPDATE entries SET settled = ?, failure = ?
-                       WHERE channel = ? AND settled IS NULL AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
-                    [at, REPLACED_COMMAND, channel.id],
-                )
-            if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
-                queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
-                queued = True
-            if previous.place != channel.place:
-                db.execute("UPDATE topics SET provider_id = NULL, established = 0 WHERE channel = ?", [channel.id])
-                db.execute("DELETE FROM message_ids WHERE channel = ?", [channel.id])
-                if channel.mode == "topics":
-                    for item in self.topics(db, channel=channel.id):
-                        if item.topic.id is not None:
-                            queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
-                            queued = True
+            queued = self._write_channel(db, previous, channel)
         if queued:
             self.signal(channel.id)
 
-    def save_topic(self, channel: str, topic: Topic) -> None:
-        if topic.id == "" or (topic.id is not None and (len(topic.id) > 128 or not topic.id.isprintable())):
-            raise PostError("Post needs a valid topic ID")
-        if topic.repositories:
-            topic = topic.model_copy(update={"repositories": frozenset(self.repository(path) for path in topic.repositories)})
-        self.validate_purpose(topic)
-        queued = False
+    def change_channel(self, channel: str, change: ChannelChange) -> None:
         with self.index.transaction() as db:
-            config = self.channel(db, channel)
-            if config is None or (topic.id is not None and config.mode != "topics"):
-                raise PostError("Post needs a channel with this mode")
-            if topic.purpose is not None and not self.supports(config, topic.purpose):
-                raise PostError("The channel cannot carry this purpose")
-            old = db.execute("SELECT * FROM topics WHERE channel = ? AND id = ?", [channel, topic.id or ""]).fetchone()
-            if old is not None and old["removed"]:
-                raise PostError("This topic ID has been removed", code="conflict")
-            previous = Topic.model_validate_json(old["data"]) if old is not None else None
-            if previous == topic:
-                return
-            revision = uuid4().hex
-            at = self.clock()
-            epoch = revision
-            changed_at = at
-            text_id = None
-            if previous is not None:
-                assert old is not None
-                if (previous.purpose, previous.guardians, previous.repositories) == (topic.purpose, topic.guardians, topic.repositories):
-                    epoch = old["epoch"]
-                    changed_at = old["changed_at"]
-                if previous.what_to_send == topic.what_to_send:
-                    text_id = old["text_id"]
-            if topic.what_to_send and text_id is None:
-                text_id = uuid4().hex
-            db.execute(
-                """INSERT INTO topics(channel, id, data, revision, epoch, changed_at, text_id) VALUES (?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(channel, id) DO UPDATE SET data = excluded.data, revision = excluded.revision,
-                       epoch = excluded.epoch, changed_at = excluded.changed_at, text_id = excluded.text_id,
-                       last_session = CASE WHEN topics.epoch = excluded.epoch THEN topics.last_session END""",
-                [channel, topic.id or "", topic.model_dump_json(), revision, epoch, changed_at, text_id],
-            )
-            if topic.id is not None and (previous is None or previous.name != topic.name):
-                kind = "topic_update" if old is not None and old["established"] else "topic_add"
-                queue_command(db, channel, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
-                queued = True
+            previous = self.channel(db, channel)
+            if previous is None:
+                raise PostError("This channel was deleted.", code="missing")
+            updated = change.apply(previous)
+            self.validate_channel(updated)
+            ends = self.ends(previous, updated, [item.topic for item in self.topics(db, channel=channel)])
+            self._agreed(ends.ids, change.ends)
+            queued = self._write_channel(db, previous, updated)
         if queued:
             self.signal(channel)
 
-    def remove_topic(self, channel: str, topic: str | None) -> None:
+    @staticmethod
+    def _agreed(ends: frozenset[str | None], agreed: frozenset[str | None]) -> None:
+        if not ends <= agreed:
+            raise PostError("Nothing changed. Another window added to what this ends.", code="conflict")
+
+    @classmethod
+    def ends(cls, old: Channel, new: Channel, topics: Sequence[Topic]) -> ChannelEnds:
+        deleted = [topic for topic in topics if topic.id is not None] if old.mode != "simple" and new.mode == "simple" else []
+        stopped = [topic for topic in topics if (new.mode == "topics" or topic.id is None) and topic.purpose and cls.supports(old, topic.purpose) and not cls.supports(new, topic.purpose)]
+        return ChannelEnds(deleted, stopped)
+
+    def _write_channel(self, db: sqlite3.Connection, previous: Channel | None, channel: Channel) -> bool:
+        # Return whether a command for the program now waits.
+        db.execute(
+            """INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
+               data = json_patch(excluded.data, json_object('program', json_extract(channels.data, '$.program')))""",
+            [channel.id, channel.model_dump_json()],
+        )
+        if previous is None or previous == channel:
+            return False
+        caps = channel.capabilities
+        queued = False
+        at = self.clock()
+        pairing_changed = previous.writer != channel.writer or previous.place != channel.place
+        if pairing_changed or previous.capabilities != caps or previous.mode != channel.mode:
+            db.execute("UPDATE topics SET revision = ? WHERE channel = ? AND removed = 0", [uuid4().hex, channel.id])
+        if pairing_changed:
+            db.execute(
+                "UPDATE topics SET epoch = ?, changed_at = ?, last_session = NULL WHERE channel = ? AND removed = 0",
+                [uuid4().hex, at, channel.id],
+            )
+            db.execute(
+                """UPDATE entries SET settled = COALESCE(settled, ?), result = CASE WHEN handed THEN ? END, failure = 'The pairing changed'
+                   WHERE channel = ? AND (settled IS NULL OR failure = ?) AND (command IS NULL OR ?)""",
+                [at, UNCONFIRMED, channel.id, REPLACED_COMMAND, previous.place != channel.place],
+            )
+        if previous.mode != channel.mode and channel.mode == "simple":
+            db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
+            db.execute(
+                """UPDATE entries SET settled = ?, failure = ?
+                   WHERE channel = ? AND settled IS NULL AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
+                [at, REPLACED_COMMAND, channel.id],
+            )
+        if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
+            queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
+            queued = True
+        if previous.place != channel.place:
+            db.execute("UPDATE topics SET provider_id = NULL, established = 0 WHERE channel = ?", [channel.id])
+            db.execute("DELETE FROM message_ids WHERE channel = ?", [channel.id])
+            if channel.mode == "topics":
+                for item in self.topics(db, channel=channel.id):
+                    if item.topic.id is not None:
+                        queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
+                        queued = True
+        return queued
+
+    def save_topic(self, channel: str, topic: Topic) -> None:
+        if topic.repositories:
+            topic = topic.model_copy(update={"repositories": frozenset(self.repository(path) for path in topic.repositories)})
+        with self.index.transaction() as db:
+            config, old = self._topic_row(db, channel, topic.id)
+            queued = self._write_topic(db, config, old, topic)
+        if queued:
+            self.signal(channel)
+
+    def change_topic(self, channel: str, topic_id: str | None, change: TopicChange) -> None:
+        # A named topic that does not exist yet is added when the change names it.
+        pick = change.repositories
+        if pick is not None and pick.action in {"only", "add"}:
+            resolved = str(self.repository(Path(pick.value)))
+            change = change.model_copy(update={"repositories": pick.model_copy(update={"value": resolved})})
+        with self.index.transaction() as db:
+            config, old = self._topic_row(db, channel, topic_id)
+            if old is None and topic_id is not None and change.name is None:
+                raise PostError("This topic was deleted.", code="missing")
+            previous = Topic.model_validate_json(old["data"]) if old is not None else Topic(id=topic_id, name=config.name)
+            queued = self._write_topic(db, config, old, change.apply(previous))
+        if queued:
+            self.signal(channel)
+
+    def _topic_row(self, db: sqlite3.Connection, channel: str, topic: str | None) -> tuple[Channel, sqlite3.Row | None]:
+        if topic == "" or (topic is not None and (len(topic) > 128 or not topic.isprintable())):
+            raise PostError("Post needs a valid topic ID")
+        config = self.channel(db, channel)
+        if config is None:
+            raise PostError("This channel was deleted.", code="missing")
+        if topic is not None and config.mode != "topics":
+            raise PostError("Post needs a channel with this mode", code="missing")
+        old = db.execute("SELECT * FROM topics WHERE channel = ? AND id = ?", [channel, topic or ""]).fetchone()
+        if old is not None and old["removed"]:
+            raise PostError("This topic was deleted.", code="missing")
+        return config, old
+
+    def _write_topic(self, db: sqlite3.Connection, config: Channel, old: sqlite3.Row | None, topic: Topic) -> bool:
+        # Return whether a command for the program now waits.
+        self.validate_purpose(topic)
+        previous = Topic.model_validate_json(old["data"]) if old is not None else None
+        if previous == topic:
+            return False
+        # A purpose that the channel stopped carrying stays, so the owner can still change the rest.
+        if topic.purpose is not None and (previous is None or previous.purpose != topic.purpose) and not self.supports(config, topic.purpose):
+            raise PostError("The channel cannot carry this purpose")
+        revision = uuid4().hex
+        at = self.clock()
+        epoch = revision
+        changed_at = at
+        text_id = None
+        if previous is not None:
+            assert old is not None
+            if (previous.purpose, previous.guardians, previous.repositories) == (topic.purpose, topic.guardians, topic.repositories):
+                epoch = old["epoch"]
+                changed_at = old["changed_at"]
+            if previous.what_to_send == topic.what_to_send:
+                text_id = old["text_id"]
+        if topic.what_to_send and text_id is None:
+            text_id = uuid4().hex
+        db.execute(
+            """INSERT INTO topics(channel, id, data, revision, epoch, changed_at, text_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(channel, id) DO UPDATE SET data = excluded.data, revision = excluded.revision,
+                   epoch = excluded.epoch, changed_at = excluded.changed_at, text_id = excluded.text_id,
+                   last_session = CASE WHEN topics.epoch = excluded.epoch THEN topics.last_session END""",
+            [config.id, topic.id or "", topic.model_dump_json(), revision, epoch, changed_at, text_id],
+        )
+        if topic.id is None or (previous is not None and previous.name == topic.name):
+            return False
+        kind = "topic_update" if old is not None and old["established"] else "topic_add"
+        queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
+        return True
+
+    def remove_topic(self, channel: str, topic: str) -> None:
         with self.index.transaction() as db:
             item = self.topic(db, channel, topic)
             if item is None:
                 return
-            if topic is not None:
-                queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
-            db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic or ""])
-        if topic is not None:
-            self.signal(channel)
+            queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
+            db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
+        self.signal(channel)
 
-    def remove_channel(self, channel: str) -> None:
+    def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> None:
+        # `agreed` names the topics that the owner saw: nothing is removed when there are more now.
         with self.index.transaction() as db:
+            used = frozenset(item.topic.id for item in self.topics(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
+            self._agreed(used, agreed)
             db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0 WHERE id = ?", [channel])
             db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL WHERE channel = ? AND removed = 0", [channel])
 
@@ -261,12 +323,25 @@ class TopicCatalog:
         if topic.purpose is None:
             return "Nobody reads this topic"
         if not self.supports(item.channel, topic.purpose):
-            return "The channel cannot carry this purpose"
+            return self._switch_on(item.channel, topic.purpose)
         if topic.guardians == frozenset():
             return "This topic needs a Guardian"
         if topic.repositories == frozenset():
             return "This topic needs a repository"
         return None
+
+    @staticmethod
+    def _switch_on(channel: Channel, purpose: str) -> str:
+        # What the owner has to switch on for the channel to carry the purpose again.
+        caps = channel.capabilities
+        if channel.mode not in caps.modes:
+            return f"Switch on the {channel.mode} mode"
+        directions = []
+        if purpose in {"talk", "leave"} and not caps.incoming:
+            directions.append("To Legion")
+        if purpose in {"talk", "follow"} and not caps.outgoing:
+            directions.append("From Legion")
+        return f"Switch on something under {' and '.join(directions)}"
 
     def addresses(self, channel: str | None = None) -> Addresses:
         with self.index.connection() as db:
