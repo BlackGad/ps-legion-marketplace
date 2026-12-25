@@ -32,6 +32,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.host._post_client import PostClient
+from legion.host._post_refusal import PostRefusalError
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import PostError
 from legion.services.post._inbox import finished_matches
@@ -264,7 +265,7 @@ class InboxPage:
 
     def service_problem(self, error: PostError) -> bool:
         groups = []
-        if error.code == "unavailable":
+        if error.code == "unavailable" and not isinstance(error, PostRefusalError):
             groups.append(ActionGroup([Action("start", Cell("Start the Legion service", role="hint"), self.confirm_start, enter="Start")]))
         view = View([Section("Inbox"), Lines([str(error)])])
         action = Page(view, groups, color=self.color).choose(first=False)
