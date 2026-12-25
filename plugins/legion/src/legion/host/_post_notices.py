@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from threading import Thread
 
@@ -57,7 +58,8 @@ class PostNotices:
         return True
 
     def tell(self, launches: list[GuardianLaunch]) -> None:
-        if not any(self.lines.deliver(launch.conversation_id) for launch in launches):
+        conversations = frozenset(launch.conversation_id for launch in launches)
+        if not any(self.lines.deliver(launch.conversation_id, conversations) for launch in launches):
             Thread(target=self.queue, args=(launches,), daemon=True).start()
 
     def queue(self, launches: list[GuardianLaunch]) -> None:
@@ -72,4 +74,5 @@ class PostNotices:
                     continue
             logging.getLogger("legion.host").warning("Letter saved; wake failed.")
         if pending:
-            self.lines.schedule(self.lines.remember, launches[0].session_id)
+            conversations = frozenset(launch.conversation_id for launch in launches)
+            self.lines.schedule(partial(self.lines.remember, launches[0].session_id), conversations)

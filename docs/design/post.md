@@ -267,7 +267,7 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, it tries an open line first, then the eligible conversations’ queue commands. A failed wake goes in the service log and the next eligible conversation can be tried.
 
-Claude Code opens a line with its Guardian call ID at session start and turn end. The newest line for a conversation closes the older one quietly. If a notice arrives between lines, the service keeps one notice for the session and gives it to the first conversation that opens a line if that reader still has a new letter. The hook wakes the session with a fixed pointer to Inbox. Claude Code limits each wait to 2,147,483 seconds.
+Claude Code opens a line with its Guardian call ID at session start and turn end. The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter. The hook wakes the session with a fixed pointer to Inbox. Claude Code limits each wait to 2,147,483 seconds.
 
 The service checks once a minute for launches that have ended and closes their lines quietly. If the service goes away, the hook reconnects after a pause while its launch note still exists. The service forgets pending notices on restart. Saved letters remain available in Inbox and context.
 

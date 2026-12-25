@@ -151,8 +151,16 @@ def read_guardian_launch(home: Path, launch_id: str, *, strict_io: bool = False)
 
 
 def session_launches(home: Path, *, strict_io: bool = False) -> Iterator[GuardianLaunch]:
+    failure: OSError | None = None
     if owner_path_safe(run_folder(home), home):
         for path in run_folder(home).glob("*.launch"):
-            launch = read_guardian_launch(home, path.stem, strict_io=strict_io)
+            try:
+                launch = read_guardian_launch(home, path.stem, strict_io=strict_io)
+            except OSError as error:
+                if failure is None:
+                    failure = error
+                continue
             if launch is not None and launch.session_id:
                 yield launch
+    if failure is not None:
+        raise failure
