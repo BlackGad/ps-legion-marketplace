@@ -3,10 +3,13 @@ import sqlite3
 from typing import Literal
 
 
+type PostCode = Literal["invalid", "missing", "conflict", "full", "unavailable", "unauthorized", "forbidden", "rate", "backlog"]
+
+
 class PostError(ValueError):
-    def __init__(self, message: str, *, code: Literal["invalid", "missing", "conflict", "full", "unavailable", "unauthorized", "forbidden", "rate", "backlog"] = "invalid") -> None:
+    def __init__(self, message: str, *, code: PostCode = "invalid") -> None:
         super().__init__(message)
-        self.code = code
+        self.code: PostCode = code
 
 
 def storage_error(error: OSError | sqlite3.Error) -> PostError:

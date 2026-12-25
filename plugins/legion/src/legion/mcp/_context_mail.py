@@ -4,6 +4,7 @@ import anyio
 
 from legion.core._launch_record import GuardianLaunch
 from legion.host._post_client import PostClient, post_http
+from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 
 
@@ -24,6 +25,8 @@ async def context_mail(home: Path, launch: GuardianLaunch, repository: Path | No
     with anyio.move_on_after(MAIL_SECONDS):
         try:
             result = await anyio.to_thread.run_sync(read, abandon_on_cancel=True)
+        except PostRefusalError as error:
+            result = str(error)
         except (OSError, ValueError):
             result = "Post is unavailable. Use inbox to check letters."
     return result

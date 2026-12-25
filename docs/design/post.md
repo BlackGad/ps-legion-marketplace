@@ -438,7 +438,20 @@ Post needs a local filesystem. It opens under the existing host lock and checks 
 
 ### Internal HTTP operations
 
-Every operation uses the host key. Guardian routes also require one `Legion-Call-Id` header. The owner Inbox route expects no call ID. Programs running under the owner's login can read the host key and use the owner route. A missing or foreign letter gives HTTP 404. A state conflict gives HTTP 409. An unavailable store gives HTTP 503 and a full store gives HTTP 507.
+Every operation uses the host key. Guardian routes also require one `Legion-Call-Id` header. The owner Inbox route expects no call ID. Programs running under the owner's login can read the host key and use the owner route.
+
+Post refusals carry the `Legion-Post: refusal` header and a JSON body with `code` and `detail`. Legion uses the door's sentence and code when the code matches the HTTP status and the body fits within the client's limit of fewer than 4,096 bytes. Other error replies get a general sentence.
+
+| HTTP status | Post code |
+| --- | --- |
+| 400 | `invalid` |
+| 401 | `unauthorized` |
+| 403 | `forbidden` |
+| 404 | `missing` |
+| 409 | `conflict` |
+| 429 | `rate` or `backlog` |
+| 503 | `unavailable` |
+| 507 | `full` |
 
 | Operation | Request and result |
 | --- | --- |
@@ -894,7 +907,7 @@ sequenceDiagram
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Each channel can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. An own program gets `429` at either limit. For a skill, Post retries the same message after a pause at the minute limit. A full topic gets a permanent refusal. Sending continues in both cases. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
+- Each channel can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. An own program gets HTTP 429 with code `rate` at the minute limit or `backlog` when the topic is full. For a skill, Post retries the same message after a pause at the minute limit. A full topic gets a permanent refusal. Sending continues in both cases. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
 - The service publishes its `address` as `127.0.0.1:<port>` in `<home>/.legion/service/address.json`. A program that cannot connect reads the file again. The port can change, and a reader holding the file open can delay its replacement.
 
