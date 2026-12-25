@@ -54,6 +54,11 @@ that role today. See
 [If it does not fit](#if-it-does-not-fit). The same rules hold for every
 form of tool, including a desktop app.
 
+**Not built.** A tool whose chats the owner opens has the overseer role
+without the capability `start`. The rows about starting a process and an
+interactive session then do not apply. See
+[desktop apps](tool-roles.md#desktop-apps).
+
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
 | An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | Yes | No. Every launch, install check, sign-in and plugin step runs a command. |

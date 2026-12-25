@@ -39,24 +39,24 @@ flowchart LR
   "overseer": {
     "script": "overseer.py",
     "options": "overseer.options.json",
-    "capabilities": {"start": true, "wake": true}
+    "capabilities": ["start", "wake"]
   },
   "member": {
     "script": "member.py",
     "options": "member.options.json",
-    "capabilities": {"container": true, "ssh": ["windows", "linux", "macos"]}
+    "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]
   }
 }
 ```
 
-A capability says what the tool can do. An option is what the owner chooses. A capability is in the manifest only when Legion reads it:
+A capability says what the tool can do, as a list of words like the [capabilities of a channel](post.md#capabilities). An option is what the owner chooses. A capability is in the manifest only when Legion reads it:
 
 | Role | Capability | Legion uses it to | Without it |
 | --- | --- | --- | --- |
 | Overseer | `start` | Offer the tool's accounts in `legion` and open a window | The owner opens the tool and says "start overseer" |
 | Overseer | `wake` | Tell an idle window about a letter or a message | The window reads it on its next turn |
 | Member | `container` | Allow accounts in a container | No containers |
-| Member | `ssh` | Allow workers with these systems | No workers |
+| Member | `ssh-windows`, `ssh-linux`, `ssh-macos` | Allow workers with this system | No such workers |
 
 Every tool with the member role can run on this computer. Legion checks the capability where it offers the action. The launcher and pairing need `start`, a chat that the owner opened needs neither, and a dispatch needs the section `member`. Status and limits show every account. The rest of the manifest, such as sign-in, installation and the plugin, belongs to the tool and not to a role.
 
@@ -159,7 +159,7 @@ Names inside the run folder are fixed:
 | --- | --- |
 | `profile` | The folder of the account, on this computer |
 | `thread` | The tool's own ID of the chat to continue, or `null` for a new one |
-| `name` | A name for the window. A tool that cannot show one ignores it |
+| `name` | A name for the window, today the Guardian and the folder. A tool that cannot show one ignores it |
 | `arguments` | Words that the owner added to the command |
 | `channel` | What the [channel's skill](channels.md) needs on the command line for this tool |
 | `prompt` | The first message |
@@ -218,7 +218,7 @@ sequenceDiagram
 How a tool is woken is private to its skill, and the design of each tool describes it: [Claude Code](claude-code.md#waking), [Codex](codex.md#waking), [Copilot CLI](copilot-cli.md#waking). This document asks only for the result:
 
 - The message reaches the chat with this ID and no other window.
-- A member never gets it.
+- No member gets it.
 - `woken` is true only when the script could give a signal.
 - The way is tried with the real tool before its skill declares `wake`.
 
@@ -244,7 +244,7 @@ def start(request: dict, options: MemberOptions) -> dict:
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- An option about rights has the most careful choice that works as its default. When the first one arrives, it changes accounts that work without questions today. That release says so and first settles what the option does in a container and on a worker. A choice that cannot be kept there refuses the start. It never gives wider rights.
+- An option about rights has the most careful choice that works as its default. When the first one arrives, it changes accounts that work without questions today. That release says so and first settles what the option does in a container and on a worker. If a place cannot keep the owner's choice, the start stops and says why, instead of giving wider rights.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw a page or to check a value. When the file is missing or damaged, the tool does not start.
 

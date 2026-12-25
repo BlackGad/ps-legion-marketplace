@@ -20,7 +20,7 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | The account's profile | `CODEX_HOME` |
 | A new chat | Codex chooses the ID. Legion learns it from the start hook |
 | Continue a chat | `resume <id>` when the transcript is in `sessions` or `archived_sessions` of the account. Otherwise a new chat |
-| A name | None. Codex has [no option for it yet](https://github.com/openai/codex/issues/46804) |
+| A name | None. Codex has no option for it yet |
 | The first message | The last word of the command line |
 | Legion's tools | `-c` settings on the command line name Legion's MCP server and carry the launch ID. A server of Codex that several windows share does not pass on the environment |
 | Rules of the repository | It reads `AGENTS.md`. It does not follow imports, so Legion gives the imported rules with the context |
