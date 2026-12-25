@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 function waitForLetter(sessionId) {
     return new Promise((resolve) => {
         const waiter = execFile("legion", ["_wait-letters"], { windowsHide: true }, (error, _stdout, stderr) => {
+            if (error?.code === "ENOENT") return resolve(undefined);
             // Exit 2 with the single stderr line is the same wake signal used by the Claude hook.
             const notice = stderr.trim();
             resolve(error?.code === 2 && !/[\r\n]/.test(notice) ? notice : "");
@@ -20,16 +21,19 @@ async function listen() {
     const session = await joinSession({ tools: { definitions: [] }, hooks: { handlers: {} } });
     let release;
     session.on("session.idle", () => release?.());
+    const nextIdle = () => new Promise((resolve) => { release = resolve; });
 
     while (true) {
+        // The first wait can end at once, because Copilot reports its session only with the first turn.
+        let idle = nextIdle();
         const prompt = await waitForLetter(session.sessionId);
-        if (!prompt) return;
-
-        // A fast turn can become idle before send returns.
-        const idle = new Promise((resolve) => { release = resolve; });
-        await session.send({ prompt });
+        if (prompt === undefined) return; // Legion is not installed here.
+        if (prompt) {
+            // A fast turn can become idle before send returns.
+            idle = nextIdle();
+            await session.send({ prompt });
+        }
         await idle;
-        release = undefined;
     }
 }
 

@@ -45,31 +45,37 @@ syncBuiltinESMExports();
 
 if (mode === "guardian") {
     process.on("exit", () => {
-        assert.equal(waits.length, 3);
+        assert.equal(waits.length, 4);
         assert.deepEqual(prompts, [pointer, pointer]);
     });
     // Keep the test alive while the fake session is busy.
     const keepAlive = setTimeout(() => { throw new Error("extension did not finish"); }, 5000);
     const extension = import("./extension.mjs");
     while (!waits.length) await setImmediate();
-    idle(); // The startup idle event cannot release a later turn.
-    waits[0]({ code: 2 }, "", pointer + "\r\n");
-    await setImmediate();
-    assert.deepEqual(prompts, [pointer]);
-    finishSend();
+    waits[0](null, "", ""); // Copilot has not reported the session yet.
     await setImmediate();
     assert.equal(waits.length, 1);
     idle();
     await setImmediate();
     assert.equal(waits.length, 2);
-    waits[1]({ code: 2 }, "", pointer + "\n");
+    idle(); // A turn of the person cannot release the turn for a letter.
+    waits[1]({ code: 2 }, "", pointer + "\r\n");
+    await setImmediate();
+    assert.deepEqual(prompts, [pointer]);
+    finishSend();
+    await setImmediate();
+    assert.equal(waits.length, 2);
+    idle();
+    await setImmediate();
+    assert.equal(waits.length, 3);
+    waits[2]({ code: 2 }, "", pointer + "\n");
     await setImmediate();
     assert.deepEqual(prompts, [pointer, pointer]);
     idle(); // The idle event can arrive before send returns.
     finishSend();
     await setImmediate();
-    assert.equal(waits.length, 3);
-    waits[2](null, "", "");
+    assert.equal(waits.length, 4);
+    waits[3]({ code: "ENOENT" }, "", "");
     await extension;
     clearTimeout(keepAlive);
 } else {

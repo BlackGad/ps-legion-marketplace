@@ -269,7 +269,7 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, it tries an open line first, then the eligible conversations’ queue commands. A failed wake goes in the service log and the next eligible conversation can be tried.
 
-Claude Code opens a line with its Guardian call ID at session start and turn end. Copilot's extension uses the same waiting command and supplies Copilot's conversation ID so the command can check it against the launch. Both wake the session with the same pointer to Inbox. After a wake, Copilot waits until the session is idle again before opening a new line. Claude Code limits each wait to 2,147,483 seconds.
+Claude Code opens a line with its Guardian call ID at session start and turn end. Copilot's extension uses the same waiting command and supplies Copilot's conversation ID so the command can check it against the launch. Both wake the session with the same pointer to Inbox. After a line ends, Copilot opens a new one when the session is idle again. After `/clear` that is after the next turn. Claude Code limits each wait to 2,147,483 seconds.
 
 The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter.
 
