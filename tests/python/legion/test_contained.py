@@ -1677,7 +1677,7 @@ def test_contained_changed_legion_layer_rebuilds_the_image(dispatch: DispatchBen
     data.mkdir()
     for name in ("containment", "skills", "hooks"):
         shutil.copytree(PLUGIN_ROOT / name, data / name, ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("plugin.json", "tools.json", "helpers.json"):
+    for name in ("plugin.json", "post-format.txt", "tools.json", "helpers.json"):
         shutil.copyfile(PLUGIN_ROOT / name, data / name)
     layer = data / "containment" / "Dockerfile"
     layer.write_bytes(layer.read_bytes() + b"\nENV LAYER_REVISION=2\n")
