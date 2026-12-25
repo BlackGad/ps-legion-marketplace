@@ -1,5 +1,5 @@
 from legion.core import _home
-from legion.core._output import NO_ACCOUNTS
+from legion.core._output import no_accounts
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts._accounts import require_agent
 from legion.services.accounts._overseer_eligibility import can_lead, require_overseer
@@ -28,7 +28,7 @@ def _select(settings: PersonalisationSettings, account: str | None, tool: str | 
             raise OverseerError(f"channel '{channel.id}' does not support tool '{tool}'")
         eligible = [agent for agent in eligible if agent.tool in supported and agent.provider is None]
     if not settings.agents:
-        raise OverseerError(NO_ACCOUNTS, accounts=[])
+        raise OverseerError(no_accounts("legion"), accounts=[])
     if not eligible:
         raise OverseerError("no account fits. Run legion account list to see your accounts or use legion account add <tool> to add a suitable local account.", accounts=[])
     if len(eligible) == 1:

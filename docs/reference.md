@@ -264,7 +264,7 @@ Start a Guardian session with `legion` from any folder. The Guardian reads the b
 Run `legion --help` for the owner commands. Use `legion <command> --help` for options.
 
 Put `--home <folder>` before the command to select the parent of its `.legion` folder.
-Without that option, every command uses `LEGION_HOME` when set or your login home.
+Without that option, every command uses `LEGION_HOME` when set or your login home. When the account or channel list is empty, its suggested command includes `--home` for an alternate home.
 
 #### Install and maintain Legion
 

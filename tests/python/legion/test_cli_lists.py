@@ -112,22 +112,26 @@ def test_channel_list_json_includes_supported_tools(parity_home: tuple[Path, Pat
 @pytest.mark.parametrize(
     ("words", "line"),
     [
-        (["account", "list"], "No accounts yet. Run legion account add to see the tools."),
+        (["account", "list"], "No accounts yet. Run {legion} account add to see the tools."),
         (
             ["channel", "list"],
-            ("No channels yet. Connect a program in legion, or add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
+            ("No channels yet. Connect a program in legion, or add one (the Guardian must exist first): {legion} channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
         ),
         (["guardian", "list"], "No Guardians yet. Run {legion} to set one up."),
         (["session", "list"], "No sessions yet. Run {legion} to start one."),
     ],
 )
-def test_empty_list_is_a_plain_line_with_exit_zero(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str], line: str) -> None:
+@pytest.mark.parametrize("alternate", [True, False])
+def test_empty_list_is_a_plain_line_with_exit_zero(alternate: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str], line: str) -> None:
     monkeypatch.chdir(tmp_path)
     home = str(tmp_path / "home")
+    if not alternate:
+        monkeypatch.setenv("HOME", home)
+        monkeypatch.setenv("USERPROFILE", home)
     monkeypatch.setenv("LEGION_HOME", home)
     assert run(words) == 0
     output = capsys.readouterr()
-    assert output.out == line.replace("{legion}", f"legion --home {owner_shell_literal(home)}") + "\n"
+    assert output.out == line.replace("{legion}", f"legion --home {owner_shell_literal(home)}" if alternate else "legion") + "\n"
     assert output.err == ""
 
 

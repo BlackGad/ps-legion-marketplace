@@ -5,6 +5,7 @@ import click
 
 from legion.cli._command_context import (
     command_stores,
+    owner_hint,
     report_lines,
     select_home,
 )
@@ -22,7 +23,7 @@ def channel_list(context: click.Context, as_json: bool, no_color: bool, width: i
     from legion.reports._channels import ChannelsReport
 
     select_home(context, as_json=as_json)
-    show_report(context, ChannelsReport(command_stores(context)), as_json, no_color, width)
+    show_report(context, ChannelsReport(command_stores(context), owner_hint(context)), as_json, no_color, width)
 
 
 @channel.command("listen", hidden=True)

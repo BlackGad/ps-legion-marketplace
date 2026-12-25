@@ -2,7 +2,6 @@ from pathlib import Path
 
 from legion.reports._channel_view import LEGEND, channel_rows
 from legion.reports._inbox_view import guardian_names
-from legion.reports._roster_view import channel_list_piece
 from legion.reports._report import Reading, report_errors
 from legion.console import (
     Cell,
@@ -24,7 +23,8 @@ from legion.services.stores import Stores
 class ChannelsReport:
     # The channel bindings of the settings and the own program channels of Post.
 
-    def __init__(self, stores: Stores) -> None:
+    def __init__(self, stores: Stores, command: str) -> None:
+        self.command = command
         self.stores = stores
 
     def read(self) -> Reading[list[ChannelStatus | ChannelOverview]]:
@@ -61,12 +61,17 @@ class ChannelsReport:
         if not programs:
             if not bindings and reading.note:
                 return View([])
-            return View([*([Section("Channels")] if bindings else []), channel_list_piece(bindings)])
+            return View([*([Section("Channels")] if bindings else []), self._bindings(bindings)])
         pieces: list[Piece] = []
         if bindings:
-            pieces.extend([Section("Channels"), channel_list_piece(bindings), Section("Post channels" if any(row.channel.binding for row in programs) else "Own programs")])
+            pieces.extend([Section("Channels"), self._bindings(bindings), Section("Post channels" if any(row.channel.binding for row in programs) else "Own programs")])
         else:
             pieces.append(Section("Channels"))
         rows = [row.cells for row in channel_rows(programs, guardian_names(self.stores.guardians))]
         pieces.extend([ListPiece([], rows, right_state=True), Lines(["", Cell(LEGEND, role="side")])])
         return View(pieces)
+
+    def _bindings(self, channels: list[ChannelStatus]) -> ListPiece:
+        rows = [[Cell(channel.id, role="channel"), Cell(channel.kind), Cell(channel.guardian, role="guardian"), Cell(", ".join(channel.tools) or "none")] for channel in channels]
+        empty = f"No channels yet. Connect a program in legion, or add one (the Guardian must exist first): {self.command} channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"
+        return ListPiece(["Channel", "Kind", "Guardian", "Supports"], rows, empty)

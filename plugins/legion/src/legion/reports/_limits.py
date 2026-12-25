@@ -58,11 +58,11 @@ class LimitsReport:
         from legion.console import Lines, View
         from legion.core._home import legion_home
         from legion.core._launch_record import LAUNCH_ID, read_launch_account
-        from legion.core._output import NO_ACCOUNTS
+        from legion.core._output import no_accounts
         from legion.core._plugin import PackagedToolsError
 
         if not reading.data:
-            empty = "No accounts yet." if self.chat else NO_ACCOUNTS.replace("legion account add", f"{self.command} account add")
+            empty = "No accounts yet." if self.chat else no_accounts(self.command)
             return View([Lines([], empty=empty)])
         if self.details:
             return limits_details_view(reading.data)
