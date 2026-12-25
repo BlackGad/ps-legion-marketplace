@@ -24,6 +24,7 @@ from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
+from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
@@ -120,22 +121,38 @@ def test_post_refusal_round_trip(app: FastAPI, client: TestClient, tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("status", "headers", "body", "sentence"),
+    ("status", "body", "sentence"),
     [
-        (403, {}, b'{"code":"forbidden","detail":"Foreign text"}', "Post needs a verified Guardian session"),
-        (400, {}, b'{"code":"invalid","detail":"Foreign text"}', "Post is unavailable"),
-        (400, {"Legion-Post": "refusal"}, b"<html>Broken answer</html>", "Post is unavailable"),
-        (400, {"Legion-Post": "refusal"}, b'["Broken answer"]', "Post is unavailable"),
-        (400, {"Legion-Post": "refusal"}, b'{"code":"other","detail":"Unknown code"}', "Post is unavailable"),
-        (400, {"Legion-Post": "refusal"}, b'{"code":"forbidden","detail":"Wrong status"}', "Post is unavailable"),
-        (400, {"Legion-Post": "refusal"}, b'{"code":"invalid","detail":"' + b"x" * 4096 + b'"}', "Post is unavailable"),
+        (403, b'{"detail":"Forbidden"}', "Post needs a verified Guardian session"),
+        (400, b'{"code":"invalid","detail":"Foreign text","extra":true}', "Post is unavailable"),
+        (400, b"<html>Broken answer</html>", "Post is unavailable"),
+        (400, b'["Broken answer"]', "Post is unavailable"),
+        (400, b'{"code":"other","detail":"Unknown code"}', "Post is unavailable"),
+        (400, b'{"code":"forbidden","detail":"Wrong status"}', "Post is unavailable"),
+        (400, b'{"code":"invalid","detail":"' + b"x" * 4096 + b'"}', "Post is unavailable"),
     ],
 )
-def test_unrecognized_post_refusal_uses_a_general_sentence(client: TestClient, tmp_path: Path, status: int, headers: dict[str, str], body: bytes, sentence: str) -> None:
-    response = httpx.Response(status, headers=headers, content=body)
+def test_unrecognized_post_refusal_uses_a_general_sentence(client: TestClient, tmp_path: Path, status: int, body: bytes, sentence: str) -> None:
+    response = httpx.Response(status, content=body)
     with pytest.raises(PostError) as caught:
         PostClient(client, tmp_path).checked_response(response)
     assert str(caught.value) == sentence
+
+
+def test_interrupted_post_refusal_preserves_send_retry_advice(tmp_path: Path, state: ServiceState) -> None:
+    def body() -> Iterator[bytes]:
+        yield b'{"code":"invalid",'
+        raise httpx.ReadError("Connection closed while reading the body")
+
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, content=body())
+
+    folder = ServiceFolder(tmp_path)
+    folder.publish(state)
+    with folder.acquire(), httpx.Client(transport=httpx.MockTransport(refuse)) as http, pytest.raises(PostError) as caught:
+        PostClient(http, tmp_path).send(Mailbox(guardian="keeper"), "Hello", [], "fixture-id", None)
+
+    assert str(caught.value) == "Post did not answer. To retry, send the same letter with the same message_id."
 
 
 def test_open_chat_takes_guardian_mail_with_a_repository_label(tmp_path: Path, client: TestClient) -> None:

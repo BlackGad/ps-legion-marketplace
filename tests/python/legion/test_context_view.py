@@ -10,8 +10,11 @@ from threading import Barrier, Event
 
 import httpx
 import pytest
+import test_post_door
 from cli_runner import run
 from app_fakes import make_link
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
@@ -35,6 +38,10 @@ from pydantic import SecretStr
 from waiting import eventually
 
 pytest_plugins = ["status_parity"]
+
+app = test_post_door.app
+notices = test_post_door.notices
+state = test_post_door.state
 
 
 @pytest.mark.parametrize(
@@ -426,6 +433,21 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     assert "no Guardian launch" in answer(continuation(2), 1)["error"]["message"]
     assert "no Guardian launch" in answer(write, 1)["error"]["message"]
     assert not list((home / ".legion/run").glob("*.context/pack.md"))
+
+
+def test_context_shows_post_refusal_for_a_removed_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: FastAPI, state: ServiceState) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    stores = Stores(tmp_path)
+    assert launch.session_id is not None
+    stores.sessions.delete(launch.session_id)
+    folder = ServiceFolder(tmp_path)
+    folder.publish(state)
+    monkeypatch.setattr(_context_mail, "post_http", lambda _timeout: TestClient(app))
+
+    with folder.acquire():
+        context = asyncio.run(read_context(stores, launch, None, 1, None, None))
+
+    assert "## Own mail\n\nThe Guardian session was removed." in str(context)
 
 
 def test_context_reports_stopped_post_and_a_slow_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

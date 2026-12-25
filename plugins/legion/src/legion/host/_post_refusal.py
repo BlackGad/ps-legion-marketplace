@@ -14,8 +14,6 @@ POST_STATUSES: dict[PostCode, int] = {
     "rate": 429,
     "backlog": 429,
 }
-POST_REFUSAL_HEADER = "Legion-Post"
-POST_REFUSAL_MARKER = "refusal"
 POST_REFUSAL_LIMIT = 4096
 VERIFIED_GUARDIAN_REQUIRED = "Post needs a verified Guardian session"
 
@@ -35,5 +33,4 @@ def post_refusal(error: PostError) -> JSONResponse:
     return JSONResponse(
         {"code": error.code, "detail": str(error)},
         status_code=POST_STATUSES[error.code],
-        headers={POST_REFUSAL_HEADER: POST_REFUSAL_MARKER},
     )

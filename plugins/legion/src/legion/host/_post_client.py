@@ -15,9 +15,7 @@ from legion.core._atomic_write import atomic_write
 from legion.core._launch_record import GuardianLaunch
 from legion.core._service_contract import register_hint
 from legion.host._post_refusal import (
-    POST_REFUSAL_HEADER,
     POST_REFUSAL_LIMIT,
-    POST_REFUSAL_MARKER,
     POST_STATUSES,
     VERIFIED_GUARDIAN_REQUIRED,
     PostRefusalError,
@@ -75,14 +73,13 @@ class PostClient:
     def checked_response(self, response: httpx.Response) -> httpx.Response:
         if response.is_success:
             return response
-        if response.headers.get_list(POST_REFUSAL_HEADER) == [POST_REFUSAL_MARKER] and response.status_code in POST_STATUSES.values():
-            try:
-                body = next(response.iter_bytes(chunk_size=POST_REFUSAL_LIMIT), b"")
-                refusal = RefusalBody.model_validate_json(body) if len(body) < POST_REFUSAL_LIMIT else None
-            except (OSError, httpx.HTTPError, httpx.StreamError, ValidationError):
-                refusal = None
-            if refusal is not None and POST_STATUSES[refusal.code] == response.status_code:
-                raise PostRefusalError(refusal.detail, code=refusal.code)
+        body = next(response.iter_bytes(chunk_size=POST_REFUSAL_LIMIT), b"")
+        try:
+            refusal = RefusalBody.model_validate_json(body) if len(body) < POST_REFUSAL_LIMIT else None
+        except ValidationError:
+            refusal = None
+        if refusal is not None and POST_STATUSES[refusal.code] == response.status_code:
+            raise PostRefusalError(refusal.detail, code=refusal.code)
         if response.status_code == 403:
             raise PostError(VERIFIED_GUARDIAN_REQUIRED)
         raise PostError("Post is unavailable")

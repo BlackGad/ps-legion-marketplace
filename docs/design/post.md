@@ -440,7 +440,9 @@ Post needs a local filesystem. It opens under the existing host lock and checks 
 
 Every operation uses the host key. Guardian routes also require one `Legion-Call-Id` header. The owner Inbox route expects no call ID. Programs running under the owner's login can read the host key and use the owner route.
 
-Post refusals carry the `Legion-Post: refusal` header and a JSON body with `code` and `detail`. Legion uses the door's sentence and code when the code matches the HTTP status and the body fits within the client's limit of fewer than 4,096 bytes. Other error replies get a general sentence.
+<a id="post-refusals"></a>
+
+Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses the door's sentence and code when the code matches the HTTP status in the table below and the body is shorter than 4,096 bytes. Other error replies get a general sentence.
 
 | HTTP status | Post code |
 | --- | --- |
@@ -712,6 +714,8 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 | `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
+
+See the [Post refusal table](#post-refusals) for the JSON body and codes, and use only the HTTP status when an error reply has no such body.
 
 In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender`, `forwarded` and `menu`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. All of these make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 
