@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
+from legion.core._atomic_write import retry_busy
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
@@ -75,15 +76,18 @@ def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
 
 
-def _read_launch(home: Path, launch_id: str) -> dict[str, object]:
+def _read_launch(home: Path, launch_id: str, *, strict_io: bool = False) -> dict[str, object]:
     if not LAUNCH_ID_PATTERN.fullmatch(launch_id) or not owner_path_safe(launch_path(home, launch_id), home):
         return {}
     try:
-        data = json.loads(launch_path(home, launch_id).read_text(encoding="utf-8"))
+        data = json.loads(retry_busy(lambda: launch_path(home, launch_id).read_text(encoding="utf-8")))
         if isinstance(data, dict) and data.get("launchId") == launch_id:
             return data
-    except (OSError, ValueError, RecursionError):
+    except (FileNotFoundError, ValueError, RecursionError):
         pass
+    except OSError:
+        if strict_io:
+            raise
     return {}
 
 
@@ -95,9 +99,9 @@ def read_launch_account(home: Path, launch_id: str) -> str:
     return ""
 
 
-def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
+def read_guardian_launch(home: Path, launch_id: str, *, strict_io: bool = False) -> GuardianLaunch | None:
     try:
-        data = _read_launch(home, launch_id)
+        data = _read_launch(home, launch_id, strict_io=strict_io)
         tool, account, guardian, repo = (data.get(key) for key in ("tool", "account", "guardian", "repo"))
         if not (isinstance(tool, str) and isinstance(account, str) and isinstance(guardian, str) and isinstance(repo, str)):
             return None
@@ -138,14 +142,25 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
                 thread,
                 conversation_id=conversation_id,
             )
-    except (OSError, ValueError, TypeError):
+    except (ValueError, TypeError):
         pass
+    except OSError:
+        if strict_io:
+            raise
     return None
 
 
-def session_launches(home: Path) -> Iterator[GuardianLaunch]:
+def session_launches(home: Path, *, strict_io: bool = False) -> Iterator[GuardianLaunch]:
+    failure: OSError | None = None
     if owner_path_safe(run_folder(home), home):
         for path in run_folder(home).glob("*.launch"):
-            launch = read_guardian_launch(home, path.stem)
+            try:
+                launch = read_guardian_launch(home, path.stem, strict_io=strict_io)
+            except OSError as error:
+                if failure is None:
+                    failure = error
+                continue
             if launch is not None and launch.session_id:
                 yield launch
+    if failure is not None:
+        raise failure

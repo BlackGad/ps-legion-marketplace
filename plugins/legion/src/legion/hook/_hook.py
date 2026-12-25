@@ -93,14 +93,20 @@ def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping
         # Repeated evidence from this window must not undo a conversation change in another window.
         if launch.thread == thread:
             return True
-        # A client started from the Guardian's shell can inherit its launch ID.
-        if event.get("source") in ("startup", None) and launch.thread:
+        if not accepts_thread(launch, event, thread):
             return False
         sessions.save_conversation_thread(launch.session_id, launch.conversation_id, thread)
         from legion.core._launch_writer import publish_launch
 
         publish_launch(sessions.home, replace(launch, thread=thread))
     return True
+
+
+def accepts_thread(launch: GuardianLaunch, event: Mapping[str, object], thread: object) -> bool:
+    # A client started from the Guardian's shell can inherit its launch ID.
+    if not launch.thread or not isinstance(thread, str) or not thread.strip():
+        return True
+    return thread == launch.thread or event.get("source") not in ("startup", None)
 
 
 def session_input(stdin: Optional[TextIO]) -> dict[str, object]:

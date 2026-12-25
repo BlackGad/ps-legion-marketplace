@@ -437,10 +437,13 @@ class JsonListing(ToolModel):
     required_fields: dict[Text, Text] = Field(default_factory=dict)
 
 
+PluginManifestPath = Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")]
+
+
 class Plugin(ToolModel):
     default_config_dir: Optional[Annotated[str, Field(pattern=rf"^{NO_PARENT}~/[^:]+$")]] = None
     installed_root: Optional[Annotated[str, Field(pattern=rf"^(?![/\\]|[A-Za-z]:|~[/\\]){NO_PARENT}.+$")]] = None
-    manifest_path: Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")] = "plugin.json"
+    manifest_path: PluginManifestPath = "plugin.json"
     root_env: EnvironmentName | None = None
     marketplace_add: list[str]
     marketplace_add_ref: list[str]
@@ -460,6 +463,7 @@ class CatalogHooks(ToolModel):
     # Lifecycle commands read catalogs from other Legion releases.
     model_config = ConfigDict(extra="ignore")
     hint: str
+    approval_manifest: PluginManifestPath | None = None
 
 
 class Hooks(CatalogHooks):
@@ -469,6 +473,7 @@ class Hooks(CatalogHooks):
     expands_rule_imports: bool = False
     thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Conversation evidence (event field, matching values separated by |, and ID field).")] | None = None
     turn_end: Annotated[list[Text], Field(min_length=2, max_length=2, description="Event field and matching value.")] | None = None
+    letter_wake: bool = Field(default=False, description="The tool opens a Post notice line through a background hook.")
 
 
 class Platform(ToolModel):

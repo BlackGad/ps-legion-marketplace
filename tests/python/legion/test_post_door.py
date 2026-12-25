@@ -77,7 +77,8 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         notices.append(launch)
         return True
 
-    with MailStore(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=PostNotices(stores.sessions, wake).start) as mail, PostDoor.open(stores, lambda: mail, wake=wake) as post:
+    post_notices = PostNotices(stores.sessions, wake)
+    with MailStore(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail, PostDoor.open(stores, lambda: mail, notices=post_notices) as post:
         app = make_app(state, lambda: None, post, safe=MissingSafe())
         app.state.mail = mail
         yield app
@@ -490,7 +491,7 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
     (root / f"pack-{'a' * 32}").mkdir()
     (root / "index.sqlite3").write_bytes(b"damaged index")
     with (
-        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists)) as post,
+        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, lambda *_: False)) as post,
         TestClient(make_app(state, lambda: stopped.append(True), post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
     ):
         response = client.get(LETTERS, headers=proof(caller(tmp_path, repo)))
@@ -625,7 +626,7 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         return len(tried) == 2
 
     with (
-        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), wake=wake) as post,
+        PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake)) as post,
         TestClient(make_app(state, lambda: None, post, safe=MissingSafe()), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200

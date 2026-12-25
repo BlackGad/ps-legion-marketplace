@@ -10,7 +10,7 @@ from filelock import Timeout as LockTimeout
 
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._service_contract import SERVICE_FOLDER
+from legion.core._service_contract import SERVICE_FOLDER, SERVICE_STATE_FILE
 from legion.host._service_state import ServiceState
 
 
@@ -18,7 +18,7 @@ class ServiceFolder:
     def __init__(self, home: Path) -> None:
         self.home = resolve_directory(home)
         self.path = self.home / SERVICE_FOLDER
-        self.state = self.path / "state.json"
+        self.state = self.path / SERVICE_STATE_FILE
         self.address = self.path / "address.json"
         self.lock = self.path / "service.lock"
         self.log = self.path / "service.log"

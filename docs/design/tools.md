@@ -555,8 +555,10 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   `hooks.threadEvidence` too when the tool reports its ID at startup.
   Without it: a fresh session each launch.
 - [ ] **Naming** *(optional)*. `overseerNameArgs`. Without it: no name.
-- [ ] **Inbox nudge** *(optional)*. `inboxQueueArgs`, which needs
-  the conversation ID that `hooks.threadEvidence` records. Without it: the overseer reads stored messages.
+- [ ] **Wake for letters** *(optional)*. A background hook can run `legion _wait-letters`
+  at session start and turn end. Declare `hooks.letterWake` if the tool can wake
+  from that hook. A queue command uses `inboxQueueArgs` and the conversation ID
+  that `hooks.threadEvidence` records. Without either, the overseer reads letters on its next turn.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
   supported channel skill, following the
   [channel reference format](channels.md). Without it: console only.
@@ -676,6 +678,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `plugin.defaultConfigDir`, `plugin.listingEnv` | Tool needs them | O, M | Default profile folder and extra environment for listings. |
 | `plugin.installedRoot`, `plugin.manifestPath`, `plugin.rootEnv` | `installedRoot` unless `installed_manifests` | O, M | Cache path relative to the profile, searched for copies; manifest path in each copy (`plugin.json` by default); the plugin root variable the hook command uses. |
 | `hooks`, `hooks.hint` | Required | O, M | The first-run hook approval step, or `""`. |
+| `hooks.approvalManifest` | Hook approval | O | The plugin manifest that names the hook file to check for approval after an update. Defaults to `plugin.manifestPath`. |
 | `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. Repository setup uses the prefix to detect references between rules files. |
 | `hooks.expandsRuleImports` | Tool expands rules imports | O | Defaults to false. Claude Code and Copilot CLI declare true. Codex gets the full text of imported rules in place context. |
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
@@ -692,6 +695,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry | O, M | Deployment prefix, aliases, preferred token. |
 | `overseerNameArgs.arguments`, `overseerNameArgs.onResume` | Naming | O | Template with `{name}`, and whether it applies on reopen. |
 | `inboxQueueArgs` | Inbox nudge | O | Arguments with whole-argument `{session}` and `{pointer}`. |
+| `hooks.letterWake` | Background letter hook | O | The hook opens a Post notice line and can wake the session when the command exits 2. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
 | `install.container`, `install.sshSystems` | Placement beyond local | M | Containers allowed with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker each check their packaged list of supported SSH systems. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
 

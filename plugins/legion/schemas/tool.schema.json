@@ -103,6 +103,10 @@
         "hint": {
           "type": "string"
         },
+        "approvalManifest": {
+          "pattern": "^(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+          "type": "string"
+        },
         "rulesFile": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$",
           "type": "string"
@@ -134,6 +138,11 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "letterWake": {
+          "default": false,
+          "description": "The tool opens a Post notice line through a background hook.",
+          "type": "boolean"
         }
       },
       "required": [

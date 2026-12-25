@@ -33,6 +33,7 @@
   },
   "hooks": {
     "hint": "Codex: approve the legion hooks once with /hooks in a Codex session.",
+    "approvalManifest": ".codex-plugin/plugin.json",
     "rulesFile": "AGENTS.md",
     "importPrefix": "@",
     "expandsRuleImports": false,

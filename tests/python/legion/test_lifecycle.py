@@ -3014,6 +3014,11 @@ def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip
 
 @pytest.fixture
 def installed_accounts(lifecycle: Lifecycle) -> Lifecycle:
+    root = lifecycle.source / "plugins/legion"
+    for relative in (".codex-plugin/plugin.json", "hooks/codex-hooks.json", "hooks/session_start.py"):
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / "plugins/legion" / relative, target)
     lifecycle.enable("claude", "codex")
     lifecycle.install()
     lifecycle.add("claude")
@@ -3022,9 +3027,13 @@ def installed_accounts(lifecycle: Lifecycle) -> Lifecycle:
 
 
 @pytest.mark.integration
-def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) -> None:
+@pytest.mark.parametrize("changed_hook", [None, "codex-hooks.json", "session_start.py"])
+def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle, changed_hook: str | None) -> None:
     env = installed_accounts
     env.publish_update()
+    if changed_hook:
+        path = env.source / "plugins/legion/hooks" / changed_hook
+        path.write_bytes(path.read_bytes() + b"\n")
     assert reserve(env.home, "working")
     count = len(calls(env.uv.with_suffix(".log")))
     result = env.invoke("update", answer="y\n")
@@ -3043,6 +3052,7 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     )
     assert "Results:" not in result.output
     assert result.output.count(QUESTION) == 1
+    assert ("approve the legion hooks once with /hooks" in result.output) == bool(changed_hook)
     for tool, folder in targets:
         env.assert_plugin(tool, folder, UPDATED)
     assert read_json(env.uv)["version"] == UPDATED

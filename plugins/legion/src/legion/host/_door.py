@@ -38,14 +38,15 @@ def make_app(
     replies = MenuReplies(post.require_post, MenuAnswers(post.stores, letters).text)
     programs = ProgramDoor(post.require_post, post.work, events, replies)
     skills = SkillChannels(post, replies, library or SkillLibrary(), SkillStorage(post.stores.home, safe), clock)
+    maintenance = PostMaintenance(post, events, replies, skills)
     app = FastAPI(
-        lifespan=PostMaintenance(post, events, replies, skills).lifespan,
+        lifespan=maintenance.lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
-    app.state.stop_program_events = events.stop
+    app.state.stop_events = maintenance.stop_events
     app.add_middleware(LocalGuard, state=state, programs=programs)
     post.mount(app)
     programs.mount(app)

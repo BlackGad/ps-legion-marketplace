@@ -11,16 +11,13 @@ import click
 from legion.cli._account_commands import account
 from legion.cli._backlog_commands import backlog
 from legion.cli._channel_commands import channel
-from legion.cli._command_context import select_home
 from legion.cli._container_commands import container
 from legion.cli._dispatch_commands import dispatch_runner, forget_container_command, wait_command
 from legion.cli._goals_commands import goals
 from legion.cli._guardian_commands import guardian
 from legion.cli._inbox_commands import inbox
-from legion.cli._launch_command import LAUNCH_HELP, launch_command, report_overseer
 from legion.cli._lifecycle_commands import install, uninstall, update
 from legion.cli._mcp_command import mcp_command
-from legion.cli._output_options import no_color_option
 from legion.cli._remote_commands import remote
 from legion.cli._repository_commands import dismiss, repair, repository
 from legion.cli._run_command import run_command
@@ -30,6 +27,10 @@ from legion.cli._status_commands import limits, status
 from legion.cli._tool_commands import tool
 from legion.cli._turn_end_command import turn_end_command
 from legion.cli._worker_commands import remote_command, worker_apply_command
+from legion.cli._command_context import select_home
+from legion.cli._launch_command import LAUNCH_HELP, launch_command, report_overseer
+from legion.cli._output_options import no_color_option
+from legion.cli._wait_letters_command import wait_letters_command
 from legion.core import _plugin, _self_replacement
 
 
@@ -43,9 +44,8 @@ def _show_version(context: click.Context, _parameter: click.Parameter, value: bo
     context.exit()
 
 
-# A member reaches no Legion tool, so every command is refused for it except these: the turn-end
-# hook, the runner Legion starts for the member, and `mcp` (which keeps its own refusal).
-_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp"}
+# Internal hooks and the runner handle member mode themselves, as does `mcp`.
+_MEMBER_COMMANDS = {"_turn-end", "_wait-letters", "_dispatch-run", "mcp"}
 
 _OWNER_COMMAND_GROUPS = (
     ("Start work", ("run",)),
@@ -131,7 +131,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         _refuse_member(context)
     context.meta["explicit_home"] = home
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "update", "container", "channel", "account", "service"}:
+    if command in {"_wait-letters", "mcp", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "update", "container", "channel", "account", "service"}:
         return
     select_home(context)
     if command is None:
@@ -149,7 +149,7 @@ def _refuse_member(context: click.Context) -> None:
     raise click.ClickException(message)
 
 
-for _command in (
+for command in (
     account,
     backlog,
     channel,
@@ -167,7 +167,6 @@ for _command in (
     dismiss,
     repair,
     repository,
-    run_command,
     service,
     session,
     limits,
@@ -177,5 +176,7 @@ for _command in (
     turn_end_command,
     remote_command,
     worker_apply_command,
+    run_command,
+    wait_letters_command,
 ):
-    main.add_command(_command)
+    main.add_command(command)

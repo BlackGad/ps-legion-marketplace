@@ -33,7 +33,7 @@ def build_container(home: Path) -> DI:
     container.register(Stores).factory(Stores, home)
 
     @contextmanager
-    def open_post(entries_ready: Callable[[str], None]) -> Iterator[Post]:
+    def open_post(entries_ready: Callable[[str], None], notices: PostNotices) -> Iterator[Post]:
         with DI() as resources:
             stores = container.require(Stores)
             register_post(
@@ -42,13 +42,15 @@ def build_container(home: Path) -> DI:
                 stores.sessions.session_exists,
                 guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
                 repository_root=partial(repository_root, home=home),
-                letter_notice=PostNotices(stores.sessions, nudge).start,
+                letter_notice=notices.start,
                 entries_ready=entries_ready,
             )
             yield resources.require(Post)
 
     def open_door(entries_ready: Callable[[str], None]) -> AbstractContextManager[PostDoor]:
-        return PostDoor.open(container.require(Stores), lambda: open_post(entries_ready))
+        stores = container.require(Stores)
+        notices = PostNotices(stores.sessions, nudge)
+        return PostDoor.open(stores, lambda: open_post(entries_ready, notices), notices=notices)
 
     container.register(Safe).factory(SystemSafe)
     container.register(Runner).factory(ServerRunner, open_door, safe=container.require(Safe))

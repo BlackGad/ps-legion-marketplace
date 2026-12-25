@@ -43,12 +43,14 @@ local = test_activity.local
 
 
 MEMBER_MARKERS = [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")]
-MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp"}
+MEMBER_ALLOWED = {"_turn-end", "_wait-letters", "_dispatch-run", "mcp"}
 
 
 def command_paths(group: click.Group, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
     paths: list[tuple[str, ...]] = []
-    for name, command in group.commands.items():
+    context = click.Context(group)
+    for name in group.list_commands(context):
+        command = group.get_command(context, name)
         paths.append((*prefix, name))
         if isinstance(command, click.Group):
             paths.extend(command_paths(command, (*prefix, name)))
@@ -73,6 +75,8 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
         assert json.loads(typed.stdout) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": message}}
     assert sorted(invalid_home.parent.iterdir()) == [invalid_home]
     assert list(invalid_home.iterdir()) == [invalid_home / "configuration"]
+    quiet = runner.invoke(main, ["--home", str(invalid_home), "_wait-letters"])
+    assert (quiet.exit_code, quiet.output) == (0, "")
     assert runner.invoke(main, ["--help"]).exit_code == 0
 
     monkeypatch.delenv("LEGION_ROLE", raising=False)

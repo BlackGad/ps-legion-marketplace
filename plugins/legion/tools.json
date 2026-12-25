@@ -164,7 +164,8 @@
         }
       },
       "hooks": {
-        "hint": "Codex: approve the legion hooks once with /hooks in a Codex session."
+        "hint": "Codex: approve the legion hooks once with /hooks in a Codex session.",
+        "approvalManifest": ".codex-plugin/plugin.json"
       },
       "installHint": "irm https://chatgpt.com/codex/install.ps1 | iex"
     },
