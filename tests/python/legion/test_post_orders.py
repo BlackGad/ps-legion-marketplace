@@ -1,8 +1,10 @@
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
+from legion.core._place import repository_root
 from legion.services.post import (
     Capabilities,
     CapabilitySwitch,
@@ -10,7 +12,6 @@ from legion.services.post import (
     MailStore,
     Manifest,
     MenuChange,
-    OrderTarget,
     OutsideMessage,
     Pick,
     PostError,
@@ -24,6 +25,7 @@ from test_post_topics import (
     TestChannel,
     add_channel,
 )
+from test_repository import git
 
 _DAY = 24 * 60 * 60
 _RIVER = Reader("river", "river-session", "river-chat")
@@ -43,19 +45,28 @@ class Orders:
         self.channel.establish_topics()
         self.sent = 0
 
-    def target(self) -> OrderTarget:
-        [topic] = [item for item in self.post.catalog.saved_topics(self.id) if item.id == "talk"]
-        return OrderTarget.of(topic)
+    def revision(self, topic: str | None = "talk") -> str:
+        [status] = [item for item in self.post.catalog.topic_statuses(self.id) if item.id == topic]
+        return status.revision
+
+    def grant(self) -> None:
+        self.post.orders.allow(self.id, "talk", self.revision())
 
     def allow(self) -> None:
-        self.post.orders.allow(self.id, "talk", self.target())
+        self.grant()
+        self.clock.now += 61  # A stated time counts a minute earlier.
 
-    def write(self, text: str = "Merge it", *, age: float = 0, **fields: object) -> str:
+    def message(self, *, age: float = 0, **fields: object) -> OutsideMessage:
         self.sent += 1
-        message = OutsideMessage.model_validate({"id": f"m{self.sent}", "topic": "talk", "writer": "owner", "place": "paired", "written_at": self.clock.now - age, **fields})
+        return OutsideMessage.model_validate({"id": f"m{self.sent}", "topic": "talk", "writer": "owner", "place": "paired", "written_at": self.clock.now - age, **fields})
+
+    def bring(self, message: OutsideMessage, text: str = "Merge it") -> str:
         receipt = self.channel.bring(message, Manifest(text=text))
         assert receipt.letter_id is not None, receipt
         return receipt.letter_id
+
+    def write(self, text: str = "Merge it", *, age: float = 0, **fields: object) -> str:
+        return self.bring(self.message(age=age, **fields), text)
 
     def level(self, letter_id: str) -> str:
         return self.post.inbox_letter(letter_id).envelope.authority
@@ -131,8 +142,30 @@ def test_a_topic_of_any_repository_covers_each_and_none(post: MailStore, clock: 
     post.take(_RIVER, order)
     assert orders.allowed(order, folder(tmp_path, "shop"))
     assert orders.allowed(order, None)
-    with pytest.raises(PostError, match="known repository"):
-        orders.allowed(order, tmp_path / "missing")
+    assert not orders.allowed(order, tmp_path / "missing")
+    assert not orders.allowed(order, Path("shop"))
+
+
+def repository(path: Path) -> Path:
+    path.mkdir()
+    git(path, "init", "--quiet")
+    git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "Fixture")
+    return path
+
+
+@pytest.mark.integration
+def test_a_worktree_and_another_spelling_are_the_same_repository(tmp_path: Path, clock: Clock) -> None:
+    shop, home = repository(tmp_path / "shop"), folder(tmp_path, "home")
+    linked = tmp_path / "shop-fix"
+    git(shop, "worktree", "add", "--quiet", str(linked))
+    with MailStore(home, session_exists=lambda _: True, clock=clock, guardian_exists=lambda _: True, repository_root=partial(repository_root, home=home)) as store:
+        orders = Orders(store, clock, repositories=frozenset({shop}))
+        orders.allow()
+        order = orders.write()
+        store.take(_RIVER, order)
+        assert orders.allowed(order, linked)
+        assert orders.allowed(order, linked / ".." / "shop")
+        assert not orders.allowed(order, repository(tmp_path / "blog"))
 
 
 @pytest.mark.parametrize(
@@ -146,16 +179,52 @@ def test_only_the_owners_own_word_is_an_order(post: MailStore, clock: Clock, fie
     assert orders.level(orders.write(**fields)) == "information"
 
 
-def test_an_order_is_written_after_the_right_and_at_most_three_days_ago(post: MailStore, clock: Clock) -> None:
+def test_an_order_is_written_a_minute_after_the_right_and_at_most_three_days_ago(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
-    clock.now += 10 * _DAY
-    orders.allow()
+    orders.grant()
+    clock.now += 60
+    assert orders.level(orders.write()) == "owner_word"
     clock.now += 1
-    assert orders.level(orders.write(age=2)) == "owner_word"
-    assert orders.level(orders.write(age=1)) == "order"
+    assert orders.level(orders.write()) == "order"
     clock.now += 10 * _DAY
-    assert orders.level(orders.write(age=3 * _DAY)) == "order"
-    assert orders.level(orders.write(age=3 * _DAY + 1)) == "owner_word"
+    assert orders.level(orders.write(age=3 * _DAY - 61)) == "order"
+    assert orders.level(orders.write(age=3 * _DAY - 60)) == "owner_word"
+
+
+@pytest.mark.parametrize("off_first", [False, True], ids=["given", "given again"])
+def test_a_right_given_while_a_message_arrives_does_not_make_it_an_order(post: MailStore, clock: Clock, off_first: bool) -> None:
+    orders = Orders(post, clock)
+    if off_first:
+        orders.allow()
+    else:
+        clock.now += 61
+    message = orders.message(written_at=clock.now + 100)
+    with post.channel.bring("example", message, Manifest(text="Merge it")) as submission:
+        post.orders.withdraw("example", "talk")
+        orders.grant()
+        clock.now += 120
+    assert submission.receipt is not None
+    assert submission.receipt.letter_id is not None
+    assert orders.level(submission.receipt.letter_id) == "owner_word"
+
+
+def test_a_repeat_after_the_receipt_is_gone_is_never_a_second_order(post: MailStore, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    orders.allow()
+    message = orders.message(written_at=clock.now + 50)
+    first = orders.bring(message)
+    assert orders.level(first) == "order"
+    clock.now += 3 * _DAY
+    repeat = orders.bring(message)
+    assert repeat != first
+    assert orders.level(repeat) == "owner_word"
+
+
+def test_a_time_far_ahead_of_the_arrival_is_not_an_order(post: MailStore, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    orders.allow()
+    assert orders.level(orders.write(age=-60)) == "order"
+    assert orders.level(orders.write(age=-61)) == "owner_word"
 
 
 def test_a_program_clock_that_is_ahead_does_not_make_an_order_of_an_older_message(post: MailStore, clock: Clock) -> None:
@@ -163,7 +232,7 @@ def test_a_program_clock_that_is_ahead_does_not_make_an_order_of_an_older_messag
     config = post.catalog.configuration("example")
     post.catalog.save_channel(config.model_copy(update={"own_program": True}))
     clock.now += 120
-    orders.allow()
+    orders.grant()
     clock.now += 30
     assert orders.level(orders.write(age=-50)) == "owner_word"
     clock.now += 31
@@ -177,9 +246,13 @@ def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: MailStore, clock
     post.catalog.save_channel(config.model_copy(update={"capabilities": capabilities}))
     post.catalog.change_channel("example", ChannelChange(menu=MenuChange(id="merge", add=True, command="merge", description="Merge", text="Merge it")))
     orders.allow()
-    clock.now += 1
     assert orders.level(orders.write("/merge", menu="merge")) == "order"
     assert orders.level(orders.write("/merge", menu="merge", sender="Another person")) == "information"
+    post.catalog.change_channel("example", ChannelChange(menu=MenuChange(id="merge", text="Release it")))
+    clock.now += 60
+    assert orders.level(orders.write("/merge", menu="merge")) == "owner_word"
+    clock.now += 1
+    assert orders.level(orders.write("/merge", menu="merge")) == "order"
 
 
 Act = Callable[[Orders, Path], None]
@@ -258,7 +331,6 @@ def test_a_new_right_does_not_revive_old_orders(post: MailStore, clock: Clock, t
     orders.allow()
     assert [orders.level(item) for item in (new, taken)] == ["information", "information"]
     assert not orders.allowed(taken)
-    clock.now += 1
     assert orders.level(orders.write()) == "order"
 
 
@@ -282,7 +354,7 @@ def test_a_new_key_turns_open_orders_into_information_and_keeps_the_right(post: 
     post.keys.issue("example")
     assert [orders.level(item) for item in (new, taken, done, elsewhere)] == ["information", "information", "order", "order"]
     assert not orders.allowed(taken)
-    clock.now += 1
+    clock.now += 61
     assert orders.level(orders.write()) == "order"
 
 
@@ -298,30 +370,62 @@ def test_a_letter_given_to_a_guardian_is_no_longer_an_order(post: MailStore, clo
     assert not orders.allowed(order)
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        TopicChange(guardians=Pick(action="only", value="stone")),
-        TopicChange(name="Releases"),
-        TopicChange(purpose="follow"),
-    ],
-    ids=["guardian", "name", "purpose"],
-)
-def test_a_yes_to_what_another_window_changed_switches_nothing_on(post: MailStore, clock: Clock, change: TopicChange) -> None:
+Change = Callable[[MailStore, Path], None]
+
+
+def _outside(change: TopicChange) -> Change:
+    return lambda post, _: post.catalog.change_topic("example", None, change)
+
+
+def _channel(change: ChannelChange) -> Change:
+    return lambda post, _: post.catalog.change_channel("example", change)
+
+
+SHOWN: dict[str, Change] = {
+    "mode": _channel(ChannelChange(mode="simple", ends=frozenset({"talk"}))),
+    "pairing": lambda post, _: post.catalog.save_channel(post.catalog.configuration("example").model_copy(update={"writer": "another"})),
+    "capability": _channel(ChannelChange(capability=CapabilitySwitch(group="incoming", value="files", on=False))),
+    "guardian": _outside(TopicChange(guardians=Pick(action="only", value="stone"))),
+    "repository": lambda post, home: _outside(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(post, home),
+    "topic name": _outside(TopicChange(name="Releases")),
+    "channel name": _channel(ChannelChange(name="Releases")),
+}
+
+
+@pytest.mark.parametrize("change", SHOWN)
+def test_a_yes_to_what_another_window_changed_switches_nothing_on(post: MailStore, clock: Clock, tmp_path: Path, change: str) -> None:
     orders = Orders(post, clock)
-    seen = orders.target()
-    post.catalog.change_topic("example", "talk", change)
-    with pytest.raises(PostError, match=r"Nothing was switched on|Only a talk topic"):
-        post.orders.allow("example", "talk", seen)
-    assert [topic.orders for topic in post.catalog.topic_statuses("example")] == [False]
+    post.catalog.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
+    seen = orders.revision(None)
+    SHOWN[change](post, tmp_path)
+    with pytest.raises(PostError, match="Nothing was switched on") as refused:
+        post.orders.allow("example", None, seen)
+    assert refused.value.code == "conflict"
+    assert not any(topic.orders for topic in post.catalog.topic_statuses("example"))
+
+
+@pytest.mark.parametrize("mode", ["simple", "topics"])
+def test_a_change_of_mode_ends_the_right_outside_the_topics(post: MailStore, clock: Clock, mode: Literal["simple", "topics"]) -> None:
+    orders = Orders(post, clock)
+    before: Literal["simple", "topics"] = "topics" if mode == "simple" else "simple"
+    post.catalog.change_channel("example", ChannelChange(mode=before, ends=frozenset({"talk"})))
+    post.catalog.save_topic("example", Topic(name="example", purpose="talk", guardians=frozenset({"river"})))
+    post.orders.allow("example", None, orders.revision(None))
+    clock.now += 61
+    message = orders.message().model_copy(update={"topic": None})
+    order = orders.bring(message)
+    assert orders.level(order) == "order"
+    post.catalog.change_channel("example", ChannelChange(mode=mode, ends=frozenset({"talk"})))
+    assert orders.level(order) == "information"
+    assert not any(topic.orders for topic in post.catalog.topic_statuses("example"))
 
 
 def test_only_a_working_talk_topic_takes_orders(post: MailStore, clock: Clock) -> None:
     orders = Orders(post, clock)
     post.catalog.save_topic("example", Topic(id="news", name="News", purpose="follow"))
     with pytest.raises(PostError, match="Only a talk topic"):
-        post.orders.allow("example", "news", OrderTarget(name="News", guardians=None, repositories=None))
+        post.orders.allow("example", "news", orders.revision("news"))
     capabilities = Capabilities(incoming=frozenset(), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
     post.catalog.save_channel(post.catalog.configuration("example").model_copy(update={"capabilities": capabilities}))
     with pytest.raises(PostError, match="Only a talk topic"):
-        orders.allow()
+        orders.grant()

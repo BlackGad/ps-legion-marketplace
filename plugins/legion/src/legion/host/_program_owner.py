@@ -15,7 +15,7 @@ from legion.services.post import (
     ChannelOverview,
     Ends,
     IssuedKey,
-    OrderTarget,
+    OrderConsent,
     Post,
     PostError,
     TopicChange,
@@ -121,8 +121,8 @@ class ProgramOwner:
         return Response(status_code=204)
 
     async def allow_orders(self, request: Request, channel: str) -> Response:
-        seen = await read_post_data(request, OrderTarget)
-        await self.door.work(partial(self.post().orders.allow, channel, request.query_params.get("id"), seen))
+        consent = await read_post_data(request, OrderConsent)
+        await self.door.work(partial(self.post().orders.allow, channel, request.query_params.get("id"), consent.revision))
         logging.getLogger("legion.post").info("Orders allowed")
         return Response(status_code=204)
 

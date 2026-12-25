@@ -40,7 +40,6 @@ from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
     ChannelOverview,
-    OrderTarget,
     Pick,
     PostError,
     TopicChange,
@@ -74,7 +73,7 @@ class TopicPage:
             if topic is None:
                 return "This topic was deleted."
             if orders and not topic.orders and not message:
-                message = "Orders are off now."
+                message = "Orders are off."
             orders = topic.orders
             title = [Cell(channel.channel.name, role="channel"), Cell(" / "), Cell(topic_label(channel, topic))]
             groups = self._groups(channel, topic)
@@ -128,7 +127,7 @@ class TopicPage:
         if topic.purpose == "talk":
             rows.append(row("guardian", "Guardian", guardians, partial(self.choose_guardian, channel.id, topic.id)))
             rows.append(row("repository", "Repository", repository, partial(self.choose_repository, channel.id, topic)))
-            if not topic.stopped:
+            if topic.orders or not topic.stopped:
                 switch = self.withdraw_orders if topic.orders else self.allow_orders
                 value = orders_cell() if topic.orders else Cell("off", role="muted")
                 rows.append(row("orders", "Orders", value, partial(switch, channel.id, topic.id)))
@@ -278,7 +277,7 @@ class TopicPage:
             if not confirm_danger(DangerBox("Allow orders?", facts, warning, "allow orders"), color=self.color, note=note):
                 return PageStep()
             try:
-                self.client.allow_orders(channel_id, topic_id, OrderTarget.of(topic))
+                self.client.allow_orders(channel_id, topic_id, topic.revision)
             except PostError as error:
                 if error.code != "conflict":
                     return PageStep(str(error))
@@ -287,7 +286,8 @@ class TopicPage:
             return PageStep("Orders are on.")
 
     def withdraw_orders(self, channel_id: str, topic_id: str | None) -> PageStep:
-        return PageStep(attempt(partial(self.client.withdraw_orders, channel_id, topic_id), "Orders are off."))
+        # The page reads the topic again and says what it finds.
+        return PageStep(attempt(partial(self.client.withdraw_orders, channel_id, topic_id)))
 
     def resend(self, channel_id: str, entry: str) -> PageStep:
         return PageStep(attempt(partial(self.client.resend, channel_id, entry), "Sent again"))

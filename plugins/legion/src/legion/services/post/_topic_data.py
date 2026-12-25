@@ -22,6 +22,7 @@ CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete"
 ReportAction = Literal["status", "limits", "inbox"]
 MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
+CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
 
 
@@ -93,16 +94,10 @@ class Topic(PostData):
         return (self.guardians is None or guardian in self.guardians) and (self.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.repositories)))
 
 
-class OrderTarget(PostData):
-    # What the owner sees when asked to allow orders.
+class OrderConsent(PostData):
+    # The yes of the owner, for the topic as this revision showed it.
 
-    name: str
-    guardians: frozenset[GuardianName] | None
-    repositories: frozenset[Path] | None
-
-    @classmethod
-    def of(cls, topic: Topic) -> "OrderTarget":
-        return cls(name=topic.name, guardians=topic.guardians, repositories=topic.repositories)
+    revision: str
 
 
 class OrderAnswer(PostData):
@@ -252,11 +247,14 @@ class SavedTopic:
     orders_id: str | None  # The right to give orders, when the owner allowed it.
     orders_at: float | None
 
-    def order_right(self, written: float, arrived: float) -> str | None:
-        # The right that the owner's word arrives under: it must be written after the right, and not long ago.
-        if self.orders_id is None or self.orders_at is None or written < max(self.orders_at, arrived - RECEIPT_SECONDS):
+    def order_right(self, seen: str | None, stated: float, arrived: float, menu_changed: float) -> str | None:
+        # The right that the owner's word is an order under, only when it was surely written under it.
+        # `seen` is the right when the message began to arrive. Clocks differ, so a stated time counts
+        # earlier by the difference allowed. A time further ahead than that tells nothing.
+        if self.orders_id is None or self.orders_at is None or self.orders_id != seen or stated > arrived + CLOCK_SECONDS:
             return None
-        return self.orders_id
+        written = min(stated, arrived) - CLOCK_SECONDS
+        return self.orders_id if written > max(self.orders_at, menu_changed, arrived - RECEIPT_SECONDS) else None
 
     @property
     def ref(self) -> TopicRef:

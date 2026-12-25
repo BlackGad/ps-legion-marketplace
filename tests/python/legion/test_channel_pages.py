@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import re
+import shutil
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -27,7 +28,6 @@ from legion.services.post import (
     ChannelOverview,
     MailStore,
     Mode,
-    OrderTarget,
     Pick,
     Topic,
     TopicChange,
@@ -492,6 +492,27 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
     assert not found(channels).topics[0].orders
 
 
+def test_the_switch_of_a_stopped_topic_stays_while_orders_are_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    talk(tmp_path, channels, client)
+    shop = tmp_path / "shop"
+    (shop / ".git").mkdir(parents=True)
+    channels.change_topic("fern", None, TopicChange(repositories=Pick(action="only", value=str(shop))))
+    channels.allow_orders("fern", None, found(channels).topics[0].revision)
+    shutil.rmtree(shop)
+
+    def switch(screen: Screen) -> None:
+        screen.step(_PLACE, "you can give orders")
+        screen.see("Stopped")
+        screen.step(DOWN * 3 + ENTER, "Orders are off.")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, switch)
+    [topic] = found(channels).topics
+    assert topic.stopped
+    assert not topic.orders
+    assert "Orders" not in play(monkeypatch, tmp_path, _PLACE + ESC + ESC)
+
+
 def test_the_box_comes_again_when_another_window_changed_the_topic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     talk(tmp_path, channels, client)
     GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Ship work"]), "# River")
@@ -512,14 +533,14 @@ def test_the_box_comes_again_when_another_window_changed_the_topic(monkeypatch: 
 def test_a_change_of_the_topic_says_that_orders_are_off(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     talk(tmp_path, channels, client)
     GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Ship work"]), "# River")
-    channels.allow_orders("fern", None, OrderTarget.of(found(channels).topics[0]))
+    channels.allow_orders("fern", None, found(channels).topics[0].revision)
 
     def change(screen: Screen) -> None:
         screen.step(_PLACE, "you can give orders")
         channels.change_topic("fern", None, TopicChange(guardians=Pick(action="only", value="river")))
         # The page reads the topic again after the next action.
         screen.step(DOWN * 2 + ENTER, "Which repository?")
-        screen.step(ENTER, "Orders are off now.")
+        screen.step(ENTER, "Orders are off.")
         screen.press(ESC + ESC + ESC)
 
     drive(monkeypatch, tmp_path, change)

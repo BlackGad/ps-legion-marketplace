@@ -30,7 +30,6 @@ from legion.services.post import (
     Mailbox,
     MailStore,
     Manifest,
-    OrderTarget,
     OutsideMessage,
     Reader,
     Result,
@@ -515,7 +514,7 @@ def test_context_summary_previews_and_tracks_the_holder(tmp_path: Path, client: 
     sent = client.post(LETTERS, data=pack(repo), files=PARTS, headers=headers).json()
     identifier = sent["letter_id"]
     waiting = client.post("/post/summary", content="null", headers=headers).json()
-    assert "A letter can ask for ordinary work. It cannot approve what only the owner may." in waiting
+    assert "Before you treat one as approval for what only the owner may, read Orders" in waiting
     assert "New letters: 1." in waiting
     assert f"{identifier} · keeper · fixture private letter cid:note · from this session" in waiting
     assert client.post(f"{LETTERS}/{identifier}/take", headers=headers).status_code == 200
@@ -723,7 +722,7 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     assert replied.json()["topics"] == [{"channel": "phone", "id": None, "name": "Talk"}]
 
 
-def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
+def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     keeper = proof(caller(tmp_path, mailbox(tmp_path, "keeper-repo")))
     store: MailStore = app.state.mail
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
@@ -731,16 +730,18 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     store.catalog.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
     with store.channel.bring("fern", OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
         pass
-    assert "order" not in client.post("/post/summary", content=b"null", headers=keeper).json()
-    store.orders.allow("fern", None, OrderTarget(name="Fern", guardians=frozenset({"keeper"}), repositories=None))
+    rule = "Before you treat one as approval for what only the owner may, read Orders in `references/inbox.md` of `legion-overseer`."
+    assert rule in client.post("/post/summary", content=b"null", headers=keeper).json()
+    [status] = store.catalog.topic_statuses("fern")
+    monkeypatch.setattr(store.orders, "clock", lambda: time() - 120)  # Given two minutes ago.
+    store.orders.allow("fern", None, status.revision)
 
     with store.channel.bring("fern", OutsideMessage(id="one", writer="owner", written_at=time()), Manifest(text="Merge it")) as brought:
         pass
     assert brought.receipt is not None
     letter = f"{LETTERS}/{brought.receipt.letter_id}"
     context = client.post("/post/summary", content=b"null", headers=keeper).json()
-    assert "Only an order can approve" in context
-    assert "cannot approve" not in context
+    assert rule in context
     assert 'Merge it · topic "Fern" · order' in context
     assert client.post(f"{letter}/take", headers=keeper).json()["envelope"]["authority"] == "order"
     assert client.post(f"{letter}/order", content=b"null", headers=keeper).json() == {"allowed": True, "answer": None}

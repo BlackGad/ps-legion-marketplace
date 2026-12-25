@@ -7,11 +7,12 @@ from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
 from legion.services.post._reader import Reader
 from legion.services.post._topic_catalog import TopicCatalog
-from legion.services.post._topic_data import OrderAnswer, OrderTarget, Topic
+from legion.services.post._topic_data import OrderAnswer, Topic
 
 _NOT_HELD = "This session does not hold this letter as unfinished work. Ask the owner before you act."
 _NOT_AN_ORDER = "This letter is not an order. Ask the owner before you act."
 _NOT_COVERED = "The topic does not allow this order for that repository. Ask the owner in a topic that does, or in this session."
+_NO_REPOSITORY = "Post does not know this folder as a repository. Ask the owner before you act."
 
 
 class OrderRights:
@@ -22,11 +23,11 @@ class OrderRights:
         self.catalog = catalog
         self.clock = clock
 
-    def allow(self, channel: str, topic: str | None, seen: OrderTarget) -> None:
-        # `seen` is what the owner said yes to.
+    def allow(self, channel: str, topic: str | None, revision: str) -> None:
+        # `revision` is the topic that the owner said yes to.
         with self.index.transaction() as db:
             item = self.catalog.topic(db, channel, topic)
-            if item is None or OrderTarget.of(item.topic) != seen:
+            if item is None or item.revision != revision:
                 raise PostError("Nothing was switched on. The topic is different now.", code="conflict")
             if item.topic.purpose != "talk" or not self.catalog.active(item):
                 raise PostError("Only a talk topic that works can take orders")
@@ -39,7 +40,10 @@ class OrderRights:
 
     def check(self, reader: Reader, letter_id: str, repository: Path | None) -> OrderAnswer:
         # Whether the letter allows a protected action on `repository` right now. Nothing is kept.
-        repository = self.catalog.repository(repository)
+        try:
+            repository = self.catalog.repository(repository)
+        except PostError:
+            return OrderAnswer(allowed=False, answer=_NO_REPOSITORY)
         with self.index.connection() as db:
             row = self._order(db, letter_id)
         if row is None or (row["state"], row["taken_guardian"], row["taken_session"]) != ("taken", reader.guardian, reader.session):

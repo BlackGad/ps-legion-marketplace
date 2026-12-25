@@ -51,7 +51,7 @@ The owner enters a repository as an absolute folder on this computer. [One rule]
 
 **What to send** and **What comes in** are the same kind of free text, one for each direction. For the first, the sending Guardian judges [what fits](#what-to-send-and-its-id). The second, such as "issues in code", stands on every letter from this topic, and the Guardian that [looks at the letter](#who-takes-a-letter) compares it with its duties. Post never drops a letter because of it.
 
-**Any** and **nothing chosen** are different. Post removes a deleted Guardian from the choice. If none remain, the topic waits for the owner to choose again. A folder or Guardian that Post cannot check stops delivery for that address while it is away. The choice stays and delivery goes on when the address returns.
+**Any** and **nothing chosen** are different. Post removes a deleted Guardian from the choice when it next reads the topics. A Guardian made again under the same name before that counts as the same one. If none remain, the topic waits for the owner to choose again. A folder or Guardian that Post cannot check stops delivery for that address while it is away. The choice stays and delivery goes on when the address returns.
 
 A new topic has no purpose and carries nothing. Only purposes that the channel can carry are offered:
 
@@ -248,7 +248,7 @@ A topic changes when its Guardian, repository, purpose or pairing changes. This 
 - The right to orders ends.
 - A letter that has already arrived stays where it is, but it has no way back through this topic.
 
-A channel from a skill gives the provider’s time. If it is ahead of Post, Post counts the time of arrival. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed or got the right to orders less than a minute before that arrival, Post counts the message as written before it.
+A channel from a skill gives the provider’s time. If it is ahead of Post, Post counts the time of arrival. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed less than a minute before that arrival, Post counts the message as written before it. [Orders](#orders) have a stricter rule.
 
 ### Which session gets the notice
 
@@ -638,12 +638,18 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the Guardian, the repository and the topic and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
-3. Ask for a typed `yes`. Anything else leaves it off. If the Guardian, the repository or the topic is different by then, nothing is switched on and Post asks again. Switching off asks nothing.
-4. The right ends when [the topic changes](#when-a-topic-changes), and when a capability that it needs goes away. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
+3. Ask for a typed `yes`. Anything else leaves it off. If the topic is different by then, also in its mode, pairing, capabilities or the channel's name, nothing is switched on and Post asks again. Switching off asks nothing.
+4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. For the part outside the topics it also ends when the mode of the channel changes, because the place is then a different one. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
 Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them.
 
-A message is not an order if it was [written](#when-a-topic-changes) before the right was given or more than three days before it arrives. After that time Post no longer recognises a repeat.
+**A message is an order only when it was surely written under the present right.** The right that Post finds when the message begins to arrive must still be the right when Post accepts it. Clocks differ, so for every program Post counts the stated time a minute earlier, or the time of arrival a minute earlier when that comes first. The counted time must be:
+
+- after the right was given,
+- after the last change of the chosen menu item,
+- less than three days before the arrival.
+
+A stated time more than a minute ahead of Post gives no order. So a repeat that Post no longer recognises is never a second order. A message that misses any of this is the owner's word.
 
 **Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
 
@@ -894,7 +900,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting` and `orders`. Add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. Add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |
@@ -905,7 +911,7 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409 |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic |
-| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is what the owner saw: the topic's `name`, `guardians` and `repositories`. When one is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
+| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is the `revision` of the topic that the owner saw. It changes with the topic's name, purpose, Guardian and repository, and with the channel's name, mode, pairing and capabilities. When it is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
 | `DELETE /post/owner/channels/{channel}/orders?id={topic}` | Switch orders off |
 | `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
 | `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics. `mode` is the mode that the owner saw. If it changed, nothing is sent |

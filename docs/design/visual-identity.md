@@ -568,7 +568,7 @@ Used for ───────────────────────�
 ```
 
 - The part outside the topics has the same page without the section Topic and without Delete.
-- Orders stands on the page of a working talk topic. Without the right it says `off`.
+- Orders stands on the page of a working talk topic, and of a stopped one while the right is on. Without the right it says `off`.
 - Turning on Orders asks in [the danger box](#the-danger-box).
 - A topic that only receives has no "Send a test message".
 - A test message goes to one place. When the channel has several that can receive, its page asks which one. With one, the row names it.

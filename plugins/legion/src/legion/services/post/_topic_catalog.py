@@ -60,6 +60,7 @@ class TopicStatus(Topic):
     reason: str | None
     command_waiting: bool
     orders: bool = False  # The owner can give orders here.
+    revision: str = ""  # Changes with anything that the owner is shown before allowing orders.
 
 
 class TopicCatalog:
@@ -105,7 +106,9 @@ class TopicCatalog:
                 reason = self.stopped_reason(item)
                 if reason is None and not self.usable(item, addresses):
                     reason = "The Guardian or repository is unavailable"
-                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=(item.topic.id or "") in waiting, orders=item.orders_id is not None))
+                command_waiting = (item.topic.id or "") in waiting
+                orders = item.orders_id is not None
+                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=command_waiting, orders=orders, revision=item.revision))
             return statuses
 
     def repository(self, path: Path | None) -> Path | None:
@@ -175,7 +178,7 @@ class TopicCatalog:
         queued = False
         at = self.clock()
         pairing_changed = previous.writer != channel.writer or previous.place != channel.place
-        if pairing_changed or previous.capabilities != caps or previous.mode != channel.mode:
+        if pairing_changed or previous.capabilities != caps or previous.mode != channel.mode or previous.name != channel.name:
             db.execute("UPDATE topics SET revision = ? WHERE channel = ? AND removed = 0", [uuid4().hex, channel.id])
         if pairing_changed:
             db.execute(
@@ -187,6 +190,9 @@ class TopicCatalog:
                    WHERE channel = ? AND (settled IS NULL OR failure = ?) AND (command IS NULL OR ?)""",
                 [at, UNCONFIRMED, channel.id, REPLACED, previous.place != channel.place],
             )
+        if previous.mode != channel.mode:
+            # The part outside the topics is a different place in another mode.
+            db.execute("UPDATE topics SET orders_id = NULL WHERE channel = ? AND id = ''", [channel.id])
         if previous.mode != channel.mode and channel.mode == "simple":
             db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
             db.execute(
