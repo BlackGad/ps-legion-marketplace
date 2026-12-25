@@ -432,7 +432,7 @@ The receipt of a sender Guardian and message ID decides concurrent repeats. The 
 
 Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove the pack of a deleted letter because a file is open, maintenance tries again, and so does the next start.
 
-**Built.** Install and update check the store before asking and after stopping the service. A format change stops if the store is unreadable or holds open letters or waiting messages. Channel commands stay out of the count and bulk deletion. A message already picked up by a channel becomes unconfirmed if the owner deletes it from the waiting queue. Resend is unavailable while delivery is unconfirmed. The plan names the channels and own programs to reconnect when Post starts fresh.
+**Built.** Install and update check the store before asking and after stopping the service. A format change stops if the store is unreadable or holds open letters or waiting messages. Channel commands stay out of the count and bulk deletion. A message already picked up by a channel becomes unconfirmed if the owner deletes it from the waiting queue. Resend is unavailable while delivery is unconfirmed. When a check detects a format change that can proceed, it names the channels and own programs to reconnect when Post starts fresh.
 
 ## Reading and handling
 

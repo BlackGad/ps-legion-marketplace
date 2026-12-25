@@ -103,7 +103,7 @@ Run `legion update --check` to compare the installed version with the published 
 
 A plugin update in your coding tool changes the skills. Run `legion update` to update the command, service and Post.
 
-Install and update check the letter store before asking and again before replacing the command. If a new format needs an empty queue, finish or delete open letters and waiting messages in **legion > Inbox > Show all letters**, then run the update again. If Post cannot open the store, install the Legion version that wrote it, or stop the service and move the Post folder named in the error. Moving the folder gives up its letters. The plan lists any channels and own programs to reconnect after Post starts fresh. Finished letters and receipts are removed when the new Post starts.
+Install and update check the letter store before asking and again before replacing the command. If a new format needs an empty queue, finish or delete open letters and waiting messages in **legion > Inbox > Show all letters**, then run the update again. If Post cannot open the store, install the Legion version that wrote it, or stop the service and move the Post folder named in the error. Moving the folder gives up its letters. When a check detects a format change that can proceed, it lists any channels and own programs to reconnect after Post starts fresh. Finished letters and receipts are removed when the new Post starts.
 
 The default release source uses the bundled `tools.json`. Other remote sources or branches (including `-Ref main`) use their remote catalog. Dry runs read it once. Local checkouts use their own catalog.
 

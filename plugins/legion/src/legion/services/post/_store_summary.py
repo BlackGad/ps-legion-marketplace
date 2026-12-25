@@ -83,8 +83,6 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
     if summary is None:
         return None
     if summary.has_pending:
-        if version != STORE_FORMAT:
-            raise store_recovery(folder, version=version)
         count = sum(summary.letters.values())
         letters = f"{count} open {'letter' if count == 1 else 'letters'}"
         if count:
@@ -92,10 +90,10 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
             letters += f" ({names})"
         outgoing = "1 message still waits" if summary.outgoing == 1 else f"{summary.outgoing} messages still wait"
         verb = "is" if count == 1 else "are"
-        raise PostError(
-            f"{FORMAT_CHANGE} There {verb} {letters}. {outgoing}. Finish or delete them in legion > Inbox > Show all letters, then run the update again.",
-            code="conflict",
-        )
+        message = f"{FORMAT_CHANGE} There {verb} {letters}. {outgoing}. Finish or delete them in legion > Inbox > Show all letters, then run the update again."
+        if version != STORE_FORMAT:
+            message += f" If Inbox cannot open them, install the Legion version that wrote them, or stop the service and move {safe_text(str(folder))} away. Moving the folder gives up its letters."
+        raise PostError(message, code="conflict")
     notice = f"{FORMAT_CHANGE} When Post starts, it will remove finished letters and receipts."
     if summary.channels:
         notice += f" Connect these again after updating ({safe_text(', '.join(summary.channels))})."

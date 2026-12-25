@@ -79,7 +79,7 @@ class LegionCommandPlanner:
         if notice := plan.notice:
             changes.notices.append(notice)
         self._add_command_steps(plan, expected_root, fallback=fallback, conditional=conditional)
-        return [expected_root] if plan.replace else []
+        return [expected_root] if plan.replace and not conditional else []
 
     def _installed_root(self, fallback: bool) -> Path | None:
         if self._installed or fallback:

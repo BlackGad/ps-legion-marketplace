@@ -1292,7 +1292,7 @@ def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-@pytest.mark.parametrize("state", ["open", "taken", "outgoing", "command", "done", "same", "unknown", "unreadable", "other format"])
+@pytest.mark.parametrize("state", ["open", "taken", "outgoing", "command", "done", "same", "unknown", "unreadable"])
 def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
     lifecycle.publish_update()
     marker = lifecycle.source / "plugins/legion/post-format.txt"
@@ -1321,11 +1321,8 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
                 post.catalog.save_channel(Channel(id="program", name="Demo", mode="simple", own_program=True, capabilities=caps))
     if state == "unreadable":
         index.write_bytes(b"not an index")
-    if state == "other format":
-        with closing(sqlite3.connect(index)) as db:
-            db.execute(f"PRAGMA user_version = {STORE_FORMAT + 2}")
     args = ("update", "--source", str(lifecycle.source))
-    blocked = state in ("open", "taken", "outgoing", "unreadable", "other format")
+    blocked = state in ("open", "taken", "outgoing", "unreadable")
     before = index.read_bytes()
     preview = lifecycle.invoke(*args, "--dry-run", code=int(blocked)).output
     if blocked:
@@ -1337,10 +1334,9 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
             "taken": "1 open letter (1 for Guardian keeper). 0 messages still wait.",
             "outgoing": "0 open letters. 1 message still waits.",
             "unreadable": "Legion could not read the letter store",
-            "other format": "This version of Legion cannot open the letter store",
         }
         assert expected[state] in preview_line
-        if state in ("unreadable", "other format"):
+        if state == "unreadable":
             assert str(index.parent) in preview_line
             assert "Install the Legion version that wrote it" in preview_line
             assert "stop the service and move that folder away" in preview_line
@@ -1364,6 +1360,31 @@ def test_update_post_format(lifecycle: Lifecycle, state: str) -> None:
         approved = lifecycle.invoke(*args, answer="y\n").output
         assert "Legion updated." in approved
         assert index.read_bytes() == before
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_readable_older_store_points_to_inbox_before_recovery(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    lifecycle.publish_update()
+    (lifecycle.source / "plugins/legion/post-format.txt").write_text(f"{STORE_FORMAT}\n", encoding="ascii")
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        send(post)
+    index = storage(lifecycle.home) / "index.sqlite3"
+    with closing(sqlite3.connect(index)) as db:
+        db.execute(f"PRAGMA user_version = {STORE_FORMAT - 1}")
+    before = index.read_bytes()
+
+    for verb in ("install", "update"):
+        output = lifecycle.invoke(verb, "--source", str(lifecycle.source), "--yes", code=1).output
+        ordered(
+            output,
+            "1 open letter (1 for Guardian keeper). 0 messages still wait.",
+            "Finish or delete them in legion > Inbox > Show all letters",
+            "If Inbox cannot open them, install the Legion version that wrote them",
+            f"stop the service and move {index.parent} away. Moving the folder gives up its letters.",
+        )
+    assert index.read_bytes() == before
+    assert read_json(lifecycle.uv)["version"] == lifecycle.version
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -1495,6 +1516,48 @@ def test_update_ignores_the_format_of_an_old_plugin_copy(lifecycle: Lifecycle, m
     output = lifecycle.invoke("update", "--dry-run").output
     assert "stores letters in a new way" not in output
     assert "Nothing changed (dry run)." in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_ignores_the_format_of_the_only_plugin_copy_being_replaced(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("codex")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    marker = lifecycle.source / "plugins/legion/post-format.txt"
+    marker.write_text(f"{STORE_FORMAT}\n", encoding="ascii")
+    lifecycle.invoke("install", "--yes")
+    older = plugin_root("codex", lifecycle.outlander("codex"))
+    manifest = older / "plugin.json"
+    manifest.write_text(json.dumps(read_json(manifest) | {"version": "0.1.0"}), encoding="utf-8")
+    (older / "post-format.txt").write_text(f"{STORE_FORMAT - 1}\n", encoding="ascii")
+    lifecycle.publish_update()
+    monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: marker.read_bytes())
+    reader = Reader("keeper", "session", "chat")
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        send(post)
+
+    assert "Legion updated." in lifecycle.invoke("update", "--yes").output
+    lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), UPDATED)
+    assert read_json(lifecycle.uv)["version"] == UPDATED
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        assert len(post.waiting(reader)) == 1
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    marker = lifecycle.source / "plugins/legion/post-format.txt"
+    marker.write_text(f"{STORE_FORMAT}\n", encoding="ascii")
+    lifecycle.invoke("install", "--yes")
+    lifecycle.publish_update()
+    marker.write_text(f"{STORE_FORMAT + 1}\n", encoding="ascii")
+    monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: str(STORE_FORMAT).encode("ascii"))
+    with MailStore(lifecycle.home, session_exists=lambda _: True) as post:
+        caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+        post.catalog.save_channel(Channel(id="chat", name="Example", mode="simple", capabilities=caps))
+
+    output = lifecycle.invoke("update", "--yes").output
+    ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

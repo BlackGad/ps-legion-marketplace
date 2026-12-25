@@ -391,10 +391,10 @@ def _install_command(uv: str, root: Path, extras: list[str], constraints: str) -
     return [uv, "tool", "install", f"{root}[{','.join(extras)}]", "--constraints", constraints, "--reinstall"]
 
 
-def _check_replacement_store(plugin_root: Path, home: Path) -> None:
+def _check_replacement_store(plugin_root: Path, home: Path, progress: Callable[[str], None]) -> None:
     try:
-        if (post_format := read_plugin_format(plugin_root)) is not None:
-            check_store_format(home, {post_format})
+        if (post_format := read_plugin_format(plugin_root)) is not None and (notice := check_store_format(home, {post_format})):
+            progress(notice)
     except PostError as error:
         retry = " Run legion update again after you resolve the letter store problem." if error.code == "unavailable" else ""
         raise UvToolError(f"{error} The old Legion command is still installed.{retry}") from None
@@ -415,7 +415,7 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
         if service is not None and not service.change_existing("stop"):
             raise UvToolError("Legion could not confirm that the service stopped, so the command was left in place.")
         restart_service = None if plan.service_check == _service_contract.CHECK_UNAVAILABLE else service
-        _check_replacement_store(plugin_root, home)
+        _check_replacement_store(plugin_root, home, progress)
         progress(f"Preparing dependencies for Legion {version}..." if updating else f"Preparing locked dependencies for legion {version}...")
         folder = _write_constraints(uv, plugin_root, plan.extras, updating=updating)
         command = _install_command(uv, plugin_root, plan.extras, str(folder / "constraints.txt"))
