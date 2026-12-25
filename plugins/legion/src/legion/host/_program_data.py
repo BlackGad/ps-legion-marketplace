@@ -4,7 +4,7 @@ from pydantic import (
     SecretStr,
 )
 
-from legion.services.post.channels import Capabilities, COMMAND_PATTERN, Mode
+import legion.services.post.channels as channels
 from legion.services.post.letters import Manifest, PostData
 
 
@@ -15,15 +15,15 @@ class ProgramMessage(PostData):
     forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
-    menu: str | None = Field(default=None, pattern=f"^{COMMAND_PATTERN}$")  # The command that was chosen.
+    menu: str | None = Field(default=None, pattern=f"^{channels.COMMAND_PATTERN}$")  # The command that was chosen.
     manifest: Manifest
 
 
 class NewProgram(PostData):
-    id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=128)
+    id: channels.ChannelId
     name: str | None = None
-    mode: Mode
-    capabilities: Capabilities
+    mode: channels.Mode
+    capabilities: channels.Capabilities
 
 
 class ProgramAccess(PostData):
@@ -39,4 +39,4 @@ class TestMessage(PostData):
     __test__ = False
 
     topic: str | None  # None is the part outside the topics.
-    mode: Mode  # The mode that the owner saw. In simple mode that part is the whole channel.
+    mode: channels.Mode  # The mode that the owner saw. In simple mode that part is the whole channel.

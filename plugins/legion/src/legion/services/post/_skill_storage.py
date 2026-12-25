@@ -6,9 +6,9 @@ from pathlib import Path
 
 from legion.core._home import owner_path_safe
 from legion.core._service_contract import SERVICE_FOLDER
+from legion.services.post._channels import Channels
 from legion.services.post._error import PostError
 from legion.services.post._safe import Safe
-from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_data import Binding, Channel
 from legion.services.post.skill import KeyRefusedError
 
@@ -61,12 +61,12 @@ class SkillStorage:
         except ValueError:
             raise KeyRefusedError from None
 
-    def save(self, catalog: TopicCatalog, channel: Channel, secrets: Mapping[str, str], replace_key: bool) -> bool:
+    def save(self, channels: Channels, channel: Channel, secrets: Mapping[str, str], replace_key: bool) -> bool:
         binding = channel.binding
         assert binding
         self.safe.save(binding.reference, json.dumps(dict(secrets)))
         try:
-            previous = catalog.connect(channel, replace_key=replace_key)
+            previous = channels.connect(channel, replace_key=replace_key)
         except Exception:
             if not self.delete_key(binding):
                 raise PostError(CLEANUP_WARNING) from None

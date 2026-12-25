@@ -1,10 +1,12 @@
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 
+from starlette.requests import Request
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from legion.services.post.letters import Attachment, BLOCK_BYTES
+from legion.services.post.letters import BLOCK_BYTES, Attachment, Work
 
 _MEDIA_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})")
@@ -55,3 +57,16 @@ class PostFile(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             self.stream.close()
+
+
+async def stream_file(request: Request, work: Work, open_file: Callable[[], Attachment], *, use_part_type: bool = False) -> PostFile:
+    with ExitStack() as resources:
+
+        def response() -> PostFile:
+            attachment = open_file()
+            resources.callback(attachment.stream.close)
+            return PostFile(attachment, request.headers.getlist("range"), use_part_type=use_part_type)
+
+        result = await work(response)
+        resources.pop_all()
+        return result

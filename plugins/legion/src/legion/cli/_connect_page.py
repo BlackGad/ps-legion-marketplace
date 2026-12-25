@@ -1,22 +1,9 @@
 import re
 from functools import partial
-from legion.cli._pair_page import PairPageFlow
-from legion.services.post.channels import (
-    Capabilities,
-    CapabilitySwitch,
-    Kind,
-    switched,
-)
-from legion.services.post.letters import PostError
 
-from legion.reports._channel_view import (
-    capability_group,
-    carried_purposes,
-    field,
-    purpose_actions,
-)
 from legion.cli._key_page import KEY_CHANGED, KeyPage
 from legion.cli._page_helpers import PageStep, row_of
+from legion.cli._pair_page import PairPageFlow
 from legion.cli._topic_page import TopicPage
 from legion.console import (
     Action,
@@ -29,8 +16,22 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
 from legion.host._program_data import NewProgram
+from legion.reports._channel_view import (
+    capability_group,
+    carried_purposes,
+    field,
+    purpose_actions,
+)
+from legion.services.post.channels import (
+    CHANNEL_ID,
+    Capabilities,
+    CapabilitySwitch,
+    Kind,
+    switched,
+)
+from legion.services.post.letters import PostError
 
-_ID = re.compile(r"[a-z0-9-]{1,128}")
+_ID = re.compile(CHANNEL_ID)
 _TITLE = "Connect a channel / "
 _DELETED = "This channel was deleted."
 

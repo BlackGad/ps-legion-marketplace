@@ -15,7 +15,7 @@ flowchart LR
     subgraph S["Legion service"]
         P["Post"] --> MG["Mailbox of each Guardian"]
         P --> MR["Mailbox of each repository"]
-        P --> OUT["Outgoing, one entry per topic"]
+        P --> OUT["Queue, one entry per topic"]
     end
 ```
 
@@ -79,13 +79,15 @@ A Guardian sends one message and does not name topics. Post finds them. Three ch
 
 The first two say what is **allowed**. The third says what is **interesting**. A wrong judgement about the text cannot carry a new message past the first two checks. A reply has [its own way back](#the-way-back).
 
+`Channels` keeps channel configuration and pairing. `Topics` keeps topic settings and resolves their addresses.
+
 Post knows the Guardian from the [session](guardians.md#the-session-id) that sends. The repository is the path the Guardian gives with the message. Post finds the repository of that path and refuses a folder without one, but only the Guardian knows what the message is about.
 
 ### What to send, and its ID
 
 Free text cannot be compared by code. "Anything that is broken" fits "the build failed" only for someone who understands both. So the Guardian judges the text, and the ID carries its answer back to Post exactly.
 
-When the owner writes a text for a topic, Post gives it a random ID, such as `4f1c`. The [context](guardians.md#how-the-context-is-built) lists the texts that this Guardian may use in this place, each with its ID, and the version of the list. With each message the Guardian names that version and every ID that fits, or none.
+When the owner writes a text for a topic, Post gives it a random ID, such as `4f1c`. The [context](guardians.md#how-the-context-is-built) lists the texts that this Guardian may use in this place, each with its ID, and the version of the list. For news the Guardian names that version and every ID that fits, or none.
 
 ```mermaid
 sequenceDiagram
@@ -115,13 +117,13 @@ The version matters most when the Guardian names no ID. Without it, a topic adde
 
 ```mermaid
 flowchart TD
-    M["Message: its own ID, Guardian, repository or none, list, text IDs"] --> D{"Seen this message before?"}
+    M["Message: its own ID, Guardian, repository or none"] --> D{"Seen this message before?"}
     D -->|yes| F["Return the first result"]
-    D -->|no| K{"Is the list current and every ID in it?"}
+    D -->|no| A{"Is it a reply to a letter?"}
+    A -->|yes| B["Save it and queue it for its way back"]
+    A -->|no| K{"Is the list current and every ID in it?"}
     K -->|no| R["Send nothing. Return the current list"]
-    K -->|yes| A{"Is it a reply to a letter?"}
-    A -->|yes| B["Save it and queue it for its way back and the named topics"]
-    A -->|no| E["For each topic for talk or follow"]
+    K -->|yes| E["For each topic for talk or follow"]
     E --> G{"Guardian matches or is any?"}
     G -->|no| N["Skip this topic"]
     G -->|yes| Q{"Repository matches or is any?"}
@@ -151,7 +153,7 @@ A reply goes back the way the letter came:
 | Another Guardian | That Guardian, through the letter door |
 | A topic for leaving messages | Nowhere. That topic only takes messages in |
 
-The repository that the reply is about does not matter: who asks about blog in the shop topic gets the reply there. A reply through the topic door reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
+The repository that the reply is about does not matter: who asks about blog in the shop topic gets the reply there. A reply uses the letter ID to reach its source.
 
 Without a way back, Post sends nothing and tells the session. The session can write what it did in the [note of the letter](#the-life-of-a-letter) or tell the owner with an ordinary message.
 
@@ -269,11 +271,17 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, it tries an open line first, then the eligible conversations’ queue commands. A failed wake goes in the service log and the next eligible conversation can be tried.
 
-Claude Code opens a line with its Guardian call ID at session start and turn end. The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter. The hook wakes the session with a fixed pointer to Inbox. Claude Code limits each wait to 2,147,483 seconds.
+Claude Code opens a line with its Guardian call ID at session start and turn end. Copilot's extension uses the same waiting command and supplies Copilot's conversation ID so the command can check it against the launch. Both wake the session with the same pointer to Inbox. After a line ends, Copilot opens a new one when the session is idle again. After `/clear` that is after the next turn. Claude Code limits each wait to 2,147,483 seconds.
 
-The service checks once a minute for launches that have ended and closes their lines quietly. If the service goes away, the hook reconnects after a pause while its launch note still exists. The service forgets pending notices on restart. Saved letters remain available in Inbox and context.
+A busy Claude Code or Copilot session reads the first letter after its present step and later ones when its turn ends. Codex reads letters when its turn ends.
 
-Codex uses its queue command. Copilot reads letters on its next turn.
+A message from outside for a named Guardian without an open session is saved, and its receipt says “River is not open. Your message waits.” The channel shows that line to the writer.
+
+The newest line for a conversation closes the older one quietly. The service keeps one pending notice per session with the IDs of the conversations chosen for the letter. The first eligible line takes it and wakes if its reader still has a new letter.
+
+The service checks once a minute for launches that have ended and closes their lines quietly. If the service goes away, the waiting command reconnects after a pause while its launch note still exists. The service forgets pending notices on restart. Saved letters remain available in Inbox and context.
+
+Codex uses its queue command. If Copilot does not load the extension, it can read the letter on its next turn.
 
 If Post cannot find the message being answered, it delivers the letter as another message and sets `answer_missing`. A bare “yes” answers nothing. The session asks again and offers [one phrase for each action](#messages-from-outside). If Post still has the message and the topic has changed since, it tells the writer “This topic changed. Please send it again.”
 
@@ -313,7 +321,7 @@ The Guardian checks its duties before taking a repository letter. **Not built.**
 
 - Only the session that took a letter can finish it. A repeat returns the first note and time.
 - Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
-- When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
+- When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them. If the record cannot be read, the letters stay taken.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
 The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
@@ -402,7 +410,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count.
+A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure in the topic list and in context.
 
 ## Saving a letter
 
@@ -481,7 +489,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and, when it is false, `answer` |
 | `POST /post/letters/{letter_id}/emoji` | Put the `emoji` of the JSON body on a letter from a channel. Returns no content |
 | `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
-| `POST /post/messages` | Send for topic routing. The multipart metadata is `id`, `version`, `manifest`, and optionally `repository`, `text_ids` and `reply_to`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
+| `POST /post/messages` | Send for topic routing. The multipart metadata includes `id` and `manifest`. An answer includes `reply_to`. News includes `version` and can include `repository` and `text_ids`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
 
 ## Connecting a channel
 
@@ -701,7 +709,7 @@ The owner is told on the computer when a right changes. **Built** on the page of
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
-For private Guardian calls, Post includes the number of failed and unconfirmed messages in a filter list or new send receipt. The answer lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
+The topic list and context show the Guardian's failed and unconfirmed counts and up to five failures, newest first. Each failure shows the channel, the start of the message or the emoji and its letter, and the reason when known. A send receipt includes the counts and names the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. A change that rules out the message ends the entry. A folder or Guardian that cannot be checked leaves the entry waiting.
 - A temporary failure stays in the queue. An entry that is not delivered within three days ends.
@@ -837,6 +845,8 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 
 #### Results and message IDs
 
+`Queue` decides what is ready and in which order. `Delivery` hands over packs and records results. `History` shows settled entries and resends failures.
+
 Each outgoing entry records its kind, such as a reply or a test, and its delivery outcome. Post also records when a newer entry replaces it or the owner sends it again. The queue and counts use these values, and the pages turn them into words.
 
 | Result | Meaning | What Post does |
@@ -847,7 +857,9 @@ Each outgoing entry records its kind, such as a reply or a test, and its deliver
 | `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only an own program can later report `arrived` or `failed` |
 | `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
 
-A final result from the channel stands. A `failed` result can include `max_bytes`. The Guardian sees the channel and size in `size_limits` on topic lists and send receipts. An own program can replace a failure that Post set before it heard back. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
+`failed` can carry a `reason` of `unavailable`, `unsupported`, `too_large` or `rejected`.
+
+A final result from the channel stands. An own program can replace a failure that Post set before it heard back. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
 
 One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post keeps the IDs with the entry. When a channel reuses an ID, the newer entry takes it.
 
@@ -952,11 +964,30 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 
 ## Service boundary and extension
 
-**Built.** The host container wires the Post door and registers one store for each run. Python callers use `legion.services.post.letters` for letters and storage, `legion.services.post.channels` for channels and topics, and `legion.services.post.skill` for the provider contract. The door opens its store under the host lock and closes it after its workers finish.
+The host opens one store under the host lock, builds the doors with their dependencies and closes the store after its workers finish. Python callers use `legion.services.post.letters`, `legion.services.post.channels` and `legion.services.post.skill`.
 
-Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/post/`, using `core/` for shared path and launch checks. Reuse the host lock, private service folder, rotating log, FastAPI app and Uvicorn runner. Open Post under the lock before publishing readiness. During shutdown stop admitting work, allow a bounded drain and close storage before releasing the lock. An interrupted upload follows the same recovery rules as a crash.
+| Class | Job |
+| --- | --- |
+| `Letters` | Save, list, read and change letters for a verified session. |
+| `OwnerInbox` | Read and change the owner's Inbox. |
+| `LetterDoor` | Handle verified session calls for letters and messages to topics. |
+| `InboxDoor` | Handle Inbox requests from the owner and verified Guardians. |
+| `ChannelDoor` | Handle the owner's channel, topic, key and delivery requests. |
+| `ProgramDoor` | Handle requests from programs with a current channel key. |
+| `SkillChannels` | Pair skill channels and run their listeners. |
+| `ChannelMailbox` | Receive channel messages and save letters. |
+| `PostNotices` | Wake eligible sessions when a letter becomes available. |
+| `Channels` | Manage channel configuration and pairing. |
+| `Topics` | Keep topic settings and resolve their addresses. |
+| `Queue` | Order outgoing entries. |
+| `Delivery` | Hand over entries and record results. |
+| `History` | Show settled entries and resend failures. |
 
-The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wires constructor dependencies in one place. Keep Claude, Codex and Copilot out of Post's routing and storage.
+Channel intake carries a program grant or a skill binding revision through the save. A skill call supplies its file IDs with the message. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
+
+Keep HTTP and process lifetime in `host/` and Post rules in `services/post/`. Use `core/` for shared path and launch checks. Open Post before publishing readiness. At shutdown, stop admitting work, allow a bounded drain and close storage before releasing the host lock. An interrupted upload follows the same recovery rules as a crash.
+
+Keep Claude, Codex and Copilot out of Post's routing and storage.
 
 ### Add a channel skill
 
@@ -967,7 +998,7 @@ The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wire
    - Supply an `IncomingFile` for each file. Give its stable provider `file_id`, display name, type, voice flag and async generator function `download(block_bytes)`. Start downloading only when called. Yield blocks up to that size. Post skips strangers and repeats, and measures size and SHA-256 as it writes. Raise `FileUnavailableError` when the file is permanently unavailable.
    - For an edit or a known limit, return `Refusal(id, writer, place, reason)`. Post checks the writer and place. In `acknowledge`, send any `receipt.answer` before advancing the cursor. A drop or permanent refusal counts as read. Strangers get no answer. Keep the cursor on temporary failure.
 5. Reading and sending run together. Several `send(delivery)` calls can run at once, one per topic. Neither has a fixed deadline. Legion allows a minute each for `open` and `acknowledge` and two seconds for `close`. It waits for cancelled calls to finish. Return `retry` or `failed` for a problem with one entry. Raise when the connection or the key is gone. Legion gives running deliveries up to a minute to finish. `KeyRefusedError` stops the channel until the key changes or the service restarts. Other connection errors retry with pauses of up to a minute. Maintenance checks `retry_at` every five seconds. If a part of the message is already there, return `failed` with its IDs. The next call reports the connection.
-   - Handle messages, reactions and [commands](#commands-for-a-channel). Read each open file in `delivery.files` with `await asyncio.to_thread(stream.read, delivery.block_bytes)` until empty. Legion closes the streams. Return one [Result](#results-and-message-ids). For an oversized file return `failed` with `reason="too_large"` and `max_bytes`.
+   - Handle messages, reactions and [commands](#commands-for-a-channel). Read each open file in `delivery.files` with `await asyncio.to_thread(stream.read, delivery.block_bytes)` until empty. Legion closes the streams. Return one [Result](#results-and-message-ids). For an oversized file return `failed` with `reason="too_large"`.
    - Record every message ID of a split text in `message_ids`. Never repeat a partly sent text. Post marks interrupted deliveries as “may have arrived”. Only own programs can correct results later.
    - Commands can repeat. For `topic_add` look up the Legion topic ID in the folder first. Reuse a saved provider ID. Save a newly created ID before returning it. A topic can come before the `mode_update` it needs. Return `retry` until the mode is on.
 6. Run `uv run --no-project python tools/check.py -n 3 tests/python/legion/test_skill_channels.py`. Follow [Lantern](../../tests/python/legion/test_skill_channels.py) with a temporary skill folder, an in-memory server and safe. Exercise denial, cancellation, replay, key changes and restart without contacting a provider.

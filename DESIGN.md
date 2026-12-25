@@ -54,7 +54,7 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 ### Python app and CLI
 
-The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP door owns the live [Post](docs/design/post.md) store and workers. Local programs use their own Post keys, which the store keeps as fingerprints. The public address file can be replaced independently of private service state.
+The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP app owns the live [Post](docs/design/post.md#service-boundary-and-extension) store and workers. Local programs use their own Post keys, which the store keeps as fingerprints. The public address file can be replaced independently of private service state.
 
 The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI include `--home` for an alternate home and preserve an explicit `--home`. The CLI and the MCP server find the home with `checked_home` in `core/_home.py`.
 
@@ -68,7 +68,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |
-| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index, and one place decides which letters need the owner. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
+| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 
@@ -100,7 +100,7 @@ For an unconnected Claude Telegram pairing launch, the hook finishes pairing fro
 
 The event must match the launch's tool. Claude Code and Codex name it in `hook_event_name`. Copilot sends no event name (its payload has `sessionId`, `stopReason`, `stop_hook_active`, `cwd`, `transcriptPath` and `timestamp`), so only its `agentStop` manifest entry reaches the command and a Copilot launch accepts the stop reason `end_turn`. The hook answers `{}` when there is nothing to do. A dispatch reminder and a context reread share one `block` response. When a reread is due, the hook also reports a known older loaded plugin. The hook checks the session's completed reads against the base, its starting place, the other places it has read and the reread interval. The three-second budget starts at process creation and includes startup, input, attention and context. A busy journal lets the turn end. If the context check spends the rest of the budget, the hook still sends a dispatch reminder found within it. The reason names only run IDs shaped like dispatch IDs and counts the rest.
 
-Claude Code also runs `legion _wait-letters` at session start and every turn end. The hook uses `asyncRewake`, so it can wait in the background. It opens a Post line for a launched Guardian conversation with an address and ignores `stop_hook_active`. It checks the hook's conversation ID using the session-start hook's rules for changes of conversation. When a notice arrives, it writes the Inbox pointer to stderr and exits 2 so Claude Code wakes. It exits quietly when its launch ends, a newer line replaces it or the update stop signal arrives. Codex loads a separate hook manifest.
+Claude Code runs `legion _wait-letters` in the background at session start and turn end using `asyncRewake`. Copilot's extension runs the same command with the SDK's session ID and starts it again when the session is next idle, whatever ended the last wait. The command opens a Post line for a launched Guardian conversation with an address. It checks the conversation ID against the launch using the tool's thread evidence. When a notice arrives, it writes the Inbox pointer to stderr and exits 2. It exits quietly when its launch ends, a newer line replaces it or the update stop signal arrives. Only Copilot's manifest declares the extension. Codex loads a separate hook manifest.
 
 The `preCompact` hook awaits verification of a real Copilot compaction payload.
 

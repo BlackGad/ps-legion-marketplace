@@ -1,17 +1,17 @@
 import asyncio
-from contextlib import nullcontext
 import hashlib
 import json
 import re
-import shutil
 import secrets
+import shutil
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
-from threading import Event
 from collections.abc import AsyncGenerator, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_hex
+from threading import Event
 from time import time
 
 import pytest
@@ -20,8 +20,6 @@ import test_post_door
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.host._channel_client import ChannelClient
-from legion.host._door import make_app
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -36,24 +34,30 @@ from legion.services.post.channels import (
     Topic,
 )
 from legion.services.post.letters import (
-    MailStore,
     Manifest,
     Part,
+    PostServices,
     Reader,
 )
-from missing_safe import MissingSafe
 from legion.services.post.skill import (
+    ChannelError,
     Delivery,
+    FileUnavailableError,
     Identity,
     Incoming,
     IncomingFile,
-    Refusal,
-    FileUnavailableError,
-    ChannelError,
-    Steps,
     KeyRefusedError,
+    Refusal,
+    Steps,
 )
 from legion.services.stores import Stores
+from missing_safe import MissingSafe
+from post_fixtures import (
+    dropped_messages,
+    open_test_app,
+    open_test_post,
+    set_test_topic,
+)
 from waiting import eventually
 
 state = test_post_door.state
@@ -260,10 +264,11 @@ def events() -> ProgramEvents:
 def app(tmp_path: Path, state: ServiceState, lantern: Lantern, events: ProgramEvents) -> Iterator[FastAPI]:
     stores = Stores(tmp_path)
     with (
-        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, entries_ready=events.signal, messages_per_minute=1) as mail,
-        PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+        open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, entries_ready=events.signal, messages_per_minute=1) as mail,
+        open_test_app(
+            state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=lantern.safe, clock=lambda: lantern.now, notices=PostNotices(stores.sessions, lambda *_: False)
+        ) as app,
     ):
-        app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=lantern.safe, clock=lambda: lantern.now)
         app.state.mail = mail
         yield app
 
@@ -312,13 +317,15 @@ def test_missing_safe_and_old_skill(tmp_path: Path, state: ServiceState, lantern
     assert list(SkillLibrary(tmp_path).kinds()) == ["lantern"]
     assert not lantern.safe.saved
     stores = Stores(tmp_path)
-    with MailStore(tmp_path, session_exists=lambda _: True) as mail, PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door:
-        app = make_app(state, lambda: None, door, library=SkillLibrary(tmp_path), safe=MissingSafe())
-        with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
-            assert client.get(BASE + "/kinds", headers={"legion-call-id": "guardian"}).status_code == 403
-            assert client.post(PAIR, headers={"legion-call-id": "guardian"}, json={"action": "start"}).status_code == 403
-            session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": "fern"}).json()["session"]
-            assert "no safe" in poll(client, session, "error")["text"]
+    with (
+        open_test_post(tmp_path, session_exists=lambda _: True) as mail,
+        open_test_app(state, lambda: None, stores, mail, library=SkillLibrary(tmp_path), safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,
+    ):
+        assert client.get(BASE + "/kinds", headers={"legion-call-id": "guardian"}).status_code == 403
+        assert client.post(PAIR, headers={"legion-call-id": "guardian"}, json={"action": "start"}).status_code == 403
+        session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": "fern"}).json()["session"]
+        assert "no safe" in poll(client, session, "error")["text"]
 
 
 @pytest.mark.parametrize("case", ["wrong", "expired", "other", "reused", "left"])
@@ -385,10 +392,10 @@ def test_safe_restart_and_refusal(lantern: Lantern, app: FastAPI, state: Service
     with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
         connect(client, lantern)
         eventually(lambda: lantern.opened, "opened", timeout=4)
-        mail: MailStore = app.state.mail
-        mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+        mail: PostServices = app.state.mail
+        set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
         lantern.fault = "hang"
-        mail.outgoing.send_test("fern", None, "simple")
+        mail.queue.send_test("fern", None, "simple")
         eventually(lambda: any(d.manifest for d in lantern.sent), "handed", timeout=5)
     lantern.safe.locked = True
     with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as resumed:
@@ -492,11 +499,11 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     # The file contains this same run of bytes and must arrive unchanged.
     lantern.key = "x" * 32
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     path = BASE + "/fern"
     assert client.patch(path, json={"capability": {"group": "incoming", "value": "text", "on": False}}).status_code == 403
     assert client.patch(path, json={"mode": "topics"}).is_success
-    mail.catalog.save_topic("fern", Topic(id="t", name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    set_test_topic(mail, "fern", Topic(id="t", name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     assert client.patch(path, json={"menu": {"id": "a", "add": True, "command": "hello", "description": "Hi", "text": "Hi"}}).is_success
     downloads = []
     payload = b"x" * (128 * 1024 + 1)
@@ -517,28 +524,28 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     eventually(lambda: len(lantern.seen) == 5, "different file refused", timeout=4)
     assert lantern.seen[-1] == "dropped"
     assert len(downloads) == 1
-    assert mail.channel.dropped("fern") == 2
+    assert dropped_messages(mail, "fern") == 2
     reader = Reader("stone", "session", "chat")
-    [letter] = mail.waiting(reader)
+    [letter] = mail.letters.waiting(reader)
     assert letter.authority == "owner_word"
-    stored = mail.take(reader, letter.letter_id).manifest.parts[0]
+    stored = mail.letters.take(reader, letter.letter_id).manifest.parts[0]
     assert stored.size == len(payload)
     assert stored.digest == part.digest
     assert stored.display_name
     assert len(stored.display_name) <= 256
-    message = Message(id="reply", version=mail.topics.filters(reader, None).version, reply_to=letter.letter_id)
-    with mail.topics.send(reader, message, Manifest(text="Hi", parts=[part])) as outgoing:
+    message = Message(id="reply", reply_to=letter.letter_id)
+    with mail.topic_post.send(reader, message, Manifest(text="Hi", parts=[part])) as outgoing:
         outgoing.upload.start("f")
         outgoing.upload.write(payload)
         outgoing.upload.end()
     eventually(lambda: any(d.files and d.files["f"].closed for d in lantern.sent), "file reply", timeout=5)
     assert lantern.chunks == [payload[:-1], payload[-1:]]
     lantern.fault = "wrong-result"
-    mail.react(reader, letter.letter_id, "👍")
+    mail.letters.react(reader, letter.letter_id, "👍")
     eventually(lambda: any(item["kind"] == "reaction" for item in client.get(BASE).json()[0]["failed"]), "failed emoji", timeout=5)
     assert {d.entry.command.kind for d in lantern.sent if d.entry.command} == {"mode_update", "topic_add", "menu_update"}
     lantern.fault = "hang"
-    mail.outgoing.send_test("fern", "t", "topics")
+    mail.queue.send_test("fern", "t", "topics")
     eventually(lambda: any(d.manifest and not d.files for d in lantern.sent), "hung delivery", timeout=5)
     assert client.request("DELETE", path, json={"ends": ["t"]}).is_success
     assert lantern.cancelled == {"send"}
@@ -560,8 +567,8 @@ def test_delete_without_safe(client: TestClient, channels: ChannelClient, lanter
 
 def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
-    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail: PostServices = app.state.mail
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     message = OutsideMessage(id="one", writer="one", place="home", written_at=lantern.now)
     lantern.incoming.extend(
         [
@@ -578,7 +585,7 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
     assert lantern.answers[3] is None
     for index in (1, 2, 4):
         assert lantern.answers[index]
-    [letter] = mail.inbox_envelopes()
+    [letter] = mail.inbox.envelopes()
     check_hidden(lantern, letter.first_line)
     assert letter.first_line == "Hello [hidden]"
 
@@ -586,9 +593,9 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
 def test_slow_read_and_send_survive_a_minute(client: TestClient, lantern: Lantern, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     lantern.fault = "slow"
     connect(client, lantern)
-    mail: MailStore = app.state.mail
-    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
-    mail.outgoing.send_test("fern", None, "simple")
+    mail: PostServices = app.state.mail
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(d.manifest for d in lantern.sent), "sending", timeout=5)
     loop = lantern.code.get_loop()
     clock = loop.time
@@ -615,30 +622,30 @@ def test_locked_at_confirmation(client: TestClient, lantern: Lantern) -> None:
 
 def test_orders_and_menu_on_replacement(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
-    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail: PostServices = app.state.mail
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     assert client.patch(BASE + "/fern", json={"menu": {"id": "a", "add": True, "command": "hello", "description": "Hi", "text": "Ready"}}).is_success
-    [topic] = mail.catalog.topic_statuses("fern")
+    [topic] = mail.topics.topic_statuses("fern")
     mail.orders.allow("fern", None, topic.revision)
     lantern.now += 100
     lantern.incoming.append(Incoming(OutsideMessage(id="choice", menu="hello", writer="one", place="home", written_at=lantern.now), ""))
     eventually(lambda: lantern.seen, "read menu choice", timeout=4)
-    [letter] = mail.inbox_envelopes()
+    [letter] = mail.inbox.envelopes()
     assert letter.first_line == "Ready"
     assert letter.authority == "order"
     lantern.key = token_hex(16)
     session = confirm(client, lantern, replace=True)
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
-    assert mail.inbox_envelopes()[0].authority == "information"
-    assert mail.catalog.topic_statuses("fern")[0].orders
-    assert mail.catalog.configuration("fern").menu[0].command == "hello"
+    assert mail.inbox.envelopes()[0].authority == "information"
+    assert mail.topics.topic_statuses("fern")[0].orders
+    assert mail.channels.configuration("fern").menu[0].command == "hello"
 
 
 def test_idle_channel_waits_for_new_entries(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     connect(client, lantern)
     talk(mail)
-    eventually(lambda: not mail.outgoing.pending("fern"), "initial entries settled", timeout=4)
+    eventually(lambda: not mail.queue.pending("fern"), "initial entries settled", timeout=4)
     reads = lantern.reads
     eventually(lambda: lantern.reads >= reads + 2, "channel idle", timeout=4)
     database = next(tmp_path.rglob("index.sqlite3"))
@@ -647,7 +654,7 @@ def test_idle_channel_waits_for_new_entries(client: TestClient, lantern: Lantern
     mail.maintain()
     assert database.read_bytes() == contents
     assert database.stat().st_mtime_ns == modified
-    mail.outgoing.send_test("fern", None, "simple")
+    mail.queue.send_test("fern", None, "simple")
     assert lantern.delivered.wait(0.75)  # wait-ok: delivery must wake before the periodic sweep
 
 
@@ -667,11 +674,11 @@ def test_stopping_events_releases_the_wait_for_an_idle_channel(client: TestClien
 
 def test_retry_and_final_failure(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
-    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail: PostServices = app.state.mail
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     lantern.results = [Result(status="retry", retry_at=10), Result(status="failed", reason="unavailable")]
-    mail.outgoing.send_test("fern", None, "simple")
-    eventually(lambda: any(entry.result and entry.result.status == "retry" for entry in mail.outgoing.pending("fern")), "retry", timeout=5)
+    mail.queue.send_test("fern", None, "simple")
+    eventually(lambda: any(entry.result and entry.result.status == "retry" for entry in mail.queue.pending("fern")), "retry", timeout=5)
     lantern.now = 11
     mail.maintain()
     eventually(lambda: client.get(BASE).json()[0]["failed"], "final failure", timeout=5)
@@ -686,9 +693,9 @@ def test_other_channel_runs_during_hung_open(client: TestClient, lantern: Lanter
     lantern.key = token_hex(16)
     session = confirm(client, lantern, channel="elm")
     assert client.post(PAIR, json={"action": "confirm", "session": session}).is_success
-    mail: MailStore = app.state.mail
-    mail.catalog.save_topic("elm", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
-    mail.outgoing.send_test("elm", None, "simple")
+    mail: PostServices = app.state.mail
+    set_test_topic(mail, "elm", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail.queue.send_test("elm", None, "simple")
     eventually(lambda: any(item.manifest for item in lantern.sent), "other channel delivered", timeout=5)
     assert client.request("DELETE", BASE + "/fern", json={"ends": []}).is_success
     assert len(lantern.safe.saved) == 1
@@ -696,39 +703,39 @@ def test_other_channel_runs_during_hung_open(client: TestClient, lantern: Lanter
 
 def test_temporary_refusal_keeps_the_cursor(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
-    mail.catalog.save_topic("fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+    mail: PostServices = app.state.mail
+    set_test_topic(mail, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"stone"})))
     for name in ("one", "two"):
         lantern.incoming.append(Incoming(OutsideMessage(id=name, writer="one", place="home", written_at=lantern.now), name))
     eventually(lambda: lantern.seen, "first message", timeout=4)
-    mail.outgoing.send_test("fern", None, "simple")
+    mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(d.manifest for d in lantern.sent), "sending continues", timeout=4)
     assert lantern.opened == 1
     assert lantern.seen == ["accepted"]
     lantern.now += 61
     eventually(lambda: len(lantern.seen) == 2, "message retried", timeout=5)
-    assert len(mail.inbox_envelopes()) == 2
+    assert len(mail.inbox.envelopes()) == 2
 
 
-def talk(mail: MailStore, topic: str | None = None) -> None:
-    mail.catalog.save_topic("fern", Topic(id=topic, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+def talk(mail: PostServices, topic: str | None = None) -> None:
+    set_test_topic(mail, "fern", Topic(id=topic, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
 
 
 @pytest.mark.parametrize("sender", [None, "", "Alex"])
 def test_explicit_sender_is_information(client: TestClient, lantern: Lantern, app: FastAPI, sender: str | None) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
     message = OutsideMessage(id="one", writer="one", place="home", written_at=1, sender=sender)
     lantern.incoming.append(Incoming(message, "/status"))
     eventually(lambda: lantern.seen, "read", timeout=4)
-    [letter] = mail.inbox_envelopes()
+    [letter] = mail.inbox.envelopes()
     assert letter.authority == "information"
 
 
 def test_full_topic_does_not_block_another(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     mail.channel.waiting_per_topic = 1
     mail.channel.messages_per_minute = 60
     assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
@@ -743,15 +750,15 @@ def test_full_topic_does_not_block_another(client: TestClient, lantern: Lantern,
 
 def test_parallel_topics(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
     for topic in ("slow", "fast"):
         talk(mail, topic)
-    eventually(lambda: not mail.outgoing.pending("fern"), "created topics", timeout=5)
-    mail.outgoing.send_test("fern", "slow", "topics")
+    eventually(lambda: not mail.queue.pending("fern"), "created topics", timeout=5)
+    mail.queue.send_test("fern", "slow", "topics")
     eventually(lambda: any(d.manifest and d.entry.topic == "slow" for d in lantern.sent), "first send started", timeout=4)
     for topic in ("slow", "fast"):
-        mail.outgoing.send_test("fern", topic, "topics")
+        mail.queue.send_test("fern", topic, "topics")
     eventually(lambda: any(d.manifest and d.entry.topic == "fast" for d in lantern.sent), "other topic sent", timeout=4)
     assert len([d for d in lantern.sent if d.manifest and d.entry.topic == "slow"]) == 1
 
@@ -760,9 +767,9 @@ def test_parallel_topics(client: TestClient, lantern: Lantern, app: FastAPI) -> 
 def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
     lantern.fault = fault
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
-    mail.outgoing.send_test("fern", None, "simple")
+    mail.queue.send_test("fern", None, "simple")
     eventually(lambda: client.get(BASE).json()[0]["unconfirmed"], "uncertain message", timeout=5)
     if fault == "wrong-result":
         assert client.get(BASE).json()[0]["failed"][0]["kind"] == "command"
@@ -774,10 +781,10 @@ def test_interrupted_delivery(client: TestClient, lantern: Lantern, app: FastAPI
 def test_a_failed_read_lets_a_running_delivery_finish(client: TestClient, lantern: Lantern, app: FastAPI, fault: str) -> None:
     lantern.fault = fault
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
-    mail.outgoing.send_test("fern", None, "simple")
-    eventually(lambda: [entry for entry in mail.outgoing.history("fern") if entry.kind == "message"], "delivered", timeout=6)
+    mail.queue.send_test("fern", None, "simple")
+    eventually(lambda: [entry for entry in mail.history.settled("fern") if entry.kind == "message"], "delivered", timeout=6)
     assert not client.get(BASE).json()[0]["unconfirmed"]
 
 
@@ -785,9 +792,9 @@ def test_a_waiting_message_does_not_repeat_the_warning(client: TestClient, lante
     lantern.fault = "offline"
     lantern.results = [Result(status="retry")] * 9
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
-    mail.outgoing.send_test("fern", None, "simple")
+    mail.queue.send_test("fern", None, "simple")
 
     def tried_three_times() -> bool:
         lantern.now += 1  # A retry is planned only after its attempt, so the clock runs while waiting.
@@ -862,7 +869,7 @@ def test_a_change_whose_window_died_resumes(client: TestClient, lantern: Lantern
 
 def test_refusals(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
 
     async def gone(_size: int) -> AsyncGenerator[bytes]:
@@ -880,8 +887,8 @@ def test_refusals(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     )
     eventually(lambda: len(lantern.seen) == 4, "permanent refusals", timeout=4)
     assert lantern.answers == [None, "Send it as a new message", "This file is no longer available.", None]
-    assert len(mail.inbox_envelopes()) == 1
-    assert mail.channel.dropped("fern") == 1
+    assert len(mail.inbox.envelopes()) == 1
+    assert dropped_messages(mail, "fern") == 1
     assert lantern.opened == 1
 
 
@@ -900,13 +907,13 @@ def test_provider_errors(client: TestClient, lantern: Lantern) -> None:
 
 def test_metadata_budget(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
     message = OutsideMessage(id="big", writer="one", place="home", written_at=1)
     lantern.incoming.append(Incoming(message, "a" * (64 * 1024**2)))
     eventually(lambda: lantern.seen, "answered", timeout=8)
     assert lantern.answers[0]
-    assert not mail.inbox_envelopes()
+    assert not mail.inbox.envelopes()
 
 
 def test_failed_commit_keeps_old_key(client: TestClient, lantern: Lantern, tmp_path: Path) -> None:
@@ -948,9 +955,9 @@ def test_saving_leaves_service_and_database_free(client: TestClient, lantern: La
 def test_delete_stops_before_cleanup(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     lantern.fault = "slow"
     connect(client, lantern)
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
-    mail.outgoing.send_test("fern", None, "simple")
+    mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(d.manifest for d in lantern.sent), "handed", timeout=4)
     lantern.safe.broken = True
     response = client.request("DELETE", BASE + "/fern", json={"ends": [None]})
@@ -1051,12 +1058,12 @@ def test_own_kind_has_its_own_action(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
     connect(client, lantern)
     session = begin(client, lantern, replace=True)["session"]
-    mail: MailStore = app.state.mail
+    mail: PostServices = app.state.mail
     talk(mail)
     reader = Reader("stone", "session", "chat")
     manifest = Manifest(text="test", parts=[Part(part_id=name, display_name=name, size=1, digest=hashlib.sha256(b"a").hexdigest()) for name in ("a", "b")])
-    message = Message(id="files", version=mail.topics.filters(reader, None).version)
-    with mail.topics.send(reader, message, manifest) as sending:
+    message = Message(id="files", version=mail.topic_post.filters(reader, None).version)
+    with mail.topic_post.send(reader, message, manifest) as sending:
         for name in ("a", "b"):
             sending.upload.start(name)
             sending.upload.write(b"a")
@@ -1064,9 +1071,9 @@ def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app:
     file = next(tmp_path.rglob("part-1"))
     file.unlink()
     client.post(PAIR, json={"action": "cancel", "session": session})
-    eventually(lambda: any(item.result and item.result.status == "retry" for item in mail.outgoing.pending("fern")), "damaged file waits", timeout=5)
+    eventually(lambda: any(item.result and item.result.status == "retry" for item in mail.queue.pending("fern")), "damaged file waits", timeout=5)
     opened = lantern.opened
-    mail.outgoing.send_test("fern", None, "simple")
+    mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(d.manifest and not d.files for d in lantern.sent), "next message sent", timeout=4)
     assert not client.get(BASE).json()[0]["unconfirmed"]
     assert lantern.opened == opened

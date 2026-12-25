@@ -236,11 +236,13 @@ def dispatch_journal(home: Path) -> Path:
     return journal
 
 
+GUARDIAN_ID_PATTERN = r"[a-z][a-z0-9-]*"
+
+
 def check_guardian_id(guardian: str) -> None:
     # Match the account ID pattern without pulling settings dependencies into the session hook.
-    pattern = r"[a-z][a-z0-9-]*"
-    if not re.fullmatch(pattern, guardian):
-        raise ValueError(f"Guardian id {guardian!r} must match ^{pattern}$")
+    if not re.fullmatch(GUARDIAN_ID_PATTERN, guardian):
+        raise ValueError(f"Guardian id {guardian!r} must match ^{GUARDIAN_ID_PATTERN}$")
 
 
 def update_cache_path(home: Path) -> Path:

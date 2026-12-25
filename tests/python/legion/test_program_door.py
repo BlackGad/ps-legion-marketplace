@@ -14,9 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.host._door import make_app
 from legion.host._health import Health
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._post_summary import mail_summary
 from legion.host._program_events import ProgramEvents
@@ -24,19 +22,22 @@ from legion.host._service_state import ServiceState
 from legion.services.post.channels import (
     Capabilities,
     Channel,
-    Message as PostMessage,
     Topic,
     TopicStatus,
 )
+from legion.services.post.channels import (
+    Message as PostMessage,
+)
 from legion.services.post.letters import (
-    MailStore,
     Manifest,
     Part,
     PostError,
+    PostServices,
     Reader,
 )
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
+from post_fixtures import open_test_app, open_test_post, set_test_topic
 from pydantic import SecretStr
 from starlette.types import Message
 
@@ -83,20 +84,19 @@ def clock() -> list[float]:
 
 
 @pytest.fixture
-def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastAPI, MailStore]]:
+def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastAPI, PostServices]]:
     state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
     stores = Stores(tmp_path)
     events = ProgramEvents()
     with (
-        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
-        PostDoor.open(stores, lambda: store, notices=PostNotices(stores.sessions, lambda *_: False)) as post,
+        open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
+        open_test_app(state, lambda: None, stores, store, events, safe=MissingSafe(), notices=PostNotices(stores.sessions, lambda *_: False)) as app,
+        TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner,
     ):
-        app = make_app(state, lambda: None, post, events, safe=MissingSafe())
-        with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner:
-            yield owner, app, store
+        yield owner, app, store
 
 
-def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, _ = door
     key = create(owner, _SETTINGS_SIMPLE)
     access = auth(key)
@@ -127,7 +127,7 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
 def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_path: Path) -> None:
     now = 1000.1234567890123
     config = Channel(id="bridge", name="Bridge", own_program=True, mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"})))
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: now) as store:
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: now) as store:
         first = store.keys.issue(config.id, create=config)
         index = tmp_path / ".legion/service/post/index.sqlite3"
         saved = index.read_bytes()
@@ -140,7 +140,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
         if stored != digest or len(matches) != 1 or saved.count(digest.encode()) != 1:
             pytest.fail("program key fingerprint was not stored in exactly one place")
         assert store.keys.status(config.id).issued == first.issued == now
-        assert store.catalog.configuration(config.id) == config
+        assert store.channels.configuration(config.id) == config
         now += 600
         with pytest.raises(PostError, match="Use the current program key"):
             store.keys.authenticate(auth(first.value)["Authorization"])
@@ -152,7 +152,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
         assert store.keys.authenticate(auth(second.value)["Authorization"]).channel == config.id
 
 
-def test_door_refuses_before_receiving_a_body(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_door_refuses_before_receiving_a_body(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     async def exercise() -> None:
         _, app, _ = door
         messages: list[Message] = []
@@ -173,7 +173,7 @@ def test_door_refuses_before_receiving_a_body(door: tuple[TestClient, FastAPI, M
     asyncio.run(exercise())
 
 
-def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient, FastAPI, MailStore], caplog: pytest.LogCaptureFixture) -> None:
+def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient, FastAPI, PostServices], caplog: pytest.LogCaptureFixture) -> None:
     owner, _, _ = door
     caplog.set_level(logging.INFO, logger="legion.post")
     key = create(owner, _SETTINGS_SIMPLE)
@@ -233,7 +233,7 @@ def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient,
             pytest.fail("a refusal exposed private data")
 
 
-def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, _ = door
     access = auth(create(owner, _SETTINGS))
     topics = f"{_OWNER}/bridge/topics"
@@ -285,7 +285,7 @@ def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tup
     assert cleanup[0]["provider_topic"] == "late-remote"
 
 
-def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI, MailStore], tmp_path: Path) -> None:
+def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI, PostServices], tmp_path: Path) -> None:
     async def exercise() -> None:
         owner, app, _ = door
         key = create(owner, _SETTINGS_SIMPLE)
@@ -322,7 +322,7 @@ def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI, M
         ("capability", 403, None),
     ],
 )
-def test_upload_rechecks_topic_and_capabilities(door: tuple[TestClient, FastAPI, MailStore], change: str, status: int, receipt: str | None) -> None:
+def test_upload_rechecks_topic_and_capabilities(door: tuple[TestClient, FastAPI, PostServices], change: str, status: int, receipt: str | None) -> None:
     owner, app, store = door
     key = create(owner, _SETTINGS)
     route = f"{_OWNER}/bridge/topics"
@@ -363,10 +363,10 @@ def test_upload_rechecks_topic_and_capabilities(door: tuple[TestClient, FastAPI,
 
     asyncio.run(exercise())
     for guardian in ("keeper", "other"):
-        assert store.waiting(Reader(guardian, "session", "conversation")) == []
+        assert store.letters.waiting(Reader(guardian, "session", "conversation")) == []
 
 
-def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, _ = door
     access = auth(create(owner, _SETTINGS_SIMPLE))
     for i in range(60):
@@ -381,7 +381,7 @@ def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, Fa
     assert owner.post("/channel/letters", files={"metadata": (None, metadata("first")["metadata"])}, headers=peer).json()["status"] == "unread"
 
 
-def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, store = door
     access = auth(create(owner, _SETTINGS))
     for topic in ("first", "second"):
@@ -397,9 +397,9 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
     assert refused.json() == {"code": "backlog", "detail": "Wait for existing messages to be handled"}
     assert bring("message-3", "second").json()["status"] == "accepted"
     reader = Reader("keeper", "session", "conversation")
-    store.take(reader, first["letter_id"])
+    store.letters.take(reader, first["letter_id"])
     assert bring("message-2", "first").status_code == 429
-    store.finish(reader, first["letter_id"])
+    store.letters.finish(reader, first["letter_id"])
     assert bring("message-2", "first").json()["status"] == "accepted"
     assert save_topic(owner, None, "General", **_TALK) == 204
     assert bring("message-4", "").json()["status"] == "accepted"
@@ -408,7 +408,7 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
 
 @pytest.mark.parametrize("download", ["events", "file", "zip"])
 def test_rotation_ends_blocked_responses(
-    door: tuple[TestClient, FastAPI, MailStore],
+    door: tuple[TestClient, FastAPI, PostServices],
     queued_files: tuple[str, str],
     download: str,
 ) -> None:
@@ -459,7 +459,7 @@ def test_rotation_ends_blocked_responses(
     asyncio.run(exercise())
 
 
-def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, _ = door
     settings = {"mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}}
     access = auth(create(owner, settings))
@@ -492,7 +492,7 @@ def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastA
         assert response.json() == {"status": "unread", "letter_id": None, "answer": "Nobody reads this topic."}
 
 
-def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastAPI, MailStore], caplog: pytest.LogCaptureFixture) -> None:
+def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastAPI, PostServices], caplog: pytest.LogCaptureFixture) -> None:
     owner, _, _ = door
     create(owner, _SETTINGS_SIMPLE)
     channel = f"{_OWNER}/bridge"
@@ -526,7 +526,7 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
     ],
 )
 def test_a_named_sender_is_cleaned_and_never_the_owner(
-    door: tuple[TestClient, FastAPI, MailStore],
+    door: tuple[TestClient, FastAPI, PostServices],
     tmp_path: Path,
     sender: str | None,
     forwarded: bool,
@@ -542,13 +542,13 @@ def test_a_named_sender_is_cleaned_and_never_the_owner(
         form["sender"] = sender
     receipt = owner.post("/channel/letters", files={"metadata": (None, json.dumps(form))}, headers=access).json()
     reader = Reader("keeper", "session", "conversation")
-    letter = store.fetch(reader, receipt["letter_id"]).envelope
+    letter = store.letters.fetch(reader, receipt["letter_id"]).envelope
     assert (letter.source_name, letter.authority) == (preview, authority)
-    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store, Stores(tmp_path).sessions, reader, None)
+    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store.letters, store.channels, Stores(tmp_path).sessions, reader, None)
 
 
 @pytest.mark.parametrize("field", ["writer", "place", "authority", "owner_word", "channel"])
-def test_program_cannot_supply_post_owned_fields(door: tuple[TestClient, FastAPI, MailStore], field: str, caplog: pytest.LogCaptureFixture) -> None:
+def test_program_cannot_supply_post_owned_fields(door: tuple[TestClient, FastAPI, PostServices], field: str, caplog: pytest.LogCaptureFixture) -> None:
     owner, _, _ = door
     access = auth(create(owner, _SETTINGS_SIMPLE))
     text = "fixture private metadata"
@@ -559,7 +559,7 @@ def test_program_cannot_supply_post_owned_fields(door: tuple[TestClient, FastAPI
     assert text not in response.text + str(response.headers) + caplog.text
 
 
-def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, app, _ = door
     old = auth(create(owner, _SETTINGS))
     assert save_topic(owner, "talk", "Talk") == 204
@@ -581,16 +581,16 @@ def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(do
 
 
 @pytest.fixture
-def queued_files(door: tuple[TestClient, FastAPI, MailStore]) -> tuple[str, str]:
+def queued_files(door: tuple[TestClient, FastAPI, PostServices]) -> tuple[str, str]:
     owner, _, store = door
     key = create(owner, _SETTINGS_SIMPLE)
-    store.catalog.save_topic("bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
+    set_test_topic(store, "bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
     reader = Reader("keeper", "session", "conversation")
-    filters = store.topics.filters(reader, None)
+    filters = store.topic_post.filters(reader, None)
     files = {"file": ("one-note.txt", b"first"), "file-one": ("note.txt", b"second"), "FILE": ("one-NOTE.TXT", b"third")}
     manifest = Manifest(text="Updates", parts=[Part(part_id=part_id, display_name=name, size=len(data), digest=sha256(data).hexdigest()) for part_id, (name, data) in files.items()])
     message = PostMessage(id="updates", version=filters.version, text_ids=frozenset({filters.texts[0].id}))
-    with store.topics.send(reader, message, manifest) as sent:
+    with store.topic_post.send(reader, message, manifest) as sent:
         for part_id, (_, data) in files.items():
             sent.upload.start(part_id)
             sent.upload.write(data)
@@ -600,7 +600,7 @@ def queued_files(door: tuple[TestClient, FastAPI, MailStore]) -> tuple[str, str]
 
 
 def test_zip_names_are_unique_and_files_stay_readable_during_retry(
-    door: tuple[TestClient, FastAPI, MailStore],
+    door: tuple[TestClient, FastAPI, PostServices],
     queued_files: tuple[str, str],
     recwarn: pytest.WarningsRecorder,
 ) -> None:
@@ -624,7 +624,7 @@ def test_zip_names_are_unique_and_files_stay_readable_during_retry(
         assert owner.get(path, headers=access).status_code == 403
 
 
-def test_parallel_incoming_repeats_and_rate_limit(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+def test_parallel_incoming_repeats_and_rate_limit(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, app, _ = door
     access = auth(create(owner, _SETTINGS_SIMPLE))
 
@@ -656,7 +656,7 @@ def test_parallel_incoming_repeats_and_rate_limit(door: tuple[TestClient, FastAP
         '{"id":"message","written_at":1000,"manifest":{"text":' + "[" * 2000,
     ],
 )
-def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastAPI, MailStore], body: str) -> None:
+def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastAPI, PostServices], body: str) -> None:
     owner, _, _ = door
     access = auth(create(owner, _SETTINGS_SIMPLE))
     response = owner.post("/channel/letters", files={"metadata": (None, body)}, headers=access)
@@ -665,12 +665,12 @@ def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastA
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
-def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestClient, FastAPI, MailStore], monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
+def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestClient, FastAPI, PostServices], monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
     owner, _, store = door
     create(owner, _SETTINGS)
-    assert store.catalog.configuration("bridge").mode == "topics"
-    store.catalog.save_topic("bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
-    read = store.catalog.topic_statuses
+    assert store.channels.configuration("bridge").mode == "topics"
+    set_test_topic(store, "bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
+    read = store.topics.topic_statuses
 
     def changed_meanwhile(channel: str) -> list[TopicStatus]:
         # Another window changes the mode directly before or after the topics are read.
@@ -678,7 +678,7 @@ def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestC
         assert owner.patch(f"{_OWNER}/bridge", json={"mode": "simple", "ends": ["talk"]}).status_code in (204, 409)
         return early if moment == "after" else read(channel)
 
-    monkeypatch.setattr(store.catalog, "topic_statuses", changed_meanwhile)
+    monkeypatch.setattr(store.topics, "topic_statuses", changed_meanwhile)
     [shown] = owner.get(_OWNER).json()
     [topic] = [item for item in shown["topics"] if item["id"] is None]
 

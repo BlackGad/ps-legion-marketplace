@@ -40,9 +40,10 @@ build-backend = "hatchling.build"
 "helpers.json" = "legion/_plugin_data/helpers.json"
 "skills" = "legion/_plugin_data/skills"
 "hooks" = "legion/_plugin_data/hooks"
+"extensions" = "legion/_plugin_data/extensions"
 "containment" = "legion/_plugin_data/containment"
 "bootstrap" = "legion/_plugin_data/bootstrap"
 
 [tool.uv]
 default-groups = ["installed"]
-cache-keys = [{ file = "pyproject.toml" }, { file = "plugin.json" }, { file = "post-format.txt" }, { file = "hatch_build.py" }, { dir = "src" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "plugin.json" }, { file = "post-format.txt" }, { file = "hatch_build.py" }, { file = "extensions/legion-letters/extension.mjs" }, { dir = "src" }]

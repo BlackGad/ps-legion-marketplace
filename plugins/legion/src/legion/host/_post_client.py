@@ -26,6 +26,8 @@ from legion.host._service_folder import ServiceFolder
 from legion.services.post.channels import Filters, OrderAnswer, SendReceipt
 from legion.services.post.letters import (
     BLOCK_BYTES,
+    LETTER_ID,
+    PART_ID,
     Envelope,
     ExpiringLetters,
     InboxChanged,
@@ -42,8 +44,8 @@ from legion.services.post.letters import (
 from legion.services.sessions._session import CALL_ID_PATTERN
 
 LETTERS = "/post/letters"
-PART = re.compile(r"[A-Za-z0-9_-]{1,64}")
-LETTER = re.compile(r"[0-9a-f]{32}")
+PART = re.compile(PART_ID)
+LETTER = re.compile(LETTER_ID)
 
 
 def post_http(timeout: float) -> httpx.Client:
@@ -167,11 +169,11 @@ class PostClient:
 
     def send_topics(
         self,
-        version: str,
         text: str,
         files: list[Path],
         message_id: str | None,
         *,
+        version: str | None = None,
         repository: Path | None = None,
         text_ids: frozenset[str] = frozenset(),
         reply_to: str | None = None,

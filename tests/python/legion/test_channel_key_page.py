@@ -14,8 +14,9 @@ from fastapi.testclient import TestClient
 from legion.cli._page_builders import open_channels
 from legion.host._channel_client import ChannelClient
 from legion.services.post.channels import Topic
-from legion.services.post.letters import MailStore
+from legion.services.post.letters import PostServices
 from legion.services.stores import Stores
+from post_fixtures import set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_channel_pages import (
@@ -48,7 +49,7 @@ _LEFT_SCREEN = "\x1b[?1049l"
 
 @pytest.mark.parametrize("ending", ["connected", "escape", "interrupt", "expired", "stopped", "rotated"])
 def test_the_key_leaves_the_screen_with_its_page(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore, service: Callable[[], None], caplog: pytest.LogCaptureFixture, ending: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices, service: Callable[[], None], caplog: pytest.LogCaptureFixture, ending: str
 ) -> None:
     caplog.set_level(logging.DEBUG)
     add(channels, client)
@@ -149,10 +150,10 @@ def test_the_key_stays_reachable_in_a_small_window(monkeypatch: pytest.MonkeyPat
     drive(monkeypatch, tmp_path, act, size=size)
 
 
-def test_a_long_red_box_scrolls_and_still_takes_yes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore) -> None:
+def test_a_long_red_box_scrolls_and_still_takes_yes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
     add(channels, client, mode="topics")
     for number in range(8):
-        store.catalog.save_topic("fern", Topic(id=f"t{number}", name=f"topic-{number}", purpose="follow"))
+        set_test_topic(store, "fern", Topic(id=f"t{number}", name=f"topic-{number}", purpose="follow"))
     size = [30, 8]
 
     def act(screen: Screen) -> None:

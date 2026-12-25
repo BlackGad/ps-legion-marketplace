@@ -17,8 +17,6 @@ import pytest
 import test_skill_channels
 from conftest import REPO
 from fastapi.testclient import TestClient
-from legion.host._door import make_app
-from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -28,7 +26,7 @@ from legion.services.post.channels import (
     Result,
     SkillLibrary,
 )
-from legion.services.post.letters import MailStore, Manifest, Part
+from legion.services.post.letters import Manifest, Part
 from legion.services.post.skill import (
     ChannelError,
     ChannelPart,
@@ -40,6 +38,7 @@ from legion.services.post.skill import (
     Refusal,
 )
 from legion.services.stores import Stores
+from post_fixtures import dropped_messages, open_test_app, open_test_post
 from test_skill_channels import (
     BASE,
     PAIR,
@@ -209,10 +208,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
     stores = Stores(tmp_path)
     events = ProgramEvents()
     with (
-        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
-        PostDoor.open(stores, lambda: mail, notices=PostNotices(stores.sessions, lambda *_: False)) as door,
+        open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
+        open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False)) as app,
     ):
-        app = make_app(state, lambda: None, door, events, library=SkillLibrary(tmp_path), safe=safe)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
             assert poll(client, session, "ask")["secret"]
@@ -236,9 +234,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             talk(mail, "t")
             eventually(lambda: bot.topics, "created", timeout=5)
             bot.add(6, text="hello", message_thread_id=20)
-            eventually(mail.inbox_envelopes, "letter", timeout=5)
-            assert mail.channel.dropped("fern") == 1
-            mail.outgoing.send_test("fern", "t", "topics")
+            eventually(mail.inbox.envelopes, "letter", timeout=5)
+            assert dropped_messages(mail, "fern") == 1
+            mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
             assert bot.sent[-1]["message_thread_id"] == 20
             bot.pause_download = True
@@ -250,7 +248,7 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
         bot.pause_download = False
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as resumed:
             eventually(lambda: bot.offset == 108, "confirmed both updates", timeout=5)
-            assert len(mail.inbox_envelopes()) == 2
+            assert len(mail.inbox.envelopes()) == 2
             assert bot.calls.count("report") == 2
             assert not resumed.get(BASE).json()[0]["failed"]
         assert bot.closed == 3
@@ -507,7 +505,7 @@ async def test_upload(opened: ChannelPart, bot: Telegram, mime: str, voice: bool
 
 async def test_upload_limits_and_repeat(opened: ChannelPart, bot: Telegram) -> None:
     oversized = file("image/jpeg", size=50 * 1024**2 + 1)
-    assert await opened.send(Delivery(message("").entry, Manifest(text="stop", parts=[oversized]))) == Result(status="failed", reason="too_large", max_bytes=50 * 1024**2)
+    assert await opened.send(Delivery(message("").entry, Manifest(text="stop", parts=[oversized]))) == Result(status="failed", reason="too_large")
     assert not bot.calls
     payload = b"x" * (Delivery.block_bytes + 1)
     bot.faults.extend([400, 429])

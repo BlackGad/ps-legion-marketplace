@@ -1,63 +1,120 @@
-from collections.abc import Callable
-from time import monotonic
+import asyncio
+import contextlib
+import logging
+import os
+from collections.abc import Callable, Iterator
+from concurrent.futures import Executor, ThreadPoolExecutor
+from functools import partial
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
+from legion.host._channel_door import ChannelDoor
 from legion.host._health import Health
+from legion.host._inbox_door import InboxDoor
+from legion.host._letter_door import LetterDoor
 from legion.host._local_guard import LocalGuard
 from legion.host._menu_answers import MenuAnswers
 from legion.host._menu_replies import MenuReplies
-from legion.host._post_door import PostDoor
 from legion.host._post_maintenance import PostMaintenance
+from legion.host._post_notices import PostNotices
+from legion.host._post_refusal import post_refusal
 from legion.host._program_door import ProgramDoor
 from legion.host._program_events import ProgramEvents
-from legion.host._program_owner import ProgramOwner
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
-from legion.services.post.channels import Safe, SkillLibrary, SkillStorage
-from legion.services.post.letters import InboxListing, InboxRequest
+from legion.services.guardians._guardian_caller import GuardianCaller
+import legion.services.post.channels as post_channels
+import legion.services.post.letters as post_letters
+from legion.services.stores import Stores
 
 
-def make_app(
+async def refused(_request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, post_letters.PostError)
+    return post_refusal(error)
+
+
+async def post_work[T](workers: Executor, operation: Callable[[], T]) -> T:
+    future = asyncio.get_running_loop().run_in_executor(workers, operation)
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        # A form may close its stage as soon as this call returns.
+        with contextlib.suppress(Exception):
+            await asyncio.shield(future)
+        raise
+
+
+@contextlib.contextmanager
+def open_app(
     state: ServiceState,
     stop: Callable[[], None],
-    post: PostDoor,
-    events: ProgramEvents | None = None,
-    *,
-    library: SkillLibrary | None = None,
-    safe: Safe,
-    clock: Callable[[], float] = monotonic,
-) -> FastAPI:
-    events = events if events is not None else ProgramEvents()
+    stores: Stores,
+    opening: contextlib.AbstractContextManager[post_letters.PostServices | None],
+    notices: PostNotices,
+    events: ProgramEvents,
+    library: post_channels.SkillLibrary,
+    safe: post_channels.Safe,
+    clock: Callable[[], float],
+) -> Iterator[FastAPI]:
+    with contextlib.ExitStack() as resources:
+        startup_error = None
+        try:
+            post = resources.enter_context(opening)
+        except post_letters.PostError as error:
+            post = None
+            startup_error = str(error)
+            logging.getLogger("legion.host").info("Post storage is unavailable")
+        app = FastAPI(
+            openapi_url=None,
+            docs_url=None,
+            redoc_url=None,
+            telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
+        )
 
-    def letters() -> InboxListing:
-        return post.inbox(post.require_post()).list(InboxRequest(action="list"))
+        @app.get("/status", response_model=Health)
+        async def status() -> Health:
+            return state.health.model_copy(update={"post_available": post is not None and post.index.available, "post_error": startup_error})
 
-    replies = MenuReplies(post.require_post, MenuAnswers(post.stores, letters).text)
-    programs = ProgramDoor(post.require_post, post.work, events, replies)
-    skills = SkillChannels(post, replies, library or SkillLibrary(), SkillStorage(post.stores.home, safe), events.change, clock)
-    maintenance = PostMaintenance(post, events, replies, skills)
-    app = FastAPI(
-        lifespan=maintenance.lifespan,
-        openapi_url=None,
-        docs_url=None,
-        redoc_url=None,
-        telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
-    )
-    app.state.stop_events = maintenance.stop_events
-    app.add_middleware(LocalGuard, state=state, programs=programs)
-    post.mount(app)
-    programs.mount(app)
-    skills.mount(app)
-    ProgramOwner(post.require_post, programs, state.address, skills).mount(app)
+        @app.post("/stop", status_code=204, response_class=Response)
+        async def shutdown() -> Response:
+            stop()
+            return Response(status_code=204)
 
-    @app.get("/status", response_model=Health)
-    async def status() -> Health:
-        return state.health.model_copy(update={"post_available": post.available, "post_error": post.startup_error})
+        if post is None:
+            unavailable = post_refusal(post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable"))
+            app.add_middleware(LocalGuard, state=state, programs=None)
+            app.router.routes.append(Route("/channel", unavailable))
+            app.mount("/channel", unavailable)
+            app.mount("/post", unavailable)
+            app.state.stop_events = events.stop
+        else:
+            services = post
+            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
+            work = partial(post_work, workers)
 
-    @app.post("/stop", status_code=204, response_class=Response)
-    async def shutdown() -> Response:
-        stop()
-        return Response(status_code=204)
+            def letters() -> post_letters.InboxListing:
+                return services.inbox.list(post_letters.InboxRequest(action="list"))
 
-    return app
+            caller = GuardianCaller(stores.sessions, os.environ)
+            letter_door = LetterDoor(stores, caller, work, notices, services.letters, services.orders, services.channels, services.topic_post, services.inbox.ids)
+            replies = MenuReplies(services.queue, MenuAnswers(stores, letters).text)
+            programs = ProgramDoor(services.channels, services.topics, services.keys, services.channel, services.queue, services.delivery, work, events, replies)
+            storage = post_channels.SkillStorage(stores.home, safe)
+
+            def start_runner(channel: str, answer: post_channels.MenuAnswer) -> post_channels.SkillRunner:
+                return post_channels.SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, events.change)
+
+            skills = SkillChannels(services.channels, work, replies, library, storage, start_runner, clock)
+            maintenance = PostMaintenance(stores.home, notices, work, services.maintain, events, replies, skills)
+            app.router.lifespan_context = maintenance.lifespan
+            app.state.stop_events = maintenance.stop_events
+            app.add_middleware(LocalGuard, state=state, programs=programs)
+            app.add_exception_handler(post_letters.PostError, refused)
+            letter_door.mount(app)
+            InboxDoor(letter_door.verify, work, notices, stores.guardians, services.inbox, services.queue).mount(app)
+            programs.mount(app)
+            skills.mount(app)
+            ChannelDoor(services.channels, services.topics, services.keys, services.queue, services.history, services.orders, programs, state.address, skills).mount(app)
+        yield app

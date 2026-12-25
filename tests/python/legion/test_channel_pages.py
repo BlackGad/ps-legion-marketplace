@@ -31,9 +31,9 @@ from legion.services.post.channels import (
     Topic,
     TopicChange,
 )
-from legion.services.post.letters import MailStore
+from legion.services.post.letters import PostServices
 from legion.services.stores import Stores
-from post_fixtures import mailbox
+from post_fixtures import mailbox, open_test_post, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -71,7 +71,7 @@ def channels(tmp_path: Path, client: TestClient, service: Callable[[], None], mo
 
 
 @pytest.fixture
-def store(client: TestClient) -> MailStore:
+def store(client: TestClient) -> PostServices:
     # The store of the service, for what another window does.
     return cast(FastAPI, client.app).state.mail
 
@@ -125,8 +125,8 @@ def found(channels: ChannelClient, channel: str = "fern") -> ChannelOverview:
 
 
 def save_topic(home: Path, topic: Topic) -> None:
-    with MailStore(home, session_exists=lambda _: True) as post:
-        post.catalog.save_topic("fern", topic)
+    with open_test_post(home, session_exists=lambda _: True) as post:
+        set_test_topic(post, "fern", topic)
 
 
 def play(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, columns: int = 100, rows: int = 60) -> str:

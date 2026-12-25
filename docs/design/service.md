@@ -48,6 +48,7 @@ If you unregister the service, the next install or update registers it again. Fo
 - It listens on `127.0.0.1` only, on a port the system picks.
 - Each start makes a new random key. Send it as an `Authorization: Bearer` header with each request to reach the host that published the state. The state file holds the key, which stays out of output and logs.
 - `GET /status` returns the start time, version, process and the `post_available` flag. If Post failed to start, `post_error` gives the reason. The command runner uses `POST /stop` for terminal shutdown. Every request needs a single `Host` header of `127.0.0.1:<port>` and no `Origin` header. [Program calls](post.md#calls-for-an-own-program) use a program key. Other paths, including unknown paths outside `/channel`, use the service key. [Internal Post operations](post.md#internal-http-operations) also require the call ID of a verified local Guardian session.
+- When the Post store cannot open, status and stop stay available. Post and program routes return 503 before checking a Guardian session or program key.
 - The FastAPI app disables the OpenAPI and documentation endpoints. It explicitly disables FastAPI tracing, metrics, OpenTelemetry logs and automatic telemetry configuration.
 
 ## Code

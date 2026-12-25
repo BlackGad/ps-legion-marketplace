@@ -255,6 +255,7 @@ def plugin_digest(root: Path) -> str:
         ".claude-plugin",
         ".codex-plugin",
         ".mcp.json",
+        "extensions",
         "hatch_build.py",
         "helpers.json",
         "hooks",

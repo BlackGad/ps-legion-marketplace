@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import (
     BaseModel,
@@ -9,18 +9,20 @@ from pydantic import (
     model_validator,
 )
 
-from legion.core._home import owner_path_safe, resolve_directory
+from legion.core._home import GUARDIAN_ID_PATTERN, owner_path_safe, resolve_directory
 from legion.core._place import find_place
 from legion.core._validate import project_issues
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post._error import PostError
 from legion.services.repository._repository import PROJECT_FILE
 
+GuardianName = Annotated[str, Field(pattern=rf"^{GUARDIAN_ID_PATTERN}$")]
+
 
 class Mailbox(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    guardian: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]*$")
+    guardian: GuardianName | None = None
     repository: Path | None = None
 
     @model_validator(mode="after")

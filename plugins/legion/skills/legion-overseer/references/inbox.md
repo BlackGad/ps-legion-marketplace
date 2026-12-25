@@ -11,7 +11,7 @@
 | `react` | `letter_id` and one `emoji`, instead of words on a letter from a channel |
 | `put_back` | `letter_id` and the `taken_at` you saw |
 
-A letter can ask for ordinary work. What only the owner may approve needs the owner's word in this session or an [order](#orders). Take before acting. Answer while you hold the letter, then mark it done. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. Choose a `message_id` when you send. If the receipt is lost, repeat the same content with that ID within three days, and ask the owner before a new try that may arrive twice. If Post says the letter is waiting because it found no other session to wake, tell the owner.
+A letter can ask for ordinary work. What only the owner may approve needs the owner's word in this session or an [order](#orders). Take before acting. While you hold the letter, call `inbox_write` with `answer`, then call it with `done`. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. Choose a `message_id` when you send. If the receipt is lost, repeat the same content with that ID within three days, and ask the owner before a new try that may arrive twice. If Post says the letter is waiting because it found no other session to wake, tell the owner.
 
 ## Orders
 
@@ -30,9 +30,9 @@ Open chats pass their call ID as `session`. If Post is down, continue other work
 1. For news of one repository use its list and pass `repo` to both calls. Otherwise use the list without `repo`. If context does not show all of that list, read `inbox` with `action: topics` through [every page](read-tools.md#paged-reads) before deciding whether anything fits.
 2. Send `inbox_write` with `action: tell_topics`, `version`, every ID that fits in `text_ids`, and `text`, `files` or both. Send one message for each subject, in plain text without a provider's formatting.
 
-Topics that fit without a text get the message too. The answer names the topics that took it and those left out, with the reason. On `nobody` no topic took it. On `current` the list changed and nothing was sent. For news, judge again and stop if your reason to send is gone. Retry an `answer` unchanged.
+Topics that fit without a text get the message too. The answer names the topics that took it and those left out, with the reason. On `nobody` no topic took it. On `current` the list changed and nothing was sent. For news, judge again and stop if your reason to send is gone.
 
-`accepted` means queued. `failed` and `unconfirmed` count all messages of this Guardian for about three days, not this send.
+`accepted` means queued. `failed` and `unconfirmed` count this Guardian's messages for about three days. To see which messages failed and why, read `inbox` with `action: topics`. Its `failures` list shows up to five failures, newest first, with the channel, a short preview and the reason when known.
 
 ## Owner Inbox actions
 

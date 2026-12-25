@@ -564,9 +564,10 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   `hooks.threadEvidence` too when the tool reports its ID at startup.
   Without it: a fresh session each launch.
 - [ ] **Naming** *(optional)*. `overseerNameArgs`. Without it: no name.
-- [ ] **Wake for letters** *(optional)*. A background hook can run `legion _wait-letters`
-  at session start and turn end. Declare `hooks.letterWake` if the tool can wake
-  from that hook. A queue command uses `inboxQueueArgs` and the conversation ID
+- [ ] **Wake for letters** *(optional)*. A background hook or extension can run `legion _wait-letters`
+  at session start and after the turn ends. Declare `hooks.letterWake` if the tool can wake
+  when the command exits 2. Set any flags needed by the extension in `overseerArgs`.
+  A queue command uses `inboxQueueArgs` and the conversation ID
   that `hooks.threadEvidence` records. Without either, the overseer reads letters on its next turn.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
   supported channel skill, following the
@@ -705,7 +706,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry | O, M | Deployment prefix, aliases, preferred token. |
 | `overseerNameArgs.arguments`, `overseerNameArgs.onResume` | Naming | O | Template with `{name}`, and whether it applies on reopen. |
 | `inboxQueueArgs` | Inbox nudge | O | Arguments with whole-argument `{session}` and `{pointer}`. |
-| `hooks.letterWake` | Background letter hook | O | The hook opens a Post notice line and can wake the session when the command exits 2. |
+| `hooks.letterWake` | Background letter notice | O | A hook or extension opens a Post notice line and can wake the session when the command exits 2. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
 | `install.container`, `install.sshSystems` | Placement beyond local | M | Containers allowed with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker each check their packaged list of supported SSH systems. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
 

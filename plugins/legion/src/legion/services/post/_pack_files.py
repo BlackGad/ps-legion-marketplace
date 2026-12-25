@@ -2,7 +2,7 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -15,11 +15,9 @@ from legion.core._home import (
     resolve_directory,
 )
 from legion.core._service_contract import SERVICE_FOLDER
-from legion.services.post._attachment import Attachment
 from legion.services.post._error import PostError
 from legion.services.post._manifest import Manifest
-from legion.services.post._part import Part
-
+from legion.services.post._part import Attachment, Part
 
 POST_FOLDER = SERVICE_FOLDER / "post"
 _INDEX_NAME = "index.sqlite3"
@@ -153,20 +151,17 @@ class PackFiles:
         except OSError:
             raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
 
-    def discard(self, letter_id: str) -> None:
-        self._remove(self.root / f"pack-{letter_id}")
-
-    # Removes a deleted letter's files, or remembers them for maintenance. The next start removes them too.
-    def release(self, letter_id: str) -> None:
-        try:
-            self.discard(letter_id)
-        except (OSError, PostError):
-            self._held[letter_id] = None
+    def release(self, letter_ids: Iterable[str]) -> None:
+        for letter_id in letter_ids:
+            try:
+                self._remove(self.root / f"pack-{letter_id}")
+            except (OSError, PostError):
+                self._held[letter_id] = None
 
     def retry_released(self, limit: int) -> None:
         for letter_id in list(self._held)[:limit]:
             self._held.pop(letter_id, None)
-            self.release(letter_id)
+            self.release([letter_id])
 
     def _remove(self, folder: Path) -> None:
         with suppress(FileNotFoundError):

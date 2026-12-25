@@ -2,8 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, computed_field
 
-from legion.services.post._topic_catalog import TopicStatus
-from legion.services.post._topic_data import Channel, Entry
+from legion.services.post._topic_data import Channel, Entry, TopicStatus
 
 
 class ChannelOverview(BaseModel, frozen=True):

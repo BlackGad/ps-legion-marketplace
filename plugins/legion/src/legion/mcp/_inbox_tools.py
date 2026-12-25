@@ -25,16 +25,18 @@ from legion.services.post.channels import (
     SendReceipt,
 )
 from legion.services.post.letters import (
+    REVISION_PATTERN,
     Envelope,
+    GuardianName,
     InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRequest,
     InboxSelection,
     Letter,
+    LetterId,
     Mailbox,
     PostError,
-    REVISION_PATTERN,
 )
 from legion.services.repository._repository import require_launch
 
@@ -135,7 +137,7 @@ async def inbox_write(
     ctx: ToolContext,
     action: Literal["send", "answer", "tell_topics", "take", "done", "put_back", "react"],
     letter_id: str | None = None,
-    guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
+    guardian: GuardianName | None = None,
     repo: str | None = None,
     text: str = "",
     files: list[str] | None = None,
@@ -159,13 +161,13 @@ async def inbox_write(
                 progress("Sending files...")
             if action == "tell_topics":
                 assert version is not None  # Required by action validation.
-                return post.send_topics(version, text, paths, message_id, repository=place, text_ids=frozenset(text_ids or ()))
+                return post.send_topics(text, paths, message_id, version=version, repository=place, text_ids=frozenset(text_ids or ()))
             if action == "answer":
                 if not letter_id:
                     raise PostError("Answer needs the letter ID")
                 source = post.read(letter_id).envelope.source
                 if source is None:
-                    return post.send_topics(post.filters(None).version, text, paths, message_id, reply_to=letter_id)
+                    return post.send_topics(text, paths, message_id, reply_to=letter_id)
                 destination = source
             else:
                 if guardian is None and repo is None:
@@ -189,9 +191,9 @@ async def inbox_write(
 async def inbox_owner(
     ctx: ToolContext,
     action: Literal["list", "finished", "open", "give", "put_back", "delete"],
-    letter_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None,
+    letter_id: LetterId | None = None,
     revision: Annotated[str, Field(pattern=REVISION_PATTERN)] | None = None,
-    guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
+    guardian: GuardianName | None = None,
     repo: str | None = None,
     days: Annotated[int, Field(ge=1, le=MAX_FINISHED_LETTER_DAYS)] | None = None,
 ) -> InboxListing | InboxLetter | InboxChanged:
@@ -224,8 +226,8 @@ def add_inbox_tools(server: FastMCP) -> None:
     server.add_tool(
         inbox_write,
         description=(
-            "Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at. "
-            "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo. For a reply use only answer."
+            "Send a letter, or take one before working on it. Answer with its ID while you hold it, then mark it done. To put it back, pass taken_at. "
+            "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
