@@ -1,6 +1,12 @@
-from pydantic import Field, FiniteFloat, SecretStr
+from pydantic import (
+    Field,
+    FiniteFloat,
+    SecretStr,
+    field_validator,
+)
 
 from legion.services.post import (
+    COMMAND_PATTERN,
     Capabilities,
     Manifest,
     Mode,
@@ -11,11 +17,18 @@ from legion.services.post import (
 class ProgramMessage(PostData):
     id: str = Field(min_length=1, max_length=256)
     topic: str | None = None
-    sender: str | None = None  # Anyone but the owner, also with a blank name. The message is then information.
+    sender: str | None = None  # Left out only for the owner. Anyone else, also unknown, makes the message information.
     forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
+    menu: str | None = Field(default=None, pattern=f"^{COMMAND_PATTERN}$")  # The command that was chosen.
     manifest: Manifest
+
+    @field_validator("sender")
+    @classmethod
+    def unknown_writer(cls, value: str | None) -> str:
+        # Only a sender that is there is validated: null says that the program does not know the writer.
+        return value or ""
 
 
 class NewProgram(PostData):

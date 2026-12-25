@@ -17,7 +17,7 @@ from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPT_SECONDS
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._topic_catalog import (
-    REPLACED_COMMAND,
+    REPLACED,
     UNCONFIRMED,
     Addresses,
     TopicCatalog,
@@ -28,6 +28,7 @@ from legion.services.post._topic_data import (
     Channel,
     Command,
     Entry,
+    FailedEmoji,
     Mode,
     ReadyEntry,
     Result,
@@ -107,8 +108,8 @@ class Outgoing:
     def counts(db: sqlite3.Connection, guardian: str) -> dict[str, int]:
         rows = db.execute(
             """SELECT COALESCE(json_extract(result, '$.status'), 'failed') AS status, count(*) AS total
-               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND failure IS NOT ? GROUP BY status""",
-            [guardian, SENT_AGAIN],
+               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND COALESCE(failure, '') NOT IN (?, ?) GROUP BY status""",
+            [guardian, SENT_AGAIN, REPLACED],
         )
         return {row["status"]: row["total"] for row in rows if row["status"] in {"failed", "unconfirmed"}}
 
@@ -116,6 +117,8 @@ class Outgoing:
     def command_allowed(config: Channel | None, command: Command, topic: SavedTopic | None) -> bool:
         if config is None or config.mode not in config.capabilities.modes:
             return False
+        if command.kind == "menu_update":
+            return config.has_menu
         if command.kind == "mode_update":
             return len(config.capabilities.modes) == 2 and command.mode == config.mode
         return config.mode == "topics" and command.topic is not None and (command.kind == "topic_delete" or (topic is not None and command.name == topic.topic.name))
@@ -137,6 +140,12 @@ class Outgoing:
                 return True
             self.fail(db, row["id"], at, "The channel cannot carry this command")
             return False
+        if row["purpose"] == "answer":
+            # An answer to the menu goes back to its place, whatever that place is used for, while that is unchanged.
+            if config is None or not config.has_menu or (target.epoch if target is not None else None) != row["epoch"]:
+                self.fail(db, row["id"], at, "The channel cannot carry this message")
+                return False
+            return not row["topic"] or (target is not None and target.established)
         if target is None or not self.catalog.active(target):
             self.fail(db, row["id"], at, "The topic stopped")
             return False
@@ -146,7 +155,7 @@ class Outgoing:
             self.fail(db, row["id"], at, "The topic changed")
             return False
         capabilities = target.channel.capabilities.outgoing
-        if (row["needs_text"] and "text" not in capabilities) or (row["needs_files"] and "files" not in capabilities):
+        if (row["needs_text"] and "text" not in capabilities) or (row["needs_files"] and "files" not in capabilities) or (row["emoji"] is not None and "emojis" not in capabilities):
             self.fail(db, row["id"], at, "The channel cannot carry this message")
             return False
         return (not row["topic"] or target.established) and self.catalog.usable(
@@ -165,7 +174,9 @@ class Outgoing:
         return Entry(
             id=row["id"],
             topic=row["topic"] or None,
-            kind="message" if command is None else "command",
+            kind="command" if command is not None else "reaction" if row["emoji"] is not None else "message",
+            message=row["reacts_to"],
+            emoji=row["emoji"],
             provider_topic=row["provider_id"] if command is not None else topic.provider_id if topic is not None else None,
             command=command,
             sender_session=row["session"],
@@ -196,9 +207,9 @@ class Outgoing:
                 """SELECT * FROM entries WHERE channel = :channel AND (:id IS NULL OR id = :id)
                    AND ((:history AND settled IS NOT NULL AND failure IS NOT :replaced AND failure IS NOT :again
                          AND (command IS NULL OR NOT EXISTS (SELECT 1 FROM entries AS newer WHERE newer.channel = entries.channel
-                              AND newer.topic = entries.topic AND newer.command IS NOT NULL AND newer.rowid > entries.rowid)))
+                              AND newer.topic = entries.topic AND newer.menu = entries.menu AND newer.command IS NOT NULL AND newer.rowid > entries.rowid)))
                         OR (NOT :history AND settled IS NULL AND (:id IS NOT NULL OR due <= :at))) ORDER BY rowid""",
-                {"channel": channel, "id": entry_id, "history": history, "at": at, "replaced": REPLACED_COMMAND, "again": SENT_AGAIN},
+                {"channel": channel, "id": entry_id, "history": history, "at": at, "replaced": REPLACED, "again": SENT_AGAIN},
             ).fetchall()
             return [self.view(row, topics.get(row["topic"])) for row in rows if history or self.check(db, row, at, topics.get(row["topic"]), addresses, config)]
 
@@ -264,7 +275,7 @@ class Outgoing:
             command = Command.model_validate_json(row["command"]) if row["command"] is not None else None
             added = command is not None and command.kind == "topic_add" and result.status == "done"
             if row["settled"] is not None and not (
-                (added and row["failure"] == REPLACED_COMMAND)
+                (added and row["failure"] == REPLACED)
                 or (previous is None and result.status in {"arrived", "unconfirmed"})
                 or (previous is not None and previous.status == "unconfirmed" and result.status in {"arrived", "failed"})
             ):
@@ -325,8 +336,8 @@ class Outgoing:
         with self.index.transaction() as db:
             row = db.execute(
                 """SELECT rowid, * FROM entries WHERE id = ? AND channel = ? AND settled IS NOT NULL AND failure IS NOT ?
-                   AND ((result IS NULL AND failure != ?) OR json_extract(result, '$.status') = 'failed')""",
-                [entry_id, channel, SENT_AGAIN, REPLACED_COMMAND],
+                   AND emoji IS NULL AND ((result IS NULL AND failure != ?) OR json_extract(result, '$.status') = 'failed')""",
+                [entry_id, channel, SENT_AGAIN, REPLACED],
             ).fetchone()
             if row is None:
                 raise PostError("Only a failed message or change can be sent again", code="conflict")
@@ -356,19 +367,40 @@ class Outgoing:
     def repeat_command(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
         channel = row["channel"]
         if db.execute(
-            "SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND command IS NOT NULL AND rowid > ?",
-            [channel, row["topic"], row["rowid"]],
+            "SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND menu = ? AND command IS NOT NULL AND rowid > ?",
+            [channel, row["topic"], row["menu"], row["rowid"]],
         ).fetchone():
             raise PostError("Choose the latest failed command", code="conflict")
         command = Command.model_validate_json(row["command"])
         topic = self.catalog.topic(db, channel, command.topic)
-        if not self.command_allowed(self.catalog.channel(db, channel), command, topic):
+        config = self.catalog.channel(db, channel)
+        if config is None or not self.command_allowed(config, command, topic):
             raise PostError("The channel cannot carry this command")
+        if command.kind == "menu_update":
+            command = command.model_copy(update={"items": config.shown_menu})
         provider_id = row["provider_id"]
         if command.kind == "topic_add" and topic is not None and topic.established:
             command = command.model_copy(update={"kind": "topic_update"})
             provider_id = topic.provider_id
         queue_command(db, channel, command, self.clock(), provider_id=provider_id)
+
+    def send_answer(self, channel: str, topic: str | None, epoch: str | None, text: str) -> None:
+        # Queue Legion's own answer to a choice from the menu, for the place of the choice while it is unchanged.
+        with stage_pack(self.files, PackManifest.prepare(Manifest(text=text))) as pack:
+            pack.upload.complete()
+            with self.index.transaction() as db:
+                config = self.catalog.channel(db, channel)
+                target = self.catalog.topic(db, channel, topic)
+                if config is None or not config.has_menu or (target.epoch if target is not None else None) != epoch:
+                    return
+                self.files.publish(pack.folder, pack.id)
+                db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
+                at = self.clock()
+                db.execute(
+                    "INSERT INTO entries(id, channel, topic, pack, purpose, way_back, epoch, needs_text, needs_files, created, due) VALUES (?, ?, ?, ?, 'answer', 0, ?, 1, 0, ?, ?)",
+                    [uuid4().hex, channel, topic or "", pack.id, epoch, at, at],
+                )
+        self.catalog.signal(channel)
 
     def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:
         # Queue one test message for one place, the normal way out. None is the part outside the topics.
@@ -395,6 +427,19 @@ class Outgoing:
                 # The way back checks only that the topic is unchanged, not who sends or about what.
                 queue_message(db, target, pack, None, None, self.clock(), manifest=manifest, way_back=True, message_id=None)
         self.catalog.signal(channel)
+
+    def failed_emojis(self, guardian: str, wait: float) -> list[FailedEmoji]:
+        # The same entries that `counts` calls failed.
+        with self.index.connection(wait=wait) as db:
+            rows = db.execute(
+                """SELECT letters.letter_id, entries.emoji, entries.failure AS reason FROM entries
+                   LEFT JOIN letters ON letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
+                   WHERE entries.guardian = ? AND entries.emoji IS NOT NULL AND entries.settled IS NOT NULL
+                     AND COALESCE(entries.failure, '') != ? AND COALESCE(json_extract(entries.result, '$.status'), 'failed') = 'failed'
+                   ORDER BY entries.settled DESC LIMIT 5""",
+                [guardian, REPLACED],
+            )
+            return [FailedEmoji.model_validate(dict(row)) for row in rows]
 
     def pending(self, channel: str) -> list[Entry]:
         with self.index.connection() as db:

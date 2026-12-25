@@ -27,6 +27,7 @@ from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._outgoing import Outgoing
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramKeys
+from legion.services.post._reactions import Reactions
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import Receipts, fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
@@ -76,6 +77,7 @@ class MailStore:
             self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready)
             self.keys = ProgramKeys(self._index, self.catalog, clock)
             self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
+            self.reactions = Reactions(self._index, self.catalog, clock)
             self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)
             self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
             self.maintain()
@@ -268,6 +270,10 @@ class MailStore:
             if saved["state"] != "done" or saved["taken_session"] != reader.session:
                 raise _conflict(saved)
         return envelope(saved)
+
+    def react(self, reader: Reader, letter_id: str, emoji: str) -> None:
+        row = self._addressed(reader, letter_id, self._finished_cutoff())
+        self.reactions.put(reader.guardian, reader.session, row, emoji)
 
     def inbox_envelopes(self, *, finished: bool = False, reply_to: str | None = None, letter_id: str | None = None) -> list[Envelope]:
         cutoff = self._finished_cutoff()

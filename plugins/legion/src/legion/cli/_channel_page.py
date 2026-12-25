@@ -2,6 +2,7 @@ from functools import partial
 from uuid import uuid4
 
 from legion.cli._channel_view import (
+    MENU_ACTIONS,
     can_receive,
     capability_group,
     failed_actions,
@@ -18,6 +19,7 @@ from legion.cli._channel_view import (
 )
 from legion.cli._inbox_view import guardian_names
 from legion.cli._key_page import KeyPage
+from legion.cli._menu_item_page import MenuItemPage
 from legion.cli._page_helpers import (
     PageStep,
     choose_option,
@@ -54,10 +56,11 @@ _KEY_STATES = {"connected": "works", "waiting": "waiting for the program", "expi
 class ChannelPage:
     # One own program channel.
 
-    def __init__(self, client: ChannelClient, guardians: GuardianStore, topic: TopicPage, key: KeyPage, *, color: bool) -> None:
+    def __init__(self, client: ChannelClient, guardians: GuardianStore, topic: TopicPage, menu: MenuItemPage, key: KeyPage, *, color: bool) -> None:
         self.client = client
         self.guardians = guardians
         self.topic = topic
+        self.menu = menu
         self.key = key
         self.color = color
 
@@ -85,8 +88,10 @@ class ChannelPage:
         groups = [
             ActionGroup([name, Action("id", field("ID"), None, [Cell(config.id, role="muted")])], "Channel"),
             self._places(channel),
-            self._connection(channel),
         ]
+        if config.has_menu:
+            groups.append(self._menu(channel))
+        groups.append(self._connection(channel))
         if messages := failed_messages(channel):
             groups.append(ActionGroup(failed_actions(channel, messages, partial(self.topic.resend, channel.id)), "Failed messages"))
         if channel.unconfirmed:
@@ -109,6 +114,16 @@ class ChannelPage:
             return ActionGroup(rows, "Used for")
         rows.append(Action("add", Cell("Add a topic", mark="add", role="add"), partial(self.add_topic, channel.id), enter="Add"))
         return ActionGroup(rows, "Topics")
+
+    def _menu(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
+        rows = []
+        for item in channel.channel.menu:
+            cells = [Cell(MENU_ACTIONS[item.action]), Cell(item.description, role="muted", word_limit=True)]
+            rows.append(Action(f"menu:{item.id}", field(f"/{item.command}"), partial(self.open_item, channel.id, item.id), cells, enter="Open"))
+        if any(entry.command is not None and entry.command.kind == "menu_update" for entry in channel.commands):
+            rows.append(Action("menu-waiting", field("Channel"), None, [Cell("waiting for the channel", role="low")]))
+        rows.append(Action("add-item", Cell("Add a menu item", mark="add", role="add"), partial(self.menu.add, channel), enter="Add"))
+        return ActionGroup(rows, "Menu")
 
     def _connection(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
         state = channel.state
@@ -139,6 +154,9 @@ class ChannelPage:
 
     def open_topic(self, channel_id: str, topic_id: str | None) -> PageStep:
         return PageStep(self.topic.show(channel_id, topic_id))
+
+    def open_item(self, channel_id: str, item_id: str) -> PageStep:
+        return PageStep(self.menu.show(channel_id, item_id))
 
     def add_topic(self, channel_id: str) -> PageStep:
         topic_id = uuid4().hex[:12]

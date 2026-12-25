@@ -71,7 +71,7 @@ def _problem_state(issue: Issue) -> Cell:
     return Cell(state, role="danger")
 
 
-def status_groups(report: StatusReport) -> list[StatusGroup]:
+def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGroup]:
     tools = account_tools(account.tool for account in report.accounts)
     accounts = []
     for account in report.accounts:
@@ -117,8 +117,9 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
         "Service": service,
         "Post": Cell(legion.post, role="done" if legion.post == "Ready" else None),
         "Knowledge": Cell(legion.knowledge.state),
-        "Folder": Cell(folder_label),
     }
+    if not chat:
+        facts["Folder"] = Cell(folder_label)
     attached = [row.issue for row in [*accounts, *workers] if row.issue]
     findings = [issue for issue in report.issues if issue not in attached]
     system_rows = [StatusRow([Cell(issue.item), _problem_state(issue)], issue) for issue in findings]
@@ -132,8 +133,9 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
     ]
 
 
-def _text_cells(row: StatusRow) -> list[Cell]:
-    if row.issue is None:
+def _text_cells(row: StatusRow, *, chat: bool) -> list[Cell]:
+    # A chat gets the state only, without the words about a problem and its repair.
+    if row.issue is None or chat:
         return [replace(cell, word_limit=False) for cell in row.cells]
     issue = row.issue
     label, *cells = row.cells
@@ -143,11 +145,11 @@ def _text_cells(row: StatusRow) -> list[Cell]:
     return [replace(label, below=[Cell(detail, role="hint")]) if detail else label, *cells]
 
 
-def status_view(report: StatusReport, *, legion: str) -> View:
+def status_view(report: StatusReport, *, legion: str, chat: bool = False) -> View:
     pieces: list[Piece] = [Section(status_title(report))]
-    for group in status_groups(report):
-        pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row) for row in group.rows], group.empty)])
-    if report.show_setup:
+    for group in status_groups(report, chat=chat):
+        pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row, chat=chat) for row in group.rows], group.empty)])
+    if report.show_setup and not chat:
         pieces.extend(_setup(report, legion))
     return View(pieces)
 

@@ -117,9 +117,19 @@ async def inbox(
     return await finish_in_thread(lambda: with_post(ctx, read))
 
 
+def change_letter(post: PostClient, action: str, letter_id: str, note: str | None, taken_at: float | None) -> Letter | Envelope:
+    if action == "take":
+        return post.take(letter_id)
+    if action == "done":
+        return post.change(letter_id, "done", {"note": note})
+    if taken_at is None:
+        raise PostError("Put back needs the letter's taken_at")
+    return post.change(letter_id, "put-back", {"taken_at": taken_at})
+
+
 async def inbox_write(
     ctx: ToolContext,
-    action: Literal["send", "answer", "tell_topics", "take", "done", "put_back"],
+    action: Literal["send", "answer", "tell_topics", "take", "done", "put_back", "react"],
     letter_id: str | None = None,
     guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
     repo: str | None = None,
@@ -130,11 +140,12 @@ async def inbox_write(
     version: str | None = None,
     text_ids: list[str] | None = None,
     taken_at: Annotated[float, Field(allow_inf_nan=False)] | None = None,
-) -> PostReceipt | SendReceipt | PagedReceipt | Letter | Envelope:
+    emoji: str | None = None,
+) -> PostReceipt | SendReceipt | PagedReceipt | Letter | Envelope | str:
     progress = progress_sender(ctx)
     place = chat_folder(ctx.launch) / repo if repo is not None else None
 
-    def write(post: PostClient) -> PostReceipt | SendReceipt | Letter | Envelope:
+    def write(post: PostClient) -> PostReceipt | SendReceipt | Letter | Envelope | str:
         folder = chat_folder(ctx.launch)
         if action in ("send", "answer", "tell_topics"):
             if not text.strip() and not files:
@@ -159,13 +170,11 @@ async def inbox_write(
             return post.send(destination, text, paths, message_id, letter_id if action == "answer" else None)
         if not letter_id:
             raise PostError("Use the letter ID from inbox")
-        if action == "take":
-            return post.take(letter_id)
-        if action == "done":
-            return post.change(letter_id, "done", {"note": note})
-        if taken_at is None:
-            raise PostError("Put back needs the letter's taken_at")
-        return post.change(letter_id, "put-back", {"taken_at": taken_at})
+        if action == "react":
+            assert emoji is not None  # Required by action validation.
+            post.react(letter_id, emoji)
+            return "Sent."
+        return change_letter(post, action, letter_id, note, taken_at)
 
     result = await finish_in_thread(lambda: with_post(ctx, write))
     if isinstance(result, SendReceipt) and result.current is not None:

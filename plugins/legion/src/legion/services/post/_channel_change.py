@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from legion.services.post._error import PostError
+from legion.services.post._menu_change import MenuChange
 from legion.services.post._topic_data import (
     Capabilities,
     Channel,
@@ -32,12 +33,14 @@ class ChannelChange(PostData):
     name: str | None = None
     mode: Mode | None = None
     capability: CapabilitySwitch | None = None
+    menu: MenuChange | None = None
     ends: frozenset[str | None] = frozenset()  # The topics that the owner agreed to delete or stop.
 
-    def apply(self, channel: Channel) -> Channel:
+    def apply(self, channel: Channel, at: float = 0) -> Channel:
         capabilities = channel.capabilities if self.capability is None else switched(channel.capabilities, self.capability)
         mode = self.mode or channel.mode
         # The mode follows when its capability goes. A mode that the owner asked for stays and is checked.
         if self.mode is None and capabilities.modes and mode not in capabilities.modes:
             mode = next(iter(capabilities.modes))
-        return channel.model_copy(update={"name": self.name or channel.name, "capabilities": capabilities, "mode": mode})
+        menu = channel.menu if self.menu is None else self.menu.apply(channel.menu, at)
+        return channel.model_copy(update={"name": self.name or channel.name, "capabilities": capabilities, "mode": mode, "menu": menu})

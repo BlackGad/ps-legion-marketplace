@@ -9,6 +9,7 @@ from typing import Protocol
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
+from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_post_data
@@ -33,10 +34,11 @@ class Work(Protocol):
 
 
 class ProgramDoor:
-    def __init__(self, post: Callable[[], Post], work: Work, notifications: ProgramEvents) -> None:
+    def __init__(self, post: Callable[[], Post], work: Work, notifications: ProgramEvents, replies: MenuReplies) -> None:
         self.post = post
         self.work = work
         self.notifications = notifications
+        self.replies = replies
         self.calls: dict[asyncio.Task[None], ProgramGrant] = {}
 
     def mount(self, app: FastAPI) -> None:
@@ -66,7 +68,9 @@ class ProgramDoor:
         def wanted() -> dict[str, object]:
             catalog = self.post().catalog
             config = catalog.configuration(channel)
+            menu = {"menu": config.shown_menu} if config.has_menu else {}
             return {
+                **menu,
                 "id": config.id,
                 "mode": config.mode,
                 "capabilities": config.capabilities,
@@ -79,10 +83,12 @@ class ProgramDoor:
         grant = self.grant(request)
         post = self.post()
         receipt: Submission[OutsideReceipt] | None = None
+        topic: str | None = None
 
         @contextmanager
         def begin(data: ProgramMessage) -> Iterator[Upload]:
-            nonlocal receipt
+            nonlocal receipt, topic
+            topic = data.topic
             message = OutsideMessage.model_validate(data.model_dump(exclude={"manifest"}))
             with post.channel.bring(grant.channel, message, data.manifest, grant=grant) as receipt:
                 yield receipt.upload
@@ -91,6 +97,8 @@ class ProgramDoor:
         await form.parse(self.work, partial(post.keys.verify, grant))
         assert receipt is not None
         assert receipt.receipt is not None
+        if receipt.receipt.action is not None:
+            self.replies.ask(MenuQuestion(grant.channel, topic, receipt.receipt.epoch, receipt.receipt.action))
         return receipt.receipt
 
     async def ready(self, request: Request) -> list[dict[str, object]]:

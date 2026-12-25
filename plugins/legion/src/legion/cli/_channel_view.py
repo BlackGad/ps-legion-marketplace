@@ -12,6 +12,7 @@ from legion.services.post import (
     CapabilitySwitch,
     ChannelOverview,
     Entry,
+    MenuAction,
     Topic,
     TopicCatalog,
     TopicStatus,
@@ -25,6 +26,7 @@ PURPOSE_HINTS = {
     "follow": ("Follow the work", "Guardians tell you what happens in a repository"),
     "leave": ("Leave messages", "You write, the letters wait for a repository"),
 }
+MENU_ACTIONS: dict[MenuAction, str] = {"status": "Status", "limits": "Limits", "inbox": "Inbox", "message": "Message"}
 LEGEND = "⇄ talk with a Guardian · → follow the work · ← leave messages"
 CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tuple[str, ...]], ...] = (
     ("To Legion", "incoming", ("text", "files", "menu")),
@@ -215,6 +217,8 @@ def change_text(entry: Entry) -> str:
     kind = entry.command.kind
     if kind == "mode_update":
         return f"switch to {entry.command.mode} mode"
+    if kind == "menu_update":
+        return "change the menu"
     if kind == "topic_delete":
         return f"delete topic {entry.command.topic}"  # The name is gone with the topic.
     words = {"topic_add": "add", "topic_update": "rename"}[kind]

@@ -111,6 +111,7 @@ def open_channels(stores: Stores, command: str, color: bool) -> None:
     from legion.cli._channels_page import ChannelsPage
     from legion.cli._connect_page import ConnectPage
     from legion.cli._key_page import KeyPage
+    from legion.cli._menu_item_page import MenuItemPage
     from legion.cli._repository_prompt import RepositoryPrompt
     from legion.cli._topic_page import TopicPage
     from legion.host._channel_client import ChannelClient
@@ -123,7 +124,7 @@ def open_channels(stores: Stores, command: str, color: bool) -> None:
         ChannelsPage(
             client,
             stores.guardians,
-            ChannelPage(client, stores.guardians, topic, key, color=color),
+            ChannelPage(client, stores.guardians, topic, MenuItemPage(client, color=color), key, color=color),
             topic,
             ConnectPage(client, key, topic, color=color),
             partial(_other_channels, stores, command),
