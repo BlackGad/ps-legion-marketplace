@@ -4,6 +4,7 @@ from unicodedata import category
 from legion.core._home import check_guardian_id
 
 DUTY_LIMIT = 120
+LAST_DUTY = "A Guardian needs at least one duty."
 
 
 def validate_name(name: str) -> None:
@@ -26,6 +27,6 @@ class Guardian:
         check_guardian_id(self.id)
         validate_name(self.name)
         if not self.duties:
-            raise ValueError("A Guardian needs at least one duty.")
+            raise ValueError(LAST_DUTY)
         for duty in self.duties:
             validate_duty(duty)
