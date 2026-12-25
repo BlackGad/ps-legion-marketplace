@@ -27,6 +27,7 @@ from legion.services.post import (
     PostError,
     Reader,
     Topic,
+    TopicStatus,
 )
 from legion.services.post import (
     Message as PostMessage,
@@ -643,3 +644,27 @@ def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastA
     response = owner.post("/channel/letters", files={"metadata": (None, body)}, headers=access)
     assert response.status_code == 400
     assert response.json() == {"detail": "Invalid Post metadata"}
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+def test_a_yes_to_facts_from_two_moments_switches_no_orders_on(door: tuple[TestClient, FastAPI, MailStore], monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
+    owner, _, store = door
+    create(owner, _SETTINGS)
+    assert store.catalog.configuration("bridge").mode == "topics"
+    store.catalog.save_topic("bridge", Topic(name="bridge", purpose="talk", guardians=frozenset({"river"})))
+    read = store.catalog.topic_statuses
+
+    def changed_meanwhile(channel: str) -> list[TopicStatus]:
+        # Another window changes the mode directly before or after the topics are read.
+        early = read(channel)
+        assert owner.patch(f"{_OWNER}/bridge", json={"mode": "simple", "ends": ["talk"]}).status_code in (204, 409)
+        return early if moment == "after" else read(channel)
+
+    monkeypatch.setattr(store.catalog, "topic_statuses", changed_meanwhile)
+    [shown] = owner.get(_OWNER).json()
+    [topic] = [item for item in shown["topics"] if item["id"] is None]
+
+    answer = owner.put(f"{_OWNER}/bridge/orders", json={"revision": topic["revision"]})
+
+    assert answer.status_code == (409 if moment == "after" else 204)
+    assert shown["channel"]["mode"] == "simple"

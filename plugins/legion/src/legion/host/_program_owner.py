@@ -49,6 +49,8 @@ class ProgramOwner:
     def overviews(self) -> list[ChannelOverview]:
         post = self.post()
         channels = []
+        # The topics first: a yes to a channel that changes in between then names an old revision.
+        topics = {config.id: post.catalog.topic_statuses(config.id) for config in post.catalog.channel_list()}
         for config in post.catalog.channel_list():
             pending = post.outgoing.pending(config.id)
             history = post.outgoing.history(config.id)
@@ -58,7 +60,7 @@ class ProgramOwner:
                     channel=config,
                     state=key.state,
                     key_issued=key.issued,
-                    topics=post.catalog.topic_statuses(config.id),
+                    topics=topics.get(config.id, []),
                     waiting=[item for item in pending if item.kind == "message"],
                     failed=[item for item in history if item.result and item.result.status == "failed"],
                     unconfirmed=[item for item in history if item.result and item.result.status == "unconfirmed"],

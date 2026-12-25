@@ -12,7 +12,7 @@ from legion.services.post._topic_data import OrderAnswer, Topic
 _NOT_HELD = "This session does not hold this letter as unfinished work. Ask the owner before you act."
 _NOT_AN_ORDER = "This letter is not an order. Ask the owner before you act."
 _NOT_COVERED = "The topic does not allow this order for that repository. Ask the owner in a topic that does, or in this session."
-_NO_REPOSITORY = "Post does not know this folder as a repository. Ask the owner before you act."
+_NO_REPOSITORY = "Post does not know this folder. Ask the owner which repository to use."
 
 
 class OrderRights:
