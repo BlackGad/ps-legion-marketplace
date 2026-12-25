@@ -70,6 +70,22 @@ def test_owner_adds_an_item_and_writes_its_text(monkeypatch: pytest.MonkeyPatch,
     assert [(item.command, item.description, item.action, item.text) for item in items(channels)] == [("review", "Check the pull requests", "message", "Look at them all.")]
 
 
+def test_an_empty_field_says_what_is_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    connect(channels, client)
+
+    def write(screen: Screen) -> None:
+        screen.step(ENTER, "Add a menu item")
+        screen.step(DOWN * 2 + ENTER, "Command")
+        screen.step(ENTER, "Enter a command")
+        screen.step("review" + ENTER, "Description")
+        screen.step(ENTER, "Enter a description")
+        screen.press(ESC + ESC + ESC)
+
+    drive(monkeypatch, tmp_path, write)
+
+    assert items(channels) == []
+
+
 def test_a_reserved_command_has_its_own_action_and_no_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     connect(channels, client)
 
