@@ -33,21 +33,18 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
-    Mailbox,
-    MailStore,
-    Manifest,
-    OutsideMessage,
-    PostError,
-    Reader,
-    Topic,
-)
-from legion.services.post._inbox import Inbox
-from legion.services.post._inbox_models import (
+from legion.services.post.channels import OutsideMessage, Topic
+from legion.services.post.letters import (
+    Inbox,
     InboxChanged,
     InboxListing,
     InboxRequest,
     InboxSelection,
+    Mailbox,
+    MailStore,
+    Manifest,
+    PostError,
+    Reader,
 )
 from legion.services.stores import Stores
 from post_fixtures import caller, mailbox

@@ -112,7 +112,7 @@ def _status_problems(report: StatusReport) -> Cell:
 def _inbox_count(home: Path) -> Cell:
     from legion.reports._inbox_view import count_text
     from legion.host._post_client import PostClient, post_http
-    from legion.services.post._inbox_models import InboxListing, InboxRequest
+    from legion.services.post.letters import InboxListing, InboxRequest
 
     with post_http(1) as http:
         count = PostClient(http, home).inbox(InboxRequest(action="count"), InboxListing).total

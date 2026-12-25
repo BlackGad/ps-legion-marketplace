@@ -4,13 +4,8 @@ from pydantic import (
     SecretStr,
 )
 
-from legion.services.post import (
-    COMMAND_PATTERN,
-    Capabilities,
-    Manifest,
-    Mode,
-    PostData,
-)
+from legion.services.post.channels import Capabilities, COMMAND_PATTERN, Mode
+from legion.services.post.letters import Manifest, PostData
 
 
 class ProgramMessage(PostData):

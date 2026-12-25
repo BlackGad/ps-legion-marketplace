@@ -3,8 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from legion.core._home import resolve_directory
-from legion.services.post import Envelope, Post, Reader
-from legion.services.post._clean_text import short_name
+from legion.services.post.letters import Envelope, Post, Reader, short_name
 from legion.services.sessions._session import activity_text
 from legion.services.sessions._session_store import SessionStore
 

@@ -5,8 +5,8 @@ import sys
 import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import InitError, KeyringLocked, PasswordDeleteError
-from legion.services.post._safe import SafeLockedError, SafeMissingError
-from legion.services.post._system_safe import SystemSafe
+from legion.host._system_safe import SystemSafe
+from legion.services.post.channels import SafeLockedError, SafeMissingError
 
 
 if sys.platform != "win32":
@@ -59,7 +59,7 @@ def test_a_locked_and_a_missing_safe_are_told_apart(fault: Exception, expected: 
 _USE_THE_SAFE = """
 from uuid import uuid4
 
-from legion.services.post._system_safe import SystemSafe
+from legion.host._system_safe import SystemSafe
 
 safe = SystemSafe()
 reference = uuid4().hex

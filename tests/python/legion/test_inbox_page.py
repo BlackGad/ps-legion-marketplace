@@ -23,16 +23,17 @@ from legion.host._service_state import ServiceState
 from legion.mcp.server import call
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import OutsideMessage, Topic
+from legion.services.post.letters import (
+    InboxListing,
+    InboxRequest,
+    InboxRow,
     Mailbox,
     MailStore,
     Manifest,
-    OutsideMessage,
     PostError,
     Reader,
-    Topic,
 )
-from legion.services.post._inbox_models import InboxListing, InboxRequest, InboxRow
 from legion.services.stores import Stores
 from post_fixtures import caller, mailbox
 from prompt_toolkit.application import get_app_session

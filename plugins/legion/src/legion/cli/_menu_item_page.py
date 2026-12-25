@@ -22,13 +22,13 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.host._channel_client import ChannelClient
-from legion.services.post import (
-    COMMAND_PATTERN,
-    REPORT_ACTIONS,
+from legion.services.post.channels import (
     ChannelChange,
     ChannelOverview,
+    COMMAND_PATTERN,
     MenuChange,
     MenuItem,
+    REPORT_ACTIONS,
 )
 
 _TEXT_EXPLANATION = "Sent in your name when this is chosen. Empty sends the command itself."

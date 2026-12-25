@@ -13,7 +13,8 @@ from cli_runner import terminal
 from fastapi.testclient import TestClient
 from legion.cli._page_builders import open_channels
 from legion.host._channel_client import ChannelClient
-from legion.services.post import MailStore, Topic
+from legion.services.post.channels import Topic
+from legion.services.post.letters import MailStore
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput

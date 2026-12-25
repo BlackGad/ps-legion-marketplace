@@ -31,27 +31,23 @@ from legion.host._post_refusal import VERIFIED_GUARDIAN_REQUIRED, post_refusal
 from legion.host._post_submission import PostSubmission, Reaction, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
-from legion.services.post import (
+from legion.services.post.channels import Filters, OrderAnswer, SendReceipt
+from legion.services.post.letters import (
     Envelope,
-    Filters,
-    Letter,
-    Mailbox,
-    MailView,
-    OrderAnswer,
-    Post,
-    PostError,
-    Reader,
-    SendReceipt,
-    Submission,
-    Upload,
-)
-from legion.services.post._inbox import Inbox
-from legion.services.post._inbox_models import (
     ExpiringLetters,
+    Inbox,
     InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRequest,
+    Letter,
+    Mailbox,
+    MailView,
+    Post,
+    PostError,
+    Reader,
+    Submission,
+    Upload,
 )
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import current_guardian_launch

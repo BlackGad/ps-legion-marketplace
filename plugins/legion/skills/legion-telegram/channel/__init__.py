@@ -3,12 +3,14 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
-from legion.services.post import OutsideMessage, OutsideReceipt, Result
 from legion.services.post.skill import (
     Delivery,
     Identity,
     Incoming,
+    OutsideMessage,
+    OutsideReceipt,
     Refusal,
+    Result,
     Steps,
 )
 

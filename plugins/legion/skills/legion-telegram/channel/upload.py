@@ -5,8 +5,7 @@ from secrets import token_hex
 from typing import BinaryIO
 
 import httpx
-from legion.services.post import Part
-from legion.services.post.skill import Delivery
+from legion.services.post.skill import Delivery, Part
 
 
 @dataclass

@@ -7,25 +7,19 @@ from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
-from legion.services.post import (
+from legion.services.post.channels import (
     Capabilities,
     Channel,
     ChannelPost,
     Command,
-    Mailbox,
-    MailStore,
-    Manifest,
     Message,
     OutsideMessage,
     OutsideReceipt,
-    Part,
-    PostError,
-    Reader,
     Result,
     SendReceipt,
     Topic,
-    Upload,
 )
+from legion.services.post.letters import Mailbox, MailStore, Manifest, Part, PostError, Reader, Upload
 
 
 def test_design_routing_example(tmp_path: Path) -> None:

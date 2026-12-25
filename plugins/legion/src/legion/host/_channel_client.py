@@ -1,8 +1,16 @@
 from pathlib import Path
 
 from pydantic import TypeAdapter
-from legion.services.post._pair_data import PairPage
-from legion.services.post._skill_library import Kind
+from legion.services.post.channels import (
+    ChannelChange,
+    ChannelOverview,
+    Ends,
+    Kind,
+    Mode,
+    OrderConsent,
+    PairPage,
+    TopicChange,
+)
 
 from legion.host._post_client import PostClient
 from legion.host._program_data import (
@@ -11,14 +19,6 @@ from legion.host._program_data import (
     TestMessage,
 )
 from legion.host._service_folder import ServiceFolder
-from legion.services.post import (
-    ChannelChange,
-    ChannelOverview,
-    Ends,
-    Mode,
-    OrderConsent,
-    TopicChange,
-)
 
 CHANNELS = "/post/owner/channels"
 

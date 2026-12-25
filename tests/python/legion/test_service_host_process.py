@@ -17,7 +17,7 @@ from legion.core._process import end_tree
 from legion.core._stop_event import clear_stop, stop_all
 from legion.host._post_client import PostClient, post_http
 from legion.host._service_folder import ServiceFolder
-from legion.services.post import Mailbox
+from legion.services.post.letters import Mailbox
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import caller, mailbox
 from waiting import eventually
@@ -573,9 +573,9 @@ from legion.host._host import Host
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._server import ServerRunner
-from legion.services.post._system_safe import SystemSafe
+from legion.host._system_safe import SystemSafe
 from legion.host._service_folder import ServiceFolder
-from legion.services.post import MailStore
+from legion.services.post.letters import MailStore
 from legion.services.stores import Stores
 
 

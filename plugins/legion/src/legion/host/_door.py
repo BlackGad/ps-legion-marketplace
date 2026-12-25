@@ -1,9 +1,5 @@
 from collections.abc import Callable
 from time import monotonic
-from legion.host._skill_channels import SkillChannels
-from legion.services.post._safe import Safe
-from legion.services.post._skill_storage import SkillStorage
-from legion.services.post._skill_library import SkillLibrary
 
 from fastapi import FastAPI, Response
 
@@ -17,7 +13,9 @@ from legion.host._program_door import ProgramDoor
 from legion.host._program_events import ProgramEvents
 from legion.host._program_owner import ProgramOwner
 from legion.host._service_state import ServiceState
-from legion.services.post._inbox_models import InboxListing, InboxRequest
+from legion.host._skill_channels import SkillChannels
+from legion.services.post.channels import Safe, SkillLibrary, SkillStorage
+from legion.services.post.letters import InboxListing, InboxRequest
 
 
 def make_app(

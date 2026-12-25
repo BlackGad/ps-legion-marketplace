@@ -1,4 +1,4 @@
-from legion.services.post._safe import SafeMissingError
+from legion.services.post.channels import SafeMissingError
 
 
 class MissingSafe:

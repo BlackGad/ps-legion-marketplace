@@ -10,9 +10,7 @@ from zipfile import ZIP_STORED, ZipFile
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from legion.services.post import Part
-from legion.services.post._attachment import Attachment
-from legion.services.post._manifest import BLOCK_BYTES
+from legion.services.post.letters import Attachment, BLOCK_BYTES, Part
 
 
 class PostZip(StreamingResponse):

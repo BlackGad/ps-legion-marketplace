@@ -21,16 +21,8 @@ from legion.host._door import make_app
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._service_state import ServiceState
-from legion.services.post import (
-    Command,
-    Entry,
-    MailStore,
-    Manifest,
-    OutsideReceipt,
-    Part,
-    Result,
-)
-from legion.services.post._skill_library import SkillLibrary
+from legion.services.post.channels import Command, Entry, OutsideReceipt, Result, SkillLibrary
+from legion.services.post.letters import MailStore, Manifest, Part
 from legion.services.post.skill import (
     ChannelError,
     ChannelPart,

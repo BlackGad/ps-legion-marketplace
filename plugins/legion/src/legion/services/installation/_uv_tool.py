@@ -54,9 +54,7 @@ from legion.services.installation._installed_host import (
     REMOVE_SERVICE,
     InstalledHost,
 )
-from legion.services.post._error import PostError
-from legion.services.post._store_format import read_plugin_format
-from legion.services.post._store_summary import check_store_format
+from legion.services.post.letters import check_store_format, PostError, read_plugin_format
 
 UV_MISSING = "uv is missing. Ask the owner before installing it, then run the legion installer again."
 TOOL = "legion"

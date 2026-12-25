@@ -1,4 +1,4 @@
-from legion.services.post import Command, Result
+from legion.services.post.skill import Command, Result
 
 from .client import Client, RejectedError, UnchangedError, UnknownResultError
 from .state import Storage

@@ -15,18 +15,8 @@ from legion.host._post_metadata import read_post_data
 from legion.host._post_zip import PostZip
 from legion.host._program_data import ProgramMessage
 from legion.host._program_events import ProgramEvents
-from legion.services.post import (
-    Entry,
-    OutsideMessage,
-    OutsideReceipt,
-    Post,
-    PostError,
-    Result,
-    Submission,
-    Upload,
-)
-from legion.services.post._program_keys import ProgramGrant
-from legion.services.post._submission import Work
+from legion.services.post.channels import Entry, OutsideMessage, OutsideReceipt, ProgramGrant, Result
+from legion.services.post.letters import Post, PostError, Submission, Upload, Work
 
 
 class ProgramDoor:

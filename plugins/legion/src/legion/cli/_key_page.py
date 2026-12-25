@@ -12,7 +12,7 @@ from legion.console._page import Page
 from legion.core._home import resolve_directory
 from legion.host._channel_client import ChannelClient
 from legion.host._program_data import ProgramAccess
-from legion.services.post import PostError
+from legion.services.post.letters import PostError
 
 
 KEY_CHANGED = "The key was changed in another window."

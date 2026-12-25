@@ -10,8 +10,7 @@ from legion.console import (
 )
 from legion.core._text import safe_text
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post._inbox_models import InboxLetter, InboxListing, InboxRow
-from legion.services.post._mailbox import Mailbox
+from legion.services.post.letters import InboxLetter, InboxListing, InboxRow, Mailbox
 from legion.services.sessions._session import activity_text
 
 

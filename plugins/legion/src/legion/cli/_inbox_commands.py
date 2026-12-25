@@ -16,7 +16,7 @@ def inbox() -> None:
 def list_letters(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.reports._inbox import InboxReport
     from legion.host._post_client import PostClient, post_http
-    from legion.services.post._inbox_models import InboxListing, InboxRequest
+    from legion.services.post.letters import InboxListing, InboxRequest
     from legion.services.guardians._guardian_store import GuardianStore
 
     select_home(context, as_json=as_json)

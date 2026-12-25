@@ -9,7 +9,7 @@ from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch, session_launches, tool_hooks
 from legion.core._letter_notice import LETTER_POINTER
 from legion.host._letter_lines import LetterLines
-from legion.services.post import Mailbox
+from legion.services.post.letters import Mailbox
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 

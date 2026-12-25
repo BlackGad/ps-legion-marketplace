@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.services.post.skill import atomic_write_bytes
 from pydantic import BaseModel, Field
 
 

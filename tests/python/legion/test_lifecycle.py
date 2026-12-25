@@ -91,17 +91,8 @@ from legion.services.lifecycle import (
     _targets,
     _uninstall,
 )
-from legion.services.post import (
-    Capabilities,
-    Channel,
-    Mailbox,
-    MailStore,
-    Manifest,
-    Reader,
-    Topic,
-)
-from legion.services.post import Result as DeliveryResult
-from legion.services.post._store_format import STORE_FORMAT
+from legion.services.post.channels import Capabilities, Channel, Result as DeliveryResult, Topic
+from legion.services.post.letters import Mailbox, MailStore, Manifest, Reader, STORE_FORMAT
 from legion.services.workers import _container
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity

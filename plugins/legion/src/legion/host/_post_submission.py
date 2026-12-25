@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
-from legion.services.post import Mailbox, Manifest, Message
+from legion.services.post.channels import Message
+from legion.services.post.letters import Mailbox, Manifest
 
 
 class PostSubmission(BaseModel):

@@ -6,21 +6,17 @@ from typing import Any, Literal
 
 import pytest
 from legion.core._place import repository_root
-from legion.services.post import (
+from legion.services.post.channels import (
     Capabilities,
     CapabilitySwitch,
     ChannelChange,
-    MailStore,
-    Manifest,
     MenuChange,
     OutsideMessage,
     Pick,
-    PostError,
-    Reader,
     Topic,
     TopicChange,
 )
-from legion.services.post._inbox_models import InboxSelection
+from legion.services.post.letters import InboxSelection, MailStore, Manifest, PostError, Reader
 from test_post_topics import (
     Clock,
     TestChannel,

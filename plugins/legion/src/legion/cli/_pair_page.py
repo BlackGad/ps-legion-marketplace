@@ -12,9 +12,8 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
 from legion.reports._channel_view import CAPABILITY_GROUPS
-from legion.services.post import PostError
-from legion.services.post._pair_data import PairPage
-from legion.services.post._skill_library import Kind
+from legion.services.post.channels import Kind, PairPage
+from legion.services.post.letters import PostError
 
 
 class PairPageFlow:

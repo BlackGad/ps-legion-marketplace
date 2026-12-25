@@ -1,8 +1,7 @@
 import re
 
 import httpx
-from legion.core._http import system_certificates, system_proxy
-from legion.services.post.skill import KeyRefusedError
+from legion.services.post.skill import KeyRefusedError, system_certificates, system_proxy
 
 
 class BotTransport(httpx.AsyncBaseTransport):

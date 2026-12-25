@@ -1,7 +1,8 @@
 import re
 from functools import partial
 from legion.cli._pair_page import PairPageFlow
-from legion.services.post._skill_library import Kind
+from legion.services.post.channels import Capabilities, CapabilitySwitch, Kind, switched
+from legion.services.post.letters import PostError
 
 from legion.reports._channel_view import (
     capability_group,
@@ -23,12 +24,6 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.host._channel_client import ChannelClient
 from legion.host._program_data import NewProgram
-from legion.services.post import (
-    Capabilities,
-    CapabilitySwitch,
-    PostError,
-    switched,
-)
 
 _ID = re.compile(r"[a-z0-9-]{1,128}")
 _TITLE = "Connect a channel / "

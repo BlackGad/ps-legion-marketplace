@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from queue import SimpleQueue
 from threading import Event, Thread
 
-from legion.services.post import Post, ReportAction
+from legion.services.post.channels import ReportAction
+from legion.services.post.letters import Post
 
 
 @dataclass(frozen=True)

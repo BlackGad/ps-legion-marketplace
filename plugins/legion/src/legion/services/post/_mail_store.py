@@ -7,6 +7,8 @@ from pathlib import Path
 from time import time
 from typing import Literal, Self
 
+from ps.di import DI
+
 from legion.core._home import resolve_directory
 from legion.core._settings_io import finished_letter_days
 from legion.services.post._attachment import Attachment
@@ -28,6 +30,7 @@ from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._order_rights import OrderRights
 from legion.services.post._outgoing import Outgoing
 from legion.services.post._pack_files import PackFiles
+from legion.services.post._post import Post
 from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._reactions import Reactions
 from legion.services.post._reader import Reader
@@ -340,3 +343,20 @@ class MailStore:
         for letter_id in ids:
             self._files.release(letter_id)
         return bool(ids)
+
+
+def register_post(
+    container: DI,
+    home: Path,
+    session_exists: Callable[[str], bool],
+    *,
+    guardian_exists: Callable[[str], bool] = lambda _: True,
+    repository_root: Callable[[Path], Path] = resolve_directory,
+    letter_notice: LetterNotice = lambda *_: None,
+    entries_ready: Callable[[str], None] = lambda _: None,
+) -> None:
+    def open_post() -> Iterator[Post]:
+        with MailStore(home, session_exists=session_exists, guardian_exists=guardian_exists, repository_root=repository_root, letter_notice=letter_notice, entries_ready=entries_ready) as post:
+            yield post
+
+    container.register(Post).factory(open_post)

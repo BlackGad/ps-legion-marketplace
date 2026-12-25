@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from keyring.backend import KeyringBackend
 from keyring.errors import KeyringLocked
 
-from legion.services.post._safe import SafeLockedError, SafeMissingError
+from legion.services.post.channels import SafeLockedError, SafeMissingError
 
 # Name the system's own safe. Keyring could otherwise pick a plugin that writes a plain file.
 if sys.platform == "win32":

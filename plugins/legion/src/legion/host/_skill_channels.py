@@ -9,15 +9,21 @@ from fastapi import FastAPI, Request
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.host._post_door import PostDoor
 from legion.host._post_metadata import read_post_data
-from legion.services.post import PostError, ReportAction
-from legion.services.post._pair_data import PairPage, PairRequest
-from legion.services.post._pairing import Pairing
-from legion.services.post._skill_calls import problem
-from legion.services.post._topic_data import Binding
-from legion.services.post._safe import SafeLockedError
-from legion.services.post._skill_storage import CLEANUP_WARNING, SkillStorage
-from legion.services.post._skill_library import Kind, SkillLibrary
-from legion.services.post._skill_runner import SkillRunner
+from legion.services.post.channels import (
+    Binding,
+    CLEANUP_WARNING,
+    Kind,
+    Pairing,
+    PairPage,
+    PairRequest,
+    problem,
+    ReportAction,
+    SafeLockedError,
+    SkillLibrary,
+    SkillRunner,
+    SkillStorage,
+)
+from legion.services.post.letters import PostError
 
 
 async def stop_task(task: asyncio.Task[None]) -> None:

@@ -39,17 +39,17 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post import (
+from legion.services.post.channels import (
     CapabilitySwitch,
     ChannelChange,
     ChannelEnds,
     ChannelOverview,
     Mode,
-    PostError,
     TopicCatalog,
     TopicChange,
     TopicStatus,
 )
+from legion.services.post.letters import PostError
 
 _KEY_STATES = {"connected": "works", "waiting": "waiting for the program", "expired": "expired, change the key", "off": "no key"}
 

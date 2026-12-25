@@ -10,17 +10,16 @@ from legion.host._skill_channels import SkillChannels
 from legion.host._post_metadata import read_post_data
 from legion.host._program_data import NewProgram, TestMessage
 from legion.host._program_door import ProgramDoor
-from legion.services.post import (
+from legion.services.post.channels import (
     Channel,
     ChannelChange,
     ChannelOverview,
     Ends,
     IssuedKey,
     OrderConsent,
-    Post,
-    PostError,
     TopicChange,
 )
+from legion.services.post.letters import Post, PostError
 
 
 class ProgramOwner:
