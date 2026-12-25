@@ -25,7 +25,7 @@ class Pairing:
         self.request = request.model_copy(update={"answer": None})
         self.page = PairPage(session=uuid4().hex)
         self.clock = clock
-        self.expires = float("inf")
+        self.expires = clock() + 600  # A code starts them again. A closed window ends here.
         self.pending: asyncio.Future[str] | None = None
         self.key = key
         self.channel: Channel | None = None

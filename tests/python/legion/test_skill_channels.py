@@ -671,7 +671,7 @@ def test_names_and_code_lifetime(client: TestClient, lantern: Lantern) -> None:
     lantern.person = "  Alex  Smith " + "a" * 300
     session = client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern"}).json()["session"]
     poll(client, session, "ask")
-    lantern.now += 1201
+    lantern.now += 599
     response = client.post(PAIR, json={"action": "answer", "session": session, "answer": lantern.key})
     assert response.is_success
     page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
@@ -690,6 +690,15 @@ def test_cancel_change_resumes_same_folder(client: TestClient, lantern: Lantern)
     client.post(PAIR, json={"action": "cancel", "session": session})
     eventually(lambda: lantern.opened == 2, "old key resumed", timeout=4)
     assert lantern.folder == folder
+
+
+def test_a_change_whose_window_died_resumes(client: TestClient, lantern: Lantern) -> None:
+    connect(client, lantern)
+    eventually(lambda: lantern.opened == 1, "opened", timeout=4)
+    session = client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern", "replace": True}).json()["session"]
+    poll(client, session, "ask")
+    lantern.now += 600
+    eventually(lambda: lantern.opened == 2, "old key resumed", timeout=8)
 
 
 def test_refusals(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
@@ -896,9 +905,14 @@ def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app:
     file = next(tmp_path.rglob("part-1"))
     file.unlink()
     client.post(PAIR, json={"action": "cancel", "session": session})
-    eventually(lambda: "could not connect" in client.get(BASE).text, "damaged file", timeout=5)
+    eventually(lambda: any(item.result and item.result.status == "retry" for item in mail.outgoing.pending("fern")), "damaged file waits", timeout=5)
+    opened = lantern.opened
+    mail.outgoing.send_test("fern", None, "simple")
+    eventually(lambda: any(d.manifest and not d.files for d in lantern.sent), "next message sent", timeout=4)
     assert not client.get(BASE).json()[0]["unconfirmed"]
+    assert lantern.opened == opened
     file.write_bytes(b"a")
+    lantern.now += 6
     eventually(lambda: lantern.chunks == [b"a", b"a"], "retried after repair", timeout=6)
 
 

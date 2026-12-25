@@ -31,8 +31,6 @@ class SkillInbox:
             if not item.file_id or len(item.type) > 256 or key in item.type or key in item.display_name:
                 raise PostError("Invalid file details")
             remaining -= len(json.dumps({"file_id": item.file_id, "display_name": item.display_name, "type": item.type, "voice": item.voice}, ensure_ascii=False).encode())
-            if remaining < 0:
-                break
         if remaining < 0:
             raise PostError("Post metadata exceeds 64 MiB")
         return manifest

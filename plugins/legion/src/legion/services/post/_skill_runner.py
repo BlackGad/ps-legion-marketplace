@@ -15,6 +15,7 @@ from legion.services.post._topic_data import (
     Entry,
     OutsideReceipt,
     ReportAction,
+    Result,
 )
 from legion.services.post.skill import (
     ChannelPart,
@@ -109,9 +110,14 @@ class SkillRunner:
     async def send(self, part: ChannelPart, entry: Entry) -> None:
         outgoing = self.post.outgoing
         with ExitStack() as files:
-            delivery = await self.work(partial(self.prepare, entry, files))
-            if entry.kind == "message":
-                await self.work(partial(outgoing.hand_over, self.channel, entry.id))
+            try:
+                delivery = await self.work(partial(self.prepare, entry, files))
+                if entry.kind == "message":
+                    await self.work(partial(outgoing.hand_over, self.channel, entry.id))
+            except PostError:
+                # Only this entry waits, for example for a file that Legion cannot read now.
+                await self.work(partial(outgoing.record, self.channel, entry.id, Result(status="retry")))
+                return
             result = await call_part(part.send(delivery))
         await self.work(partial(outgoing.record, self.channel, entry.id, result))
         self.healthy()
