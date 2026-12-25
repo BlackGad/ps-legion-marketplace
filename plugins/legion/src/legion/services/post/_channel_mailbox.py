@@ -34,10 +34,6 @@ _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please s
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
 
 
-def source(channel: str) -> str:
-    return f"channel:{channel}"
-
-
 @dataclass(frozen=True)
 class Intake:
     prepared: PackManifest
@@ -255,7 +251,7 @@ class ChannelMailbox:
         insert_letter(
             db,
             letter_id=pack.id,
-            source=source(channel),
+            source="",
             source_session="",
             destination=destination,
             message_id=message.id,

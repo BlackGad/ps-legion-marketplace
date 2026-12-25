@@ -223,7 +223,7 @@ class TopicCatalog:
         if previous.mode != channel.mode and channel.mode == "simple":
             db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
             db.execute(
-                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = CASE WHEN outcome = 'pending' THEN 'failed' ELSE outcome END
+                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
                    WHERE channel = ? AND settled IS NULL AND kind = 'command' AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
                 [at, channel.id],
             )

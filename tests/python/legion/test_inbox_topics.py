@@ -3,20 +3,46 @@ from pathlib import Path
 import pytest
 from legion.core._home import settings_path
 from legion.services.post import (
+    Mailbox,
     MailStore,
     Manifest,
     OutsideMessage,
     PostError,
     Reader,
+    Result,
     Topic,
 )
 from legion.services.post._inbox_models import InboxSelection
+from test_post import send
 from test_post_topics import (
     Clock,
     TestChannel,
     add_channel,
     submit,
 )
+
+
+def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(tmp_path: Path) -> None:
+    river = Reader("river", "river-session", "river-chat")
+    stone = Reader("stone", "stone-session", "stone-chat")
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "example")
+        post.catalog.save_topic("example", Topic(id="talk", name="Build chat", purpose="talk", guardians=frozenset({"river"})))
+        channel = TestChannel(post.channel, "example")
+        channel.establish_topics()
+        letter_id = send(post, sender=stone, destination=Mailbox(guardian="river"))
+        post.take(river, letter_id)
+        reply_id = send(post, sender=river, destination=Mailbox(guardian="stone"), reply_to=letter_id)
+
+        assert submit(post, river, letter_id).status == "accepted"
+        [entry] = post.outgoing.ready("example")
+        post.outgoing.record("example", entry.id, Result(status="arrived", message_ids=["remote-message"]))
+        quote = channel.bring(OutsideMessage(id="quote", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="remote-message"))
+        assert quote.letter_id is not None
+        assert post.inbox_letter(quote.letter_id).envelope.reply_to == letter_id
+
+        assert [reply.letter_id for reply in post.inbox_envelopes(reply_to=letter_id)] == [reply_id]
 
 
 @pytest.mark.parametrize("gone", ["deleted", "time over"])

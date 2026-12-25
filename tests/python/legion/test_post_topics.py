@@ -185,6 +185,7 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         post.take(_RIVER, receipt.letter_id)
         post.react(_RIVER, receipt.letter_id, "👍")
         [reaction] = [entry for entry in outgoing.pending("chat") if entry.kind == "reaction"]
+        outgoing.record("chat", reaction.id, Result(status="retry", retry_at=clock.now + 10))
         post.react(_RIVER, receipt.letter_id, "🎉")
         [replacement] = [entry for entry in outgoing.pending("chat") if entry.kind == "reaction"]
         outgoing.record("chat", replacement.id, Result(status="failed", reason="rejected"))
@@ -762,6 +763,8 @@ def test_sent_again_stays_whatever_the_program_reports_late(tmp_path: Path) -> N
         clock.now += 3 * _DAY
         post.maintain()
         post.outgoing.resend("example", original.id)
+        with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
+            assert db.execute("SELECT failure_code FROM entries WHERE id = ?", [original.id]).fetchone() == ("expired",)
         post.outgoing.record("example", original.id, Result(status="unconfirmed"))
         post.outgoing.record("example", original.id, Result(status="failed"))
         assert [item for item in post.outgoing.history("example") if item.kind == "message"] == []

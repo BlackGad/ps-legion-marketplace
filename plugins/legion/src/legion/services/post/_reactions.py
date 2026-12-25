@@ -31,7 +31,7 @@ class Reactions:
             at = self.clock()
             topic = target.topic.id or ""
             db.execute(
-                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = CASE WHEN outcome = 'pending' THEN 'failed' ELSE outcome END
+                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
                    WHERE channel = ? AND topic = ? AND kind = 'reaction' AND guardian = ? AND reacts_to = ? AND settled IS NULL""",
                 [at, channel, topic, guardian, letter["message_id"]],
             )

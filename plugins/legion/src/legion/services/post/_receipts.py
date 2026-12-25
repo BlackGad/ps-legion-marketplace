@@ -11,7 +11,8 @@ RECEIPT_SECONDS = 3 * 24 * 60 * 60
 
 type ReceiptKind = Literal["letter", "topic", "channel"]
 
-# What stays of an accepted message: enough to answer a repeat, without its text or names.
+# A receipt keeps enough to answer a repeat without storing the message text.
+# Topic receipts also keep topic names.
 RECEIPTS_SCHEMA = (
     """CREATE TABLE receipts (
         kind TEXT NOT NULL CHECK(kind IN ('letter', 'topic', 'channel')),

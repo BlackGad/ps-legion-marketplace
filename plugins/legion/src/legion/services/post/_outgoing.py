@@ -385,7 +385,7 @@ class Outgoing:
         refused = db.execute("SELECT failure_code FROM entries WHERE id = ?", [entry_id]).fetchone()["failure_code"]
         if refused is not None:
             raise PostError(f"Not sent. {_FAILURE_TEXT[refused]}", code="conflict")
-        db.execute("UPDATE entries SET superseded = 'resent', failure_code = NULL WHERE id = ?", [row["id"]])
+        db.execute("UPDATE entries SET superseded = 'resent' WHERE id = ?", [row["id"]])
 
     def repeat_command(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
         channel = row["channel"]

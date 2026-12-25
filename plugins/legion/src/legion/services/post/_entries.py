@@ -66,7 +66,7 @@ class Entries:
         # A newer command replaces a waiting one about the same topic, mode or menu.
         topic = command.topic or ""
         db.execute(
-            """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = CASE WHEN outcome = 'pending' THEN 'failed' ELSE outcome END
+            """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
                WHERE channel = ? AND topic = ? AND menu = ? AND kind = 'command' AND settled IS NULL""",
             [at, channel, topic, command.kind == "menu_update"],
         )

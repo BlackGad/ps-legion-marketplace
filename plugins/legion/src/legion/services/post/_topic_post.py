@@ -134,18 +134,19 @@ class TopicPost:
                 db.execute("INSERT INTO outgoing_packs VALUES (?, ?)", [pack.id, pack.digest])
                 for item in targets:
                     topic = item.topic.id or ""
+                    is_reply = item == route
                     self.entries.insert(
                         db,
                         NewEntry(
-                            kind="reply" if item == route else "message",
+                            kind="reply" if is_reply else "message",
                             channel=item.channel.id,
                             topic=topic,
                             pack=pack.id,
                             guardian=reader.guardian,
                             session=reader.session,
                             repository=str(repository) if repository is not None else None,
-                            purpose=item.topic.purpose,
-                            text_id=item.text_id,
+                            purpose=None if is_reply else item.topic.purpose,
+                            text_id=None if is_reply else item.text_id,
                             message_id=message.id,
                             epoch=item.epoch,
                             needs_text=bool(manifest.text),

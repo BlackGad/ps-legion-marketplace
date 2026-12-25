@@ -24,7 +24,13 @@ TOPIC_SCHEMA = (
         due REAL NOT NULL, settled REAL, result_data TEXT,
         failure_code TEXT CHECK(failure_code IN ('expired', 'command_unsupported', 'topic_stopped', 'topic_changed',
             'message_unsupported', 'interrupted', 'pairing_changed')), handed INTEGER NOT NULL DEFAULT 0,
-        menu INTEGER GENERATED ALWAYS AS (json_extract(command, '$.kind') IS 'menu_update') VIRTUAL
+        menu INTEGER GENERATED ALWAYS AS (json_extract(command, '$.kind') IS 'menu_update') VIRTUAL,
+        CHECK((kind = 'command') = (command IS NOT NULL)),
+        CHECK((kind = 'reaction') = (emoji IS NOT NULL AND reacts_to IS NOT NULL)),
+        CHECK((kind IN ('command', 'reaction')) = (pack IS NULL)),
+        CHECK((outcome IN ('pending', 'retry')) = (settled IS NULL)),
+        CHECK(superseded IS NULL OR settled IS NOT NULL),
+        CHECK(failure_code IS NULL OR outcome IN ('failed', 'unconfirmed'))
     )""",
     "CREATE INDEX due_entries ON entries(channel, due) WHERE settled IS NULL",
     "CREATE INDEX entry_age ON entries(settled)",
