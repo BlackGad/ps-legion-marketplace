@@ -260,27 +260,24 @@ def test_a_long_list_comes_in_pages_with_the_version_last(post: MailStore, sessi
     assert names(sent) == ["topic-49"]
 
 
-def test_a_reply_after_a_changed_list_is_retried_unchanged(post: MailStore, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_reply_needs_no_list_version(post: MailStore, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     add_channel(post, "example")
     post.catalog.save_topic("example", Topic(id="talk", name="talk", purpose="talk", guardians=frozenset({"keeper"})))
     establish(post, "example")
     letter = TestChannel(post, "example").bring(OutsideMessage(id="q", writer="owner", place="paired", topic="talk", written_at=post.catalog.clock())).letter_id
     assert letter is not None
     session.data("inbox_write", action="take", letter_id=letter)
-    filters: Callable[..., Any] = post.topics.filters
+    add_topics(post, ("example", "late", "bills"))
 
-    def changed_after_reading(*arguments: Any) -> Any:
-        current = filters(*arguments)
-        add_topics(post, ("example", "late", "bills"))
-        monkeypatch.setattr(post.topics, "filters", filters)
-        return current
+    def unexpected_list(*_: Any) -> None:
+        pytest.fail("An answer must not ask for the topic list")
 
-    monkeypatch.setattr(post.topics, "filters", changed_after_reading)
+    monkeypatch.setattr(post.topics, "filters", unexpected_list)
     reply = {"action": "answer", "letter_id": letter, "text": "Done", "message_id": "reply-1"}
-    stale = session.data("inbox_write", **reply)
-    assert stale["status"] == "current"
-    assert "Retry answer" in stale["answer"]
-    assert names(session.data("inbox_write", **reply)) == ["talk"]
+    sent = session.data("inbox_write", **reply)
+    assert sent["status"] == "accepted"
+    assert names(sent) == ["talk"]
+    assert session.data("inbox_write", **reply) == sent
 
 
 def test_a_list_known_to_be_empty_says_nothing(session: Session) -> None:

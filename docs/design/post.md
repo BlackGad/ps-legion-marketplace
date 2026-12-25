@@ -85,7 +85,7 @@ Post knows the Guardian from the [session](guardians.md#the-session-id) that sen
 
 Free text cannot be compared by code. "Anything that is broken" fits "the build failed" only for someone who understands both. So the Guardian judges the text, and the ID carries its answer back to Post exactly.
 
-When the owner writes a text for a topic, Post gives it a random ID, such as `4f1c`. The [context](guardians.md#how-the-context-is-built) lists the texts that this Guardian may use in this place, each with its ID, and the version of the list. With each message the Guardian names that version and every ID that fits, or none.
+When the owner writes a text for a topic, Post gives it a random ID, such as `4f1c`. The [context](guardians.md#how-the-context-is-built) lists the texts that this Guardian may use in this place, each with its ID, and the version of the list. For news the Guardian names that version and every ID that fits, or none.
 
 ```mermaid
 sequenceDiagram
@@ -151,7 +151,7 @@ A reply goes back the way the letter came:
 | Another Guardian | That Guardian, through the letter door |
 | A topic for leaving messages | Nowhere. That topic only takes messages in |
 
-The repository that the reply is about does not matter: who asks about blog in the shop topic gets the reply there. A reply through the topic door reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
+The repository that the reply is about does not matter: who asks about blog in the shop topic gets the reply there. A reply uses the letter ID to reach its source.
 
 Without a way back, Post sends nothing and tells the session. The session can write what it did in the [note of the letter](#the-life-of-a-letter) or tell the owner with an ordinary message.
 
@@ -479,7 +479,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and, when it is false, `answer` |
 | `POST /post/letters/{letter_id}/emoji` | Put the `emoji` of the JSON body on a letter from a channel. Returns no content |
 | `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
-| `POST /post/messages` | Send for topic routing. The multipart metadata is `id`, `version`, `manifest`, and optionally `repository`, `text_ids` and `reply_to`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
+| `POST /post/messages` | Send for topic routing. The multipart metadata includes `id` and `manifest`. An answer includes `reply_to`. News includes `version` and can include `repository` and `text_ids`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
 
 ## Connecting a channel
 

@@ -167,9 +167,15 @@ class FailedEmoji(PostData):
 class Message(PostData):
     id: str = Field(min_length=1, max_length=256)
     repository: Path | None = None
-    version: str
+    version: str | None = None
     text_ids: frozenset[str] = frozenset()
     reply_to: str | None = None
+
+    @model_validator(mode="after")
+    def version_for_news(self) -> "Message":
+        if self.reply_to is None and self.version is None:
+            raise ValueError("A new topic message needs the list version")
+        return self
 
 
 class ReceiptFields(PostData):

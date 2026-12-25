@@ -132,8 +132,8 @@ def submit(
     manifest: Manifest | None = None,
     data: bytes | None = None,
 ) -> SendReceipt:
-    current = post.topics.filters(reader, repository)
-    message = Message(id=message_id, repository=repository, version=current.version, reply_to=reply_to)
+    version = post.topics.filters(reader, repository).version if reply_to is None else None
+    message = Message(id=message_id, repository=repository, version=version, reply_to=reply_to)
     with post.topics.send(reader, message, manifest or Manifest(text="Work")) as submitted:
         if data is not None:
             write_part(submitted.upload, data)

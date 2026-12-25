@@ -104,25 +104,27 @@ class TopicPost:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
             topics = self.catalog.refresh(db, addresses)
-            reachable = self.reachable(topics, addresses, reader, repository)
-            current = self.current(db, reader, repository, reachable)
-            counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed, "size_limits": current.size_limits}
-            if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                if message.reply_to is None:
-                    answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
-                else:
-                    answer = "Nothing sent. Retry answer with the same letter_id, message_id and content."
-                return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
+            totals = self.outgoing.counts(db, reader.guardian)
+            counts: ReceiptCounts = {
+                "failed": totals.get("failed", 0),
+                "unconfirmed": totals.get("unconfirmed", 0),
+                "size_limits": self.outgoing.size_limits(db, reader.guardian),
+            }
             route = None
-            if message.reply_to is not None:
+            if message.reply_to is None:
+                reachable = self.reachable(topics, addresses, reader, repository)
+                current = self.current(db, reader, repository, reachable)
+                if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
+                    answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
+                    return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
+                targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
+            else:
                 route = self.way_back(db, reader, message.reply_to, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
                 if not carries(route.channel.capabilities.outgoing, manifest):
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="The reply topic cannot carry this message.", **counts)
-            targets = [item for item in reachable if (item.text_id is None and route is None) or item.text_id in message.text_ids]
-            if route is not None and route not in targets:
-                targets.insert(0, route)
+                targets = [route]
             skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
             targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
             receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)

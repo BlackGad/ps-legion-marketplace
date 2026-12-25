@@ -167,11 +167,11 @@ class PostClient:
 
     def send_topics(
         self,
-        version: str,
         text: str,
         files: list[Path],
         message_id: str | None,
         *,
+        version: str | None = None,
         repository: Path | None = None,
         text_ids: frozenset[str] = frozenset(),
         reply_to: str | None = None,
@@ -253,7 +253,7 @@ def attachment_part(path: Path, part_id: str) -> Part:
 
 def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission, paths: list[Path]) -> Iterator[bytes]:
     yield f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode("ascii")
-    yield submission.model_dump_json().encode()
+    yield submission.model_dump_json(exclude_none=True).encode()
     for part, path in zip(submission.manifest.parts, paths, strict=True):
         yield f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part.part_id}"; filename="attachment"\r\n\r\n'.encode("ascii")
         try:

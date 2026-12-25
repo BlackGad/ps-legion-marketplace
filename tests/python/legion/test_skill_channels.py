@@ -526,7 +526,7 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     assert stored.digest == part.digest
     assert stored.display_name
     assert len(stored.display_name) <= 256
-    message = Message(id="reply", version=mail.topics.filters(reader, None).version, reply_to=letter.letter_id)
+    message = Message(id="reply", reply_to=letter.letter_id)
     with mail.topics.send(reader, message, Manifest(text="Hi", parts=[part])) as outgoing:
         outgoing.upload.start("f")
         outgoing.upload.write(payload)
