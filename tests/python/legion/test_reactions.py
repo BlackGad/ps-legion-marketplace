@@ -111,6 +111,17 @@ def test_only_the_guardian_that_put_a_failed_emoji_reads_the_letter_and_why(clie
     assert "Emoji" not in summary(client, other)
 
 
+def test_a_failed_emoji_without_a_reason_is_a_whole_sentence(client: TestClient, keeper: dict[str, str]) -> None:
+    access = connect(client)
+    letter = arrive(client, access)
+    assert react(client, keeper, letter, "🦄").status_code == 204
+    [entry] = client.get(_ENTRIES, headers=access).json()
+
+    report(client, access, entry["id"], "failed")
+
+    assert f"Emoji 🦄 on letter {letter} failed." in summary(client, keeper)
+
+
 def test_an_emoji_that_legion_gave_up_is_named_and_a_replaced_one_is_not(client: TestClient, keeper: dict[str, str]) -> None:
     access = connect(client)
     letter = arrive(client, access)
