@@ -18,11 +18,11 @@
 ## Rules
 
 - Only a private chat between the owner and the bot can be paired. In a group, others could read what Legion sends. The part of the chat outside all topics counts as one topic.
-- A corrected message changes nothing in Legion. The bot answers "send it as a new message".
+- A corrected message changes nothing in Legion. The part returns a refusal. Only the paired owner gets "Send it as a new message".
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault it is read again.
 - A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md).
-- Telegram gives a bot files up to 20 MB and takes files up to 50 MB. The part knows these limits. It tells the owner in Telegram, or answers `failed` with the limit to a Guardian.
-- A text over 4,096 characters is split into several messages.
+- Telegram gives a bot files up to 20 MB and takes files up to 50 MB. The part knows these limits. It brings a refusal for an oversized incoming file. For an oversized outgoing file it returns `failed` with `max_bytes` for the Guardian.
+- A text over 4,096 characters is split into several messages. The part records every message ID and does not repeat a partially sent text.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 
 ## Commands
