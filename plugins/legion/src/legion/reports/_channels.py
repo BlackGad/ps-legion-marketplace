@@ -1,9 +1,9 @@
 from pathlib import Path
 
-from legion.cli._channel_view import LEGEND, channel_rows
-from legion.cli._inbox_view import guardian_names
-from legion.cli._roster_view import channel_list_piece
-from legion.cli.reports._report import Reading, report_errors
+from legion.reports._channel_view import LEGEND, channel_rows
+from legion.reports._inbox_view import guardian_names
+from legion.reports._roster_view import channel_list_piece
+from legion.reports._report import Reading, report_errors
 from legion.console import (
     Cell,
     Lines,

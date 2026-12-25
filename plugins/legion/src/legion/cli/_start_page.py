@@ -5,8 +5,8 @@ from functools import partial
 from legion.cli._page_actions import PageActions
 from legion.cli._previews import Previews
 from legion.cli._session_actions import SessionActions
-from legion.cli._session_view import session_list_view
-from legion.cli.reports._sessions import SessionsReport
+from legion.reports._session_view import session_list_view
+from legion.reports._sessions import SessionsReport
 from legion.console import Action, Cell
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page

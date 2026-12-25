@@ -3,7 +3,7 @@ from collections.abc import Callable
 from functools import partial
 from uuid import uuid4
 
-from legion.cli._channel_view import MENU_ACTIONS, field
+from legion.reports._channel_view import MENU_ACTIONS, field
 from legion.cli._page_helpers import (
     PageStep,
     attempt,

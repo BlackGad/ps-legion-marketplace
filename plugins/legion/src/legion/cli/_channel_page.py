@@ -1,7 +1,7 @@
 from functools import partial
 from uuid import uuid4
 
-from legion.cli._channel_view import (
+from legion.reports._channel_view import (
     MENU_ACTIONS,
     can_receive,
     capability_group,
@@ -17,7 +17,7 @@ from legion.cli._channel_view import (
     target_cell,
     topic_label,
 )
-from legion.cli._inbox_view import guardian_names
+from legion.reports._inbox_view import guardian_names
 from legion.cli._key_page import KeyPage
 from legion.cli._menu_item_page import MenuItemPage
 from legion.cli._page_helpers import (

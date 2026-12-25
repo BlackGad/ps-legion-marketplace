@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._report import Reading, report_errors
+from legion.reports._report import Reading, report_errors
 from legion.services.stores import Stores
 
 if TYPE_CHECKING:
@@ -22,6 +22,6 @@ class GuardiansReport:
             return Reading(guardian_rows(self.stores))
 
     def view(self, reading: Reading[list[GuardianRow]]) -> View:
-        from legion.cli._guardian_view import guardian_view
+        from legion.reports._guardian_view import guardian_view
 
         return guardian_view(reading.data, legion=self.command)

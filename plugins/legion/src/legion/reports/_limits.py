@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._report import Reading, report_errors
+from legion.reports._report import Reading, report_errors
 
 if TYPE_CHECKING:
     from legion.console import Cell, View
@@ -49,12 +49,12 @@ class LimitsReport:
             return Reading(limits(self.home, accounts, progress=self.progress, remote_probe=probe_worker_account))
 
     def capacity(self) -> dict[str, Cell]:
-        from legion.cli._limits_view import remaining_capacity_cell
+        from legion.reports._limits_view import remaining_capacity_cell
 
         return {item.account: remaining_capacity_cell(item) for item in self.read().data}
 
     def view(self, reading: Reading[list[AccountLimits]]) -> View:
-        from legion.cli._limits_view import limits_details_view, limits_view
+        from legion.reports._limits_view import limits_details_view, limits_view
         from legion.console import Lines, View
         from legion.core._home import legion_home
         from legion.core._launch_record import LAUNCH_ID, read_launch_account

@@ -3,10 +3,10 @@ from io import StringIO
 
 from pydantic import BaseModel
 
-from legion.cli.reports._inbox import InboxReport
-from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._report import Report
-from legion.cli.reports._status import StatusReport
+from legion.reports._inbox import InboxReport
+from legion.reports._limits import LimitsReport
+from legion.reports._report import Report
+from legion.reports._status import StatusReport
 from legion.console import Renderer, View
 from legion.services.post import ReportAction
 from legion.services.post._inbox_models import InboxListing

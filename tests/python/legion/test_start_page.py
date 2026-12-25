@@ -9,10 +9,10 @@ from typing import cast
 
 import pytest
 from cli_runner import run, terminal
-from legion.cli._limits_view import remaining_capacity_cell
+from legion.reports._limits_view import remaining_capacity_cell
 from legion.cli._page_builders import start_page
 from legion.cli._status_page import StatusPage
-from legion.cli.reports._status import StatusReport as StatusPageReport
+from legion.reports._status import StatusReport as StatusPageReport
 from legion.console import (
     Action,
     Cell,

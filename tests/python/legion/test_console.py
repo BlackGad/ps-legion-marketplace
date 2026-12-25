@@ -3,9 +3,9 @@ from io import StringIO
 from typing import Literal
 
 import pytest
-from legion.cli._guardian_view import guardian_view
-from legion.cli._limits_view import limits_view
-from legion.cli._name_cells import account_cell, account_tools
+from legion.reports._guardian_view import guardian_view
+from legion.reports._limits_view import limits_view
+from legion.reports._name_cells import account_cell, account_tools
 from legion.console import (
     Cell,
     Facts,

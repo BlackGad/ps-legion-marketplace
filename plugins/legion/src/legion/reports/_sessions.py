@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from legion.cli.reports._report import Reading
+from legion.reports._report import Reading
 from legion.services.stores import Stores
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ class SessionsReport:
         return Reading(session_rows(warnings.append, stores=self.stores), warnings=warnings)
 
     def view(self, reading: Reading[list[SessionRow]]) -> View:
-        from legion.cli._session_view import session_view
+        from legion.reports._session_view import session_view
         from legion.console import View
 
         return session_view(reading.data, legion=self.command) if reading.data or not reading.warnings else View([])

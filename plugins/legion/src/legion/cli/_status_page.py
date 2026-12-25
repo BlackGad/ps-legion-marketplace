@@ -5,8 +5,8 @@ from functools import partial
 import click
 
 from legion.cli._status_commands import service_register_question
-from legion.cli._status_view import issue_action, status_groups, status_title
-from legion.cli.reports._status import StatusReport
+from legion.reports._status_view import issue_action, status_groups, status_title
+from legion.reports._status import StatusReport
 from legion.console import (
     Action,
     Cell,

@@ -3,7 +3,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from legion.cli.reports._limits import LimitsReport
+from legion.reports._limits import LimitsReport
 from legion.core._home import checked_home
 from legion.mcp._threading import finish_in_thread
 from legion.services.limits import AccountLimits

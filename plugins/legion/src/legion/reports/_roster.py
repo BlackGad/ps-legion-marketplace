@@ -2,7 +2,7 @@ from collections.abc import Callable
 
 from pydantic import BaseModel
 
-from legion.cli.reports._report import Reading
+from legion.reports._report import Reading
 from legion.console import ListPiece, Section, View
 
 

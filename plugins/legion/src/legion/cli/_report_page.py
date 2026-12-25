@@ -1,7 +1,7 @@
 from concurrent.futures import Future
 
 from legion.cli._report_output import ReportOutput
-from legion.cli.reports._report import Report
+from legion.reports._report import Report
 from legion.console import Section, View
 from legion.console._page import Page
 

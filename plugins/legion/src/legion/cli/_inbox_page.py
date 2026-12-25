@@ -7,7 +7,7 @@ from functools import partial
 from typing import Literal
 
 from legion.cli._inbox_files import InboxFiles
-from legion.cli._inbox_view import (
+from legion.reports._inbox_view import (
     columns,
     file_size,
     guardian_name,

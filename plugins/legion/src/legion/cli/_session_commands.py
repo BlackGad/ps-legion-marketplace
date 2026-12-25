@@ -12,7 +12,7 @@ def session() -> None:
 @session.command("list", help="List sessions by last use, with pinned sessions first")
 @report_options("Print session rows as JSON.")
 def session_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._sessions import SessionsReport
+    from legion.reports._sessions import SessionsReport
 
     select_home(context, as_json=as_json)
     stores = command_stores(context)

@@ -1,6 +1,6 @@
 import re
 
-from legion.cli._channel_view import (
+from legion.reports._channel_view import (
     capability_group,
     carried_purposes,
     field,

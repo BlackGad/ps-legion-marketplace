@@ -16,7 +16,7 @@ from filelock import FileLock
 from legion.cli import main
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
-from legion.cli.reports._status import StatusReport
+from legion.reports._status import StatusReport
 from legion.host import _container
 from legion.host._health import Health
 from legion.host._host_client import HostClient

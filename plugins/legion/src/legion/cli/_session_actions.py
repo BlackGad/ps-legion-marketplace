@@ -4,10 +4,10 @@ from functools import partial
 from threading import Thread
 
 from legion.cli._launch_refused import LaunchRefused
-from legion.cli._name_cells import account_cell, account_tools
-from legion.cli._session_view import SESSION_COLUMNS, earlier_account_cells, session_cells
-from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._report import ReportError
+from legion.reports._name_cells import account_cell, account_tools
+from legion.reports._session_view import SESSION_COLUMNS, earlier_account_cells, session_cells
+from legion.reports._limits import LimitsReport
+from legion.reports._report import ReportError
 from legion.console import (
     Action,
     Cell,

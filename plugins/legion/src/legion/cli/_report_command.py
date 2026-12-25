@@ -7,7 +7,7 @@ import click
 from legion.cli._output_options import no_color_option, width_option
 
 if TYPE_CHECKING:
-    from legion.cli.reports._report import Report
+    from legion.reports._report import Report
 
 
 def report_options(json_help: str, *, history: bool = False) -> Callable[[Callable[..., None]], Callable[..., None]]:

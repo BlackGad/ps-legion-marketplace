@@ -1,4 +1,4 @@
-from legion.cli._name_cells import account_cell, account_tools
+from legion.reports._name_cells import account_cell, account_tools
 from legion.console import Cell, ListPiece
 from legion.core._output import NO_ACCOUNTS
 from legion.services.channels._status import ChannelStatus

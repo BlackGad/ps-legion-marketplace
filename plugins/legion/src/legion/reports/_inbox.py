@@ -1,8 +1,8 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from legion.cli._inbox_view import guardian_names, inbox_view
-from legion.cli.reports._report import Reading, report_errors
+from legion.reports._inbox_view import guardian_names, inbox_view
+from legion.reports._report import Reading, report_errors
 from legion.console import View
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import PostError
