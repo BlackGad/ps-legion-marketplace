@@ -22,11 +22,6 @@ from legion.services.post._topic_data import (
 )
 from legion.services.post._topics import Topics
 
-_SETTLED = "FROM entries WHERE guardian = ? AND settled IS NOT NULL AND superseded IS NULL"
-_RECEIPT_COUNTS = f"""SELECT count(*) FILTER (WHERE outcome = 'failed') AS failed,
-                             count(*) FILTER (WHERE outcome = 'unconfirmed') AS unconfirmed
-                      {_SETTLED} AND outcome IN ('failed', 'unconfirmed')"""
-
 
 class ReceiptCounts(TypedDict):
     failed: int
@@ -57,22 +52,23 @@ class History:
 
     @staticmethod
     def counts(db: sqlite3.Connection, guardian: str) -> ReceiptCounts:
-        row = db.execute(_RECEIPT_COUNTS, [guardian]).fetchone()
+        row = db.execute(
+            """SELECT count(*) FILTER (WHERE outcome = 'failed') AS failed,
+                      count(*) FILTER (WHERE outcome = 'unconfirmed') AS unconfirmed
+               FROM entries WHERE guardian = ? AND settled IS NOT NULL AND superseded IS NULL""",
+            [guardian],
+        ).fetchone()
         return {"failed": row["failed"], "unconfirmed": row["unconfirmed"]}
 
     @staticmethod
     def recent(db: sqlite3.Connection, guardian: str) -> list[sqlite3.Row]:
         return db.execute(
-            f"""WITH counts AS ({_RECEIPT_COUNTS}), recent AS (
-                   SELECT rowid, * {_SETTLED} AND outcome = 'failed'
-                   ORDER BY settled DESC, rowid DESC LIMIT 5
-               )
-               SELECT counts.*, recent.*, outgoing_packs.digest,
-                      (SELECT letter_id FROM letters WHERE recent.reacts_to IS NOT NULL AND source_channel = recent.channel AND message_id = recent.reacts_to
-                       ORDER BY sequence DESC LIMIT 1) AS letter_id
-               FROM counts LEFT JOIN recent ON TRUE LEFT JOIN outgoing_packs ON outgoing_packs.id = recent.pack
-               ORDER BY recent.settled DESC, recent.rowid DESC""",  # noqa: S608 - Only fixed SQL clauses are interpolated.
-            [guardian, guardian],
+            """SELECT entries.*, outgoing_packs.digest, letters.letter_id FROM entries
+               LEFT JOIN outgoing_packs ON outgoing_packs.id = entries.pack
+               LEFT JOIN letters ON letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
+               WHERE entries.guardian = ? AND entries.settled IS NOT NULL AND entries.outcome = 'failed' AND entries.superseded IS NULL
+               ORDER BY entries.settled DESC, entries.rowid DESC LIMIT 5""",
+            [guardian],
         ).fetchall()
 
     def failures(self, rows: list[sqlite3.Row]) -> list[FailedMessage]:

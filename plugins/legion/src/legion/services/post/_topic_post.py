@@ -42,20 +42,16 @@ class TopicPost:
         repository = self.topics.repository(place)
         with self.index.connection(wait=wait) as db:
             topics = self.topics.saved(db)
-            recent = self.history.recent(db, reader.guardian)
-        return self._listing(reader, repository, recent, self.reachable(topics, self.topics.addresses_of(topics), reader, repository))
+            counts, recent = self.history.counts(db, reader.guardian), self.history.recent(db, reader.guardian)
+        return self.current(reader, repository, counts, self.reachable(topics, self.topics.addresses_of(topics), reader, repository), failures=self.history.failures(recent))
 
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.topics.repository(place)
         addresses = self.topics.addresses()
         with self.index.transaction() as db:
             topics = self.topics.refresh(db, addresses)
-            recent = self.history.recent(db, reader.guardian)
-        return self._listing(reader, repository, recent, self.reachable(topics, addresses, reader, repository))
-
-    def _listing(self, reader: Reader, repository: Path | None, recent: list[sqlite3.Row], topics: list[SavedTopic]) -> Filters:
-        counts = ReceiptCounts(failed=recent[0]["failed"], unconfirmed=recent[0]["unconfirmed"])
-        return self.current(reader, repository, counts, topics, failures=self.history.failures(recent) if counts["failed"] else [])
+            counts, recent = self.history.counts(db, reader.guardian), self.history.recent(db, reader.guardian)
+        return self.current(reader, repository, counts, self.reachable(topics, addresses, reader, repository), failures=self.history.failures(recent))
 
     def reachable(self, topics: list[SavedTopic], addresses: Addresses, reader: Reader, repository: Path | None) -> list[SavedTopic]:
         return [
