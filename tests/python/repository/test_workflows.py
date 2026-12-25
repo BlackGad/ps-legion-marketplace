@@ -98,7 +98,7 @@ def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
     python = jobs["python"]
     assert "os: [ubuntu-24.04, macos-15, windows-2025]" in python
     assert "fail-fast: false" in python
-    assert "timeout-minutes: 15" in python
+    assert "timeout-minutes: 20" in python
     assert "python-version: '>=3.12.4,<3.13'" in python
     assert "run: uv run --no-project python tools/check.py -n 2" in python
     assert "name: python-${{ runner.os }}" in python
