@@ -44,6 +44,7 @@ from legion.services.post import (
     PostError,
     TopicChange,
     TopicStatus,
+    orders_count_note,
 )
 
 _TEXTS = {
@@ -283,7 +284,9 @@ class TopicPage:
                     return PageStep(str(error))
                 note = str(error)  # The box comes again with what the topic is now.
                 continue
-            return PageStep("Orders are on.")
+            allowed = self._find(channel_id, topic_id)
+            since = f" {orders_count_note(allowed.orders_at)}" if allowed and allowed.orders_at is not None else ""
+            return PageStep(f"Orders are on.{since}")
 
     def withdraw_orders(self, channel_id: str, topic_id: str | None) -> PageStep:
         # The page reads the topic again and says what it finds.

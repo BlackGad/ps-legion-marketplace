@@ -38,6 +38,7 @@ class TopicStatus(Topic):
     reason: str | None
     command_waiting: bool
     orders: bool = False  # The owner can give orders here.
+    orders_at: float | None = None  # When the owner allowed it.
     revision: str = ""  # Changes with anything that the owner is shown before allowing orders.
 
 
@@ -91,7 +92,9 @@ class TopicCatalog:
                     reason = "The Guardian or repository is unavailable"
                 command_waiting = (item.topic.id or "") in waiting
                 orders = item.orders_id is not None
-                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=command_waiting, orders=orders, revision=item.revision))
+                allowed_at = item.orders_at if orders else None
+                status = TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=command_waiting, orders=orders, orders_at=allowed_at, revision=item.revision)
+                statuses.append(status)
             return statuses
 
     def repository(self, path: Path | None) -> Path | None:

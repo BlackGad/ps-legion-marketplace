@@ -673,9 +673,9 @@ Each right has its own ID, and Post records it with each order that arrives. An 
 - after the last change of the chosen menu item,
 - less than three days before the arrival.
 
-A stated time more than a minute ahead of Post gives no order. So a repeat that Post no longer recognises is never a second order. A message that misses any of this is the owner's word.
+A stated time more than a minute ahead of Post gives no order. So a repeat that Post no longer recognises is never a second order. A message that misses any of this is the owner's word. So messages count from a minute after the switch, and the page says from which time.
 
-**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
+**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. For the owner's word without a right, the answer asks the owner to write it again when Orders is on for that topic now. Post allows the action when all of these are true:
 
 - This session has [taken the letter](#the-life-of-a-letter) and it is not done.
 - The letter is still an order. Its original right is still alive and belongs to this session's Guardian.

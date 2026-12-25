@@ -1,4 +1,6 @@
+import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -25,6 +27,12 @@ MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
 CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
+
+
+def orders_count_note(allowed_at: float) -> str:
+    # From which minute a message counts as an order, by the rule of `SavedTopic.order_right`.
+    minute = math.ceil((allowed_at + CLOCK_SECONDS) / 60) * 60
+    return f"Messages written from {datetime.fromtimestamp(minute, UTC).astimezone():%H:%M} count."
 
 
 class PostData(BaseModel):

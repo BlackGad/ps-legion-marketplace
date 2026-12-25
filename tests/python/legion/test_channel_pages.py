@@ -478,7 +478,7 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
         screen.step("no" + ENTER, "Orders")
         assert not found(channels).topics[0].orders
         screen.step(ENTER, "Type yes to allow orders")
-        screen.step("yes" + ENTER, "Orders are on.")
+        screen.step("yes" + ENTER, "Orders are on. Messages written from ")
         screen.see("◆ you can give orders")
         screen.step(ESC, "◆ you can give orders")  # the list of channels
         screen.press(ESC)

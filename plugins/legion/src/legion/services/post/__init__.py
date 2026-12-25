@@ -46,6 +46,7 @@ from legion.services.post._topic_data import (
     Result,
     SendReceipt,
     Topic,
+    orders_count_note,
 )
 from legion.services.post._upload import Upload
 
@@ -96,6 +97,7 @@ __all__ = [
     "TopicChange",
     "TopicStatus",
     "Upload",
+    "orders_count_note",
     "register_post",
     "switched",
 ]

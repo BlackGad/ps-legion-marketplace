@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -189,6 +190,31 @@ def test_an_order_is_written_a_minute_after_the_right_and_at_most_three_days_ago
     clock.now += 10 * _DAY
     assert orders.level(orders.write(age=3 * _DAY - 61)) == "order"
     assert orders.level(orders.write(age=3 * _DAY - 60)) == "owner_word"
+
+
+def test_the_owners_word_without_a_right_says_to_write_it_again_when_orders_is_on(post: MailStore, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    before = orders.write()
+    orders.grant()
+    early = orders.write()
+    post.take(_RIVER, before)
+    post.take(_RIVER, early)
+    first = datetime.fromtimestamp((clock.now + 60 + 59) // 60 * 60, UTC).astimezone()
+
+    for letter in (before, early):
+        answer = post.orders.check(_RIVER, letter, None).answer or ""
+        assert "ask the owner to write it again" in answer
+        assert f"Messages written from {first:%H:%M} count." in answer
+    post.orders.withdraw("example", "talk")
+    assert "write it again" not in (post.orders.check(_RIVER, early, None).answer or "")
+
+
+def test_the_word_of_somebody_else_is_never_asked_to_be_written_again(post: MailStore, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    orders.allow()
+    letter = orders.write(sender="Another person")
+    post.take(_RIVER, letter)
+    assert "write it again" not in (post.orders.check(_RIVER, letter, None).answer or "")
 
 
 @pytest.mark.parametrize("off_first", [False, True], ids=["given", "given again"])
