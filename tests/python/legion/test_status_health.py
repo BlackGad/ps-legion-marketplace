@@ -338,11 +338,13 @@ def test_status_command_reports_failure_or_cancel_and_pauses(
     pause.assert_called_once_with("Press any key to return to Status.")
 
 
-def test_status_reports_post_unavailable_and_the_running_service_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(HostClient, "health", lambda host: running(host).model_copy(update={"post_available": False}))
+@pytest.mark.parametrize("post_error", [None, "This version of Legion cannot open the letter store."])
+def test_status_reports_post_unavailable_and_the_running_service_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, post_error: str | None) -> None:
+    monkeypatch.setattr(HostClient, "health", lambda host: running(host).model_copy(update={"post_available": False, "post_error": post_error}))
     report = StatusReport(Stores(tmp_path)).read().data
     [issue] = report.issues
     assert issue.code == "post.unavailable"
+    assert issue.message == (post_error or "The service reports that Post is unavailable")
     assert report.legion.service.version == "0.1.0"
     assert report.legion.post == "Unavailable"
 

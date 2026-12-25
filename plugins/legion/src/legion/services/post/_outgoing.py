@@ -472,13 +472,14 @@ class Outgoing:
 
     def waiting_count(self, read_at: float) -> int:
         with self.index.connection() as db:
-            return db.execute("SELECT count(*) FROM entries WHERE settled IS NULL AND created <= ?", [read_at]).fetchone()[0]
+            return db.execute("SELECT count(*) FROM post_update_outgoing WHERE created <= ?", [read_at]).fetchone()[0]
 
     def discard_waiting(self, read_at: float) -> bool:
         with self.index.transaction() as db:
             rows = db.execute(
-                """UPDATE entries SET outcome = 'failed', settled = ?, result_data = NULL, failure_code = 'discarded'
-                   WHERE settled IS NULL AND created <= ? RETURNING channel""",
+                """UPDATE entries SET outcome = CASE WHEN handed THEN 'unconfirmed' ELSE 'failed' END,
+                       settled = ?, result_data = NULL, failure_code = 'discarded'
+                   WHERE id IN (SELECT id FROM post_update_outgoing WHERE created <= ?) RETURNING channel""",
                 [self.clock(), read_at],
             ).fetchall()
         for channel in {row["channel"] for row in rows}:

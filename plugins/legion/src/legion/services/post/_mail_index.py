@@ -13,7 +13,7 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
 from legion.services.post._store_format import STORE_FORMAT
-from legion.services.post._store_summary import SUMMARY_SCHEMA, StoreSummary
+from legion.services.post._store_summary import SUMMARY_SCHEMA, StoreSummary, store_recovery
 from legion.services.post._topic_data import SavedTopic
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
@@ -178,17 +178,19 @@ class MailIndex:
                         if version == STORE_FORMAT:
                             return
                         if version:
-                            if StoreSummary.read(db).has_pending:
-                                raise PostError("Post index is damaged or incompatible", code="unavailable")
+                            try:
+                                summary = StoreSummary.read(db, version, has_packs=has_packs)
+                            except (ValueError, sqlite3.Error):
+                                raise store_recovery(path.parent, version=version) from None
+                            if summary is not None and summary.has_pending:
+                                raise store_recovery(path.parent, version=version)
                             _reset(db)
                             return
             except PostError:
                 if self.available:
                     raise
-            except ValueError:
-                raise PostError("Post index is damaged or incompatible", code="unavailable") from None
             if has_packs:
-                raise PostError("Post index is damaged or incompatible", code="unavailable")
+                raise store_recovery(path.parent)
             for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
                 file.unlink(missing_ok=True)
             self.available = True

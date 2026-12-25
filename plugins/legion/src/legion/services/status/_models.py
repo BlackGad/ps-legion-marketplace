@@ -63,6 +63,7 @@ class ServiceStatus(BaseModel, frozen=True):
 class ServiceReading(BaseModel, frozen=True):
     service: ServiceStatus
     post_available: bool | None = None
+    post_error: str | None = None
     message: str = ""
 
 

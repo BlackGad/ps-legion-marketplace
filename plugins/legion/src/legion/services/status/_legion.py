@@ -29,7 +29,7 @@ def legion_status(
     if reading and service.state == "running":
         post = "Ready" if reading.post_available else "Unavailable"
         if not reading.post_available:
-            checks.issues.append(Issue(code=IssueCode.POST_UNAVAILABLE, item="Post", message="The service reports that Post is unavailable"))
+            checks.issues.append(Issue(code=IssueCode.POST_UNAVAILABLE, item="Post", message=reading.post_error or "The service reports that Post is unavailable"))
     elif reading and service.state == "unknown":
         checks.issues.append(Issue(code=IssueCode.CHECK_FAILED, item="Service", message=reading.message))
     elif reading and service.state == "stopped":

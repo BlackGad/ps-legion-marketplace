@@ -70,12 +70,12 @@ def plan(
     command_planner = LegionCommandPlanner(changes, home, origin, finishing=finishing)
     planner = InstallPlanner(changes, home, settings, catalog, origin, command_planner, finishing=finishing)
     planner.add_steps(knowledge)
+    if planner.post_sources and (notice := check_post_update(home, planner.post_sources)):
+        changes.notices.append(notice)
     if updating:
         if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
         else:
-            if notice := check_post_update(home, planner.post_sources):
-                changes.notices.append(notice)
             if command_planner.replaces_command:
                 for warning in _uv_tool.dispatch_stop_warnings(home):
                     click.echo(warning, err=True)
@@ -201,6 +201,8 @@ class InstallPlanner:
 
         actions = edits
         if needs_plugin:
+            if prepared and prepared.destination is not None:
+                self.post_sources.append(prepared.destination)
             version = _targets.installed_version(folder, tool)
             actions = [f"Install legion for {tool.id} in {folder} ({version or 'not installed'})", *edits]
         action = partial(self._install_target, tool, folder, profile, prepared=prepared)

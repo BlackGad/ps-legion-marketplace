@@ -425,13 +425,14 @@ The receipt of a sender Guardian and message ID decides concurrent repeats. The 
 | The commit succeeds but the connection breaks before the receipt | Return the saved ID when the sender repeats the same letter. If the client generated the message ID, its transport error gives the sender that ID |
 | A record lacks a complete pack | Keep the record and report damage when it is read |
 | The index is missing, empty or damaged and there are no packs | Start with a fresh index |
+| The old index has no update views, letters or packs | Start with a fresh index |
 | The index has a different format and its update views show no open letters or waiting messages | Start fresh and remove the old packs and receipts |
 | The index is missing, empty or damaged beside packs, or a different format has pending mail or unreadable update views | Preserve the files and report Post as unavailable. Host management stays available |
 | The index cannot be opened during a call because of a passing storage error | Report the error for the call and try the index again on the next call |
 
 Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove the pack of a deleted letter because a file is open, maintenance tries again, and so does the next start.
 
-**Built.** A format change stops the update if the store is unreadable or holds open letters or waiting messages. Finish or delete them in Inbox. The update names the channels and own programs to reconnect when Post starts fresh.
+**Built.** Install and update check the store before asking and after stopping the service. A format change stops if the store is unreadable or holds open letters or waiting messages. Channel commands stay out of the count and bulk deletion. A message already picked up by a channel becomes unconfirmed if the owner deletes it from the waiting queue. Resend is unavailable while delivery is unconfirmed. The plan names the channels and own programs to reconnect when Post starts fresh.
 
 ## Reading and handling
 
