@@ -64,7 +64,7 @@ class ChannelsReport:
             return View([*([Section("Channels")] if bindings else []), channel_list_piece(bindings)])
         pieces: list[Piece] = []
         if bindings:
-            pieces.extend([Section("Channels"), channel_list_piece(bindings), Section("Own programs")])
+            pieces.extend([Section("Channels"), channel_list_piece(bindings), Section("Post channels" if any(row.channel.binding for row in programs) else "Own programs")])
         else:
             pieces.append(Section("Channels"))
         rows = [row.cells for row in channel_rows(programs, guardian_names(self.stores.guardians))]
