@@ -35,7 +35,7 @@ flowchart LR
 
 ```json
 {
-  "id": "codex",
+  "id": "quill",
   "overseer": {
     "script": "overseer.py",
     "options": "overseer.options.json",
@@ -64,8 +64,8 @@ Every tool with the member role can run on this computer. Legion checks the capa
 
 | Kind of tool | Overseer | Member |
 | --- | --- | --- |
-| A command-line tool, such as Claude Code, Codex or Copilot CLI | `start`, `wake` | Yes |
-| A command-line tool without a way to wake it | `start` | Yes |
+| A command-line tool that can be woken | `start`, `wake` | Yes |
+| A command-line tool that cannot | `start` | Yes |
 | A tool that only runs a task and exits | No section | Yes |
 | A desktop app | `wake` when it has a way, otherwise no capability | No section |
 
@@ -213,17 +213,14 @@ sequenceDiagram
 - [Post](post.md#which-session-gets-the-notice) and the [listener of a channel](channels.md#queue-and-wake) call the same `wake`. They choose the window and the message, which only says where to read. They know no file, command or hook of a tool.
 - Legion asks for one window of a session at a time, in the order of its conversations, and stops at the first signal. It does not ask for a window whose chat ID it does not know yet.
 - The letter is saved before the call. A wake that fails is noted in the service log and not repeated.
-- The tool decides when a busy window reads the message. Claude Code and Copilot read it after the present step, Codex at the end of the turn.
+- The tool decides when a busy window reads the message: after the present step or at the end of the turn.
 
-How each tool is woken is private to its skill:
+How a tool is woken is private to its skill, and the skill's own references describe it. Two ways fit most tools:
 
-| Tool | Its way |
-| --- | --- |
-| Claude Code | A start hook of its own makes a small file for this window in the account's folder and tells Claude Code to watch it. `wake` writes to the file. A second hook gives the message to the model |
-| Copilot CLI | Its extension makes and watches such a file and hands the message to the open session |
-| Codex | Its own queue command |
+- **A command.** The tool has a command that puts a message into an open chat. The script answers with `args`.
+- **A watched file.** A hook or an extension of the skill makes a small file for this window in the account's folder and watches it. The script writes to the file, and the hook or extension gives the message to the model.
 
-The rules for such a file:
+The rules for a watched file:
 
 - Its name has the launch ID, so two windows of one chat do not share it.
 - `wake` writes the chat ID and the message into it. The hook or extension passes the message on only when the chat is its own.
@@ -233,7 +230,7 @@ The rules for such a file:
 
 Hooks and extensions have their source in the skill. The generator copies them to the place where the tool looks for them. A hook uses only the standard library, because it does not run with Legion's Python. A window that stays open during an update keeps its old hook. If its letters no longer wake it, they wait for its next turn.
 
-A separate start hook that names the file is not tried yet with the real Claude Code. This comes first when it is built.
+A way is tried with the real tool before its skill declares `wake`.
 
 ## Options
 
@@ -276,7 +273,7 @@ The owner changes options on the [Options page](visual-identity.md#options). The
 Legion saves only choices that differ from the default, in `tool_options` in `personalisation.json`:
 
 ```json
-{"tool_options": {"member": {"codex": {"mode": "full rights"}}}}
+{"tool_options": {"member": {"quill": {"mode": "full rights"}}}}
 ```
 
 After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The entry goes away when the owner next saves an option.
@@ -297,7 +294,7 @@ To wake the chat of an app, these are missing:
 - **Which chat.** Legion must learn the app's own ID of the chat when the chat becomes a Guardian.
 - **Which account.** Such a chat has no account in Legion. `wake` can work without one when the script gives the signal itself. A command needs an account.
 - **Who is asked.** Post looks only at windows that Legion opened. It must also look at the saved chats.
-- **A way in.** The app must hear a message from outside. It is not known yet whether the Codex app hears `codex queue`.
+- **A way in.** The app must hear a message from outside. This is tried with each app.
 
 To describe an app at all, the manifest must also allow a tool without a program, profile folder, sign-in and installation of its own. Today every tool needs them, and [two tools cannot share them](tools.md#can-i-add-this-tool).
 
