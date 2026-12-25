@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -111,7 +112,8 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
     assert routes == [f"/post/letters/{letter_id}", "/post/filters", "/post/messages"]
 
 
-def test_inbox_asks_about_an_order_for_the_repository_of_the_action(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("repo", [None, "", "  ", "../shop"], ids=["none", "empty", "blank", "another repository"])
+def test_inbox_asks_about_an_order_for_the_repository_of_the_action(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo: str | None) -> None:
     launch = caller(tmp_path, mailbox(tmp_path, "repo"))
     monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
     folder = ServiceFolder(tmp_path)
@@ -127,7 +129,9 @@ def test_inbox_asks_about_an_order_for_the_repository_of_the_action(tmp_path: Pa
 
     monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
     with folder.acquire():
-        response = asyncio.run(call(tmp_path, "inbox", lambda _: {"action": "order", "letter_id": letter_id}))
+        response = asyncio.run(call(tmp_path, "inbox", lambda _: {"action": "order", "letter_id": letter_id, "repo": repo}))
     assert response.error is None, response.error
     assert response.data == refusal
-    assert asked == [("POST", f"/post/letters/{letter_id}/order", b"null")]
+    [(method, path, body)] = asked
+    assert (method, path) == ("POST", f"/post/letters/{letter_id}/order")
+    assert json.loads(body) == (str(Path.cwd() / repo) if repo and repo.strip() else None)

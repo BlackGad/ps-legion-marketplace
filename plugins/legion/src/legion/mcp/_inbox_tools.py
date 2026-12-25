@@ -105,7 +105,8 @@ async def inbox(
 
     def read(post: PostClient) -> InboxPage | Letter | SavedAttachment | OrderAnswer:
         if action == "order" and letter_id:
-            return post.order(letter_id, chat_folder(ctx.launch) / repo if repo is not None else None)
+            # A blank repo means none, not the folder of the session.
+            return post.order(letter_id, chat_folder(ctx.launch) / repo if repo and repo.strip() else None)
         if action == "read" and letter_id:
             return post.read(letter_id)
         if action == "save" and letter_id and part_id and path:
@@ -216,7 +217,7 @@ def add_inbox_tools(server: FastMCP) -> None:
         description=(
             "List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced. "
             "topics: what the owner's topics want for repo, with IDs, and the list version at the end. "
-            "order: directly before what only the owner may approve, whether the letter allows it for repo, the repository that the action changes."
+            "order: whether the letter may approve for repo, not what it approves; see Orders in legion-overseer's references/inbox.md."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
     )
