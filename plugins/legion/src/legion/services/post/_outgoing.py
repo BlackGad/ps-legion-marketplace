@@ -150,7 +150,7 @@ class Outgoing:
             self.fail(db, row["id"], at, "The topic stopped")
             return False
         repository = Path(row["repository"]) if row["repository"] is not None else None
-        matches = target.epoch == row["epoch"] if row["way_back"] else target.topic.purpose == row["purpose"] and target.text_id == row["text_id"] and target.allows(row["guardian"], repository)
+        matches = target.epoch == row["epoch"] if row["way_back"] else target.topic.purpose == row["purpose"] and target.text_id == row["text_id"] and target.topic.allows(row["guardian"], repository)
         if not matches:
             self.fail(db, row["id"], at, "The topic changed")
             return False

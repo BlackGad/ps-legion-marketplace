@@ -61,7 +61,10 @@ class TopicPost:
         return [
             item
             for item in topics
-            if item.topic.purpose in {"talk", "follow"} and item.allows(reader.guardian, repository) and self.catalog.active(item) and self.catalog.usable(item, addresses, reader.guardian, repository)
+            if item.topic.purpose in {"talk", "follow"}
+            and item.topic.allows(reader.guardian, repository)
+            and self.catalog.active(item)
+            and self.catalog.usable(item, addresses, reader.guardian, repository)
         ]
 
     def current(self, db: sqlite3.Connection, reader: Reader, repository: Path | None, topics: list[SavedTopic]) -> Filters:

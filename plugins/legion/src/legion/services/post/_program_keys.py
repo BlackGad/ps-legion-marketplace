@@ -8,7 +8,7 @@ from secrets import compare_digest, token_urlsafe
 from typing import Literal
 
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, drop_orders
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_data import Channel
 
@@ -61,6 +61,7 @@ class ProgramKeys:
                    WHERE id = ?""",
                 [fingerprint, self.clock(), channel],
             )
+            drop_orders(db, channel)  # Somebody else may have sent them with the old key.
             # The saved number, which every later read gives: SQLite keeps fewer digits of it than Python.
             issued = db.execute("SELECT json_extract(data, '$.program.issued') FROM channels WHERE id = ?", [channel]).fetchone()[0]
         _LOG.info("Program key issued")

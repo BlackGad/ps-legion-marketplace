@@ -135,7 +135,7 @@ class ChannelMailbox:
                 receipt = _UNREAD
             else:
                 missing = message.answers is not None and quoted is None
-                receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, answer=answer, answer_missing=missing)
+                receipt = self.deliver(db, channel, message, current, pack, at, addresses, item, written=written, answer=answer, answer_missing=missing)
             self.index.receipts.save(db, source(channel), message.id, content, status=receipt.status, letter_id=receipt.letter_id)
         if receipt.letter_id is not None:
             row = self.index.lookup(receipt.letter_id)
@@ -192,6 +192,7 @@ class ChannelMailbox:
         addresses: Addresses,
         item: SavedTopic,
         *,
+        written: float,
         answer: sqlite3.Row | None,
         answer_missing: bool,
     ) -> OutsideReceipt:
@@ -225,6 +226,7 @@ class ChannelMailbox:
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
             owner_word=owner_word,
+            order_right=item.order_right(written, at) if owner_word else None,
             answer_missing=answer_missing,
         )
         return OutsideReceipt(status="accepted", letter_id=pack.id)

@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
-from time import perf_counter
+from time import perf_counter, time
 from typing import Any
 from unittest.mock import Mock
 
@@ -30,6 +30,7 @@ from legion.services.post import (
     Mailbox,
     MailStore,
     Manifest,
+    OrderTarget,
     OutsideMessage,
     Reader,
     Result,
@@ -720,3 +721,32 @@ def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     metadata.update(id="reply", reply_to=letter_id)
     replied = client.post("/post/messages", headers=proof(launch), files={"metadata": (None, json.dumps(metadata))})
     assert replied.json()["topics"] == [{"channel": "phone", "id": None, "name": "Talk"}]
+
+
+def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
+    keeper = proof(caller(tmp_path, mailbox(tmp_path, "keeper-repo")))
+    store: MailStore = app.state.mail
+    capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
+    store.catalog.save_channel(Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=capabilities))
+    store.catalog.save_topic("fern", Topic(name="Fern", purpose="talk", guardians=frozenset({"keeper"})))
+    with store.channel.bring("fern", OutsideMessage(id="plain", writer="owner", written_at=time()), Manifest(text="Look")):
+        pass
+    assert "order" not in client.post("/post/summary", content=b"null", headers=keeper).json()
+    store.orders.allow("fern", None, OrderTarget(name="Fern", guardians=frozenset({"keeper"}), repositories=None))
+
+    with store.channel.bring("fern", OutsideMessage(id="one", writer="owner", written_at=time()), Manifest(text="Merge it")) as brought:
+        pass
+    assert brought.receipt is not None
+    letter = f"{LETTERS}/{brought.receipt.letter_id}"
+    context = client.post("/post/summary", content=b"null", headers=keeper).json()
+    assert "Only an order can approve" in context
+    assert "cannot approve" not in context
+    assert 'Merge it · topic "Fern" · order' in context
+    assert client.post(f"{letter}/take", headers=keeper).json()["envelope"]["authority"] == "order"
+    assert client.post(f"{letter}/order", content=b"null", headers=keeper).json() == {"allowed": True, "answer": None}
+    assert client.post(f"{letter}/order", content=b"null").status_code == 403
+
+    store.orders.withdraw("fern", None)
+    assert client.get(letter, headers=keeper).json()["envelope"]["authority"] == "information"
+    answer = client.post(f"{letter}/order", content=b"null", headers=keeper).json()
+    assert answer == {"allowed": False, "answer": "This letter is not an order. Ask the owner before you act."}

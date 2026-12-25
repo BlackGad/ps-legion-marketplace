@@ -13,6 +13,7 @@ from pydantic import (
 
 from legion.core._home import same_path
 from legion.services.post._clean_text import one_line, short_name
+from legion.services.post._receipts import RECEIPT_SECONDS
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
@@ -87,6 +88,26 @@ class Topic(PostData):
     repositories: frozenset[Path] | None = None
     what_to_send: str | None = None
     what_comes_in: str | None = None
+
+    def allows(self, guardian: str, repository: Path | None) -> bool:
+        return (self.guardians is None or guardian in self.guardians) and (self.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.repositories)))
+
+
+class OrderTarget(PostData):
+    # What the owner sees when asked to allow orders.
+
+    name: str
+    guardians: frozenset[GuardianName] | None
+    repositories: frozenset[Path] | None
+
+    @classmethod
+    def of(cls, topic: Topic) -> "OrderTarget":
+        return cls(name=topic.name, guardians=topic.guardians, repositories=topic.repositories)
+
+
+class OrderAnswer(PostData):
+    allowed: bool
+    answer: str | None = None  # What to do when the action is not allowed.
 
 
 class TopicRef(PostData):
@@ -228,12 +249,15 @@ class SavedTopic:
     last_session: str | None
     established: bool
     provider_id: str | None
+    orders_id: str | None  # The right to give orders, when the owner allowed it.
+    orders_at: float | None
+
+    def order_right(self, written: float, arrived: float) -> str | None:
+        # The right that the owner's word arrives under: it must be written after the right, and not long ago.
+        if self.orders_id is None or self.orders_at is None or written < max(self.orders_at, arrived - RECEIPT_SECONDS):
+            return None
+        return self.orders_id
 
     @property
     def ref(self) -> TopicRef:
         return TopicRef(channel=self.channel.id, id=self.topic.id, name=self.topic.name)
-
-    def allows(self, guardian: str, repository: Path | None) -> bool:
-        return (self.topic.guardians is None or guardian in self.topic.guardians) and (
-            self.topic.repositories is None or (repository is not None and any(same_path(repository, path) for path in self.topic.repositories))
-        )

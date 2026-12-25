@@ -191,7 +191,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text and a message that names a sender are information. Pairing for channels from skills and orders are **not built**.
+**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text and a message that names a sender are information. [Orders](#orders) are built. Pairing for channels from skills is **not built**.
 
 ```mermaid
 sequenceDiagram
@@ -452,6 +452,7 @@ Every operation uses the host key. Guardian routes also require one `Legion-Call
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |
 | `POST /post/letters/{letter_id}/put-back` | Send JSON with the `taken_at` you saw. Returns the current envelope |
 | `POST /post/letters/{letter_id}/done` | Finish it. Accepts an empty body or JSON with a `note`. Returns the finished envelope |
+| `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and, when it is false, `answer` |
 | `POST /post/letters/{letter_id}/emoji` | Put the `emoji` of the JSON body on a letter from a channel. Returns no content |
 | `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
 | `POST /post/messages` | Send for topic routing. The multipart metadata is `id`, `version`, `manifest`, and optionally `repository`, `text_ids` and `reply_to`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
@@ -631,11 +632,13 @@ The first call with the key connects the program. Only the owner has seen the ke
 
 ### Orders
 
+**Built.** The switch is on the page of a talk topic. A session asks with `action: order` of `inbox`.
+
 An order can approve what [only the owner may](#messages-from-outside), such as a merge. A talk topic starts without this right.
 
 1. Only the owner in `legion` can allow it, for one topic at a time.
-2. Name the channel and the Guardian and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
-3. Ask for a typed `yes`. Anything else leaves it off.
+2. Name the Guardian, the repository and the topic and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
+3. Ask for a typed `yes`. Anything else leaves it off. If the Guardian, the repository or the topic is different by then, nothing is switched on and Post asks again. Switching off asks nothing.
 4. The right ends when [the topic changes](#when-a-topic-changes), and when a capability that it needs goes away. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
 Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them.
@@ -650,9 +653,11 @@ A message is not an order if it was [written](#when-a-topic-changes) before the 
 
 The session then looks whether the action was already done.
 
+The answer is allowed, or not allowed with one sentence that tells the session to ask the owner. Post checks all of this in one read at that moment and keeps nothing. **Post cannot stop a session from acting. It only answers the question.**
+
 If the topic does not allow the repository, the Guardian says so and asks in a topic that does, or in its session on the computer. If Post cannot check, the action is refused.
 
-The owner is told on the computer when a right changes.
+The owner is told on the computer when a right changes. **Built** on the page of the topic. Elsewhere the mark ◆ goes away.
 
 ## Carrying messages out
 
@@ -889,7 +894,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, and `command_waiting`. Add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting` and `orders`. Add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |
@@ -900,6 +905,8 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409 |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic |
+| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is what the owner saw: the topic's `name`, `guardians` and `repositories`. When one is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
+| `DELETE /post/owner/channels/{channel}/orders?id={topic}` | Switch orders off |
 | `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
 | `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics. `mode` is the mode that the owner saw. If it changed, nothing is sent |
 

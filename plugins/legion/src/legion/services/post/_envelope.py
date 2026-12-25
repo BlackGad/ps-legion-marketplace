@@ -27,7 +27,7 @@ class Envelope(BaseModel):
     reply_session: str | None
     first_line: str
     saved_at: float
-    authority: Literal["information", "owner_word"] = "information"
+    authority: Literal["information", "owner_word", "order"] = "information"
     source_name: str | None = None
     topic_name: str | None = None
     source_channel: str | None = None

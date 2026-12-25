@@ -25,7 +25,7 @@ REPLACED = "Replaced by a newer one"
 # The result of a message that the program took and never answered for: it may have arrived.
 UNCONFIRMED = Result(status="unconfirmed").model_dump_json()
 _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
-    text_id = NULL, provider_id = NULL, established = 0, last_session = NULL WHERE channel = ?"""
+    text_id = NULL, provider_id = NULL, established = 0, last_session = NULL, orders_id = NULL WHERE channel = ?"""
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,7 @@ class TopicStatus(Topic):
     stopped: bool
     reason: str | None
     command_waiting: bool
+    orders: bool = False  # The owner can give orders here.
 
 
 class TopicCatalog:
@@ -104,7 +105,7 @@ class TopicCatalog:
                 reason = self.stopped_reason(item)
                 if reason is None and not self.usable(item, addresses):
                     reason = "The Guardian or repository is unavailable"
-                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=(item.topic.id or "") in waiting))
+                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=(item.topic.id or "") in waiting, orders=item.orders_id is not None))
             return statuses
 
     def repository(self, path: Path | None) -> Path | None:
@@ -168,6 +169,8 @@ class TopicCatalog:
         )
         if previous is None or previous == channel:
             return False
+        if not self.supports(channel, "talk"):
+            db.execute("UPDATE topics SET orders_id = NULL WHERE channel = ?", [channel.id])
         caps = channel.capabilities
         queued = False
         at = self.clock()
@@ -176,7 +179,7 @@ class TopicCatalog:
             db.execute("UPDATE topics SET revision = ? WHERE channel = ? AND removed = 0", [uuid4().hex, channel.id])
         if pairing_changed:
             db.execute(
-                "UPDATE topics SET epoch = ?, changed_at = ?, last_session = NULL WHERE channel = ? AND removed = 0",
+                "UPDATE topics SET epoch = ?, changed_at = ?, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0",
                 [uuid4().hex, at, channel.id],
             )
             db.execute(
@@ -273,7 +276,8 @@ class TopicCatalog:
             """INSERT INTO topics(channel, id, data, revision, epoch, changed_at, text_id) VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(channel, id) DO UPDATE SET data = excluded.data, revision = excluded.revision,
                    epoch = excluded.epoch, changed_at = excluded.changed_at, text_id = excluded.text_id,
-                   last_session = CASE WHEN topics.epoch = excluded.epoch THEN topics.last_session END""",
+                   last_session = CASE WHEN topics.epoch = excluded.epoch THEN topics.last_session END,
+                   orders_id = CASE WHEN topics.epoch = excluded.epoch THEN topics.orders_id END""",
             [config.id, topic.id or "", topic.model_dump_json(), revision, epoch, changed_at, text_id],
         )
         if topic.id is None or (previous is not None and previous.name == topic.name):
@@ -297,7 +301,7 @@ class TopicCatalog:
             used = frozenset(item.topic.id for item in self.topics(db, channel=channel) if item.topic.purpose or item.topic.id is not None)
             self._agreed(used, agreed)
             db.execute("UPDATE channels SET removed = 1, data = '', dropped = 0 WHERE id = ?", [channel])
-            db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL WHERE channel = ? AND removed = 0", [channel])
+            db.execute("UPDATE topics SET removed = 1, data = '', text_id = NULL, provider_id = NULL, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0", [channel])
 
     @staticmethod
     def supports(channel: Channel, purpose: str) -> bool:
@@ -394,11 +398,11 @@ class TopicCatalog:
             revision = uuid4().hex
             at = self.clock()
             db.execute(
-                """UPDATE topics SET data = ?, revision = ?, epoch = ?, changed_at = ?, last_session = NULL
+                """UPDATE topics SET data = ?, revision = ?, epoch = ?, changed_at = ?, last_session = NULL, orders_id = NULL
                    WHERE channel = ? AND id = ?""",
                 [current.model_dump_json(), revision, revision, at, item.channel.id, topic.id or ""],
             )
-            topics[index] = replace(item, topic=current, revision=revision, epoch=revision, changed_at=at, last_session=None)
+            topics[index] = replace(item, topic=current, revision=revision, epoch=revision, changed_at=at, last_session=None, orders_id=None)
         return topics
 
     @staticmethod
@@ -420,6 +424,8 @@ class TopicCatalog:
                 row["last_session"],
                 bool(row["established"]),
                 row["provider_id"],
+                row["orders_id"],
+                row["orders_at"],
             )
             for row in rows
         ]

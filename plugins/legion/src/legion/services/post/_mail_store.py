@@ -24,6 +24,7 @@ from legion.services.post._mail_group import MailGroup
 from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
+from legion.services.post._order_rights import OrderRights
 from legion.services.post._outgoing import Outgoing
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramKeys
@@ -76,6 +77,7 @@ class MailStore:
             self._files.recover(self._index.letter_ids())
             self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready)
             self.keys = ProgramKeys(self._index, self.catalog, clock)
+            self.orders = OrderRights(self._index, self.catalog, clock)
             self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
             self.reactions = Reactions(self._index, self.catalog, clock)
             self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)

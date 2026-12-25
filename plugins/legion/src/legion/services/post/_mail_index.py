@@ -15,7 +15,7 @@ from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
 from legion.services.post._topic_data import SavedTopic
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
-_VERSION = 11
+_VERSION = 12
 BUSY_SECONDS = 5.0
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,14 +46,21 @@ _SCHEMA = """CREATE TABLE letters (
     source_epoch TEXT,
     what_comes_in TEXT,
     answer_missing INTEGER NOT NULL DEFAULT 0,
-    waiting_since REAL
+    waiting_since REAL,
+    order_right TEXT
 )"""
+# However a right to give orders ends, its open orders become information in the same write.
+_ORDERS_END = """CREATE TRIGGER orders_end AFTER UPDATE OF orders_id ON topics WHEN OLD.orders_id IS NOT NEW.orders_id
+BEGIN
+    UPDATE letters SET authority = 'information', order_right = NULL WHERE order_right = OLD.orders_id AND state <> 'done';
+END"""
 _STATEMENTS = (
     _SCHEMA,
     "CREATE INDEX waiting ON letters(destination_key, sequence) WHERE state IN ('new', 'taken')",
     "CREATE INDEX done ON letters(done_at) WHERE done_at IS NOT NULL",
     *TOPIC_SCHEMA,
     *RECEIPTS_SCHEMA,
+    _ORDERS_END,
 )
 
 
@@ -74,13 +81,14 @@ def insert_letter(
     source_name: str | None = None,
     source_topic: SavedTopic | None = None,
     owner_word: bool = False,
+    order_right: str | None = None,
     answer_missing: bool = False,
 ) -> None:
     db.execute(
         """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
                    reply_to, reply_session, first_line, state, saved_at, manifest_digest, size,
-                   source_name, topic_name, source_channel, source_topic, source_epoch, what_comes_in, authority, answer_missing)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   source_name, topic_name, source_channel, source_topic, source_epoch, what_comes_in, authority, order_right, answer_missing)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             letter_id,
             source,
@@ -100,10 +108,16 @@ def insert_letter(
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,
             source_topic.topic.what_comes_in if source_topic else None,
-            "owner_word" if owner_word else "information",
+            "order" if order_right else "owner_word" if owner_word else "information",
+            order_right,
             answer_missing,
         ],
     )
+
+
+def drop_orders(db: sqlite3.Connection, channel: str) -> None:
+    # The open orders of a channel become information, while its topics keep their right.
+    db.execute("UPDATE letters SET authority = 'information', order_right = NULL WHERE source_channel = ? AND order_right IS NOT NULL AND state <> 'done'", [channel])
 
 
 def held_letter(db: sqlite3.Connection, reader: Reader, letter_id: str) -> sqlite3.Row:

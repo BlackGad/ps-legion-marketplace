@@ -35,6 +35,7 @@ from legion.services.post import (
     Letter,
     Mailbox,
     MailView,
+    OrderAnswer,
     Post,
     PostError,
     Reader,
@@ -109,6 +110,7 @@ class PostDoor:
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/take", self.take, methods=["POST"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/put-back", self.put_back, methods=["POST"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/done", self.finish, methods=["POST"])
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/order", self.order, methods=["POST"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}/emoji", self.react, methods=["POST"], status_code=204, response_class=Response)
 
     @staticmethod
@@ -278,6 +280,18 @@ class PostDoor:
 
         return await self.work(claim)
 
+    async def order(self, request: Request, letter_id: str) -> OrderAnswer:
+        reader = await self.work(partial(self.read_as, request))
+        repository = await self.read_place(request)
+        return await self.work(lambda: self.require_post().orders.check(reader, letter_id, repository))
+
+    async def read_place(self, request: Request) -> Path | None:
+        body = await read_metadata(request)
+        try:
+            return TypeAdapter(Path | None).validate_json(body)
+        except (ValidationError, ValueError, RecursionError):
+            raise PostError("Post needs a repository path or null") from None
+
     async def react(self, request: Request, letter_id: str) -> Response:
         reader = await self.work(partial(self.read_as, request))
         data = await read_post_data(request, Reaction)
@@ -389,11 +403,7 @@ class PostDoor:
 
     async def filters(self, request: Request) -> Filters:
         launch = await self.work(partial(self.verify, request))
-        body = await read_metadata(request)
-        try:
-            place = TypeAdapter(Path | None).validate_json(body)
-        except (ValidationError, ValueError, RecursionError):
-            raise PostError("Post needs a repository path or null") from None
+        place = await self.read_place(request)
 
         def read() -> Filters:
             self.recheck(launch)
