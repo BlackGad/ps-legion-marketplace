@@ -57,7 +57,6 @@ from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_removed import SessionRemovedError
-from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
@@ -75,17 +74,17 @@ async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
 
 
 class PostDoor:
-    def __init__(self, stores: Stores, post: Post | None, workers: Executor, *, notices: PostNotices | None = None, startup_error: str | None = None) -> None:
+    def __init__(self, stores: Stores, post: Post | None, workers: Executor, *, notices: PostNotices, startup_error: str | None = None) -> None:
         self.stores = stores
         self.post = post
         self.workers = workers
         self.startup_error = startup_error
-        self.notices = notices if notices is not None else PostNotices(stores.sessions, nudge)
+        self.notices = notices
         self.caller = GuardianCaller(stores.sessions, os.environ)
 
     @classmethod
     @contextmanager
-    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, notices: PostNotices | None = None) -> Iterator[Self]:
+    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, notices: PostNotices) -> Iterator[Self]:
         with ExitStack() as resources:
             startup_error = None
             try:
@@ -144,7 +143,9 @@ class PostDoor:
                 return launch
         except SessionRemovedError:
             raise PostError("The Guardian session was removed.", code="forbidden") from None
-        except (OSError, ValueError, RecursionError):
+        except OSError:
+            raise PostError("Post could not verify the Guardian session", code="unavailable") from None
+        except (ValueError, RecursionError):
             pass
         raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
 
@@ -191,8 +192,13 @@ class PostDoor:
         launch = await self.work(partial(self.verify, request))
         if launch.open_chat:
             raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
-        self.require_post()
-        return StreamingResponse(self.notices.lines.stream(launch.conversation_id), media_type="text/plain", headers={"Cache-Control": "no-store"})
+        post = self.require_post()
+
+        def waiting() -> bool:
+            return bool(post.waiting(self.reader(launch), limit=1, view="waiting"))
+
+        stream = self.notices.lines.stream(launch, partial(self.work, waiting))
+        return StreamingResponse(stream, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def submit(self, request: Request) -> dict[str, str]:
         launch = await self.work(partial(self.verify, request))

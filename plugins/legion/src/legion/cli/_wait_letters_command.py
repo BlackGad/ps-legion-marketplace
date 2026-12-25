@@ -1,10 +1,17 @@
 import os
+import sys
 from contextlib import suppress
 
 import click
 
 from legion.core._home import checked_home, legion_home
-from legion.core._launch_record import LAUNCH_ID, is_member, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    hook_rule,
+    is_member,
+    read_guardian_launch,
+)
+from legion.hook._hook import accepts_thread, session_input
 
 
 @click.command("_wait-letters", hidden=True)
@@ -18,12 +25,14 @@ def wait_letters_command(context: click.Context) -> None:
         if launch is None or not launch.call_id or not launch.conversation_id:
             return
 
-        import asyncio
+        event = session_input(sys.stdin)
+        rule = hook_rule(launch.tool, "threadEvidence")
+        if rule and not accepts_thread(launch, event, event.get(rule[2])):
+            return
 
         from legion.core._letter_notice import LETTER_POINTER
         from legion.hook._letter_waiter import LetterWaiter
-        from legion.host._service_folder import ServiceFolder
 
-        if asyncio.run(LetterWaiter(ServiceFolder(home), launch.call_id).wait()):
+        if LetterWaiter(home, launch).wait():
             click.echo(LETTER_POINTER, err=True)
             context.exit(2)

@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
+from legion.core._launch_record import session_launches
+from legion.core._stop_event import discard_crashed_launches
 from legion.host._skill_channels import SkillChannels
 from legion.host._menu_replies import MenuReplies
 from legion.host._post_door import PostDoor
@@ -40,11 +42,25 @@ class PostMaintenance:
         self.door.notices.lines.stop()
 
     async def maintain(self) -> None:
+        loop = asyncio.get_running_loop()
+        next_launch_check = loop.time() + 60
         while True:
             await asyncio.sleep(5)
+            if loop.time() >= next_launch_check:
+                next_launch_check = loop.time() + 60
+                lines = self.door.notices.lines
+                if launches := lines.open_launches():
+                    with suppress(OSError):
+                        live = await self.door.work(self.live_launches)
+                        lines.close_launches(launches - live)
             await self.skills.expire()
             if self.door.available:
                 try:
                     await self.door.work(self.door.require_post().maintain)
                 except Exception:
                     logging.getLogger("legion.host").info("Post maintenance could not finish")
+
+    def live_launches(self) -> set[str]:
+        home = self.door.stores.home
+        discard_crashed_launches(home)
+        return {launch.launch_id for launch in session_launches(home, strict_io=True)}

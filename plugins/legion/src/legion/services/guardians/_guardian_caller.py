@@ -39,7 +39,7 @@ class GuardianCaller:
         return launch
 
     def service_call(self, call_id: str) -> GuardianLaunch:
-        return self._session_call(call_id, session_launches(self.sessions.home))
+        return self._session_call(call_id, session_launches(self.sessions.home, strict_io=True))
 
     def _session_call(self, session: str, launches: Iterable[GuardianLaunch] = ()) -> GuardianLaunch:
         if not CALL_ID_PATTERN.fullmatch(session):

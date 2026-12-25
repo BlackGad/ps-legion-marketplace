@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import stat
@@ -20,12 +21,15 @@ from missing_safe import MissingSafe
 from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
+from legion.host._letter_lines import LetterLines
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._runner import Ready
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.stores import Stores
 from pydantic import SecretStr
+from post_fixtures import caller, mailbox
 
 
 class FakeRunner:
@@ -34,6 +38,27 @@ class FakeRunner:
 
     def handle_interrupts(self) -> nullcontext[None]:
         return nullcontext()
+
+
+def test_a_line_that_disconnects_after_ready_leaves_its_notice(tmp_path: Path) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "target"))
+
+    async def waiting() -> bool:
+        return True
+
+    async def check() -> None:
+        lines = LetterLines()
+        lines.start()
+        lines.remember(launch.session_id)
+        first = lines.stream(launch, waiting)
+        assert await anext(first) == "ready\n"
+        await first.aclose()
+
+        async with asyncio.timeout(1):
+            assert [event async for event in lines.stream(launch, waiting)] == ["ready\n", "wake\n"]
+        lines.stop()
+
+    asyncio.run(check())
 
 
 @pytest.fixture
@@ -48,6 +73,7 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
 
 def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     state = tmp_path / ".legion/service/state.json"
+    stores = Stores(tmp_path)
 
     def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
         assert not state.exists()
@@ -59,7 +85,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         with (
             ThreadPoolExecutor(max_workers=1) as workers,
             TestClient(
-                make_app(publication, lambda: shutdowns.append(True), PostDoor(Stores(tmp_path), None, workers), safe=MissingSafe()),
+                make_app(publication, lambda: shutdowns.append(True), PostDoor(stores, None, workers, notices=PostNotices(stores.sessions, lambda *_: False)), safe=MissingSafe()),
                 base_url="http://127.0.0.1:9090",
             ) as client,
         ):
@@ -178,8 +204,9 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
+    stores = Stores(tmp_path)
     with ThreadPoolExecutor(max_workers=1) as workers:
-        app = make_app(state, lambda: None, PostDoor(Stores(tmp_path), None, workers), safe=MissingSafe())
+        app = make_app(state, lambda: None, PostDoor(stores, None, workers, notices=PostNotices(stores.sessions, lambda *_: False)), safe=MissingSafe())
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False

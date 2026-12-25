@@ -69,7 +69,7 @@ def running_host(env: dict[str, str], *entry: str) -> Iterator[subprocess.Popen[
 
 
 @contextmanager
-def letter_hook(env: dict[str, str], launch_id: str = "", **markers: str) -> Iterator[subprocess.Popen[str]]:
+def letter_hook(env: dict[str, str], launch_id: str = "", *, thread: str = "fixture-thread", **markers: str) -> Iterator[subprocess.Popen[str]]:
     program = Path(sys.prefix) / ("Scripts/legion.exe" if sys.platform == "win32" else "bin/legion")
     with subprocess.Popen(
         [str(program), "--home", env["LEGION_HOME"], "_wait-letters"],
@@ -81,7 +81,7 @@ def letter_hook(env: dict[str, str], launch_id: str = "", **markers: str) -> Ite
     ) as process:
         try:
             assert process.stdin is not None
-            process.stdin.write('{"hook_event_name":"Stop","stop_hook_active":true}')
+            process.stdin.write(json.dumps({"hook_event_name": "Stop", "stop_hook_active": True, "session_id": thread}))
             process.stdin.close()
             process.stdin = None
             yield process
@@ -96,10 +96,11 @@ def hook_ended(process: subprocess.Popen[str], code: int, stderr: str = "") -> N
     assert process.returncode == code
 
 
-def test_letter_hook_replaces_the_old_line_and_only_reports_new_letters(service_env: dict[str, str]) -> None:
+@pytest.mark.parametrize("pending", ["same", "taken", "alternate"])
+def test_letter_hook_replaces_the_old_line_and_only_reports_new_letters(service_env: dict[str, str], pending: str) -> None:
     service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
     result = subprocess.run(
-        [python_executable(), "-c", "import os; from test_service_host_process import exercise_letter_hook; exercise_letter_hook(dict(os.environ))"],
+        [python_executable(), "-c", "import os, sys; from test_service_host_process import exercise_letter_hook; exercise_letter_hook(dict(os.environ), sys.argv[1])", pending],
         env=service_env,
         capture_output=True,
         text=True,
@@ -110,7 +111,7 @@ def test_letter_hook_replaces_the_old_line_and_only_reports_new_letters(service_
     assert not result.stdout
 
 
-def exercise_letter_hook(service_env: dict[str, str]) -> None:
+def exercise_letter_hook(service_env: dict[str, str], pending: str) -> None:
     if sys.platform == "win32":
         service_env["__PYVENV_LAUNCHER__"] = sys.executable
     tmp_path = Path(service_env["LEGION_HOME"])
@@ -142,12 +143,28 @@ def exercise_letter_hook(service_env: dict[str, str]) -> None:
                     assert list(lines) == ["close"]
                     with letter_hook(service_env, recipient.launch_id) as newest:
                         hook_ended(old, 0)
-                        sender.send(destination, "First letter", [], "first", None)
+                        first = sender.send(destination, "First letter", [], "first", None)
                         hook_ended(newest, 2, pointer)
 
+            sessions = SessionStore(tmp_path)
+            conversation = sessions.create_conversation(session.id, recipient.tool, recipient.account, repo)
+            other = replace(recipient, launch_id="a" * 32, conversation_id=conversation.id)
+            publish_launch(tmp_path, other)
+            sessions.touch_conversation(session.id, recipient.conversation_id)
+
             second = sender.send(destination, "Second letter", [], "second", None)
-            with letter_hook(service_env, recipient.launch_id) as next_hook:
-                hook_ended(next_hook, 2, pointer)
+            if pending == "taken":
+                reader = PostClient(http, tmp_path, recipient)
+                reader.take(first.letter_id)
+                reader.take(second.letter_id)
+                with open_line() as probe, letter_hook(service_env, recipient.launch_id) as next_hook:
+                    assert list(probe.iter_lines()) == ["ready", "close"]
+                    sender.send(destination, "New letter", [], "new", None)
+                    hook_ended(next_hook, 2, pointer)
+            else:
+                target = other if pending == "alternate" else recipient
+                with letter_hook(service_env, target.launch_id) as next_hook:
+                    hook_ended(next_hook, 2, pointer)
             assert sender.send(destination, "Second letter", [], "second", None).letter_id == second.letter_id
 
             with open_line() as probe, letter_hook(service_env, recipient.launch_id) as idle:
@@ -156,10 +173,6 @@ def exercise_letter_hook(service_env: dict[str, str]) -> None:
                 hook_ended(idle, 0)
                 clear_stop(tmp_path)
 
-            sessions = SessionStore(tmp_path)
-            conversation = sessions.create_conversation(session.id, recipient.tool, recipient.account, repo)
-            other = replace(recipient, launch_id="a" * 32, conversation_id=conversation.id)
-            publish_launch(tmp_path, other)
             with open_line(other.call_id) as probe, letter_hook(service_env, other.launch_id) as alternate:
                 assert list(probe.iter_lines()) == ["ready", "close"]
                 sessions.touch_conversation(session.id, recipient.conversation_id)
@@ -196,6 +209,71 @@ def test_letter_hook_stays_quiet_for_members_and_foreign_sessions(service_env: d
     ):
         with letter_hook(service_env, launch_id, **markers) as hook:
             hook_ended(hook, 0)
+
+
+def test_letter_hook_rejects_an_inherited_launch_for_another_thread(service_env: dict[str, str], tmp_path: Path) -> None:
+    repo = mailbox(tmp_path, "target")
+    session = SessionStore(tmp_path).create_session("keeper", "claude", "fixture-account", repo)
+    recipient = caller(tmp_path, repo, session=session)
+    publish_launch(tmp_path, replace(recipient, thread="fixture-thread"))
+    with letter_hook(service_env, recipient.launch_id, thread="foreign-thread") as hook:
+        hook_ended(hook, 0)
+
+
+def test_letter_hook_stops_retrying_when_its_launch_note_disappears(service_env: dict[str, str], tmp_path: Path) -> None:
+    repo = mailbox(tmp_path, "target")
+    recipient = caller(tmp_path, repo)
+    note = launch_path(tmp_path, recipient.launch_id)
+    with letter_hook(service_env, recipient.launch_id) as hook:
+        eventually(lambda: any(note.parent.glob("*.pid")), "the letter hook to register")
+        note.unlink()
+        hook_ended(hook, 0)
+
+
+def test_service_closes_the_letter_line_of_a_crashed_launcher(service_env: dict[str, str], tmp_path: Path) -> None:
+    recipient = caller(tmp_path, mailbox(tmp_path, "target"))
+    note = launch_path(tmp_path, recipient.launch_id)
+    launcher = """
+import os
+from pathlib import Path
+from threading import Event
+from legion.core._stop_event import registered
+
+with registered(Path(os.environ["LEGION_HOME"]), account=("codex", "fixture-account"), launch_id=os.environ["FIXTURE_LAUNCH"]):
+    Event().wait()
+"""
+    probe = """
+import os
+from pathlib import Path
+from legion.host._post_client import post_http
+from legion.host._service_folder import ServiceFolder
+
+home = Path(os.environ["LEGION_HOME"])
+state = ServiceFolder(home).read()
+headers = {"Authorization": state.authorization, "Legion-Call-Id": os.environ["FIXTURE_CALL"]}
+with post_http(75) as http, http.stream("GET", f"http://{state.address}/post/guardian/events", headers=headers) as response:
+    assert response.status_code == 200
+    lines = response.iter_lines()
+    assert next(lines) == "ready"
+    (home / "line-ready").touch()
+    assert list(lines) == ["close"]
+"""
+    with running_host(service_env), subprocess.Popen([python_executable(), "-c", launcher], env=service_env | {"FIXTURE_LAUNCH": recipient.launch_id}) as fake:
+        try:
+            eventually((note.parent / f"{fake.pid}.pid").is_file, "the fake launcher to register")
+            with subprocess.Popen([python_executable(), "-c", probe], env=service_env | {"FIXTURE_CALL": recipient.call_id}) as line:
+                try:
+                    eventually((tmp_path / "line-ready").is_file, "the letter line to open")
+                    fake.kill()
+                    fake.wait(timeout=10)  # wait-ok: the fake launcher was just killed
+                    assert line.wait(timeout=75) == 0  # wait-ok: the service checks launches once a minute
+                    assert not note.exists()
+                finally:
+                    if line.poll() is None:
+                        line.kill()
+        finally:
+            if fake.poll() is None:
+                fake.kill()
 
 
 def test_service_refuses_second_copy_and_bad_requests_then_stops_and_restarts(service_env: dict[str, str], tmp_path: Path) -> None:

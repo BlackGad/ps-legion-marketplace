@@ -61,15 +61,15 @@ class PostNotices:
             Thread(target=self.queue, args=(launches,), daemon=True).start()
 
     def queue(self, launches: list[GuardianLaunch]) -> None:
-        pending = ""
+        pending = False
         for launch in launches:
             with suppress(OSError, ValueError):
                 if self.wake(launch, LETTER_POINTER, self.sessions.home, lambda _: None):
                     return
             with suppress(OSError, ValueError, KeyError):
                 if tool_hooks(launch.tool).get("letterWake"):
-                    pending = pending or launch.conversation_id
+                    pending = True
                     continue
             logging.getLogger("legion.host").warning("Letter saved; wake failed.")
         if pending:
-            self.lines.schedule(self.lines.remember, pending)
+            self.lines.schedule(self.lines.remember, launches[0].session_id)

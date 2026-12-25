@@ -1,52 +1,90 @@
-import asyncio
-from ssl import PROTOCOL_TLS_CLIENT, SSLContext
+import json
+from contextlib import suppress
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+from socket import SHUT_RDWR, socket
+from threading import Event
 
-import httpx
-
+from legion.core._home import owner_path_safe
+from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._letter_notice import LETTER_EVENTS, LetterEvent
+from legion.core._service_contract import LOOPBACK, SERVICE_FOLDER, SERVICE_STATE_FILE
 from legion.core._stop_event import registered, stop_raised
-from legion.host._service_folder import ServiceFolder
 
 RETRY_SECONDS = 5
 
 
 class LetterWaiter:
-    def __init__(self, service: ServiceFolder, call_id: str) -> None:
-        self.service = service
-        self.call_id = call_id
+    def __init__(self, home: Path, launch: GuardianLaunch) -> None:
+        self.home = home
+        self.launch = launch
+        self.stopping = Event()
+        self.socket: socket | None = None
 
-    async def wait(self) -> bool:
-        home = self.service.home
-        if stop_raised(home):
+    def stop(self) -> None:
+        self.stopping.set()
+        if connection := self.socket:
+            with suppress(OSError):
+                connection.shutdown(SHUT_RDWR)
+
+    def wait(self) -> bool:
+        if stop_raised(self.home):
             return False
-        loop = asyncio.get_running_loop()
-        task = asyncio.current_task()
-        assert task is not None
+        with registered(self.home, self.stop, wait_for_stop=True):
+            return not stop_raised(self.home) and self.listen() and not stop_raised(self.home)
 
-        def stop() -> None:
-            loop.call_soon_threadsafe(task.cancel)
+    def listen(self) -> bool:
+        note = launch_path(self.home, self.launch.launch_id)
+        while not self.stopping.is_set():
+            try:
+                if not owner_path_safe(note, self.home):
+                    return False
+                note.stat()
+            except FileNotFoundError:
+                return False
+            except OSError:
+                pass
+            else:
+                with suppress(HTTPException, OSError, ValueError, RecursionError):
+                    result = self.read_event()
+                    if result is not None:
+                        return result == LetterEvent.WAKE and not self.stopping.is_set()
+            self.stopping.wait(RETRY_SECONDS)
+        return False
 
+    def read_event(self) -> LetterEvent | None:
+        path = self.home / SERVICE_FOLDER / SERVICE_STATE_FILE
+        if not owner_path_safe(path, self.home):
+            return None
+        state = json.loads(path.read_bytes())
+        if not isinstance(state, dict) or state.get("host", LOOPBACK) != LOOPBACK:
+            return None
+        port, key = state.get("port"), state.get("key")
+        if type(port) is not int or not 1 <= port <= 65535:
+            return None
+        if not isinstance(key, str) or len(key) != 64 or any(char not in "0123456789abcdef" for char in key):
+            return None
+
+        http = HTTPConnection(LOOPBACK, port, timeout=RETRY_SECONDS)
         try:
-            with registered(home, stop, wait_for_stop=True):
-                return not stop_raised(home) and await self.listen() and not stop_raised(home)
-        except asyncio.CancelledError:
-            return False
-
-    async def listen(self) -> bool:
-        timeout = httpx.Timeout(5, read=None)
-        async with httpx.AsyncClient(timeout=timeout, trust_env=False, verify=SSLContext(PROTOCOL_TLS_CLIENT)) as http:
-            while True:
-                try:
-                    self.service.check()
-                    state = self.service.read()
-                    headers = {"Authorization": state.authorization, "Legion-Call-Id": self.call_id}
-                    async with http.stream("GET", f"http://{state.address}{LETTER_EVENTS}", headers=headers) as response:
-                        if response.status_code == 403:
-                            return False
-                        if response.status_code == 200:
-                            async for line in response.aiter_lines():
-                                if line in {LetterEvent.WAKE, LetterEvent.CLOSE}:
-                                    return line == LetterEvent.WAKE
-                except (httpx.HTTPError, OSError, ValueError):
-                    pass
-                await asyncio.sleep(RETRY_SECONDS)
+            http.connect()
+            connection = self.socket = http.sock
+            assert connection is not None
+            if self.stopping.is_set():
+                return LetterEvent.CLOSE
+            http.request("GET", LETTER_EVENTS, headers={"Authorization": f"Bearer {key}", "Legion-Call-Id": self.launch.call_id})
+            with http.getresponse() as response:
+                if response.status == 403:
+                    return LetterEvent.CLOSE
+                if response.status == 200:
+                    connection.settimeout(None)
+                    while line := response.readline(64):
+                        event = line.decode("ascii").rstrip("\n")
+                        if event == LetterEvent.WAKE:
+                            return LetterEvent.WAKE
+                        if event == LetterEvent.CLOSE:
+                            return LetterEvent.CLOSE
+        finally:
+            self.socket = None
+            http.close()
+        return None
