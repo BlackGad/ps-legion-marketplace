@@ -2,8 +2,6 @@
 
 The dashboard shows what Legion works on right now, for whom and why. This document says what stands on it, where each fact comes from and how it stays fresh in a terminal and in a browser. It is for people who build or change it.
 
-**Built** means the code does this. **Not built** is approved design. Everything here is built, except where a part says Not built.
-
 `legion` opens the live terminal page. `legion dashboard --browser` opens the live browser page. `legion dashboard` prints each view once.
 
 The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
@@ -113,7 +111,7 @@ A conversation that read two projects marks both, because Legion does not know i
 | No watcher | The watching process is gone. The member may still work or may have finished | No |
 | Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
 
-The page repairs no record. The next wait or collect records what happened.
+The page repairs no run. The next wait or collect records what happened.
 
 ### Quiet or Not known
 
@@ -148,7 +146,7 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-**Built.** Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. It reads at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. It reads at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
@@ -164,7 +162,7 @@ flowchart LR
 - The report reads in the background, so keys work during a read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running. Only the opening read may show `Loading…`.
 - The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same row ID and the page scrolls as needed to keep it in view. When the row is gone, the pointer moves to a neighbour.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
-- These reads take no lock of Legion. The terminal gives the service at most two seconds to list letters. That Inbox call also puts back letters that a deleted session had taken.
+- These reads take no lock of Legion. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions. This applies to the browser too.
 - If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms
@@ -198,7 +196,7 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 
 ## In a browser
 
-**Built.** The [local door](service.md#the-local-door) serves the dashboard on this computer. The command opens the default browser and ends.
+The [local door](service.md#the-local-door) serves the dashboard on this computer. The command opens the default browser and ends.
 
 ```mermaid
 sequenceDiagram
@@ -221,7 +219,7 @@ sequenceDiagram
 ```
 
 - **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
-- **The view key** is made new at each start of the service and is not written to a file. It opens only `/dashboard/view`, which only reads. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
+- **The view key** is made new at each start of the service and is not written to a file. It opens only `/dashboard/view`, which shows the dashboard and offers no actions. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
@@ -230,8 +228,8 @@ sequenceDiagram
 - The service draws the HTML, and the renderer escapes every value. The script replaces the view when the HTML differs and keeps the scroll position and the focused project link if it is still present. The page may load nothing from elsewhere and may not stand inside another page.
 - The By project or By Guardian button switches groups. A project link keeps the project colour and is underlined on hover or keyboard focus. Back returns to the previous group.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
-- The browser shows why each letter needs attention and leaves its first line in the terminal. Its Inbox read leaves the letter state alone.
-- After a reload or a refused opening code or view key, the page asks the owner to run the command again. If the last good answer is more than about 15 seconds old while visible, the page says it is out of date. If the old address stops answering it also prompts the owner to run the command again.
+- The browser shows why each letter needs attention and leaves its first line in the terminal.
+- After a reload or a refused opening code or view key, the page asks the owner to run the command again. Each request has a 15-second limit. If the service stops answering, the page marks the last view out of date and asks the owner to run the command again.
 
 ## Empty and broken
 
