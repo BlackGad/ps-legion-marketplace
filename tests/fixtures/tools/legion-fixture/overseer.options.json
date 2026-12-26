@@ -1,5 +1,12 @@
 {
-  "properties": {},
+  "properties": {
+    "compact": {
+      "default": false,
+      "description": "Open the sample window in compact mode.",
+      "title": "Compact",
+      "type": "boolean"
+    }
+  },
   "title": "OverseerOptions",
   "type": "object"
 }

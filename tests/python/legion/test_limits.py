@@ -27,7 +27,7 @@ from launch_fakes import (
     seed_guardian,
     start_prepared,
 )
-from launcher_fakes import LIMITS_FAKE_CLI, write_executable
+from launcher_fakes import LIMITS_FAKE_CLI, recording_cli, write_executable
 from legion.reports._limits_view import limits_details_view, limits_view
 from legion.console import Renderer
 from legion.core._generated import owner_shell_literal
@@ -1301,8 +1301,20 @@ def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path
     home = tmp_path / "home"
     git = shutil.which("git")
     assert git is not None
-    write_settings(home, [{**ACCOUNTS[2], "command": sys.executable}])
     release = tmp_path / "release"
+    tool = recording_cli(tmp_path / "bin", tmp_path / "unused.json")
+    member_command = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "copilot-a"]
+    (tool.parent / "record.py").write_text(
+        "import os, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "if os.environ.get('LEGION_ROLE') == 'member':\n"
+        "    Path('member-ready').touch()\n"
+        f"    while not Path({str(release)!r}).exists(): time.sleep(0.05)\n"
+        "else:\n"
+        f"    sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))\n",
+        encoding="utf-8",
+    )
+    write_settings(home, [{**ACCOUNTS[2], "command": str(tool)}])
     ready: list[Path] = []
     wrappers: list[subprocess.Popen[str]] = []
     with ExitStack() as children:
@@ -1316,10 +1328,7 @@ def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 seed_guardian(home, guardian, f"# {guardian}\n")
                 marker = repo / "member-ready"
                 ready.append(marker)
-                member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"
-                member_command = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "copilot-a", "-c", member]
-                tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
-                launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=["-c", tool], guardian=guardian)
+                launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=[], guardian=guardian)
                 wrapper = children.enter_context(start_prepared(repo, home, launch))
                 wrappers.append(wrapper)
 

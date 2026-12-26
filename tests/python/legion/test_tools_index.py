@@ -39,7 +39,8 @@ def plugin(tmp_path: Path) -> Path:
         shutil.copyfile(descriptor, skill / descriptor.name)
         shutil.copyfile(descriptor.parent / "SKILL.md", skill / "SKILL.md")
         if descriptor.name == "tool.json":
-            shutil.copyfile(descriptor.parent / "member.py", skill / "member.py")
+            for role in ("member.py", "overseer.py"):
+                shutil.copyfile(descriptor.parent / role, skill / role)
         if descriptor.name == "channel.json":
             shutil.copytree(descriptor.parent / "references/tools", skill / "references/tools")
         if (descriptor.parent / "hooks").is_dir():
@@ -96,8 +97,8 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     hooks = [plugin / "hooks" / name for name in ("hooks.json", "codex-hooks.json", "copilot-hooks.json")]
     for hook in hooks:
         assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
-    options = sorted((plugin / "skills").glob("*/member.options.json"))
-    assert len(options) == 3
+    options = sorted((plugin / "skills").glob("*/*.options.json"))
+    assert len(options) == 6
     outputs = [index, scripts, *bootstraps, *hooks, *options]
     original = [path.stat().st_mtime_ns for path in outputs]
     skip = runner.invoke(generator.main)
@@ -107,12 +108,14 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     assert runner.invoke(generator.main, ["--check"]).exit_code == 0
     assert [path.stat().st_mtime_ns for path in outputs] == original
 
-    options[0].write_bytes(b"{}")
-    check = runner.invoke(generator.main, ["--check"])
-    assert check.exit_code == 1
-    assert "member options schema for legion-claude is missing or out of date" in check.output
-    assert options[0].read_bytes() == b"{}"
-    assert runner.invoke(generator.main).exit_code == 0
+    for role in ("overseer", "member"):
+        schema = plugin / "skills" / "legion-claude" / f"{role}.options.json"
+        schema.write_bytes(b"{}")
+        check = runner.invoke(generator.main, ["--check"])
+        assert check.exit_code == 1
+        assert f"{role}.options.json for legion-claude is missing or out of date" in check.output
+        assert schema.read_bytes() == b"{}"
+        assert runner.invoke(generator.main).exit_code == 0
 
     stale_hook = plugin / "hooks/removed-tool.json"
     stale_hook.write_bytes(b"{}")
@@ -283,8 +286,9 @@ def test_rejects_tool_argument_type(generator: ModuleType, plugin: Path, field: 
         ("plugin.listing.format", ["json"], "listing"),
         ("plugin.listing.collectionField", "", "collectionField"),
         ("install.windows.portableCommand", "../outside.exe", "portableCommand"),
-        ("overseerArgs", ["--flag", 42], "overseerArgs"),
-        ("overseerNameArgs", {"arguments": ["--name", 42]}, "overseerNameArgs.arguments"),
+        ("overseerArgs", [], "overseerArgs"),
+        ("overseerNameArgs", {"arguments": ["--name"]}, "overseerNameArgs"),
+        ("overseer.script", "../outside.py", "overseer.script"),
         ("hooks.hint", ["status"], "hooks.hint"),
         ("member.capabilities", ["container", "container"], "member.capabilities"),
         ("member.capabilities", ["wake"], "member.capabilities"),
@@ -299,26 +303,28 @@ def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, v
 
 
 @pytest.mark.parametrize(
-    ("sections", "overseer_args", "message"),
+    ("sections", "capabilities", "script", "message"),
     [
-        (["overseer"], [], None),
-        (["member"], None, None),
-        (["member"], ["--flag"], None),
-        (["overseer", "member"], ["--flag"], None),
-        ([], [], "needs an overseer or member section"),
-        (["overseer"], None, "overseerArgs"),
+        (["overseer"], ["start"], "overseer.py", None),
+        (["overseer"], ["wake"], None, None),
+        (["member"], [], None, None),
+        (["overseer", "member"], ["start", "wake"], "overseer.py", None),
+        ([], [], None, "needs an overseer or member section"),
+        (["overseer"], ["start"], None, "overseer start capability needs a script"),
     ],
 )
-def test_tool_roles_and_overseer_arguments(generator: ModuleType, plugin: Path, sections: list[str], overseer_args: list[str] | None, message: str | None) -> None:
+def test_tool_roles_and_overseer_script(generator: ModuleType, plugin: Path, sections: list[str], capabilities: list[str], script: str | None, message: str | None) -> None:
     descriptor = plugin / "skills" / "legion-codex" / "tool.json"
     data = json.loads(descriptor.read_bytes())
     for role in ("overseer", "member"):
         if role not in sections:
             del data[role]
-    if overseer_args is None:
-        del data["overseerArgs"]
-    else:
-        data["overseerArgs"] = overseer_args
+    if "overseer" in data:
+        data["overseer"]["capabilities"] = capabilities
+        if script is None:
+            del data["overseer"]["script"]
+        else:
+            data["overseer"]["script"] = script
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     if message is None:
         generator.render_tools_index(plugin / "skills")

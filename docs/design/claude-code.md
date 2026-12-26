@@ -11,14 +11,14 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | Overseer | Open a window, continue a chat, show a name, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
-**Built.** The [role sections](tool-roles.md#the-manifest) and member start. **Not built.** The overseer start and wake calls.
+**Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
 
 ## A window
 
 | Legion needs | Claude Code's way |
 | --- | --- |
 | The account's profile | `CLAUDE_CONFIG_DIR` |
-| A new chat | `--session-id` with an ID that Legion chooses |
+| A new chat | `--session-id` with an ID that the skill chooses |
 | Continue a chat | `--resume <id>` when the transcript is in the account's `projects` folder. Otherwise a new chat in the same session of Legion |
 | A name | `--name`, for new and continued chats |
 | The first message | The last word of the command line |
@@ -28,6 +28,8 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
 | News from a run | A background command reports by itself when it ends |
 | Owner messages on the old [channels](channels.md) | [Push](channels.md#push), through the provider's own plugin |
+
+The start script puts the chat and name first, then the owner's arguments and channel arguments. The channel separator, if supplied, goes immediately before the prompt.
 
 ## Waking
 
@@ -92,7 +94,7 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 
 ## Options
 
-**Built.** The member options are empty. **Not built.** Options for opening a window. The [rules for members](members.md) and the rights of its login still apply. A window uses the owner's own Claude Code settings.
+**Built.** Both roles have empty options. The [rules for members](members.md) and the rights of its login still apply. A window uses the owner's own Claude Code settings.
 
 ## In the desktop app
 

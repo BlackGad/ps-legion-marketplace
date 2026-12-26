@@ -219,7 +219,7 @@ All scopes require the caller's Guardian session and a completed read of its cur
 
 ### Dispatch and strategy
 
-Legion discovers tool roles and placement capabilities from the packaged skills. Member dispatch reads the account tool's saved `tool_options.member` choices when it starts or resumes a run. See [Tool roles and options](docs/design/tool-roles.md#options).
+Legion discovers tool roles and placement capabilities from the packaged skills. Window starts and continuations read `tool_options.overseer` for the account's tool. Member starts and resumes read `tool_options.member`. See [Tool roles and options](docs/design/tool-roles.md#options).
 
 Dispatch admission and close wait up to 5 seconds for the repository guard. Manual and automatic collection wait up to 60 seconds. Result transfer and cleanup leave the guard free for strategy writes. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`.
 

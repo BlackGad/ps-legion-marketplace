@@ -45,7 +45,6 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.hook._hook import mode_text
 from legion.services import limits
 from legion.services.accounts import _launch, _overseer_eligibility
-from legion.services.accounts._accounts import get_tool
 from legion.services.channels import (
     _channel,
     _listener,
@@ -60,7 +59,7 @@ from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._overseer_error import OverseerError
 from legion.services.launch import _start
-from legion.services.launch._plan import LaunchPlan, build_plan, prepare_launch
+from legion.services.launch._plan import LaunchPlan, prepare_launch
 from legion.services.launch._request import LaunchRequest
 from legion.services.launch._session import prepare_continuation
 from legion.services.repository import _repository
@@ -209,10 +208,12 @@ def codex_transcript(home: Path, thread: str) -> None:
     (folder / f"rollout-fixture-{thread}.jsonl").touch()
 
 
-def use_python_account(home: Path) -> None:
+def use_account_script(home: Path, script: str) -> None:
+    program = recording_cli(home.parent / "account-bin", home.parent / "unused.json")
+    (program.parent / "record.py").write_text(script, encoding="utf-8")
     save_settings(
         home,
-        PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "copilot-a", "tool": "copilot", "configDir": "~/copilot", "command": sys.executable}]}),
+        PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "copilot-a", "tool": "copilot", "configDir": "~/copilot", "command": str(program)}]}),
     )
 
 
@@ -1030,11 +1031,10 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(repo: Path, tmp
     other_repo = tmp_path / "other"
     shutil.copytree(repo, other_repo)
     home = tmp_path / "launch-home"
-    use_python_account(home)
     release = tmp_path / "release"
-    arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
-    first_launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=arguments, guardian="shared", profile="# First\n", identity=Guardian("shared", "First", ["developer"]))
-    second_launch = LaunchPlan(other_repo, account="copilot-a", tool="copilot", arguments=arguments, guardian="shared", profile="# Second\n", identity=Guardian("shared", "Second", ["developer"]))
+    use_account_script(home, "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)")
+    first_launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=[], guardian="shared", profile="# First\n", identity=Guardian("shared", "First", ["developer"]))
+    second_launch = LaunchPlan(other_repo, account="copilot-a", tool="copilot", arguments=[], guardian="shared", profile="# Second\n", identity=Guardian("shared", "Second", ["developer"]))
     with start_prepared(repo, home, first_launch) as first, start_prepared(other_repo, home, second_launch) as second:
         try:
             eventually(lambda: first.poll() is not None or second.poll() is not None, "losing tool to exit")
@@ -1165,14 +1165,14 @@ def test_start_can_see_a_new_guardian_after_its_details_are_ready(repo: Path, ho
 
 @pytest.mark.integration
 def test_start_discards_a_crashed_launch_note(repo: Path, home: Path) -> None:
-    use_python_account(home)
+    use_account_script(home, "pass\n")
     with subprocess.Popen([sys.executable, "-c", "pass"]) as ended:
         assert ended.wait(timeout=20) == 0
     identifier = "a" * 32
     write_guardian_registration(home, repo, pid=ended.pid, tool="copilot", account="copilot-a", launch_id=identifier, guardian="fixture")
     note = _launch_record.launch_path(home, identifier)
     publish_launch(home, _launch_record.GuardianLaunch("copilot", "copilot-a", note.stem, guardian="fixture", repo=repo, channel=""))
-    launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=["-c", "pass"], guardian="fixture")
+    launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=[], guardian="fixture")
     assert _start.start_launch(launch, stores=Stores(home)) == 0
     assert not note.exists()
 
@@ -1196,12 +1196,14 @@ def test_public_usage_errors_never_launch(home: Path, launched: list, words: lis
 
 
 @pytest.mark.integration
-def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, launched: list) -> None:
+def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     literals = ["--model", "two words", "", "semi;literal", "quote'value", "< > | & ^ %"]
     words = ["--guardian", "fixture", "--account", "copilot-a", "--tool", "copilot", "--repo", str(repo), "--no-channel", *[f"--argument={value}" for value in literals]]
+    calls = fake_account(monkeypatch, 0)
     assert run(["--home", str(home), *words]) == 0
-    assert launched[0][1].arguments[0].startswith("--session-id=")
-    assert launched[0][1].arguments[1:] == ["--name=fixture · my project", *literals]
+    thread = saved_launch(repo, home).conversations[0].thread
+    assert str(UUID(thread)) == thread
+    assert calls[0][1] == [f"--session-id={thread}", "--name=fixture · my project", *literals, "--experimental", "-i", "start overseer"]
 
 
 @pytest.mark.parametrize("start_at_home", [False, True])
@@ -1430,7 +1432,11 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         assert output.err.splitlines() == [start_line, f"session {session.id}", "checking: telegram menu"]
         events.clear()
 
-        resumed = replace(launch, session_id=session.id, conversation_id=session.conversations[0].id)
+        thread = session.conversations[0].thread
+        transcript = home / "claude/projects/project" / f"{thread}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.touch()
+        resumed = prepare_continuation(LaunchRequest(repo), session.id, Stores(home))
         assert _start.start_launch(resumed, stores=Stores(home)) == 0
         output = capsys.readouterr()
         assert events == ["getMyCommands", "getMyCommands", "started account"]
@@ -1842,7 +1848,8 @@ def test_continue_selects_the_named_session_and_channels(home: Path, repo: Path,
     assert run(["--home", str(home), "--session", session.id, *[f"--argument={value}" for value in arguments]]) == 0
     launch = launched[0][1]
     assert launch.session_id == session.id
-    assert launch.arguments == ["resume", THREAD, *arguments]
+    assert launch.arguments == list(arguments)
+    assert launch.thread == THREAD
     assert launch.channels == {"telegram": "main"}
 
 
@@ -1890,11 +1897,11 @@ def test_copilot_overseer_session_arguments(home: Path, repo: Path, monkeypatch:
     [(account, arguments, _, _, _, _)] = calls
     assert account == "copilot-a"
     if evidence == "same":
-        assert f"--resume={THREAD}" in arguments
+        assert arguments == [f"--resume={THREAD}", "--experimental", "-i", "start overseer"]
     else:
         thread = SessionStore(home).read(session.id).conversations[0].thread
         assert thread != THREAD
-        assert f"--session-id={thread}" in arguments
+        assert arguments == [f"--session-id={thread}", "--experimental", "-i", "start overseer"]
 
 
 @pytest.mark.parametrize("unavailable_thread", ["", "missing"])
@@ -1926,7 +1933,7 @@ def test_codex_recovers_conversation_in_the_same_session(home: Path, repo: Path,
         SessionStore(home).save_conversation_thread(latest.id, latest.conversations[0].id, "22222222-2222-2222-2222-222222222222")
 
     def account(_agent: Agent, arguments: list[str], _home: Path, *, launch_id: str, before_start: Callable[[dict[str, str]], None], after_start: Callable[[], None], **_options: object) -> int:
-        assert "resume" not in arguments
+        assert arguments == ["start overseer"]
         environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch_id}
         before_start(environment)
         after_start()
@@ -1961,7 +1968,7 @@ def test_restarting_claude_updates_the_same_conversation_after_start(home: Path,
     assert run(args) == 0
     [conversation] = store.read(session.id).conversations
     assert conversation.id == session.conversations[0].id
-    assert calls[0][1][:2] == ["--session-id", conversation.thread]
+    assert calls[0][1] == ["--session-id", conversation.thread, "--name", "fixture · my project", "start overseer"]
     assert conversation.thread
     assert conversation.thread != THREAD
 
@@ -1976,7 +1983,7 @@ def test_no_channel_starts_a_new_session(home: Path, repo: Path, launched: list,
 
 
 @pytest.mark.parametrize("name", ["sessions", "archived_sessions"])
-def test_codex_reopens_conversation_from_linked_folder(home: Path, repo: Path, launched: list, name: str) -> None:
+def test_codex_reopens_conversation_from_linked_folder(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     folder = home / "transcripts"
     transcript = folder / "2026/01/01" / f"rollout-fixture-{THREAD}.jsonl"
     transcript.parent.mkdir(parents=True)
@@ -1985,29 +1992,31 @@ def test_codex_reopens_conversation_from_linked_folder(home: Path, repo: Path, l
     link.parent.mkdir(exist_ok=True)
     make_link(link, folder)
     session = seed_session(home, repo, "codex-a", THREAD)
-    assert run(["--home", str(home), "--session", session.id]) == 0
-    assert launched[0][1].session_id == session.id
-    assert launched[0][1].arguments[:2] == ["resume", THREAD]
+    calls = fake_account(monkeypatch, 0)
+    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == 0
+    assert calls[0][1] == ["resume", THREAD, "start overseer"]
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("tool", "prefix"),
+    ("tool", "prefix", "suffix"),
     [
-        ("claude", ["--resume", THREAD]),
-        ("codex", ["resume", THREAD]),
-        ("copilot", [f"--resume={THREAD}"]),
+        ("claude", ["--resume", THREAD, "--name", "fixture · my project"], []),
+        ("codex", ["resume", THREAD], []),
+        ("copilot", [f"--resume={THREAD}"], ["--experimental", "-i"]),
     ],
 )
-def test_overseer_name_arguments_follow_the_tool_descriptor(home: Path, repo: Path, launched: list, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, prefix: list[str]) -> None:
+def test_overseer_script_supplies_the_full_command(home: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, prefix: list[str], suffix: list[str]) -> None:
     plugin = tmp_path / "plugin"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
     shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", plugin / "tools.json")
     path = plugin / "skills" / f"legion-{tool}" / "tool.json"
     descriptor = json.loads(path.read_bytes())
-    descriptor["overseerNameArgs"] = {"arguments": ["--fixture-title={name}"], "onResume": True}
+    descriptor["overseer"]["script"] = "window.py"
     path.write_text(json.dumps(descriptor), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
+    shutil.copyfile(path.with_name("overseer.py"), path.with_name("window.py"))
     if tool == "claude":
         transcript = home / "claude" / "projects" / "project" / f"{THREAD}.jsonl"
         transcript.parent.mkdir(parents=True)
@@ -2021,8 +2030,35 @@ def test_overseer_name_arguments_follow_the_tool_descriptor(home: Path, repo: Pa
     settings = _settings_io.load(home)
     settings.channels = []
     save_settings(home, settings)
-    assert run(["--home", str(home), "--session", session.id]) == 0
-    assert launched[0][1].arguments == [*prefix, "--fixture-title=fixture · my project"]
+    calls = fake_account(monkeypatch, 0)
+    assert run(["--home", str(home), "--session", session.id, "--argument=--model", "--argument=two words", "--argument="]) == 0
+    assert calls[0][1] == [*prefix, "--model", "two words", "", *suffix, "start overseer"]
+
+
+@pytest.mark.parametrize("continued", [False, True])
+def test_overseer_script_refusal_leaves_no_saved_changes(home: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], continued: bool) -> None:
+    plugin = tmp_path / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
+    (plugin / "skills/legion-claude/overseer.py").write_text('import sys\nsys.exit("window refused\\nsecond line")\n', encoding="utf-8")
+    calls = fake_account(monkeypatch, 0)
+    args = ["--home", str(home), "--no-channel"]
+    if continued:
+        session = seed_session(home, repo, "claude-a", THREAD)
+        args.extend(["--session", session.id])
+    else:
+        args.extend(["--repo", str(repo), "--guardian", "fixture", "--account", "claude-a"])
+    before = {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()}
+    assert run(args) == 1
+    assert capsys.readouterr().err.splitlines() == ["Error: claude plan failed: window refused"]
+    assert not calls
+    assert {path.relative_to(home): path.read_bytes() for path in home.rglob("*") if path.is_file()} == before
+    if not continued:
+        launch = LaunchPlan(repo, "claude-a", [], "new", "claude", profile="# New\n", identity=Guardian("new", "New", ["developer"]))
+        with pytest.raises(ValueError, match="claude plan failed: window refused"):
+            _start.start_launch(launch, stores=Stores(home))
+        assert not GuardianStore(home).guardian_profile("new").parent.exists()
 
 
 def test_explicit_start_creates_another_session_on_the_same_account(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2152,12 +2188,12 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, recording_accou
     assert recording_account.exists()
 
 
-def test_claude_name_without_guardian_uses_repository_folder(home: Path) -> None:
-    settings = _settings_io.load(home)
-    launch = build_plan(LaunchRequest(home.parent / "my project", no_channel=True), settings, settings.agents[0], home, folder=home.parent / "my project", guardian="")
-    assert launch.arguments[0] == "--session-id"
-    assert str(UUID(launch.arguments[1])) == launch.arguments[1]
-    assert launch.arguments[2:] == ["--name", "my project"]
+def test_new_claude_window_uses_the_guardian_and_folder(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = fake_account(monkeypatch, 0)
+    assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "claude-a", "--no-channel"]) == 0
+    thread = saved_launch(repo, home).conversations[0].thread
+    assert str(UUID(thread)) == thread
+    assert calls[0][1] == ["--session-id", thread, "--name", "fixture · my project", "start overseer"]
 
 
 @pytest.mark.integration
@@ -2218,20 +2254,27 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("foundry", [False, True])
-def test_unsupported_tool_and_foundry_never_connect(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, foundry: bool) -> None:
-    account = "copilot-a"
+@pytest.mark.parametrize(("tool", "foundry"), [("copilot", False), ("claude", True), ("codex", True), ("copilot", True)])
+def test_unsupported_tool_and_foundry_never_connect(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str, foundry: bool) -> None:
+    account = f"{tool}-a"
     if foundry:
-        account = "claude-a"
         path = _home.settings_path(home)
         data = json.loads(path.read_text(encoding="utf-8"))
-        data["agents"][0]["provider"] = {"kind": "foundry", "endpoint": "https://example.invalid", "default": "a", "deployments": [{"name": "a"}]}
+        agent = next(item for item in data["agents"] if item["id"] == account)
+        agent["provider"] = {"kind": "foundry", "endpoint": "https://example.invalid", "default": "a", "deployments": [{"name": "a"}]}
         path.write_text(json.dumps(data), encoding="utf-8")
+    calls = fake_account(monkeypatch, 0)
     monkeypatch.chdir(repo)
-    assert run(["--home", str(home), "--guardian", "fixture", "--account", account]) == 0
-    launch = launched[-1][1]
-    assert "--channels" not in launch.arguments
-    assert launch.channels == {}
+    assert run(["--home", str(home), "--guardian", "fixture", "--account", account, "--argument=--model", "--argument=two words"]) == 0
+    thread = saved_launch(repo, home).conversations[0].thread
+    owner_words = ["--model", "two words"]
+    expected = {
+        "claude": ["--session-id", thread, "--name", "fixture · my project", *owner_words],
+        "codex": owner_words,
+        "copilot": [f"--session-id={thread}", "--name=fixture · my project", *owner_words, "--experimental", "-i"],
+    }
+    assert calls[0][1] == [*expected[tool], "start overseer"]
+    assert calls[0][-1] == {}
 
 
 @pytest.mark.integration
@@ -2297,10 +2340,10 @@ def test_only_a_tool_that_never_started_loses_its_new_session(home: Path, repo: 
         return 9
 
     monkeypatch.setattr(_start, "run_account", account)
-    launch = LaunchPlan(repo, account="codex-a", tool="codex", arguments=[], guardian="fixture", thread=THREAD)
+    launch = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=[], guardian="fixture")
     if started:
         assert _start.start_launch(launch, stores=Stores(home)) == 9
-        assert saved_launch(repo, home).conversations[0].thread == THREAD
+        assert str(UUID(saved_launch(repo, home).conversations[0].thread))
     else:
         with pytest.raises(OSError, match="fixture could not start"):
             _start.start_launch(launch, stores=Stores(home))
@@ -2311,12 +2354,16 @@ def test_only_a_tool_that_never_started_loses_its_new_session(home: Path, repo: 
 
 
 def test_failed_first_start_keeps_a_session_used_by_another_launch(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    first = LaunchPlan(repo, account="codex-a", tool="codex", arguments=[], guardian="fixture", thread=THREAD)
-    codex_transcript(home, THREAD)
+    first = LaunchPlan(repo, account="copilot-a", tool="copilot", arguments=[], guardian="fixture")
+    threads: list[str] = []
 
     def account(*_args: object, launch_id: str, after_start: Callable[[], None], **_options: object) -> int:
         if launch_id == first.launch_id:
             session = saved_launch(repo, home)
+            thread = session.conversations[0].thread
+            assert str(UUID(thread)) == thread
+            threads.append(thread)
+            (home / "copilot/session-state" / thread).mkdir(parents=True)
             continuation = prepare_continuation(LaunchRequest(repo, no_channel=True), session.id, Stores(home))
             assert _start.start_launch(continuation, stores=Stores(home)) == 0
             raise OSError("fixture could not start the first tool")
@@ -2327,7 +2374,7 @@ def test_failed_first_start_keeps_a_session_used_by_another_launch(home: Path, r
     with pytest.raises(OSError, match="fixture could not start the first tool"):
         _start.start_launch(first, stores=Stores(home))
     [session] = SessionStore(home).list_sessions(pytest.fail)
-    assert session.conversations[0].thread == THREAD
+    assert [session.conversations[0].thread] == threads
 
 
 @pytest.mark.integration
@@ -2403,7 +2450,16 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
         assert len(launch_id) == 32
         assert channels == {}
         calls.append(account.id if isinstance(account, Agent) else account)
-        assert (calls[-1], arguments, home_folder, cwd) == (agent.id, [*launch.arguments, *get_tool(tool).overseer_args, "start overseer"], _home.full_path(home), repo)
+        assert (calls[-1], home_folder, cwd) == (agent.id, _home.full_path(home), repo)
+        words = ["--model", "two words"]
+        if tool == "claude":
+            assert str(UUID(arguments[1])) == arguments[1]
+            words = ["--session-id", arguments[1], "--name", "fixture · my project", *words]
+        elif tool == "copilot":
+            thread = arguments[0].partition("=")[2]
+            assert str(UUID(thread)) == thread
+            words = [f"--session-id={thread}", "--name=fixture · my project", *words, "--experimental", "-i"]
+        assert arguments == [*words, "start overseer"]
         with monkeypatch.context() as session:
             # Run the CLI under precisely the environment supplied to the agent.
             session.setattr(os, "environ", environment.copy())

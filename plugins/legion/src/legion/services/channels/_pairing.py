@@ -66,7 +66,7 @@ def _pairing_token(folder: Path, state: ChannelState, home: Path) -> Path:
     return token
 
 
-def admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, guardian: str, pairing: Pairing, registration: ExitStack) -> PairingAdmission:
+def admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, guardian: str, pairing: Pairing) -> PairingAdmission:
     check_pairing_rows(settings, pairing, guardian)
     descriptor = _channel.channel_descriptor(pairing.kind)
     state = _pairing_state(descriptor)
@@ -77,11 +77,14 @@ def admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, g
         return PairingAdmission(token, ready=False)
     if reason := _receivers.check_receiver(token.parent, descriptor, home):
         raise _channel.ChannelError(reason)
+    return PairingAdmission(token, ready=True)
+
+
+def register_pairing(pairing: Pairing, folder: Path, registration: ExitStack) -> None:
     try:
         registration.enter_context(FileLock(folder / "pairing.lock", timeout=0))
     except Timeout:
         raise OverseerError(f"channel {pairing.channel} is being paired in another session") from None
-    return PairingAdmission(token, ready=True)
 
 
 def create_pairing_folder(kind: str, token: Path, pairing_command: str) -> None:

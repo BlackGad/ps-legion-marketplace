@@ -13,7 +13,7 @@ from cli_runner import terminal as terminal_keys
 from app_fakes import make_link
 from launch_fakes import seed_guardian
 from launcher_fakes import recording_cli
-from legion.core import _validate
+from legion.core import _plugin, _validate
 from legion.core._home import REQUIRED_FILES
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
@@ -203,10 +203,16 @@ def test_kind_without_pairing_refuses_in_one_line_and_leaves_nothing(
 @pytest.mark.integration
 def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     session: tuple[Path, Path, Path],
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
+    plugin = tmp_path / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
+    (plugin / "skills/legion-claude/overseer.py").write_text('raise SystemExit("window refused")\n', encoding="utf-8")
     with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\rdeveloper\rPlain.\r", "9\n2\n9\n1\nBad id\n\n"):
         assert run(["--home", str(home)]) == 0
     folder = (home / FOLDER).with_name("second-telegram")
@@ -228,6 +234,11 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     assert not record.exists()
     assert run(["--home", str(home), "--pair", "second-telegram", "--guardian", "second", "--account", "claude-a"]) == 0
     assert str(folder / ".env") in capsys.readouterr().out
+    (folder / ".env").touch()
+    assert run(["--home", str(home), "--pair", "second-telegram", "--guardian", "second", "--account", "claude-a"]) == 1
+    assert capsys.readouterr().err.splitlines() == ["Error: claude plan failed: window refused"]
+    assert sorted(path.name for path in folder.iterdir()) == [".env"]
+    assert not record.exists()
 
 
 @pytest.mark.integration

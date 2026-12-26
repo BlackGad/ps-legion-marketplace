@@ -560,19 +560,21 @@ class Install(InstallRecipe):
 
 
 class OverseerRole(ToolModel):
+    script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")] | None = None
     options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
     capabilities: UniqueItems[list[Literal["start", "wake"]]]
+
+    @model_validator(mode="after")
+    def _start_needs_script(self) -> Self:
+        if "start" in self.capabilities and self.script is None:
+            raise ValueError("the overseer start capability needs a script")
+        return self
 
 
 class MemberRole(ToolModel):
     script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")]
     options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
     capabilities: UniqueItems[list[Literal["container", "ssh-windows", "ssh-linux", "ssh-macos"]]]
-
-
-class OverseerNameArgs(ToolModel):
-    arguments: Annotated[list[str], Field(min_length=1, description="Overseer session naming arguments. Replace {name} in each argument with the display name.")]
-    on_resume: bool = False
 
 
 class MemberResume(ToolModel):
@@ -607,9 +609,7 @@ class ToolDescriptor(ToolModel):
     foundry: Optional[Foundry]
     overseer: OverseerRole | None = None
     member: MemberRole | None = None
-    overseer_args: list[str] = Field(default_factory=list)
     inbox_queue_args: list[str] = Field(default_factory=list)
-    overseer_name_args: Optional[OverseerNameArgs] = None
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None
     version_banner: Optional[Annotated[str, Field(pattern=r"\{version\}", json_schema_extra={"format": "regex"}), AfterValidator(_version_banner)]] = None
@@ -630,11 +630,9 @@ class ToolDescriptor(ToolModel):
             return None
 
     @model_validator(mode="after")
-    def _overseer_needs_arguments(self) -> Self:
+    def _check_tool(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
-        if self.overseer and "start" in self.overseer.capabilities and "overseer_args" not in self.model_fields_set:
-            raise ValueError("a tool with the overseer role needs overseerArgs")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self

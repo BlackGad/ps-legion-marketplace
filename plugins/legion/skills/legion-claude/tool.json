@@ -7,10 +7,8 @@
   "localLoginFileOnlyOn": ["windows", "linux"],
   "versionBanner": "{version} \\(Claude Code\\)(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"], "preferredToken": "sonnet"},
-  "overseer": {"options": "overseer.options.json", "capabilities": ["start", "wake"]},
+  "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]},
   "member": {"script": "member.py", "options": "member.options.json", "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]},
-  "overseerArgs": [],
-  "overseerNameArgs": {"arguments": ["--name", "{name}"], "onResume": true},
   "allowRules": ["Bash(LEGION_ROLE=member *)"],
   "accountSettings": {"attribution": {"commit": "", "pr": ""}},
   "identityEnvironment": {

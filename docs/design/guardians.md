@@ -134,6 +134,8 @@ The chat follows any recovery call in the answer. If the tool is missing or stil
 | Continue on another account | The same session with that account's earlier conversation, or a fresh conversation |
 | Continue in another chat or app | The same session with a new conversation in the open chat |
 
+For a window Legion opens, the tool's skill checks whether the saved chat is available. If the start is refused, the console shows the reason on one line before saving a Guardian or conversation. [Window start](tool-roles.md#a-window-opens)
+
 ### One session, several accounts
 
 **Built.**

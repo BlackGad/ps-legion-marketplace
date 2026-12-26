@@ -8,9 +8,8 @@
   "signinArgs": ["connect"],
   "loginFiles": {"ready": "connected"},
   "foundry": {"deploymentPrefix": "sample/", "aliases": ["studio"]},
-  "overseer": {"options": "overseer.options.json", "capabilities": ["start"]},
+  "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start"]},
   "member": {"script": "member.py", "options": "member.options.json", "capabilities": []},
-  "overseerArgs": ["studio"],
   "versionBanner": "^Sample Studio {version}\\r?\\n?$",
   "identityEnvironment": {"prefixes": ["SAMPLE_LOGIN_"], "configVariable": "SAMPLE_LOGIN_DIR", "directory": "sample-login"},
   "plugin": {

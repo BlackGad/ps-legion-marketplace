@@ -11,7 +11,7 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | Overseer | Open a window, continue a chat, be woken. Legion cannot give the chat a name |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
-**Built.** The [role sections](tool-roles.md#the-manifest) and member start. **Not built.** The overseer start and wake calls.
+**Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
 
 ## A window
 
@@ -28,6 +28,8 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
 | News from a run | No notice. The Guardian waits in the foreground for a limited time |
 | Owner messages on the old [channels](channels.md) | [Queue and wake](channels.md#queue-and-wake), with Legion's listener. None with a Foundry account |
+
+The start script puts `resume <id>` first when continuing a chat, then the owner's arguments and channel arguments. The channel separator, if supplied, goes immediately before the prompt.
 
 **The owner approves the hooks once** with `/hooks` in each account, and again when Codex asks after an update. Without this Legion does not learn the ID of a new chat, so that chat cannot be continued or woken. When the hook has not reported, Legion asks the Guardian to tell the owner.
 
@@ -78,7 +80,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Built.** The member options are empty. A member works without Codex's sandbox. **Not built.** Options for opening a window. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
+**Built.** Both roles have empty options. A member works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
 
 ## In the desktop app
 

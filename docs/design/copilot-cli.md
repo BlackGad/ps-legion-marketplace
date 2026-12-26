@@ -11,14 +11,14 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | Overseer | Open a window, continue a chat, show a name in a new session, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers, with version 1.0.125 or later. Continue a session. Install and update check the same version on this computer |
 
-**Built.** The [role sections](tool-roles.md#the-manifest) and member start. **Not built.** The overseer start and wake calls.
+**Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
 
 ## A window
 
 | Legion needs | Copilot's way |
 | --- | --- |
 | The account's profile | `COPILOT_HOME` |
-| A new chat | `--session-id=` with an ID that Legion chooses |
+| A new chat | `--session-id=` with an ID that the skill chooses |
 | Continue a chat | `--resume=<id>` when the folder `session-state/<id>` is in the account. Otherwise a new chat |
 | A name | `--name=` for a new session. A continued session gets none, also when a new chat opens in it |
 | The first message | `-i` and the message |
@@ -29,6 +29,8 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | After a chat was shortened | Copilot reports nothing. The Guardian is told to read its context again |
 | News from a run | No reliable notice. The Guardian waits in the foreground for a limited time |
 | Owner messages on the old [channels](channels.md) | None. The owner works at the console |
+
+The start script puts the chat and any name first, then the owner's arguments and channel arguments. It then adds `--experimental` and `-i`, followed by any channel separator and the prompt.
 
 ## Waking
 
@@ -78,4 +80,4 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 ## Options
 
-**Built.** The member options are empty. **Not built.** Options for opening a window. `git push` from its shell is denied, and it reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.
+**Built.** Both roles have empty options. A member cannot run `git push` from its shell and reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.

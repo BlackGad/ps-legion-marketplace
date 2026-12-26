@@ -37,7 +37,7 @@ from legion.core import (
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
-from legion.core._plugin import PackagedToolsError, tool_file
+from legion.core._role_script import run_role_script
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -235,14 +235,7 @@ def _normalize(request: Request) -> Request:
 
 def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
     assert tool.member is not None
-    try:
-        script = tool_file(tool.id, tool.member.script)
-    except PackagedToolsError as error:
-        raise _RefusalError(str(error)) from None
-    environment = {}
-    if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
-        environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-    payload = {
+    payload: dict[str, object] = {
         "call": "start",
         "run": str(layout.directory),
         "model": request.model,
@@ -251,28 +244,11 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
     }
     if contained:
         payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
-    failure = f"{tool.id} plan failed"
     try:
-        result = subprocess.run(
-            [sys.executable, "-I", "-X", "utf8", str(script)],
-            input=json.dumps(payload).encode("ascii"),
-            capture_output=True,
-            cwd=request._checkout,
-            env=environment,
-            timeout=10,
-            creationflags=hidden_creation_flags(),
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise _RefusalError(f"{failure}: timed out") from None
-    except OSError as error:
-        raise _RefusalError(f"{failure}: {error}") from None
-    if result.returncode:
-        lines = result.stderr.decode("utf-8", errors="replace").splitlines()
-        detail = "".join(char if char.isprintable() else " " for char in lines[0][:200]) if lines else f"exit {result.returncode}"
-        raise _RefusalError(f"{failure}: {detail}")
+        plan = run_role_script(tool.id, tool.member.script, request._checkout, payload, _Plan)
+    except ValueError as error:
+        raise _RefusalError(str(error)) from None
     try:
-        plan = _Plan.model_validate_json(result.stdout)
         resume = tool.member_resume
         if session is not None:
             argument = resume.argument_prefix + session if resume is not None else session
@@ -286,7 +262,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
         elif "session" in plan.model_fields_set:
             raise ValueError
     except ValueError:
-        raise _RefusalError(f"{failure}: invalid plan") from None
+        raise _RefusalError(f"{tool.id} plan failed: invalid plan") from None
     return plan
 
 

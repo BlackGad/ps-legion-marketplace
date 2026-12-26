@@ -20,11 +20,7 @@ When the recorded thread still has a transcript in the account, the launcher use
 
 Legion cannot name a Codex overseer session at launch. Say so and offer to reopen one.
 
-For Legion maintainers: follow [openai/codex#46804](https://github.com/openai/codex/issues/46804) for the request. Once Codex ships `--name` and accepts the name as a separate argument on launch, add this line to the skill's `tool.json` in the repository. Leave an installed copy as it is:
-
-```json
-  "overseerNameArgs": {"arguments": ["--name", "{name}"]},
-```
+Follow the naming request for current support. [openai/codex#46804](https://github.com/openai/codex/issues/46804)
 
 ## Keep the session responsive
 

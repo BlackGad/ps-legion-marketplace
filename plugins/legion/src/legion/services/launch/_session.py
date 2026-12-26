@@ -77,4 +77,4 @@ def prepare_continuation(request: LaunchRequest, session_id: str, stores: Stores
     if not stores.guardians.guardian_profile(session.guardian).is_file():
         raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
     GuardianLaunchChoice(stores.guardians).require_identity(session.guardian)
-    return build_plan(request, settings, agent, stores.home, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)
+    return build_plan(request, settings, agent, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)
