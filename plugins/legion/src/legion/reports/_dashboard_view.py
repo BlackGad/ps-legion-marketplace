@@ -1,14 +1,30 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import timedelta
 from pathlib import Path
 
-from legion.console import Cell, Lines, ListPiece, Piece, Problem, Section, View
+from legion.console import (
+    Cell,
+    Lines,
+    ListPiece,
+    Piece,
+    Problem,
+    Section,
+    View,
+)
 from legion.console._cell import CellRole
 from legion.reports._inbox_view import columns, count_text, letter_cells
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
 from legion.reports._strategy_view import goal_list_view
-from legion.services.dashboard._models import Dashboard, DashboardConversation, DashboardProblem, DashboardProject, DashboardRun, ProjectDetails, ProblemPlace
+from legion.services.dashboard._models import (
+    Dashboard,
+    DashboardConversation,
+    DashboardProblem,
+    DashboardProject,
+    DashboardRun,
+    ProjectDetails,
+    ProblemPlace,
+)
+from legion.services.dispatch._wait import elapsed_minutes
 
 NO_PROJECT = "No project"
 _WORDS: dict[str, tuple[str, CellRole]] = {
@@ -54,7 +70,7 @@ class _Cells:
 
     def state(self, run: DashboardRun) -> Cell:
         if run.state == "running":
-            minutes = max(0, round((self.now - run.started) / timedelta(minutes=1))) if run.started else 0
+            minutes = elapsed_minutes((self.now - run.started).total_seconds()) if run.started else 0
             return Cell(f"In progress {minutes} min", role="review") if run.review else Cell(f"Running {minutes} min", role="running")
         word, role = _WORDS[run.state]
         return Cell(word, role=role, parts=[Cell(", not closed", role="low")] if run.ended else [])

@@ -13,7 +13,13 @@ from typing import Literal
 import pytest
 from app_fakes import make_link
 from cli_runner import run
-from dashboard_home import GOAL, MILESTONE, DashboardHome, answer, drawn_home
+from dashboard_home import (
+    GOAL,
+    MILESTONE,
+    DashboardHome,
+    answer,
+    drawn_home,
+)
 from legion.console import Renderer
 from legion.core._home import dispatch_journal, repository_notes_path
 from legion.mcp._context_view import read_context
