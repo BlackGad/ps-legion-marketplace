@@ -117,7 +117,7 @@ The page repairs no record. The next wait or collect records what happened.
 | Fact | Source, **Built** | Needed for the dashboard |
 | --- | --- | --- |
 | Run: Guardian, title, intention, account, state, start, end | The dispatch journal in the Legion home | The shared read also has to return the time of the request, the time limit to claim it and the expected minutes |
-| Project and roadmap task of a run | The same record | The same. A run without a project becomes [possible](members.md#a-task-without-a-repository) |
+| Project and roadmap task of a run | The same record | Nothing. A [run without a project](members.md#a-task-without-a-repository) has a null project |
 | Conversation: title, account, last activity, projects read | The session records, the running launches and the reads of each conversation | One list of open conversations |
 | Names of all Guardians | The list of Guardians | Nothing |
 | Goals, milestones, tasks, backlog | The files in `.legion/state` of the project | A plain read of headings that takes no [repository guard](coordination.md#the-repository-guard), follows no links and reports problems |

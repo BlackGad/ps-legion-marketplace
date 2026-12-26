@@ -1,6 +1,6 @@
 # Run Copilot CLI
 
-Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#dispatch-checklist) for routing, model tiers and Foundry selection. Use the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route) for the Judge, read-only reviews and reviewer follow-ups. Follow [settle and close](../../legion-overseer/references/task-loop.md#settle-and-close) when the run ends.
+Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#dispatch-checklist) for routing, model tiers and Foundry selection. Use the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route) for the Judge, read-only reviews and reviewer follow-ups. Follow [settle and close](../../legion-overseer/references/task-loop.md#settle-and-close) when the run ends. For a build in a folder Legion created, use the earlier dispatch ID and omit the worktree on resume.
 
 Dispatch Copilot members through local or container accounts and through SSH accounts on Windows, Linux or macOS, with Copilot CLI 1.0.125 or later. If Legion refuses the version, follow the [installation guidance](install.md).
 
