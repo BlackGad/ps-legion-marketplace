@@ -25,11 +25,7 @@ from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
-from post_fixtures import (
-    caller,
-    mailbox,
-    open_test_app,
-)
+from post_fixtures import caller, mailbox, open_test_app
 from pydantic import SecretStr
 
 
@@ -109,8 +105,12 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert client.post("/stop", headers=headers).status_code == 204
             assert shutdowns == [True]
 
+            def request_to_door(request: httpx.Request) -> httpx.Response:
+                return client.request(request.method, request.url, headers=request.headers)
+
+            status_client = httpx.Client(transport=httpx.MockTransport(request_to_door))
             with monkeypatch.context() as patch:
-                patch.setattr(httpx, "Client", Mock(return_value=client))
+                patch.setattr(httpx, "Client", Mock(return_value=status_client))
                 status = HostClient(host.folder).status()
             assert status.code == 0
             assert "version 1.2.3, PID 42" in status.message

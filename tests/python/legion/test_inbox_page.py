@@ -36,11 +36,7 @@ from legion.services.post.letters import (
     Reader,
 )
 from legion.services.stores import Stores
-from post_fixtures import (
-    caller,
-    mailbox,
-    set_test_topic,
-)
+from post_fixtures import caller, mailbox, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_post import part, send

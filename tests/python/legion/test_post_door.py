@@ -143,10 +143,10 @@ def test_post_refusal_round_trip(app: FastAPI, client: TestClient, tmp_path: Pat
         (400, b'{"code":"invalid","detail":"' + b"x" * 4096 + b'"}', "Post is unavailable"),
     ],
 )
-def test_unrecognized_post_refusal_uses_a_general_sentence(tmp_path: Path, status: int, body: bytes, sentence: str) -> None:
+def test_unrecognized_post_refusal_uses_a_general_sentence(client: TestClient, tmp_path: Path, status: int, body: bytes, sentence: str) -> None:
     response = httpx.Response(status, content=body)
-    with httpx.Client() as http, pytest.raises(PostError) as caught:
-        PostClient(http, tmp_path).checked_response(response)
+    with pytest.raises(PostError) as caught:
+        PostClient(client, tmp_path).checked_response(response)
     assert str(caught.value) == sentence
 
 

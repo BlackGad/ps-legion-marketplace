@@ -32,11 +32,7 @@ from legion.services.post.channels import (
 )
 from legion.services.post.letters import PostServices
 from legion.services.stores import Stores
-from post_fixtures import (
-    mailbox,
-    open_test_post,
-    set_test_topic,
-)
+from post_fixtures import mailbox, open_test_post, set_test_topic
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
