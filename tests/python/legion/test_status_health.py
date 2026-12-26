@@ -170,6 +170,55 @@ def test_status_page_opens_the_existing_deploy_action(tmp_path: Path, monkeypatc
     assert StatusReport(Stores(tmp_path)).read().data.issues == []
 
 
+def test_status_keeps_rows_and_pointer_when_read_after_fix_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, worker_os="linux", tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    monkeypatch.setattr(click, "confirm", lambda _: True)
+    report = StatusReport(Stores(tmp_path))
+    reading = report.read()
+    finish_read = Event()
+    commands: list[list[str]] = []
+
+    def read() -> Reading[StatusData]:
+        if commands:
+            eventually(finish_read.is_set, "permission to fail the read", timeout=10)
+            raise OSError("fixture report failed after sign-in")
+        return reading
+
+    monkeypatch.setattr(report, "read", read)
+    page = StatusPage(report, commands.append, color=False)
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def displays(*parts: str) -> bool:
+            rows = shown(screen.getvalue(), 100, 32)
+            return all(any(part in row for row in rows) for part in parts)
+
+        def check() -> None:
+            def keeps_issue() -> bool:
+                return any(row.startswith("❯") and "claude-a" in row and "Signed out" in row for row in shown(screen.getvalue(), 100, 32))
+
+            try:
+                eventually(keeps_issue, "sign-in issue selected", timeout=8)
+                pipe.send_text("\r")
+                eventually(lambda: displays("Loading…"), "read after sign-in", timeout=8)
+                kept_while_loading = keeps_issue() and displays("build-box")
+                finish_read.set()
+                eventually(lambda: displays("Read failed."), "read after sign-in failed", timeout=8)
+                assert keeps_issue()
+                assert displays("build-box")
+                assert kept_while_loading
+                assert commands == [["account", "signin", "claude-a"]]
+            finally:
+                finish_read.set()
+                pipe.send_text("\x1b")
+
+        driving = driver.submit(check)
+        page.show()
+        driving.result()
+
+
 def test_status_page_retries_an_unknown_check_and_keeps_other_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_configuration(tmp_path, worker_os="linux")
     ready = tmp_path / ".legion/agents/codex-a/auth.json"
@@ -214,7 +263,19 @@ def test_f5_refreshes_status_and_keeps_the_selected_worker(tmp_path: Path, monke
     ready = tmp_path / ".legion/agents/claude-a/.credentials.json"
     ready.parent.mkdir(parents=True)
     ready.touch()
-    page = StatusPage(StatusReport(Stores(tmp_path)), lambda _: pytest.fail("no repair expected"), color=False)
+    report = StatusReport(Stores(tmp_path))
+    read = report.read
+    first = True
+
+    def read_after_opening_failure() -> Reading[StatusData]:
+        nonlocal first
+        if first:
+            first = False
+            raise OSError("fixture report failed on open")
+        return read()
+
+    monkeypatch.setattr(report, "read", read_after_opening_failure)
+    page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
 
     with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -225,6 +286,8 @@ def test_f5_refreshes_status_and_keeps_the_selected_worker(tmp_path: Path, monke
 
         def change() -> None:
             try:
+                eventually(lambda: displays("Read failed.", "❯ Back"), "failed opening read", timeout=8)
+                pipe.send_text("\x1b[15~")
                 eventually(lambda: displays("Status / 1 problem", "❯ build-box"), "worker selected", timeout=8)
                 assert displays("[F5] Refresh")
                 ready.unlink()
@@ -247,6 +310,7 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
     report = StatusReport(Stores(tmp_path))
     reading = report.read()
     reads = 0
+    finish_retry = Event()
     slow_read = Event()
     finish_read = Event()
     read_finished = Event()
@@ -257,6 +321,8 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
         reads += 1
         if reads == 3:
             raise OSError("fixture report failed")
+        if reads == 4:
+            eventually(finish_retry.is_set, "permission to finish the retry", timeout=10)
         if reads == 5:
             slow_read.set()
             eventually(finish_read.is_set, "permission to finish the read", timeout=10)
@@ -293,9 +359,11 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
                 eventually(lambda: warning in frame(), "failed report warning", timeout=8)
                 assert "No workers yet." in frame()
                 assert "fixture report failed" not in frame()
-                pipe.send_text("\x1b[A\r")
-                eventually(lambda: reads == 4 and warning not in frame() and "❯ Refresh" in frame(), "Enter refreshes and clears the warning", timeout=8)
                 pipe.send_text("\x1b[15~")
+                eventually(lambda: "Read failed. Loading…" in frame(), "retry and warning appear on the same line", timeout=8)
+                finish_retry.set()
+                eventually(lambda: warning not in frame() and "❯ Back" in frame(), "F5 retry clears the warning", timeout=8)
+                pipe.send_text("\x1b[A\r")
                 eventually(slow_read.is_set, "slow read started", timeout=8)
                 eventually(lambda: "Loading…" in frame(), "reading indicator", timeout=8)
                 pipe.send_text("\x1b[15~\x1b[B")
@@ -305,6 +373,7 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
                 eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
             finally:
                 pipe.send_text("\x1b")
+                finish_retry.set()
                 finish_read.set()
 
             eventually(read_finished.is_set, "the in-flight read finishes", timeout=8)

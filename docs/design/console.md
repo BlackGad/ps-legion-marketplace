@@ -45,9 +45,9 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 ### When data changes
 
-**Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A changed report replaces the view and actions together. An equal report keeps the displayed rows. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. Enter uses the action on screen.
+**Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A successful read replaces the view and actions together. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. After a failed opening read, the first success moves the pointer from Back to the first issue when there is one. Enter uses the action on screen.
 
-The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. A failure keeps the last good view and shows `Read failed.` until the next success. A read in progress when the page closes can finish in the background. Returning from a fix starts a fresh read after any earlier read has finished.
+The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
 **Not built.** The [dashboard](dashboard.md#staying-fresh) will read again by a timer. Its HTML renderer is not built either.
 

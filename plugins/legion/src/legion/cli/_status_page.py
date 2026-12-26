@@ -29,24 +29,13 @@ class StatusPage:
         selected = ""
         page: Page[str] = Page(View([Section("Status")]), color=self.color)
         while True:
-            action = page.choose(first=False, selected=selected, reload=self._reader())
+            action = page.choose(first=False, selected=selected, reload=self._reader)
             if action is None:
                 return
             selected = action() or ""
 
-    def _reader(self) -> Callable[[], Page[str] | None]:
-        previous: StatusData | None = None
-
-        def reload() -> Page[str] | None:
-            nonlocal previous
-            report = self.report.read().data
-            if report == previous:
-                return None
-            updated = self._page(report)
-            previous = report
-            return updated
-
-        return reload
+    def _reader(self) -> Page[str]:
+        return self._page(self.report.read().data)
 
     def _page(self, report: StatusData) -> Page[str]:
         groups = []

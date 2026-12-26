@@ -230,8 +230,8 @@ Workers ────────────────────────
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop at items with a problem, Refresh and Back. A long page scrolls with them.
 - A rule separates the closing choices from the report. Refresh is muted, with a blank line above Back.
-- F5 and Enter on Refresh read the report again. Changed results update the rows and problem count. The pointer stays on the same choice when it can.
-- While reading, Status shows muted `Loading…` below the title. A failed read keeps the last good rows and shows `Read failed.` in red until a read succeeds.
+- F5, Enter on Refresh and returning from an issue action read the report again. The last good rows stay visible while reading. The pointer stays on the same choice when it can.
+- While reading, Status shows muted `Loading…` below the title. A failed read keeps the last good rows and shows `Read failed.` in red until a read succeeds. During a retry the same line reads `Read failed. Loading…`.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
 
 ### Dashboard
