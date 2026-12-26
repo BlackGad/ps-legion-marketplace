@@ -122,7 +122,7 @@ Python callers use `legion.services.post.letters` and `legion.services.post.chan
 
 ### Status issues
 
-The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
+The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The interactive page reads the report again while open. The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
 
 An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
 

@@ -4,6 +4,7 @@ from datetime import datetime, time, timedelta
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event
+from time import monotonic
 from typing import cast
 from unittest.mock import Mock
 
@@ -16,6 +17,7 @@ from filelock import FileLock
 from legion.cli import main
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
+from legion.reports._report import Reading
 from legion.reports._status import StatusReport
 from legion.host import _container
 from legion.host._health import Health
@@ -23,6 +25,7 @@ from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.installation import _tool_install
+from legion.services.status._models import StatusReport as StatusData
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -30,6 +33,7 @@ from ps.di import DI, Priority
 from ps.service import Service, ServiceStatus
 from pydantic import SecretStr
 from waiting import eventually
+from vt_screen import shown
 
 
 def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
@@ -198,10 +202,128 @@ def test_healthy_status_enter_leaves_the_page(tmp_path: Path, monkeypatch: pytes
     ready.touch()
     monkeypatch.setattr(HostClient, "health", running)
     report = StatusReport(Stores(tmp_path))
-    with terminal(monkeypatch, "\r", rows=32) as screen:
-        StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False).show()
-    assert "Back" in screen.getvalue()
-    assert "❯ ● codex-a" not in screen.getvalue()
+    output = read_status_screen(StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False), monkeypatch, key="\r")
+    assert "❯ Back" in output
+    assert "❯ ● codex-a" not in output
+
+
+def test_open_status_updates_and_keeps_the_selected_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    ready = tmp_path / ".legion/agents/claude-a/.credentials.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    page = StatusPage(StatusReport(Stores(tmp_path)), lambda _: pytest.fail("no repair expected"), color=False)
+
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def displays(*parts: str) -> bool:
+            frame = "\n".join(shown(screen.getvalue(), 100, 32))
+            return all(part in frame for part in parts)
+
+        def change() -> None:
+            try:
+                eventually(lambda: displays("Status / 1 problem", "❯ build-box"), "worker selected", timeout=8)
+                ready.unlink()
+                eventually(lambda: displays("Status / 2 problems", "Signed out", "❯ build-box"), "new issue with worker still selected", timeout=8)
+                write_configuration(tmp_path, worker_os="linux", tool="claude")
+                eventually(lambda: displays("Status / 1 problem", "❯ Back"), "Back selected when the worker is repaired", timeout=8)
+                pipe.send_text("\r")
+            except BaseException:
+                pipe.send_text("\x1b")
+                raise
+
+        driving = driver.submit(change)
+        page.show()
+        driving.result()
+
+
+def test_open_status_keeps_its_last_reading_until_recovery_and_closes_during_a_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    report = StatusReport(Stores(tmp_path))
+    reading = report.read()
+    reads = 0
+    fail_read = Event()
+    slow_read = Event()
+    finish_read = Event()
+    read_finished = Event()
+    page_closed = Event()
+
+    def read() -> Reading[StatusData]:
+        nonlocal reads
+        reads += 1
+        if reads == 3:
+            eventually(fail_read.is_set, "permission to fail the read", timeout=10)
+            raise OSError("fixture report failed")
+        if reads == 5:
+            slow_read.set()
+            eventually(finish_read.is_set, "permission to finish the read", timeout=10)
+            read_finished.set()
+        return reading
+
+    monkeypatch.setattr(report, "read", read)
+    page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        session = get_app_session()
+        pipe = cast(PipeInput, session.input)
+        flush = Mock(wraps=session.output.flush)
+        monkeypatch.setattr(session.output, "flush", flush)
+
+        def check() -> None:
+            def frame() -> str:
+                return "\n".join(shown(screen.getvalue(), 100, 32))
+
+            warning = "Read failed. Retrying."
+            try:
+                eventually(lambda: "No workers yet." in frame(), "initial report", timeout=8)
+                draws = flush.call_count
+                eventually(lambda: reads == 3, "unchanged report completed before the next read", timeout=8)
+                assert flush.call_count == draws
+                fail_read.set()
+                eventually(lambda: warning in frame(), "failed report warning", timeout=8)
+                assert "No workers yet." in frame()
+                assert "fixture report failed" not in frame()
+                eventually(lambda: warning not in frame() and "No workers yet." in frame(), "warning clears on recovery", timeout=8)
+                eventually(slow_read.is_set, "slow read started", timeout=8)
+                pipe.send_text("\x1b")
+                eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
+            finally:
+                pipe.send_text("\x1b")
+                fail_read.set()
+                finish_read.set()
+
+            eventually(read_finished.is_set, "the in-flight read finishes", timeout=8)
+            deadline = monotonic() + 2.2
+
+            def stayed_closed() -> bool:
+                assert reads == 5
+                return monotonic() >= deadline
+
+            eventually(stayed_closed, "no additional read after closing", timeout=8)
+
+        driving = driver.submit(check)
+        try:
+            page.show()
+        finally:
+            page_closed.set()
+        driving.result()
+
+
+def read_status_screen(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, columns: int = 100, color: bool = False, key: str = "\x1b") -> str:
+    with terminal(monkeypatch, None, columns=columns, rows=32, color=color) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def close() -> None:
+            try:
+                eventually(lambda: any(line.startswith("Legion ─") for line in shown(screen.getvalue(), columns, 32)), "Status report loaded", timeout=8)
+            finally:
+                pipe.send_text(key)
+
+        driving = driver.submit(close)
+        page.show()
+        driving.result()
+        return screen.getvalue()
 
 
 def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", columns: int = 100) -> str:
@@ -352,9 +474,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
 @pytest.mark.parametrize("columns", [100, 80, 40])
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    with terminal(monkeypatch, "\x1b", columns=columns, rows=32) as screen:
-        page.show()
-    output = screen.getvalue()
+    output = read_status_screen(page, monkeypatch, columns=columns)
     for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
         assert word in output
     assert "fixture failure" not in output
@@ -364,9 +484,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
-    with terminal(monkeypatch, "\x1b", columns=100, rows=32, color=True) as screen:
-        page.show()
-    output = screen.getvalue()
+    output = read_status_screen(page, monkeypatch, color=True)
     for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 

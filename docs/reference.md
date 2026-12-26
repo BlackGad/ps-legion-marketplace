@@ -239,7 +239,7 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 ### Read status before making changes
 
-Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status and press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. If login start is unavailable, the service shows **Not available here**. Text prints the command under the affected item and gives first-account guidance in a fresh home.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status to see changes as they happen. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. If login start is unavailable, the service shows **Not available here**. Text prints the command under the affected item and gives first-account guidance in a fresh home.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 

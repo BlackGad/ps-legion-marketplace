@@ -227,6 +227,8 @@ Workers ────────────────────────
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
+- The page updates its rows and problem count as each changed reading arrives. It keeps the pointer on the same choice when it can and scrolls only as needed to keep the pointer visible.
+- A failed reading shows `Read failed. Retrying.` in red below the title. The last good rows stay in place and the line clears on a successful read.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
 
 ### Guardians

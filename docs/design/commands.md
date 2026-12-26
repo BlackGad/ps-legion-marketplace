@@ -428,7 +428,7 @@ presence when the tool supports it. Unknown sign-in state is informational.
 
 `legion status --json` and the MCP overview give the same report. Read
 `data.issues` for each problem and fix. Status exits 0 when it builds the
-report. The Status page places fixes beside the affected row. Text prints
+report. The Status page reads again while open and places fixes beside the affected row. Text prints
 the fix command below the row. A fresh home gets first-account guidance.
 Fix commands and guidance include `--home` when needed to target the selected home.
 

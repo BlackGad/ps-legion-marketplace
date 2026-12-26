@@ -19,7 +19,7 @@ flowchart LR
     T --> C["Command text"]
     T --> P["Interactive page"]
     V -.-> H["HTML renderer · Not built"]
-    U["Data changes · Not built"] -.-> R
+    P -->|Read again while open| R
 ```
 
 | Form | Who reads it | How to get it |
@@ -43,7 +43,13 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
-**Not built.** When data changes under an open dashboard, it reads the report again, makes a new view and draws the whole view again. The console and HTML renderers each draw that view from scratch.
+### When data changes
+
+**Built.** Status reads its report in the background when it opens. It waits two seconds after each read and reads again. A changed report supplies a new view and actions to the same page. An equal report leaves the drawing alone. The page keeps the pointer by row ID and keeps the scroll position as far as the visible selection allows. If a row can no longer be chosen, the pointer uses its former place in the order of choices, or the last choice if the list is shorter. Enter uses the action from the frame on screen.
+
+A failed read keeps the last good view and adds a short line that clears on the next success. Closing the page or opening a fix ends the loop. A read already in progress can finish in the background. Returning from a fix starts with a fresh read, after any earlier read has finished.
+
+**Not built.** The dashboard and its HTML renderer.
 
 ## The pieces
 
