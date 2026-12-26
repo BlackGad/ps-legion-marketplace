@@ -42,8 +42,13 @@ def start(request: dict) -> dict:
     return {"args": args, "thread": thread}
 
 
+def wake(request: dict) -> dict:
+    return {"args": ["queue", "--thread", request["thread"], "--message", request["message"]]}
+
+
 if __name__ == "__main__":
     try:
-        print(json.dumps(start(json.load(sys.stdin))))
+        request = json.load(sys.stdin)
+        print(json.dumps(wake(request) if request.get("call") == "wake" else start(request)))
     except ValueError as error:
         sys.exit(str(error))

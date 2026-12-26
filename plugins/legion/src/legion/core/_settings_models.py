@@ -476,7 +476,6 @@ class Hooks(CatalogHooks):
     expands_rule_imports: bool = False
     thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Conversation evidence (event field, matching values separated by |, and ID field).")] | None = None
     turn_end: Annotated[list[Text], Field(min_length=2, max_length=2, description="Event field and matching value.")] | None = None
-    letter_wake: bool = Field(default=False, description="The tool opens a Post notice line through a background hook or extension.")
 
 
 class Platform(ToolModel):
@@ -565,9 +564,9 @@ class OverseerRole(ToolModel):
     capabilities: UniqueItems[list[Literal["start", "wake"]]]
 
     @model_validator(mode="after")
-    def _start_needs_script(self) -> Self:
-        if "start" in self.capabilities and self.script is None:
-            raise ValueError("the overseer start capability needs a script")
+    def _capabilities_need_script(self) -> Self:
+        if self.capabilities and self.script is None:
+            raise ValueError(f"the overseer {self.capabilities[0]} capability needs a script")
         return self
 
 
@@ -609,7 +608,6 @@ class ToolDescriptor(ToolModel):
     foundry: Optional[Foundry]
     overseer: OverseerRole | None = None
     member: MemberRole | None = None
-    inbox_queue_args: list[str] = Field(default_factory=list)
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None
     version_banner: Optional[Annotated[str, Field(pattern=r"\{version\}", json_schema_extra={"format": "regex"}), AfterValidator(_version_banner)]] = None

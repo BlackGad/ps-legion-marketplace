@@ -1,104 +1,52 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
+import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { setImmediate } from "node:timers/promises";
+import { join } from "node:path";
 
-const mode = process.argv[2];
-const pointer = "A letter arrived. Read it with inbox and take it before working.";
-const prompts = [];
-const waits = [];
-let joins = 0;
-let idle;
-let finishSend;
-let failSend;
-
-globalThis.joinFixtureSession = async () => {
-    joins++;
-    return {
-        sessionId: "fixture-thread",
-        on(event, handler) {
-            assert.equal(event, "assistant.idle");
-            idle = handler;
-        },
-        async send({ prompt, mode: delivery }) {
-            assert.equal(delivery, "immediate");
-            prompts.push(prompt);
-            await new Promise((resolve, reject) => { finishSend = resolve; failSend = reject; });
-        },
-    };
-};
-
-childProcess.execFile = (command, args, options, done) => {
-    assert.equal(command, "legion");
-    assert.deepEqual(args, ["_wait-letters"]);
-    assert.equal(options.windowsHide, true);
-    return {
-        stdin: {
-            on() {},
-            end(input) {
-                assert.deepEqual(JSON.parse(input), { sessionId: "fixture-thread" });
-                waits.push(done);
-                if (mode === "missing") done({ code: "ENOENT" }, "", "");
-            },
-        },
-    };
+const path = join(process.env.COPILOT_HOME, ".legion-wake-" + "a".repeat(32));
+const delivered = [];
+let receive;
+let onChange;
+const watch = fs.watch;
+fs.watch = (path, options, callback) => {
+    onChange = callback;
+    return watch(path, options, callback);
 };
 syncBuiltinESMExports();
 
-if (mode === "guardian") {
-    process.on("exit", () => {
-        assert.equal(waits.length, 5);
-        assert.deepEqual(prompts, [pointer, pointer, pointer]);
-    });
-    import("./extension.mjs");
-    while (!waits.length) await setImmediate();
-    waits[0](null, "", ""); // Copilot has not reported the session yet.
-    await setImmediate();
-    assert.equal(waits.length, 1);
-    idle();
-    await setImmediate();
-    assert.equal(waits.length, 2);
-    idle(); // A turn of the person cannot release the turn for a letter.
-    waits[1]({ code: 2 }, "", pointer + "\r\n");
-    await setImmediate();
-    assert.deepEqual(prompts, [pointer]);
-    finishSend();
-    await setImmediate();
-    assert.equal(waits.length, 2);
-    idle();
-    await setImmediate();
-    assert.equal(waits.length, 3);
-    waits[2]({ code: 2 }, "", pointer + "\n");
-    await setImmediate();
-    assert.deepEqual(prompts, [pointer, pointer]);
-    idle(); // The idle event can arrive before send returns.
-    finishSend();
-    await setImmediate();
-    assert.equal(waits.length, 4);
-    waits[3]({ code: 2 }, "", pointer + "\n");
-    await setImmediate();
-    failSend(new Error("fixture"));
-    await setImmediate();
-    idle(); // A failed send does not end the waiting.
-    await setImmediate();
-    process.exit();
-} else if (mode === "missing") {
-    process.on("exit", () => {
-        assert.equal(waits.length, 2);
-        assert.deepEqual(prompts, []);
-    });
-    import("./extension.mjs");
-    while (!waits.length) await setImmediate();
-    await setImmediate();
-    assert.equal(waits.length, 1);
-    idle(); // An update can replace the command, so the next turn tries again.
-    await setImmediate();
-    process.exit();
+let joined = false;
+const session = {
+    sessionId: "first",
+    async send(value) {
+        delivered.push(value);
+        receive?.();
+    },
+};
+globalThis.joinFixtureSession = async () => {
+    joined = true;
+    return session;
+};
+await import("./extension.mjs");
+if (process.argv[2] !== "guardian") {
+    assert.equal(joined, false);
+    assert.equal(fs.existsSync(path), false);
 } else {
-    process.on("exit", () => {
-        assert.equal(joins, 0);
-        assert.equal(waits.length, 0);
-        assert.deepEqual(prompts, []);
-    });
-    await import("./extension.mjs");
+    assert.ok(joined && fs.existsSync(path));
+    const signal = (thread, message, id) => fs.writeFileSync(path, JSON.stringify({ thread, message, signal: id }));
+    const deadline = setTimeout(() => { throw new Error("The watched file was not delivered"); }, 4000);
+    const first = new Promise((resolve) => { receive = resolve; });
+    signal("first", "Read Inbox.", "one");
+    await first;
+    clearTimeout(deadline);
+
+    onChange();
+    signal("other", "Wrong chat.", "two");
+    onChange();
+    session.sessionId = "after-clear";
+    signal("after-clear", "Read the channel.", "three");
+    onChange();
+    assert.deepEqual(delivered, [
+        { prompt: "Read Inbox.", mode: "immediate" },
+        { prompt: "Read the channel.", mode: "immediate" },
+    ]);
 }

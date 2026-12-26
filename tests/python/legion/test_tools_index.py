@@ -43,8 +43,9 @@ def plugin(tmp_path: Path) -> Path:
                 shutil.copyfile(descriptor.parent / role, skill / role)
         if descriptor.name == "channel.json":
             shutil.copytree(descriptor.parent / "references/tools", skill / "references/tools")
-        if (descriptor.parent / "hooks").is_dir():
-            shutil.copytree(descriptor.parent / "hooks", skill / "hooks")
+        for folder in ("hooks", "extensions"):
+            if (descriptor.parent / folder).is_dir():
+                shutil.copytree(descriptor.parent / folder, skill / folder)
     shutil.copytree(PLUGIN / "schemas", root / "schemas")
     shutil.copyfile(PLUGIN / "helpers.json", root / "helpers.json")
     for name in ("install.sh", "install.ps1"):
@@ -94,12 +95,14 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     scripts = plugin.parents[1] / "tools" / "README.md"
     assert scripts.read_bytes() == (REPO / "tools" / "README.md").read_bytes()
     assert "| [flaky.py](flaky.py) |" in scripts.read_text(encoding="utf-8")
-    hooks = [plugin / "hooks" / name for name in ("hooks.json", "codex-hooks.json", "copilot-hooks.json")]
+    hooks = [plugin / "hooks" / name for name in ("hooks.json", "codex-hooks.json", "copilot-hooks.json", "claude-wake.py")]
     for hook in hooks:
         assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
+    extension = plugin / "extensions/legion-letters/extension.mjs"
+    assert extension.read_bytes() == (PLUGIN / extension.relative_to(plugin)).read_bytes()
     options = sorted((plugin / "skills").glob("*/*.options.json"))
     assert len(options) == 6
-    outputs = [index, scripts, *bootstraps, *hooks, *options]
+    outputs = [index, scripts, *bootstraps, *hooks, extension, *options]
     original = [path.stat().st_mtime_ns for path in outputs]
     skip = runner.invoke(generator.main)
     assert skip.exit_code == 0
@@ -325,11 +328,12 @@ def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, v
     ("sections", "capabilities", "script", "message"),
     [
         (["overseer"], ["start"], "overseer.py", None),
-        (["overseer"], ["wake"], None, None),
+        (["overseer"], ["wake"], "overseer.py", None),
         (["member"], [], None, None),
         (["overseer", "member"], ["start", "wake"], "overseer.py", None),
         ([], [], None, "needs an overseer or member section"),
         (["overseer"], ["start"], None, "overseer start capability needs a script"),
+        (["overseer"], ["wake"], None, "overseer wake capability needs a script"),
     ],
 )
 def test_tool_roles_and_overseer_script(generator: ModuleType, plugin: Path, sections: list[str], capabilities: list[str], script: str | None, message: str | None) -> None:

@@ -151,6 +151,8 @@ def status_view(report: StatusReport, *, legion: str, chat: bool = False) -> Vie
         pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row, chat=chat) for row in group.rows], group.empty)])
     if report.show_setup and not chat:
         pieces.extend(_setup(report, legion))
+    elif not chat:
+        pieces.append(Lines(["Letter wake is available in supported Guardian windows opened by Legion. Reopen after an update."]))
     return View(pieces)
 
 

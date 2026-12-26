@@ -35,7 +35,7 @@ from test_post_topics import (
 def test_a_message_for_a_guardian_without_an_open_session_says_that_it_waits(tmp_path: Path) -> None:
     clock = Clock()
     repository = mailbox(tmp_path, "repo", "river")
-    notices = PostNotices(SessionStore(tmp_path), lambda *_: True)
+    notices = PostNotices(SessionStore(tmp_path), lambda *_: True, lambda _: True)
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, letter_notice=notices.start) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))

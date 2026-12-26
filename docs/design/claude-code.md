@@ -11,7 +11,7 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | Overseer | Open a window, continue a chat, show a name, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
-**Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
+**Built.** The [role sections](tool-roles.md#the-manifest) and the start and wake calls.
 
 ## A window
 
@@ -33,11 +33,7 @@ The start script puts the chat and name first, then the owner's arguments and ch
 
 ## Waking
 
-A hook with `asyncRewake` runs beside the chat. When it ends with code 2, Claude Code shows its error text to the model and starts a turn. A busy chat reads it after the present step.
-
-**Built.** The start hook and the stop hook each start `legion _wait-letters`. It waits on [a line to the service](post.md#which-session-gets-the-notice). When a letter arrives, it writes the message and ends with code 2. The newest line for a chat replaces the older one, so two windows of the same chat share one.
-
-**Not built.** The skill does it without a waiting program:
+**Built.** The skill's start hook makes and registers a watched file for each Guardian window. Claude Code watches it between turns. The change hook gives the pointer to the chat with exit code 2. An idle chat starts a turn. A busy chat can read it after the present step.
 
 ```mermaid
 sequenceDiagram
@@ -49,9 +45,9 @@ sequenceDiagram
     H->>F: Make the file
     H-->>C: watchPaths names the file
     Note over C: Watches the file, no program waits
-    S->>F: wake writes chat ID and message
+    S->>F: wake saves a pointer and signals the watch
     C->>H: FileChanged
-    H->>H: Is it this chat
+    H->>H: Take the pointer and check the chat ID
     H-->>C: The message, code 2
     Note over C: Starts a turn
 ```
@@ -59,10 +55,10 @@ sequenceDiagram
 ### The file of a window
 
 - The file lies in the account's folder. Its name has the launch ID, so two windows of one chat do not share it.
-- `wake` does not make the file. Without it the window cannot be woken.
+- `wake` needs the watched file. It writes the pointer to a file beside it and signals the watch. The change hook takes that pointer in one rename, so two change events can give it to the chat only once.
 - The hook does nothing in a member, during pairing and in a window that Legion did not open.
-- When the window closes, a hook removes the file. After a crash a few bytes stay, and nothing reads them.
-- Tried with the real tool on Windows: an idle chat, a busy chat, `/clear`, another chat's ID, and a second start hook beside one that gives text. Still to try: macOS and Linux.
+- When the window closes, a hook removes the file. The start hook makes a fresh watch after `/clear`. A crash can leave files for the ended window.
+- A Windows trial verified that a second start hook can register the watch, an idle chat wakes, `/clear` can register a new watch and a different chat ID is ignored. The packaged hooks need a live check on each system.
 
 ## A member
 

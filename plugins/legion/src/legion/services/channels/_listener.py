@@ -37,7 +37,7 @@ from legion.services.channels._telegram import (
     parse_updates,
     read_token,
 )
-from legion.services.sessions._wake import nudge
+from legion.services.sessions._wake import wake
 
 MAX_BACKOFF = 60
 
@@ -141,7 +141,7 @@ def _poll(
                     if updates:
                         offset = max(item.update_id for item in updates) + 1
                     if stored:
-                        nudge(launch, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
+                        wake(launch, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
                         stored = False
                     backoff = 1
                     continue

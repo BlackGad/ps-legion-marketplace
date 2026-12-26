@@ -11,7 +11,7 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | Overseer | Open a window, continue a chat, be woken. Legion cannot give the chat a name |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
-**Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
+**Built.** The [role sections](tool-roles.md#the-manifest) and the start and wake calls.
 
 ## A window
 
@@ -45,7 +45,7 @@ The command puts a message into the chat with this ID. When two windows show the
 
 Legion runs the command with the account and gives it 15 seconds, including the preparation of the account. On Windows it sends nothing when a word holds `%`, `!`, `^` or `"`, because a second pass of the command shell could change it.
 
-**Not built.** The skill's `overseer.py` answers `wake` with this command. Today the manifest holds it in `inboxQueueArgs`.
+**Built.** The skill answers `wake` with the arguments for this command.
 
 ## A member
 

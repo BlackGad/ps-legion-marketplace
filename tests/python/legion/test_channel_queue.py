@@ -137,7 +137,7 @@ def test_failed_pointer_keeps_message_pending(tmp_path: Path, monkeypatch: pytes
     # A live launch has a thread, but the settings fixture has no account to run the pointer command.
     with registered(tmp_path, account=("codex", "account-a"), launch_id=LAUNCH_ID, guardian="fixture", repo=repo_key(tmp_path)):
         assert _listener.run("main", tmp_path, LAUNCH_ID, post=Script([update(1)], KeyboardInterrupt()), home=tmp_path) == 0
-        assert "message saved; Codex nudge failed." in caplog.messages
+        assert "message saved; Codex wake failed." in caplog.messages
         code, result = mcp_call(capsys, "channel", home=tmp_path)
     assert (code, result["data"]["messages"][0]["id"]) == (0, "10")
 

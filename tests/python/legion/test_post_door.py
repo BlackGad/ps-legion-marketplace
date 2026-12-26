@@ -84,7 +84,7 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         notices.append(launch)
         return True
 
-    post_notices = PostNotices(stores.sessions, wake)
+    post_notices = PostNotices(stores.sessions, wake, lambda _: True)
     with (
         open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
@@ -653,22 +653,29 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
     sender = caller(tmp_path, src, guardian="sender")
     stores = Stores(tmp_path)
     first = caller(tmp_path, dst)
-    alternate = stores.sessions.create_conversation(first.session_id, first.tool, first.account, dst)
-    second = replace(first, launch_id="b" * 32, conversation_id=alternate.id)
-    publish_launch(tmp_path, second)
+    for launch_id, thread in (("e", "later"), ("d", "ready"), ("c", ""), ("b", "closed"), ("a", "try first")):
+        conversation = stores.sessions.create_conversation(first.session_id, first.tool, first.account, dst)
+        publish_launch(tmp_path, replace(first, launch_id=launch_id * 32, conversation_id=conversation.id, thread=thread))
     tried: list[str] = []
 
     def wake(launch: GuardianLaunch, _pointer: str, _home: Path, _warn: Callable[[str], None]) -> bool:
-        tried.append(launch.conversation_id)
+        tried.append(launch.thread)
         return len(tried) == 2
 
     with (
-        open_test_app(state, lambda: None, stores, open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake), safe=MissingSafe()) as app,
+        open_test_app(
+            state,
+            lambda: None,
+            stores,
+            open_test_post(tmp_path, session_exists=stores.sessions.session_exists),
+            notices=PostNotices(stores.sessions, wake, lambda window: window.thread != "closed"),
+            safe=MissingSafe(),
+        ) as app,
         TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200
         eventually(lambda: len(tried) == 2, "the second wake attempt")
-        assert set(tried) == {first.conversation_id, second.conversation_id}
+        assert tried == ["try first", "ready"]
         assert caplog.messages.count("Letter saved; wake failed.") == 1
 
 

@@ -17,6 +17,7 @@ from legion.core._home import (
 from legion.core._plugin import tool_file
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
+OVERSEER_WINDOW = "LEGION_OVERSEER_WINDOW"
 PAIRING = "LEGION_PAIRING"
 PAIRING_KIND = "LEGION_PAIRING_KIND"
 LAUNCH_ID_PATTERN = re.compile(r"[0-9a-f]{32}")

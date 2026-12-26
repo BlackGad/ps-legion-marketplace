@@ -14,6 +14,7 @@ from legion.core import (
 )
 from legion.core._launch_record import (
     LAUNCH_ID,
+    OVERSEER_WINDOW,
     PAIRING,
     PAIRING_KIND,
     GuardianLaunch,
@@ -182,6 +183,8 @@ def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", fin
                     environment[PAIRING_KIND] = pairing.kind
                     environment[PAIRING] = pairing.channel
                     click.echo(f"starting pairing for channel {pairing.channel} on {launch.account}", err=True)
+                else:
+                    environment[OVERSEER_WINDOW] = context.launch_id
                 _receivers.start_receivers(context, home, settings, admitted.channels, admitted.folders, environment, receivers)
 
             def mark_started() -> None:

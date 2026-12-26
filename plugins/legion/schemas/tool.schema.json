@@ -143,11 +143,6 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
-        },
-        "letterWake": {
-          "default": false,
-          "description": "The tool opens a Post notice line through a background hook or extension.",
-          "type": "boolean"
         }
       },
       "required": [
@@ -735,12 +730,6 @@
     },
     "member": {
       "$ref": "#/$defs/MemberRole"
-    },
-    "inboxQueueArgs": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
     },
     "memberResume": {
       "$ref": "#/$defs/MemberResume"

@@ -32,9 +32,9 @@ flowchart LR
 
 ## The manifest
 
-**Built.** `tool.json` has one section for each role. A tool without a section does not have that role. Each section names the script, the options schema and the capabilities. An overseer without `start` needs no script yet. `memberResume` stays, because Legion checks a continued session where the member runs.
+**Built.** `tool.json` has one section for each role. A tool without a section does not have that role. Each section names the script, the options schema and the capabilities. An overseer with no capabilities needs no script. `memberResume` stays, because Legion checks a continued session where the member runs.
 
-**Not built.** The overseer's script also answers `wake`. That replaces `inboxQueueArgs` and `hooks.letterWake`, which the wake paths use today.
+**Built.** The overseer's script answers `wake` when the section declares it.
 
 ```json
 {
@@ -52,12 +52,12 @@ flowchart LR
 }
 ```
 
-A capability says what the tool can do, as a list of words like the [capabilities of a channel](post.md#capabilities). An option is what the owner chooses. **Not built.** A capability is in the manifest only when Legion reads it. The current wake paths read the hook or command fields in the same manifest.
+A capability says what the tool can do, as a list of words like the [capabilities of a channel](post.md#capabilities). An option is what the owner chooses. A capability is in the manifest only when Legion reads it.
 
 | Role | Capability | Legion uses it to | Without it |
 | --- | --- | --- | --- |
 | Overseer | `start` | Offer the tool's accounts in `legion` and open a window | The owner opens the tool and says "start overseer" |
-| Overseer | `wake` | **Not built.** Tell an idle window about a letter or a message | The window reads it on its next turn |
+| Overseer | `wake` | Tell an idle window about a letter or a message | The window reads it on its next turn |
 | Member | `container` | Allow accounts in a container | No containers |
 | Member | `ssh-windows`, `ssh-linux`, `ssh-macos` | Allow workers with this system | No such workers |
 
@@ -92,19 +92,19 @@ Each account has a copy of the same skills in its plugin. There the agent reads 
 
 ## Calling a script
 
-Legion runs the script as its own program with its own Python, using `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for both starts.
+Legion runs the script as its own program with its own Python, using `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for both starts and wake.
 
 A script is one file. It uses only the standard library and pydantic.
 
 | Script | Call | Question |
 | --- | --- | --- |
 | `member.py` | `start` | **Built.** Which command line does this task? |
-| `overseer.py` | `start` | **Not built.** Which command line opens this window? |
-| `overseer.py` | `wake` | **Not built.** Can this window be told that something arrived? |
+| `overseer.py` | `start` | **Built.** Which command line opens this window? |
+| `overseer.py` | `wake` | **Built.** Can this window be told that something arrived? |
 
 A script that ends with an error refuses the call. The first line of its error text is the reason. After a refused start, nothing is started.
 
-**Not built for overseer scripts.** An old chat that cannot be continued is no error: a new one opens. After a refused wake, the letter waits.
+An old chat that cannot be continued is no error: a new one opens. After a refused wake, the letter waits.
 
 The answer holds arguments for the tool's own program. Legion chooses the program, the folder it starts in and its environment, and handles sign-in, Foundry and time limits.
 
@@ -184,7 +184,7 @@ Legion asks after it has checked the channels and before it saves a new Guardian
 
 ### Something arrived
 
-**Not built.**
+**Built.**
 
 ```json
 {"call": "wake", "profile": "/abs/profile", "launch": "<launch id>", "thread": "<id>", "message": "A letter arrived. Read it with inbox and take it before working."}
@@ -221,7 +221,7 @@ sequenceDiagram
 
 - [Post](post.md#which-session-gets-the-notice) and the [listener of a channel](channels.md#queue-and-wake) call the same `wake`. They choose the window and the message, which only says where to read. They know no file, command or hook of a tool.
 - Legion asks for one window of a session at a time, in the order of its conversations, and stops at the first signal. It does not ask for a window whose chat ID it does not know yet.
-- The letter is saved before the call. A wake that fails is noted in the service log and not repeated.
+- The letter is saved before the call. A failed wake is logged. Legion proceeds to the next eligible window and never retries a signal to the same window for that letter.
 - The tool decides when a busy window reads the message: after the present step or at the end of the turn.
 
 How a tool is woken is private to its skill, and the design of each tool describes it: [Claude Code](claude-code.md#waking), [Codex](codex.md#waking), [Copilot CLI](copilot-cli.md#waking). This document asks only for the result:
@@ -231,7 +231,7 @@ How a tool is woken is private to its skill, and the design of each tool describ
 - `woken` is true only when the script could give a signal.
 - The way is tried with the real tool before its skill declares `wake`, and again on the next release.
 
-Hooks and extensions have their source in the skill. The generator copies them to the place where the tool looks for them. A hook that runs as a script uses only the standard library, because it does not run with Legion's Python. A window that stays open during an update keeps its old hook. If its letters no longer wake it, they wait for its next turn.
+Hooks and extensions have their source in the skill. The generator copies them to the place where the tool looks for them. A hook that runs as a script uses only the standard library, because it does not run with Legion's Python. Close and reopen a window after an update to load the current hooks or extension. If a signal is missed, the letter waits for the next turn.
 
 ## Options
 
@@ -319,4 +319,4 @@ The rule of JSON only holds for the role scripts. These parts of a skill still r
 - Shared code does not know how a tool is woken or which options it has.
 - A failed or missing `wake` loses no letter.
 - A member gets no new way to reach Legion. The [member boundary](members.md) stays.
-- **Built.** The example tool of the tests has both roles and one option for each. The tests follow each choice from settings to the command line. One more example has only `member`. **Not built.** The tests follow the option from the page to the command line. One more example has only `overseer` with `wake`.
+- **Built.** The example tool of the tests has both roles and one option for each. The tests follow each choice from settings to the command line. One more example has only `member`. **Not built.** The tests follow the option from the page to the command line. A fixture with only the overseer role and `wake` remains to be added.
