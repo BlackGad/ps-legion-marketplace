@@ -601,6 +601,18 @@ def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
     assert f"goals/{GOAL}/goal.json: Invalid JSON" in drawn(report(place, project=shop), 160)
 
 
+def test_only_the_full_session_list_warns_about_old_damage(place: DashboardHome) -> None:
+    place.guardian("River")
+    old = place.chat("river", "Yesterday", minutes=1440)
+    store = place.stores.sessions
+    (store.sessions_folder() / old.id / "session.json").write_text("{", encoding="utf-8")
+
+    assert "Quiet: River" in drawn(report(place), 100)
+    warnings = []
+    store.list_sessions(warnings.append)
+    assert old.id in warnings[0]
+
+
 def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -> None:
     place.guardian("River")
     place.guardian("Stone")

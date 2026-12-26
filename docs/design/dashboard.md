@@ -117,7 +117,9 @@ The page repairs no record. The next wait or collect records what happened.
 
 ### Quiet or Not known
 
-The page makes one decision for all its idle words: could it read every run, every session and what each open conversation has read? If not, the missing part may be work of any Guardian or project. Then the page does not say "Nothing is running." or Quiet. It says Not known, and the problem stands on the page. What it did read is still shown.
+The page makes one decision for all its idle words: could it read every run, every session that could be open and what each open conversation has read? If not, the missing part may be work of any Guardian or project. Then the page does not say "Nothing is running." or Quiet. It says Not known, and the problem stands on the page. What it did read is still shown.
+
+The dashboard skips a session when no live launch names it and none of its conversation files changed in the last hour. If it cannot check, it reads the session. Start and `legion session list` still check all sessions.
 
 A run counts only when its record can be read. Otherwise the page names it as damaged, and it counts nowhere. The page trusts the values that Legion wrote itself. A record that somebody changed by hand can still give a wrong word. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
 
@@ -242,7 +244,7 @@ sequenceDiagram
 | The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Back stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | One roadmap is damaged | The problem stands at that project. The rest is shown |
-| A session record, or what a conversation has read, is damaged | The problem stands at its Guardian, and on top in the view by project. A session record that does not tell its Guardian has its problem on top in both. Nothing is called Quiet |
+| A record of a session that could be open, or what an open conversation has read, is damaged | The problem stands at its Guardian, and on top in the view by project. A session record that does not tell its Guardian has its problem on top in both. Nothing is called Quiet |
 | The Guardian of a run is deleted | Its ID stands in place of the name |
 
 ## What stays out
