@@ -687,6 +687,7 @@ def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
     expected = [
         "legion",
         "run",
+        "dashboard",
         "status",
         "limits",
         "inbox",

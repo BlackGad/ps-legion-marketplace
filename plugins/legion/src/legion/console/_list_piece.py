@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from legion.console._cell import Cell
@@ -10,3 +11,4 @@ class ListPiece:
     empty: str = ""
     separate_rows: bool = False
     right_state: bool = False
+    peers: Sequence[list[Cell]] = ()  # Rows of other lists on the same page whose columns line up with these.
