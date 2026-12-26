@@ -30,7 +30,12 @@ from dashboard_home import (
     drawn_home,
 )
 from legion.cli._dashboard_page import DashboardPage
-from legion.console import Action, Cell, Renderer, View
+from legion.console import (
+    Action,
+    Cell,
+    Renderer,
+    View,
+)
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page as ConsolePage
 from legion.core._home import dispatch_journal, repository_notes_path
