@@ -192,7 +192,7 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here. The [dashboard](dashboard.md) shows them.
 
 ```text
 Status / 2 problems ───────────────────────────────────────────────────
@@ -228,6 +228,14 @@ Workers ────────────────────────
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
+
+### Dashboard
+
+**Not built.** [Its two views](dashboard.md#two-views-of-the-same-facts) are drawn in its own document and use the parts of [a page](#a-page-in-the-terminal).
+
+- Under work is cyan with `■`. Quiet is muted and has no mark.
+- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue and "not closed" yellow, Failed and Lost red.
+- The number of letters that need the owner is amber.
 
 ### Guardians
 
