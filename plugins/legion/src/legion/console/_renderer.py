@@ -74,10 +74,6 @@ def _cell_lines(cell: Cell, console: Console, *, tight: bool = False, bars: bool
     return [_cell_text(part, console, tight=tight, bars=bars) for part in [cell, *cell.below]]
 
 
-def _fixed_lines(cell: Cell, lines: list[Text]) -> list[Text]:
-    return [Text() if part.wide else line for part, line in zip([cell, *cell.below], lines, strict=True)]
-
-
 def _physical_rows(cells: list[list[Text]]) -> list[list[Text]]:
     return [[cell[index] if index < len(cell) else Text() for cell in cells] for index in range(max(map(len, cells), default=0))]
 
@@ -433,13 +429,14 @@ class Renderer:
         columns = max(map(len, measured), default=len(headers))
         for tight in (False, True):
             rows = []
+            widths = [header.cell_len for header in headers] or [0] * columns
             for row in measured:
                 cells = [_cell_lines(cell, console, tight=tight) for cell in row]
+                for index, cell in enumerate(row):
+                    # A wide line does not widen its column.
+                    widths[index] = max(widths[index], *(0 if part.wide else line.cell_len for part, line in zip([cell, *cell.below], cells[index], strict=True)))
                 cells.extend([] for _ in range(columns - len(row)))
                 rows.append(cells)
-            # A wide line does not widen its column.
-            fixed = [[_fixed_lines(cell, lines) for cell, lines in zip(row, cells, strict=False)] + cells[len(row) :] for row, cells in zip(measured, rows, strict=True)]
-            widths = _widths(headers, [_physical_rows(row) for row in fixed])
             if self.width is None:
                 break
             for index in range(columns):

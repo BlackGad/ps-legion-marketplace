@@ -345,7 +345,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion mcp context [-p path <folder>]` | Reread the Guardian's base context or read what a folder adds as Markdown in `data`. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading the base and place context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
-| `legion dashboard [--by project] [--json]` | See each Guardian's open conversations and the runs that are not closed, with the reason for each run. `--by project` shows which projects are under work, their current goal and milestone and the letters that need you. A project appears when a Guardian first reads it. |
+| `legion dashboard [--by project] [--json]` | See each Guardian's open conversations and the runs that are not closed, with the reason for each run. `--by project` shows which projects are under work, their current goal and milestone and the letters that need you. A project appears when a Guardian has read its whole context or works on it. "Not known" stands where a damaged record may hide work. |
 | `legion dashboard --project <folder>` | See one project: its runs and conversations, roadmap, letters that need you and the number of backlog items. |
 | `legion dashboard --html > dashboard.html` | Save a view as one HTML page. Add `--by project` or `--project <folder>` to choose the view. |
 | `legion status [--json]` | Show Legion health, accounts, workers and issues with fixes. JSON puts the status report in `data`. |

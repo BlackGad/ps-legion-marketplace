@@ -46,9 +46,11 @@ def prepare_continuation(request: LaunchRequest, session_id: str, stores: Stores
     if not SHORT_ID.fullmatch(session_id):
         raise OverseerError("Use the four-character short ID shown in the session list.")
     try:
-        session = stores.sessions.read(session_id, warn=lambda message: click.echo(f"warning: {message}", err=True))
+        session = stores.sessions.read(session_id)
     except ValueError:
         raise OverseerError(f"Session {session_id} is missing or unreadable, so check the short ID in the session list.") from None
+    for problem in session.problems:
+        click.echo(f"warning: {problem}", err=True)
     latest = session.latest
     settings = _settings_io.load_or_empty(stores.home)
     if request.account is not None:

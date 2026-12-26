@@ -77,6 +77,7 @@ class Dispatch:
     expected_minutes: int | None = None
     started_at: float | None = None
     ended_at: float | None = None
+    closed_at: float | None = None
 
     @property
     def ended(self) -> str | None:
@@ -156,25 +157,27 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
     dispatches = []
     for row in rows:
         try:
-            dispatch = _dispatch(row)
-        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            dispatch = _dispatch(row, repository)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
             if damaged is None:
                 raise DispatchError(UNREADABLE.format(path)) from error
             damaged.append(str(row["id"]))
             continue
-        if repository is not None and (dispatch.repo is None or not _home.same_path(repository, _home.resolve_directory(dispatch.repo))):
-            continue
-        dispatches.append(dispatch)
+        if dispatch is not None:
+            dispatches.append(dispatch)
         if len(dispatches) == limit:
             break
     return dispatches
 
 
-def _dispatch(row: Row) -> Dispatch:
+# None for a run of another repository. Damage in the rest of its record does not matter there.
+def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
     request = json.loads(row["request"])
-    repo, task, intent = request.get("repo"), request.get("task"), request.get("intent")
-    account, report = request["account"], request["report"]
-    if not isinstance(account, str) or not isinstance(report, str) or not all(value is None or isinstance(value, str) for value in (repo, task, intent)):
+    repo = Path(request["repo"]) if request.get("repo") is not None else None
+    if repository is not None and (repo is None or not _home.same_path(repository, _home.resolve_directory(repo))):
+        return None
+    task, intent, account, report = request.get("task"), request.get("intent"), request["account"], request["report"]
+    if not isinstance(account, str) or not isinstance(report, str) or not all(value is None or isinstance(value, str) for value in (task, intent)):
         raise TypeError("the request has another shape")
     return Dispatch(
         id=row["id"],
@@ -190,12 +193,13 @@ def _dispatch(row: Row) -> Dispatch:
         caller=row["caller"],
         requested_at=row["requested_at"],
         claim_by=row["claim_by"],
-        repo=Path(repo) if repo is not None else None,
+        repo=repo,
         task_key=request.get("task_key"),
         tool=request.get("tool", ""),
         expected_minutes=request.get("expected_minutes"),
         started_at=row["started_at"],
         ended_at=row["ended_at"],
+        closed_at=row["closed_at"],
     )
 
 
@@ -702,7 +706,8 @@ def runner_gone(pid: int | None, started: float | None) -> bool:
         return True
     try:
         runner = psutil.Process(pid)
-        return runner.create_time() != started or runner.status() == psutil.STATUS_ZOMBIE
+        # Windows has no zombies, and asking for the status is slow there.
+        return runner.create_time() != started or (os.name != "nt" and runner.status() == psutil.STATUS_ZOMBIE)
     except psutil.NoSuchProcess:
         return True
     except psutil.Error:

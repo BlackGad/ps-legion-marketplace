@@ -48,7 +48,8 @@ Quiet: Fern, Moss
 
 - A row without a mark is an open conversation: the title of its session and its last activity. It has one row for each project it has read, or one row with No project. A Guardian that works alone has only such rows and does nothing extra for them.
 - `■` is a run. `⬡` is a run that only reads a commit, which is a review. The intention stands below each run. A run without a title shows its ID.
-- Guardians with the newest activity stand first. The others from the list of Guardians share the line Quiet. A Guardian with a damaged record keeps its own section.
+- A conversation without a title is called "Untitled conversation".
+- Guardians with the newest activity stand first. The others from the list of Guardians share the line Quiet, or [Not known](#quiet-or-not-known). A Guardian with a damaged record keeps its own section.
 
 ### By project
 
@@ -78,7 +79,7 @@ No project ───────────────────────
 ↑/↓ Move · [Enter] Open · [V] By Guardian · [Esc] Back
 ```
 
-- Projects under work stand first, the one with the newest activity on top. Then come the others by name. The second line is the current goal and milestone: the first active one, or else the first waiting one.
+- Projects under work stand first, the one with the newest activity on top. Then come the others by name. The second line is the current goal and milestone: the first active one, or else the first waiting one. The takeover brief takes the first that is either, so the two can differ.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 
 ### One project
@@ -114,6 +115,12 @@ A conversation that read two projects marks both, because Legion does not know i
 
 The page repairs no record. The next wait or collect records what happened.
 
+### Quiet or Not known
+
+The page makes one decision for all its idle words: could it read every run, every session and what each open conversation has read? If not, the missing part may be work of any Guardian or project. Then the page does not say "Nothing is running." or Quiet. It says Not known, and the problem stands on the page. What it did read is still shown.
+
+A run counts only when its whole record makes sense. Otherwise the page names it as damaged, and it counts nowhere. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
+
 ## Where each fact comes from
 
 | Fact | Source |
@@ -134,11 +141,12 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 - The list is best effort. If a file cannot be written, the read still succeeds.
 - The page adds the projects of open runs and of open conversations, so work that is going on shows even without a file. The same main checkout appears once.
 - A folder without `.legion` is left out, but its file stays, so the project returns when the folder does. While it has an open run it is shown with "Folder has no .legion".
-- A project that no Guardian has read is missing. Legion does not search the disk.
+- An entry that is a link, or that does not hold the path of its project, is left out. The page names it by its place in the Legion home and says to look at it. It follows no link there.
+- A project that no Guardian has read is missing. Legion does not search the disk. `--project` refuses it, and also a folder without `.legion`.
 
 ## Staying fresh
 
-**Not built**, except the last two points below. Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+**Not built**, except the last three points below. Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
@@ -154,7 +162,8 @@ flowchart LR
 - The report reads in the background, so keys work during a read. Reads do not pile up, and nothing runs when no dashboard is open.
 - Only shown values and time labels are compared. The time of the read itself does not count. After a change the engine draws the whole view again. The pointer stays on the same row by its ID, and the scroll position stays.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
-- These reads take no lock of Legion and do not wait. If the journal is busy or a file is half written, the report gives the problem. **Not built:** a live page keeps the last data of that part, marked as old, and the next round tries again.
+- These reads take no lock of Legion and do not wait, except for the letters. The service gets at most two seconds for them. When it lists letters for anyone, it also puts back the letters that a deleted session had taken.
+- If the journal is busy or a file is half written, the report gives the problem. **Not built:** a live page keeps the last data of that part, marked as old, and the next round tries again.
 
 ## Forms
 
@@ -181,7 +190,8 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 `guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
 
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
-- What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that may have a run that cannot be read.
+- What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that is Not known.
+- A problem about `runs` or `sessions` means that a Guardian without work is Not known, not quiet.
 - Each item in `problems` says what it is `about`, with the `id` of the Guardian or project it stands at, a `message` and a `fix` when there is one.
 
 ## In a browser
@@ -217,10 +227,12 @@ sequenceDiagram
 | Case | What the page does |
 | --- | --- |
 | No runs and no open conversation | "Nothing is running." The projects stay in the second view |
-| No projects yet | "No projects yet. A project appears when a Guardian first reads it." |
+| No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
 | The service is stopped | The console page works. The Inbox of a project, and one line below the projects, say "Not available, the Legion service is stopped". **Not built:** `--browser` says how to start the service |
-| The journal cannot be read and there is no earlier data | The problem and its fix stand on top. No project or Guardian is called Quiet, because that is not known. The same holds for projects when one run is damaged |
-| One roadmap or session record is damaged | The problem stands at that project or Guardian, each in its own view. A session record that does not tell its Guardian has its problem on top. The rest is shown |
+| The journal cannot be read and there is no earlier data | The problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
+| One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
+| One roadmap is damaged | The problem stands at that project. The rest is shown |
+| A session record, or what a conversation has read, is damaged | The problem stands at its Guardian, and on top in the view by project. A session record that does not tell its Guardian has its problem on top in both. Nothing is called Quiet |
 | The Guardian of a run is deleted | Its ID stands in place of the name |
 
 ## What stays out
@@ -233,4 +245,4 @@ sequenceDiagram
 
 ## Open
 
-Is two seconds the right pause? Proposal: start with it and measure with many projects. One reading of 10 projects and 20 runs takes about 0.3 seconds on Windows. Most of it asks the system whether the watching processes live.
+Is two seconds the right pause? Proposal: start with it and measure with many projects. One reading of 10 projects and 20 runs takes about 0.1 seconds on Windows.

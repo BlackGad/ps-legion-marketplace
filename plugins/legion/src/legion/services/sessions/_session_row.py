@@ -29,6 +29,8 @@ class SessionRow(BaseModel):
 
 def session_rows(warn: Callable[[str], None], *, stores: Stores) -> list[SessionRow]:
     sessions = stores.sessions.list_sessions(warn)
+    for problem in [problem for session in sessions for problem in session.problems]:
+        warn(problem)
     names: dict[str, str] = {}
     for identifier in {session.guardian for session in sessions}:
         names[identifier] = identifier

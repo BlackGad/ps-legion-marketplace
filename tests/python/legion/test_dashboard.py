@@ -8,7 +8,6 @@ import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
-from typing import Literal
 
 import pytest
 from app_fakes import make_link
@@ -22,12 +21,17 @@ from dashboard_home import (
 )
 from legion.console import Renderer
 from legion.core._home import dispatch_journal, repository_notes_path
+from legion.core import _place
+from legion.core._run import RunResult
+from legion.host._post_refusal import PostRefusalError
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._report import ReportError
 from legion.services.dashboard._models import Dashboard, DashboardProject
 from legion.services.post.letters import InboxListing, PostError
+from legion.services.sessions._reads import Reads
+from legion.services.takeover.dispatches import dispatch_status
 from strategy_fixtures import item, write_json, write_tasks
 
 DESIGN = Path(__file__).parents[3] / "docs/design/dashboard.md"
@@ -48,6 +52,18 @@ def report(place: DashboardHome, *, by: DashboardGroup = "guardian", project: Pa
 
 def read(place: DashboardHome) -> Dashboard:
     return report(place).read().data
+
+
+def fake_git(monkeypatch: pytest.MonkeyPatch, worktree: Path, main: Path) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def git(_program: str, arguments: list[str], **_options: object) -> RunResult:
+        calls.append(arguments)
+        return RunResult(exit_code=0, output=f"{worktree}\n{main / '.git'}\n", error="", timed_out=False)
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "git")
+    monkeypatch.setattr(_place, "run_command", git)
+    return calls
 
 
 def project(data: Dashboard, name: str) -> DashboardProject:
@@ -254,17 +270,24 @@ def test_nothing_runs_and_no_projects(place: DashboardHome) -> None:
     text = drawn(report(place))
     assert "Nothing is running." in text
     assert "Quiet: River" in text
-    assert "No projects yet. A project appears when a Guardian first reads it." in drawn(report(place, by="project"), 90)
+    assert "No projects yet. A project appears when a Guardian has read its whole context or works on it." in " ".join(drawn(report(place, by="project")).split())
     place.project("shop")
     assert re.search(r"^shop +Quiet$", drawn(report(place, by="project")), re.MULTILINE)
 
 
-@pytest.mark.parametrize(("code", "words"), [("unavailable", "Not available, the Legion service is stopped"), ("invalid", "Not available, Post did not answer.")])
-def test_letters_that_cannot_be_read(place: DashboardHome, code: Literal["unavailable", "invalid"], words: str) -> None:
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        (PostError(START_HINT, code="unavailable"), "Not available, the Legion service is stopped"),
+        (PostRefusalError("Post did not answer.", code="unavailable"), "Not available, Post did not answer."),
+        (PostError("Post did not answer."), "Not available, Post did not answer."),
+    ],
+)
+def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, words: str) -> None:
     shop = place.project("shop")
 
     def stopped() -> InboxListing:
-        raise PostError(START_HINT if code == "unavailable" else "Post did not answer.", code=code)
+        raise error
 
     assert words in drawn(DashboardReport(place.stores, stopped, by="project"))
     page = DashboardReport(place.stores, stopped, project=shop)
@@ -272,7 +295,7 @@ def test_letters_that_cannot_be_read(place: DashboardHome, code: Literal["unavai
     assert lines[next(index for index, line in enumerate(lines) if line.startswith("Inbox")) + 1] == words
     data = page.read().data
     assert data.projects[0].letters is None
-    assert (START_HINT in str(data.problems[0].fix)) == (code == "unavailable")
+    assert (START_HINT in str(data.problems[0].fix)) == (words == "Not available, the Legion service is stopped")
 
 
 def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None:
@@ -287,27 +310,77 @@ def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None
     assert data.runs is None
     assert [project(data, name).under_work for name in ("shop", "blog")] == [True, None]
     for by in VIEWS:
-        text = drawn(report(place, by=by), 200)
-        assert text.splitlines()[1].endswith("is not a readable journal")
+        # A long path wraps the line.
+        text = " ".join(drawn(report(place, by=by), 200).split())
+        assert text.index("is not a readable journal") < text.index("shop")
         assert "Fix: Move it aside" in text
         assert "Quiet" not in text
 
 
-def test_a_damaged_run_does_not_hide_the_rest(place: DashboardHome) -> None:
-    place.guardian("River")
-    shop = place.project("shop")
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE dispatches SET request = '{}' WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = '[]' WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = json_set(request, '$.repo', '') WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = json_set(request, '$.expected_minutes', 'ten') WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = json_set(request, '$.tool', 5) WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'dreaming' WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'starting', requested_at = 'yesterday' WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'starting', closed_at = 1 WHERE id = 'form-2'",
+        "UPDATE dispatches SET started_at = 'yesterday' WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'done', ended_at = 1e99 WHERE id = 'form-2'",
+        "UPDATE dispatches SET runner_pid = 'one' WHERE id = 'form-2'",
+    ],
+)
+def test_a_damaged_run_is_named_and_counts_nowhere(place: DashboardHome, statement: str) -> None:
+    for name in ("River", "Stone", "Fern"):
+        place.guardian(name)
+    shop, other = place.project("shop"), place.project("other", listed=False)
     place.project("blog")
-    place.run("form-1", "river", shop, "Build the card form")
-    place.run("form-2", "river", shop, "Broken")
-    place.run("form-3", "river", shop, "Odd")
-    place.change("UPDATE dispatches SET request = '{}' WHERE id = 'form-2'")
-    place.change("UPDATE dispatches SET state = 'dreaming', closed_at = NULL WHERE id = 'form-3'")
+    place.run("form-1", "river", shop, "Build the card form", minutes=5)
+    place.run("form-2", "stone", other, "Broken")
+    place.change(statement)
 
     data = read(place)
 
     assert [item.id for item in data.runs or []] == ["form-1"]
-    assert [problem.message for problem in data.problems] == ["The record of run form-2 is unreadable", "The record of run form-3 is unreadable"]
-    assert project(data, "blog").under_work is None
+    assert [problem.message for problem in data.problems] == ["The record of run form-2 is damaged"]
+    assert {item.name: item.under_work for item in data.projects} == {"shop": True, "blog": None}
+    assert [guardian.name for guardian in data.guardians] == ["River", "Fern", "Stone"]
+    assert "Not known: Fern, Stone" in drawn(report(place))
+
+
+def test_a_damaged_run_of_another_project_does_not_reach_the_takeover_brief(place: DashboardHome) -> None:
+    shop, blog = place.project("shop"), place.project("blog")
+    place.run("form-1", "river", shop, "Broken")
+    place.run("notes-1", "stone", blog, "Write the notes")
+    place.change("UPDATE dispatches SET request = json_set(request, '$.task', 5) WHERE id = 'form-1'")
+
+    warnings: list[str] = []
+    assert [item.id for item in dispatch_status(blog, place.home, warnings)] == ["notes-1"]
+    assert warnings == []
+    assert dispatch_status(shop, place.home, warnings) == []
+    assert "is not a readable journal" in warnings[0]
+
+
+def test_a_start_that_waits_ranks_by_the_time_it_was_asked_for(place: DashboardHome) -> None:
+    shop, blog = place.project("shop"), place.project("blog")
+    place.run("form-1", "river", shop, "Build the card form", state="starting", minutes=10, claim_seconds=3600)
+    place.run("notes-1", "stone", blog, "Write the notes", minutes=1)
+    assert [item.name for item in read(place).projects] == ["blog", "shop"]
+
+
+def test_runs_of_one_worktree_ask_git_once(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop, worktree = place.project("shop"), place.root.resolve() / "worktree"
+    worktree.mkdir()
+    (worktree / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+    calls = fake_git(monkeypatch, worktree, shop)
+    for number in range(3):
+        place.run(f"form-{number}", "river", worktree, "Build the card form")
+
+    assert {item.project for item in read(place).runs or []} == {shop}
+    assert len(calls) == 1
 
 
 def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
@@ -315,6 +388,7 @@ def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
     place.project("garden", "Water plan")
     (shop / f".legion/state/goals/{GOAL}/goal.json").write_text("{", encoding="utf-8")
     goals = blog / ".legion/state/goals"
+    write_json(goals / "order.json", ["outside"])
     shutil.move(goals, place.root / "elsewhere")
     make_link(goals, place.root / "elsewhere")
 
@@ -322,6 +396,7 @@ def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
 
     at = {name: next(index for index, line in enumerate(lines) if line.startswith(name)) for name in ("blog", "garden", "shop")}
     assert lines[at["blog"] + 1].strip() == "goals: links are not followed"
+    assert "outside" not in "\n".join(lines)
     assert lines[at["garden"] + 1].strip() == "Water plan"
     assert lines[at["shop"] + 1].strip().startswith(f"goals/{GOAL}/goal.json: Invalid JSON")
     assert f"goals/{GOAL}/goal.json: Invalid JSON" in drawn(report(place, project=shop), 160)
@@ -330,6 +405,8 @@ def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
 def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -> None:
     place.guardian("River")
     place.guardian("Stone")
+    place.guardian("Fern")
+    place.project("blog")
     place.chat("river", "Payment page")
     damaged = place.chat("stone", "Release notes")
     unknown = place.chat("stone", "Lost")
@@ -337,13 +414,90 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
     next((folder / damaged.id / "conversations").glob("*.json")).write_text("{", encoding="utf-8")
     (folder / unknown.id / "session.json").write_text("{", encoding="utf-8")
 
+    data = read(place)
+    assert [item.under_work for item in data.projects] == [None]
     text = drawn(report(place), 200)
 
+    assert "Quiet" not in text
+    assert "Not known: Fern" in text
     top, stone = text.split("\nRiver ─")[0], text.split("\nStone ─")[1]
     assert f"Session {unknown.id} record is unreadable" in top
     assert f"Session {damaged.id} conversation record is unreadable" in stone
     assert "Fix: Check or restore" in stone
     assert re.search(r"No project +Payment page", text)
+
+
+def test_a_damaged_conversation_of_a_deleted_guardian_is_shown(place: DashboardHome) -> None:
+    damaged = place.chat("river", "Payment page")
+    next((place.stores.sessions.sessions_folder() / damaged.id / "conversations").glob("*.json")).write_text("{", encoding="utf-8")
+    text = drawn(report(place), 200)
+    assert f"Session {damaged.id} conversation record is unreadable" in text.split("\nriver ─")[1]
+    assert "Nothing is running" not in text
+
+
+@pytest.mark.parametrize("damage", ["entry", "relative", "generation"])
+def test_a_damaged_read_makes_no_project_quiet(place: DashboardHome, damage: str) -> None:
+    place.guardian("River")
+    shop, blog = place.project("shop"), place.project("blog")
+    launch = place.launch("river", "Payment page", shop, blog)
+    reads = Reads(place.stores.sessions, launch)
+    if damage == "generation":
+        reads.reset()
+        place.read_places(launch, shop, blog)
+        (reads.path / "generation").write_text("odd", encoding="utf-8")
+    else:
+        entry = next(path for path in reads.path.glob("*/*.json") if json.loads(path.read_text(encoding="utf-8"))["key"] == str(shop))
+        entry.write_text('{"repository": "shop"}' if damage == "relative" else "{", encoding="utf-8")
+
+    data = read(place)
+
+    assert {item.name: item.under_work for item in data.projects} == {"shop": None, "blog": None if damage == "generation" else True}
+    (problem,) = data.problems
+    assert (problem.about, problem.id) == ("sessions", "river")
+    assert "Repair the session reads file" in problem.message
+
+
+def test_a_damaged_guardian_record_leaves_the_work_known(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.guardian("Stone")
+    place.project("shop")
+    next(place.home.glob(".legion/guardians/stone/*.json")).write_text("{", encoding="utf-8")
+    text = drawn(report(place), 200)
+    assert "Nothing is running." in text
+    assert "Quiet: River" in text
+    assert project(read(place), "shop").under_work is False
+
+
+@pytest.mark.parametrize(
+    ("damage", "words"),
+    [
+        ("bytes", "does not hold the path of its project"),
+        ("relative", "does not hold the path of its project"),
+        ("other", "does not hold the path of its project"),
+        ("folder link", "is or holds a link"),
+        ("list link", "is or holds a link"),
+    ],
+)
+def test_a_damaged_entry_of_the_list_is_named_inside_the_home(place: DashboardHome, damage: str, words: str) -> None:
+    shop, blog = place.project("shop"), place.project("blog")
+    entry = repository_notes_path(place.home, shop).with_name("path.txt")
+    contents = {"bytes": b"\xff", "relative": b"shop", "other": str(blog).encode()}
+    linked = {"folder link": entry.parent, "list link": entry.parent.parent}.get(damage)
+    if linked is None:
+        entry.write_bytes(contents[damage])
+    else:
+        shutil.move(linked, place.root / "elsewhere")
+        make_link(linked, place.root / "elsewhere")
+
+    data = read(place)
+
+    (problem,) = data.problems
+    where = ".legion/repos" if damage == "list link" else f".legion/repos/{entry.parent.name}"
+    assert problem.message.startswith(where)
+    assert words in problem.message
+    assert problem.fix == "Look at it"
+    assert str(place.home) not in problem.message
+    assert [item.name for item in data.projects] == ([] if damage == "list link" else ["blog"])
 
 
 def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: DashboardHome) -> None:
@@ -357,10 +511,18 @@ def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: Dashboar
     assert lines[row + 3].strip() == "Folder has no .legion"
 
 
-def test_a_project_must_be_a_sealed_folder(place: DashboardHome) -> None:
-    for folder in (place.root, place.root / "missing"):
-        with pytest.raises(ReportError, match=r"no usable \.legion setup|existing folder"):
-            report(place, project=folder).read()
+def test_a_project_must_be_a_sealed_folder_that_was_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ReportError, match="existing folder"):
+        report(place, project=place.root / "missing").read()
+    with pytest.raises(ReportError, match="No Guardian has read this project yet"):
+        report(place, project=place.project("shop", listed=False)).read()
+    # An open run lists its folder, also without `.legion`.
+    unsealed = place.root.resolve() / "unsealed"
+    unsealed.mkdir()
+    place.run("form-1", "river", unsealed, "Build the card form")
+    fake_git(monkeypatch, unsealed, unsealed)
+    with pytest.raises(ReportError, match=r"no usable \.legion setup"):
+        report(place, project=unsealed).read()
 
 
 def keys(value: object) -> object:

@@ -22,7 +22,7 @@ from typing import (
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from legion.core._home import is_reparse, owner_path_safe
+from legion.core._home import owner_path_safe
 from legion.core._strategy_models import (
     BacklogItem,
     BacklogList,
@@ -137,7 +137,7 @@ class _Reader:
         return self._key(path) in self.dirs if self.snapshot else not self._linked(path) and path.is_dir()
 
     def _linked(self, path: Path) -> bool:
-        linked = is_reparse(path)
+        linked = not owner_path_safe(path, self.root.parent.parent)
         if linked:
             self._problem(path, "links are not followed")
         return linked
@@ -145,8 +145,7 @@ class _Reader:
     def _names(self, folder: Path) -> list[str]:
         if self.snapshot:
             return sorted(self.children.get(self._key(folder), ()))
-        if not owner_path_safe(folder, self.root.parent.parent):
-            self._problem(folder, "links are not followed")
+        if self._linked(folder):
             return []
         try:
             return sorted(child.name for child in folder.iterdir()) if folder.is_dir() else []
@@ -163,9 +162,9 @@ class _Reader:
             self.problems.append(problem)
 
     def _load(self, path: Path, model: type[Item]) -> Optional[Item]:
+        if not self.snapshot and self._linked(path):
+            return None
         try:
-            if not self.snapshot and is_reparse(path):
-                raise ValueError("links are not followed")
             if not self._is_file(path):
                 raise ValueError("the file is missing")
             return model.model_validate_json(self._text(path))

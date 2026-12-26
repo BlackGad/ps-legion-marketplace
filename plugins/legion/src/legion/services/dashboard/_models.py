@@ -31,11 +31,10 @@ class DashboardProject(BaseModel):
     id: str
     path: Path
     name: str
-    # None while the runs or the letters cannot be read.
-    under_work: bool | None
+    under_work: bool | None  # None when a damaged record may hide its work.
     goal: str | None
     milestone: str | None
-    letters: int | None
+    letters: int | None  # None without the service.
 
 
 class DashboardRun(BaseModel):
@@ -49,6 +48,7 @@ class DashboardRun(BaseModel):
     tool: str = Field(exclude=True)
     review: bool
     state: RunState
+    requested: datetime = Field(exclude=True)
     started: datetime | None
     ended: datetime | None
     expected_minutes: int | None
@@ -74,5 +74,6 @@ class Dashboard(BaseModel):
     projects: list[DashboardProject]
     runs: list[DashboardRun] | None
     problems: list[DashboardProblem]
+    known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)

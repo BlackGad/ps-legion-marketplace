@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,20 +17,15 @@ class OpenConversation:
     launch: GuardianLaunch
 
 
-# A conversation is open while its launcher runs. An open chat has no launcher, so its recent activity counts.
-# `warn` gets each damaged record with the Guardian it belongs to, when that is known.
-def open_conversations(store: SessionStore, now: datetime, warn: Callable[[str, str | None], None]) -> list[OpenConversation]:
+# A conversation is open while its launcher runs. An open chat has no launcher, so its recent activity counts. `warn` gets each damaged record and its Guardian, if known.
+def open_conversations(store: SessionStore, now: datetime, warn: Callable[[str, str | None], None]) -> Iterator[OpenConversation]:
     launches = {launch.conversation_id: launch for launch in session_launches(store.home) if registered_launcher(store.home, launch) is not None}
-    warnings: list[str] = []
-    sessions = store.list_sessions(warnings.append)
-    for warning in warnings:
-        warn(warning, next((session.guardian for session in sessions if warning.startswith(f"session {session.id} ")), None))
-    found = []
-    for session in sessions:
+    for session in store.list_sessions(lambda message: warn(message, None)):
+        for problem in session.problems:
+            warn(problem, session.guardian)
         for conversation in session.conversations:
             launch = launches.get(conversation.id)
             if launch is None and conversation.open_launch_id and now - conversation.last_activity < RECENT:
                 launch = open_chat_launch(session, conversation)
             if launch is not None:
-                found.append(OpenConversation(session, conversation, launch))
-    return found
+                yield OpenConversation(session, conversation, launch)

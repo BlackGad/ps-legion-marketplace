@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable
 from pathlib import Path
 
 from legion.console import (
@@ -22,11 +22,11 @@ from legion.services.dashboard._models import (
     DashboardProject,
     DashboardRun,
     ProjectDetails,
-    ProblemPlace,
 )
 from legion.services.dispatch._wait import elapsed_minutes
 
 NO_PROJECT = "No project"
+_TOP = ("runs", "sessions", "guardians", "projects")
 _WORDS: dict[str, tuple[str, CellRole]] = {
     "starting": ("Starting", "running"),
     "overdue": ("Overdue", "low"),
@@ -58,10 +58,7 @@ class _Cells:
         return account_cell(item.account, item.tool, self.tools.get(item.tool)) if item.account else Cell()
 
     def title(self, item: DashboardConversation) -> Cell:
-        return Cell(item.title or "no work yet", role="title")
-
-    def activity(self, item: DashboardConversation) -> Cell:
-        return activity_cell(item.last_activity, self.now)
+        return Cell(item.title or "Untitled conversation", role="title")
 
     def work(self, run: DashboardRun, *, indent: str = "", wide: bool = False) -> Cell:
         mark = "review" if run.review else "running"
@@ -76,46 +73,43 @@ class _Cells:
         return Cell(word, role=role, parts=[Cell(", not closed", role="low")] if run.ended else [])
 
 
-def _problems(problems: Sequence[DashboardProblem], *places: ProblemPlace, identifier: str | None = None) -> list[Piece]:
-    found = [problem for problem in problems if problem.about in places and problem.id == identifier]
+def _problems(found: Iterable[DashboardProblem]) -> list[Piece]:
     return [Problem(problem.message, problem.fix) if problem.fix else Lines([Cell(problem.message, role="danger")]) for problem in found]
 
 
 def guardians_view(data: Dashboard) -> View:
     cells = _Cells(data)
-    runs = data.runs or []
     rows: dict[str, list[list[Cell]]] = defaultdict(list)
     for guardian in data.guardians:
         for item in guardian.conversations:
-            rows[guardian.id] += [[cells.project(path), cells.title(item), cells.account(item), cells.activity(item)] for path in item.projects or [None]]
-    for run in runs:
+            rows[guardian.id] += [[cells.project(path), cells.title(item), cells.account(item), activity_cell(item.last_activity, cells.now)] for path in item.projects or [None]]
+    for run in data.runs or []:
         rows[run.guardian].append([cells.project(run.project), cells.work(run), cells.account(run), cells.state(run)])
     peers = [row for group in rows.values() for row in group]
-    pieces: list[Piece] = [Section("Dashboard / by Guardian"), *_problems(data.problems, "runs", "sessions", "guardians", "projects")]
-    if not rows and data.runs is not None:
+    pieces: list[Piece] = [Section("Dashboard / by Guardian"), *_problems(problem for problem in data.problems if problem.about in _TOP and problem.id is None)]
+    if not rows and data.known:
         pieces.append(Lines(["Nothing is running."]))
     quiet = []
     for guardian in data.guardians:
-        problems = _problems(data.problems, "guardian", identifier=guardian.id)
+        problems = _problems(problem for problem in data.problems if problem.id == guardian.id)
         if not rows[guardian.id] and not problems:
             quiet.append(guardian.name)
             continue
         pieces += [Section(cells.guardian(guardian.id)), ListPiece(["Project", "Work", "Account", "State"], rows[guardian.id], peers=peers), *problems]
     if quiet:
-        label = "Quiet" if data.runs is not None else "Not known"
-        pieces.append(Lines([Cell(f"{label}: {', '.join(quiet)}", role="muted")]))
+        pieces.append(Lines([Cell(f"{'Quiet' if data.known else 'Not known'}: {', '.join(quiet)}", role="muted")]))
     return View(pieces)
 
 
 def _project_row(data: Dashboard, project: DashboardProject, cells: _Cells) -> list[Cell]:
     names = {run.guardian for run in data.runs or [] if run.project == project.path}
     names |= {guardian.id for guardian in data.guardians for item in guardian.conversations if project.path in item.projects}
-    state = {True: Cell(" Under work", mark="running", role="running"), False: Cell("Quiet", role="muted"), None: Cell("Not known", role="muted")}[project.under_work]
     heading = " › ".join(filter(None, [project.goal, project.milestone]))
     below = [Cell(heading, wide=True)] if heading else []
+    quiet = Cell("Not known" if project.under_work is None else "Quiet", role="muted", below=below)
     return [
         Cell(project.name, role="id"),
-        Cell(state.text, role=state.role, mark=state.mark, below=below),
+        Cell(" Under work", role="running", mark="running", below=below) if project.under_work else quiet,
         Cell(", ".join(sorted(cells.guardians.get(name, name) for name in names)), role="guardian"),
         Cell(count_text(project.letters), role="owner") if project.letters else Cell(),
     ]
@@ -128,15 +122,12 @@ def projects_view(data: Dashboard) -> View:
     for project in data.projects:
         rows.append(_project_row(data, project, cells))
         rows += [[Cell(), cells.work(run, wide=True), Cell(), cells.state(run)] for run in runs if run.project == project.path]
-        for problem in data.problems:
-            if problem.about == "project" and problem.id == project.id:
-                rows.append([Cell(), Cell(problem.message, role="danger", wide=True)])
-    empty = "No projects yet. A project appears when a Guardian first reads it."
+        rows += [[Cell(), Cell(problem.message, role="danger", wide=True)] for problem in data.problems if problem.id == project.id]
     pieces: list[Piece] = [
         Section("Dashboard / by project"),
-        *_problems(data.problems, "runs", "sessions", "guardians", "projects"),
+        *_problems(problem for problem in data.problems if problem.about in _TOP),
         Section("Projects"),
-        ListPiece([], rows, empty, right_state=True),
+        ListPiece([], rows, "No projects yet. A project appears when a Guardian has read its whole context or works on it.", right_state=True),
     ]
     if problem := next((problem for problem in data.problems if problem.about == "letters"), None):
         pieces.append(Lines([Cell(f"Letters: {problem.message}", role="muted")]))
@@ -151,12 +142,11 @@ def project_view(data: Dashboard, details: ProjectDetails) -> View:
     runs = [run for run in data.runs or [] if run.project == project.path]
     now = [[cells.work(run), cells.guardian(run.guardian), cells.account(run), cells.state(run)] for run in runs]
     for guardian in data.guardians:
-        now += [[cells.title(item), cells.guardian(guardian.id), cells.account(item), cells.activity(item)] for item in guardian.conversations if project.path in item.projects]
+        now += [[cells.title(item), cells.guardian(guardian.id), cells.account(item), activity_cell(item.last_activity, cells.now)] for item in guardian.conversations if project.path in item.projects]
     pieces: list[Piece] = [
         Section(f"Dashboard / {project.name}"),
         ListPiece([], [_project_row(data, project, cells)], right_state=True),
-        *_problems(data.problems, "runs", "sessions", "guardians", "projects"),
-        *_problems(data.problems, "project", identifier=project.id),
+        *_problems(problem for problem in data.problems if problem.about in _TOP or problem.id == project.id),
     ]
     if now:
         pieces += [Section("Now"), ListPiece(["Work", "Guardian", "Account", "State"], now)]
@@ -169,7 +159,7 @@ def project_view(data: Dashboard, details: ProjectDetails) -> View:
     if details.letters:
         pieces += [Section("Inbox"), ListPiece(columns(finished=False), [letter_cells(row, data.read_at, cells.guardians) for row in details.letters], right_state=True)]
     elif details.letters is None:
-        pieces += [Section("Inbox"), *_problems(data.problems, "letters")]
+        pieces += [Section("Inbox"), *_problems(problem for problem in data.problems if problem.about == "letters")]
     if details.backlog:
         pieces += [Section("Backlog"), Lines([f"{details.backlog} open {'item' if details.backlog == 1 else 'items'}"])]
     return View(pieces)
