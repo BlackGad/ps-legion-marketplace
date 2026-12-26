@@ -4,6 +4,7 @@ from datetime import datetime, time, timedelta
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event
+from time import monotonic
 from typing import cast
 from unittest.mock import Mock
 
@@ -16,6 +17,7 @@ from filelock import FileLock
 from legion.cli import main
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
+from legion.reports._report import Reading
 from legion.reports._status import StatusReport
 from legion.host import _container
 from legion.host._health import Health
@@ -23,6 +25,7 @@ from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.installation import _tool_install
+from legion.services.status._models import StatusReport as StatusData
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -30,6 +33,7 @@ from ps.di import DI, Priority
 from ps.service import Service, ServiceStatus
 from pydantic import SecretStr
 from waiting import eventually
+from vt_screen import shown
 
 
 def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
@@ -166,6 +170,55 @@ def test_status_page_opens_the_existing_deploy_action(tmp_path: Path, monkeypatc
     assert StatusReport(Stores(tmp_path)).read().data.issues == []
 
 
+def test_status_keeps_rows_and_pointer_when_read_after_fix_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, worker_os="linux", tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    monkeypatch.setattr(click, "confirm", lambda _: True)
+    report = StatusReport(Stores(tmp_path))
+    reading = report.read()
+    finish_read = Event()
+    commands: list[list[str]] = []
+
+    def read() -> Reading[StatusData]:
+        if commands:
+            eventually(finish_read.is_set, "permission to fail the read", timeout=10)
+            raise OSError("fixture report failed after sign-in")
+        return reading
+
+    monkeypatch.setattr(report, "read", read)
+    page = StatusPage(report, commands.append, color=False)
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def displays(*parts: str) -> bool:
+            rows = shown(screen.getvalue(), 100, 32)
+            return all(any(part in row for row in rows) for part in parts)
+
+        def check() -> None:
+            def keeps_issue() -> bool:
+                return any(row.startswith("❯") and "claude-a" in row and "Signed out" in row for row in shown(screen.getvalue(), 100, 32))
+
+            try:
+                eventually(keeps_issue, "sign-in issue selected", timeout=8)
+                pipe.send_text("\r")
+                eventually(lambda: displays("Loading…"), "read after sign-in", timeout=8)
+                kept_while_loading = keeps_issue() and displays("build-box")
+                finish_read.set()
+                eventually(lambda: displays("Read failed."), "read after sign-in failed", timeout=8)
+                assert keeps_issue()
+                assert displays("build-box")
+                assert kept_while_loading
+                assert commands == [["account", "signin", "claude-a"]]
+            finally:
+                finish_read.set()
+                pipe.send_text("\x1b")
+
+        driving = driver.submit(check)
+        page.show()
+        driving.result()
+
+
 def test_status_page_retries_an_unknown_check_and_keeps_other_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_configuration(tmp_path, worker_os="linux")
     ready = tmp_path / ".legion/agents/codex-a/auth.json"
@@ -198,10 +251,156 @@ def test_healthy_status_enter_leaves_the_page(tmp_path: Path, monkeypatch: pytes
     ready.touch()
     monkeypatch.setattr(HostClient, "health", running)
     report = StatusReport(Stores(tmp_path))
-    with terminal(monkeypatch, "\r", rows=32) as screen:
-        StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False).show()
-    assert "Back" in screen.getvalue()
-    assert "❯ ● codex-a" not in screen.getvalue()
+    output = read_status_screen(StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False), monkeypatch, key="\r")
+    assert "❯ Back" in output
+    assert "❯ ● codex-a" not in output
+
+
+def test_f5_refreshes_status_and_keeps_the_selected_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    ready = tmp_path / ".legion/agents/claude-a/.credentials.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    report = StatusReport(Stores(tmp_path))
+    read = report.read
+    first = True
+
+    def read_after_opening_failure() -> Reading[StatusData]:
+        nonlocal first
+        if first:
+            first = False
+            raise OSError("fixture report failed on open")
+        return read()
+
+    monkeypatch.setattr(report, "read", read_after_opening_failure)
+    page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
+
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def displays(*parts: str) -> bool:
+            frame = "\n".join(shown(screen.getvalue(), 100, 32))
+            return all(part in frame for part in parts)
+
+        def change() -> None:
+            try:
+                eventually(lambda: displays("Read failed.", "❯ Back"), "failed opening read", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: displays("Status / 1 problem", "❯ build-box"), "worker selected", timeout=8)
+                assert displays("[F5] Refresh")
+                ready.unlink()
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: displays("Status / 2 problems", "Signed out", "❯ build-box"), "new issue with worker still selected", timeout=8)
+                write_configuration(tmp_path, worker_os="linux", tool="claude")
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: displays("Status / 1 problem", "❯ Back"), "Back selected when the worker is repaired", timeout=8)
+                pipe.send_text("\r")
+            except BaseException:
+                pipe.send_text("\x1b")
+                raise
+
+        driving = driver.submit(change)
+        page.show()
+        driving.result()
+
+
+def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_while_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    report = StatusReport(Stores(tmp_path))
+    reading = report.read()
+    reads = 0
+    finish_retry = Event()
+    slow_read = Event()
+    finish_read = Event()
+    read_finished = Event()
+    page_closed = Event()
+
+    def read() -> Reading[StatusData]:
+        nonlocal reads
+        reads += 1
+        if reads == 3:
+            raise OSError("fixture report failed")
+        if reads == 4:
+            eventually(finish_retry.is_set, "permission to finish the retry", timeout=10)
+        if reads == 5:
+            slow_read.set()
+            eventually(finish_read.is_set, "permission to finish the read", timeout=10)
+            read_finished.set()
+        return reading
+
+    monkeypatch.setattr(report, "read", read)
+    page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def check() -> None:
+            def frame() -> str:
+                return "\n".join(shown(screen.getvalue(), 100, 32))
+
+            warning = "Read failed."
+            try:
+                eventually(lambda: "No workers yet." in frame(), "initial report", timeout=8)
+                lines = frame().splitlines()
+                refresh_row = next(index for index, line in enumerate(lines) if line.strip() == "Refresh")
+                assert lines[refresh_row - 1].startswith("──")
+                assert lines[refresh_row + 1].strip() == ""
+                assert lines[refresh_row + 2].strip() == "❯ Back"
+                deadline = monotonic() + 2.2
+
+                def stayed_idle() -> bool:
+                    assert reads == 1
+                    return monotonic() >= deadline
+
+                eventually(stayed_idle, "no read without a trigger", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: reads == 2 and "Loading…" not in frame() and "❯ Back" in frame(), "unchanged report leaves Back selected", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: warning in frame(), "failed report warning", timeout=8)
+                assert "No workers yet." in frame()
+                assert "fixture report failed" not in frame()
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: "Read failed. Loading…" in frame(), "retry and warning appear on the same line", timeout=8)
+                finish_retry.set()
+                eventually(lambda: warning not in frame() and "❯ Back" in frame(), "F5 retry clears the warning", timeout=8)
+                pipe.send_text("\x1b[A\r")
+                eventually(slow_read.is_set, "slow read started", timeout=8)
+                eventually(lambda: "Loading…" in frame(), "reading indicator", timeout=8)
+                pipe.send_text("\x1b[15~\x1b[B")
+                eventually(lambda: "❯ Back" in frame(), "keys work while reading", timeout=8)
+                assert reads == 5
+                pipe.send_text("\x1b")
+                eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
+            finally:
+                pipe.send_text("\x1b")
+                finish_retry.set()
+                finish_read.set()
+
+            eventually(read_finished.is_set, "the in-flight read finishes", timeout=8)
+            assert reads == 5
+
+        driving = driver.submit(check)
+        try:
+            page.show()
+        finally:
+            page_closed.set()
+        driving.result()
+
+
+def read_status_screen(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, columns: int = 100, color: bool = False, key: str = "\x1b") -> str:
+    with terminal(monkeypatch, None, columns=columns, rows=32, color=color) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def close() -> None:
+            try:
+                eventually(lambda: any(line.startswith("Legion ─") for line in shown(screen.getvalue(), columns, 32)), "Status report loaded", timeout=8)
+            finally:
+                pipe.send_text(key)
+
+        driving = driver.submit(close)
+        page.show()
+        driving.result()
+        return screen.getvalue()
 
 
 def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", columns: int = 100) -> str:
@@ -209,9 +408,12 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
         pipe = cast(PipeInput, get_app_session().input)
         closed = Event()
 
+        def report_visible(output: str) -> bool:
+            return any(line.startswith("Legion ─") for line in shown(output, columns, 32))
+
         def press_keys() -> None:
             try:
-                eventually(lambda: "Legion ─" in screen.getvalue(), "Status rendered")
+                eventually(lambda: report_visible(screen.getvalue()), "Status rendered", timeout=8)
                 before_action = len(screen.getvalue())
                 pipe.send_text("\r")
                 if details:
@@ -220,7 +422,7 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
                     finally:
                         before_action = len(screen.getvalue())
                         pipe.send_text("\r")
-                eventually(lambda: "Legion ─" in screen.getvalue()[before_action:], "Status refreshed", timeout=5)
+                eventually(lambda: report_visible(screen.getvalue()[before_action:]), "Status refreshed", timeout=8)
             finally:
                 # A page that is just opening can miss a key.
                 while not closed.is_set():
@@ -352,9 +554,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
 @pytest.mark.parametrize("columns", [100, 80, 40])
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    with terminal(monkeypatch, "\x1b", columns=columns, rows=32) as screen:
-        page.show()
-    output = screen.getvalue()
+    output = read_status_screen(page, monkeypatch, columns=columns)
     for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
         assert word in output
     assert "fixture failure" not in output
@@ -364,9 +564,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
-    with terminal(monkeypatch, "\x1b", columns=100, rows=32, color=True) as screen:
-        page.show()
-    output = screen.getvalue()
+    output = read_status_screen(page, monkeypatch, color=True)
     for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 

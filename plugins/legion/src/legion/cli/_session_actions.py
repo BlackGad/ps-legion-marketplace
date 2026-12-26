@@ -123,7 +123,7 @@ class SessionActions:
             rows.append(Action(agent.id, account_cell(agent.id, agent.tool, tools.get(agent.tool)), partial(str, agent.id), [Cell(since, role="muted")], enter="Continue"))
         previews: dict[str, Cell] = {}
 
-        def refresh(invalidate: Callable[[], None]) -> None:
+        def load_previews(invalidate: Callable[[], None]) -> None:
             def read() -> None:
                 try:
                     report = LimitsReport(self.stores.home, [agent.id for agent in accounts])
@@ -136,7 +136,7 @@ class SessionActions:
             Thread(target=read, daemon=True).start()
 
         page = Page(View([Section(heading), facts, Lines([note] if note else [])]), [ActionGroup(rows, "Continue on")], color=self.color)
-        selected = page.choose(first=False, previews=previews, refresh=refresh)
+        selected = page.choose(first=False, previews=previews, load_previews=load_previews)
         if selected is None:
             return None
         identifier = selected()
