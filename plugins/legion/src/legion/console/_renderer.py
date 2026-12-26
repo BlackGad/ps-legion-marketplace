@@ -78,6 +78,17 @@ def _physical_rows(cells: list[list[Text]]) -> list[list[Text]]:
     return [[cell[index] if index < len(cell) else Text() for cell in cells] for index in range(max(map(len, cells), default=0))]
 
 
+def _placed(row: list[Text], starts: list[int], edge: int | None) -> Text:
+    # Put each cell at the start of its column. With an edge, the last column ends there.
+    line = Text()
+    for index, (cell, start) in enumerate(zip(row, starts, strict=True)):
+        if cell.plain:
+            column = edge - cell.cell_len if edge is not None and index == len(row) - 1 else start
+            line.append(" " * max(2 if line.plain else 0, column - line.cell_len)).append(cell)
+    line.rstrip()
+    return line
+
+
 def _word_ellipsis(line: Text, width: int) -> Text:
     if cell_len(line.plain) <= width:
         return line
@@ -185,6 +196,14 @@ class Renderer:
         lines = self._draw_view(view, console)
         if lines:
             console.print(Text("\n").join(lines), soft_wrap=True)
+
+    def html(self, view: View) -> str:
+        # The same drawing as in a terminal, as one page that loads nothing. Rich escapes each value.
+        console = self._console(StringIO(), screen=True)
+        console.record = True
+        text = Text("\n").join(self._draw_view(view, console))
+        console.print(text if self.color else Text(text.plain), soft_wrap=True)
+        return console.export_html(code_format=_style.HTML_PAGE)
 
     def inline(self, cells: list[Cell]) -> str:
         output = StringIO()
@@ -368,12 +387,13 @@ class Renderer:
         lines.append(Text(_style.DANGER_BOTTOM[0] + _style.RULE * (width - 2) + _style.DANGER_BOTTOM[1], style="danger"))
         return lines
 
-    def _wrap(self, text: Text, console: Console) -> list[Text]:
-        if self.width is None or cell_len(text.plain) <= self.width:
+    def _wrap(self, text: Text, console: Console, *, start: int = 0) -> list[Text]:
+        width = max(2, self.width - start) if self.width is not None else None
+        if width is None or cell_len(text.plain) <= width:
             return [text]
         spaces = len(text.plain) - len(text.plain.lstrip(" "))
-        indent = " " * min(spaces, self.width // 2, self.width - 2)
-        return [Text(indent).append(line) for line in text[spaces:].wrap(console, self.width - len(indent), overflow="fold")]
+        indent = " " * min(spaces, width // 2, width - 2)
+        return [Text(indent).append(line) for line in text[spaces:].wrap(console, width - len(indent), overflow="fold")]
 
     def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
         if piece.lines:
@@ -405,18 +425,22 @@ class Renderer:
 
     def _aligned_rows(self, piece: ListPiece, console: Console) -> list[list[Text]] | None:
         headers = [_text(header, _style.HEADER) for header in piece.headers]
-        columns = max(map(len, piece.rows), default=len(headers))
+        measured = [*piece.rows, *piece.peers]
+        columns = max(map(len, measured), default=len(headers))
         for tight in (False, True):
             rows = []
-            for row in piece.rows:
+            widths = [header.cell_len for header in headers] or [0] * columns
+            for row in measured:
                 cells = [_cell_lines(cell, console, tight=tight) for cell in row]
+                for index, cell in enumerate(row):
+                    # A wide line does not widen its column.
+                    widths[index] = max(widths[index], *(0 if part.wide else line.cell_len for part, line in zip([cell, *cell.below], cells[index], strict=True)))
                 cells.extend([] for _ in range(columns - len(row)))
                 rows.append(cells)
-            widths = _widths(headers, [_physical_rows(row) for row in rows])
             if self.width is None:
                 break
             for index in range(columns):
-                if any(row[index].word_limit for row in piece.rows if index < len(row)):
+                if any(row[index].word_limit for row in measured if index < len(row)):
                     available = self.width - sum(widths) + widths[index] - 2 * (len(widths) - 1)
                     widths[index] = min(widths[index], max(16, cell_len(headers[index].plain) if headers else 0, available))
                     for row in rows:
@@ -427,24 +451,16 @@ class Renderer:
             return None
         if piece.right_state and self.width is not None:
             widths[-1] += self.width - sum(widths) - 2 * (len(widths) - 1)
-        result = []
-        blocks = [_physical_rows(row) for row in rows]
+        starts = [sum(widths[:index]) + 2 * index for index in range(columns)]
+        for row, cells in zip(piece.rows, rows, strict=False):
+            for index, cell in enumerate(row):
+                if any(part.wide for part in cell.below):
+                    cells[index] = [cells[index][0], *(line for text in cells[index][1:] for line in self._wrap(text, console, start=starts[index]))]
+        blocks = [_physical_rows(row) for row in rows[: len(piece.rows)]]
         if headers:
             blocks.insert(0, [headers])
-        for block in blocks:
-            lines = []
-            for row in block:
-                line = Text()
-                for index, (cell, size) in enumerate(zip(row, widths, strict=True)):
-                    padding = size - cell_len(cell.plain)
-                    if piece.right_state and index == len(widths) - 1:
-                        line.append(" " * padding).append(cell)
-                    else:
-                        line.append(cell).append(" " * (padding + 2))
-                line.rstrip()
-                lines.append(line)
-            result.append(lines)
-        return result
+        edge = starts[-1] + widths[-1] if piece.right_state else None
+        return [[_placed(row, starts, edge) for row in block] for block in blocks]
 
     def _draw_table(self, table: Table, console: Console) -> list[Text]:
         headers = [_text(header, _style.HEADER) for header in table.headers]

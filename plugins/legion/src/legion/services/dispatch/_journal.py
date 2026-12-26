@@ -69,7 +69,15 @@ class Dispatch:
     runner_pid: int | None
     runner_started: float | None
     caller: str
+    requested_at: float
+    claim_by: float
+    repo: Path | None = None
+    task_key: str | None = None
+    tool: str = ""
+    expected_minutes: int | None = None
+    started_at: float | None = None
     ended_at: float | None = None
+    closed_at: float | None = None
 
     @property
     def ended(self) -> str | None:
@@ -91,7 +99,16 @@ def _utc_timestamp(value: float | None) -> str | None:
     return datetime.fromtimestamp(value, UTC).isoformat().replace("+00:00", "Z") if value is not None else None
 
 
-def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: bool = False, include_update_stopped: bool = False, busy_seconds: float = BUSY_SECONDS) -> list[Dispatch]:
+# A damaged row fails the read, unless `damaged` collects the IDs of such rows.
+def read_dispatches(
+    home: Path,
+    *,
+    repo: Path | None = None,
+    include_finished: bool = False,
+    include_update_stopped: bool = False,
+    busy_seconds: float = BUSY_SECONDS,
+    damaged: list[str] | None = None,
+) -> list[Dispatch]:
     query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
     if include_finished:
         query += " OR closed_at IS NULL"
@@ -99,7 +116,7 @@ def read_dispatches(home: Path, *, repo: Path | None = None, include_finished: b
     if include_update_stopped:
         query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
         parameters = (UPDATE_FORCE_STOP,)
-    return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds)
+    return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
 def read_recent_dispatches(home: Path, repo: Path) -> list[Dispatch]:
@@ -108,7 +125,9 @@ def read_recent_dispatches(home: Path, repo: Path) -> list[Dispatch]:
     return _query_dispatches(home, repo, query, (now - 24 * 60 * 60, now), limit=20)
 
 
-def _query_dispatches(home: Path, repo: Path | None, query: str, parameters: tuple[str | float, ...], *, busy_seconds: float = BUSY_SECONDS, limit: int | None = None) -> list[Dispatch]:
+def _query_dispatches(
+    home: Path, repo: Path | None, query: str, parameters: tuple[str | float, ...], *, busy_seconds: float = BUSY_SECONDS, limit: int | None = None, damaged: list[str] | None = None
+) -> list[Dispatch]:
     path = _journal_path(home)
     if not path.exists():
         return []
@@ -121,7 +140,7 @@ def _query_dispatches(home: Path, repo: Path | None, query: str, parameters: tup
             if not _current_format(connection, version):
                 raise DispatchError(f"{path} has another format; move it aside")
             rows = connection.execute(query, parameters)
-            return _dispatches_for_repo(rows, repo, path, limit)
+            return _dispatches_for_repo(rows, repo, path, limit, damaged)
     except sqlite3.DatabaseError as error:
         # A read-only reader cannot recover a rollback journal left by a crashed writer.
         if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY:
@@ -133,42 +152,55 @@ def _query_dispatches(home: Path, repo: Path | None, query: str, parameters: tup
         raise DispatchError(UNREADABLE.format(path)) from error
 
 
-def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, limit: int | None) -> list[Dispatch]:
+def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, limit: int | None, damaged: list[str] | None) -> list[Dispatch]:
     repository = _home.resolve_directory(repo) if repo is not None else None
     dispatches = []
-    try:
-        for row in rows:
-            request = json.loads(row["request"])
-            row_repo = Path(request["repo"]) if request["repo"] is not None else None
-            if repository is not None and (row_repo is None or not _home.same_path(repository, _home.resolve_directory(row_repo))):
-                continue
-            task, account, report = request.get("task"), request["account"], request["report"]
-            intent = request.get("intent")
-            if not isinstance(account, str) or not isinstance(report, str) or not (task is None or isinstance(task, str)):
-                raise DispatchError(UNREADABLE.format(path))
-            if intent is not None and not isinstance(intent, str):
-                raise DispatchError(UNREADABLE.format(path))
-            dispatches.append(
-                Dispatch(
-                    id=row["id"],
-                    task=task,
-                    intent=intent,
-                    account=account,
-                    mode=row["mode"],
-                    state=row["state"],
-                    started=_utc_timestamp(row["started_at"]),
-                    ended_at=row["ended_at"],
-                    report=report,
-                    runner_pid=row["runner_pid"],
-                    runner_started=row["runner_started"],
-                    caller=row["caller"],
-                )
-            )
-            if len(dispatches) == limit:
-                break
-    except (KeyError, TypeError, ValueError, OverflowError) as error:
-        raise DispatchError(UNREADABLE.format(path)) from error
+    for row in rows:
+        try:
+            dispatch = _dispatch(row, repository)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
+            if damaged is None:
+                raise DispatchError(UNREADABLE.format(path)) from error
+            damaged.append(str(row["id"]))
+            continue
+        if dispatch is not None:
+            dispatches.append(dispatch)
+        if len(dispatches) == limit:
+            break
     return dispatches
+
+
+# None for a run of another repository. Damage in the rest of its record does not matter there.
+def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
+    request = json.loads(row["request"])
+    repo = Path(request["repo"]) if request["repo"] is not None else None
+    if repository is not None and (repo is None or not _home.same_path(repository, _home.resolve_directory(repo))):
+        return None
+    task, intent, account, report = request.get("task"), request.get("intent"), request["account"], request["report"]
+    if not isinstance(account, str) or not isinstance(report, str) or not all(value is None or isinstance(value, str) for value in (task, intent)):
+        raise TypeError("the request has another shape")
+    return Dispatch(
+        id=row["id"],
+        task=task,
+        intent=intent,
+        account=account,
+        mode=row["mode"],
+        state=row["state"],
+        started=_utc_timestamp(row["started_at"]),
+        report=report,
+        runner_pid=row["runner_pid"],
+        runner_started=row["runner_started"],
+        caller=row["caller"],
+        requested_at=row["requested_at"],
+        claim_by=row["claim_by"],
+        repo=repo,
+        task_key=request.get("task_key"),
+        tool=request.get("tool", ""),
+        expected_minutes=request.get("expected_minutes"),
+        started_at=row["started_at"],
+        ended_at=row["ended_at"],
+        closed_at=row["closed_at"],
+    )
 
 
 # One short immediate transaction. Without create, a missing journal reads as no rows (None).
@@ -576,7 +608,7 @@ def forget_container(home: Path, id: str) -> str:
         raise DispatchError(f"unknown dispatch {id}")
     launch = json.loads(row["launch"])
     if launch.get("container_pending"):
-        if row["state"] not in TERMINAL or not _runner_gone(row["runner_pid"], row["runner_started"]):
+        if row["state"] not in TERMINAL or not runner_gone(row["runner_pid"], row["runner_started"]):
             raise DispatchError(f"dispatch {id}: wait until the runner has stopped")
         try:
             with Owner.from_launch(launch).lock(home):
@@ -618,7 +650,7 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
             "SELECT id, state, runner_pid, runner_started FROM dispatches WHERE state = 'running' OR (state = 'starting' AND claim_by < ?)",
             (time.time(),),
         ).fetchall()
-    expired_or_gone = [row for row in candidates if row["state"] == "starting" or _runner_gone(row["runner_pid"], row["runner_started"])]
+    expired_or_gone = [row for row in candidates if row["state"] == "starting" or runner_gone(row["runner_pid"], row["runner_started"])]
     with _transaction(home) as connection:
         assert connection is not None
         now = time.time()
@@ -671,15 +703,16 @@ def close_dispatch(home: Path, id: str) -> str:
 
 # An absent, reused or zombie process counts as gone. Other probe failures leave the row active.
 def cleaning(row: Row) -> bool:
-    return json.loads(row["launch"]).get("remote") == "cleanup" and not _runner_gone(row["runner_pid"], row["runner_started"])
+    return json.loads(row["launch"]).get("remote") == "cleanup" and not runner_gone(row["runner_pid"], row["runner_started"])
 
 
-def _runner_gone(pid: int | None, started: float | None) -> bool:
+def runner_gone(pid: int | None, started: float | None) -> bool:
     if pid is None or started is None:
         return True
     try:
         runner = psutil.Process(pid)
-        return runner.create_time() != started or runner.status() == psutil.STATUS_ZOMBIE
+        # Windows has no zombies, and asking for the status is slow there.
+        return runner.create_time() != started or (os.name != "nt" and runner.status() == psutil.STATUS_ZOMBIE)
     except psutil.NoSuchProcess:
         return True
     except psutil.Error:

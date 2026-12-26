@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator
 from contextlib import suppress
 from hashlib import sha256
+from os.path import lexists
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -80,20 +81,33 @@ class Reads:
             raise ValueError(f"Repair the session reads file at {path}.") from None
         return {}
 
-    def _paths(self, field: str) -> Iterator[Path]:
+    def _entries(self) -> Iterator[Path]:
         folder = self.path / self.generation
         self._check_path(folder)
         with suppress(FileNotFoundError):
-            for path in folder.glob("*.json"):
-                key = self._read(path).get(field)
-                if isinstance(key, str) and key:
-                    yield Path(key)
+            yield from folder.glob("*.json")
 
     def places(self) -> list[Path]:
-        return list(self._paths("key"))
+        return [Path(key) for path in self._entries() if isinstance(key := self._read(path).get("key"), str) and key]
 
-    def repositories(self) -> frozenset[Path]:
-        return frozenset(path for path in self._paths("repository") if path.is_absolute())
+    # `damaged` collects the damage and keeps the rest. Without it a damaged entry counts as not read.
+    def repositories(self, damaged: list[str] | None = None) -> frozenset[Path]:
+        found = set()
+        marker = self.path / "generation"
+        if damaged is not None and self.generation == self.launch and marker.exists():
+            damaged.append(f"Repair the session reads file at {marker}.")
+        for path in self._entries():
+            try:
+                repository = self._read(path).get("repository", "")
+            except ValueError:
+                if damaged is None:
+                    raise
+                repository = ""
+            if isinstance(repository, str) and Path(repository).is_absolute():
+                found.add(Path(repository))
+            elif damaged is not None and repository is not None and lexists(path):
+                damaged.append(f"Repair the session reads file at {path}.")
+        return frozenset(found)
 
     def current(self, key: str, tag: str, hours: int = 0) -> bool:
         return not self.missing({key: tag}, hours)

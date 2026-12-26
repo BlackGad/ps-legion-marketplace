@@ -25,6 +25,7 @@ MARKS = {
     "pool_member": "↳",
     "current": "◀",
     "running": "■",
+    "review": "⬡",
     "done": "✓",
     "waiting": "⏸",
     "low": "!",
@@ -39,6 +40,7 @@ MARKS = {
 COLORS = {
     "name": "#00FAFE",
     "running": "#00CADD",
+    "review": "#A79BFF",
     SECTION: "bold #00CADD",
     NOTE: "#8C9BAE",
     BORDER: "#3B4D63",
@@ -62,6 +64,7 @@ COLORS = {
 COLORS_16 = {
     "name": "bright_cyan",
     "running": "bright_cyan",
+    "review": "bright_magenta",
     SECTION: "bold bright_cyan",
     NOTE: "bright_black",
     BORDER: "bright_black",
@@ -81,6 +84,25 @@ COLORS_16 = {
     "danger": "bright_red",
     "tool": "",
 }
+
+HTML_WIDTH = 100
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Legion</title>
+<style>
+body {{ background: #080D18; color: #E4EAF2; }}
+pre {{ font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }}
+{stylesheet}
+</style>
+</head>
+<body>
+<pre>{code}</pre>
+</body>
+</html>
+"""
 
 SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"

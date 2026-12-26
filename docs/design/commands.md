@@ -68,6 +68,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | Command after `legion` | How to request the answer |
 | --- | --- |
 | `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare limits read with no accounts returns an empty array. |
+| `dashboard` | Add `--json`. It has the same data for both views. `--project <folder>` adds the details of one project. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
@@ -287,7 +288,7 @@ way, so learning one teaches the rest.
 | Group | Commands | For |
 | --- | --- | --- |
 | Start work | `legion`, `pick`, `run` | Open the overseer, choose which account leads it, or run an account's own CLI. |
-| See how things are | `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
+| See how things are | `dashboard`, `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See who works on what, Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
 | Keep Legion installed | `install`, `update`, `uninstall` | Set up, refresh or remove Legion. |
 | Accounts and machines | `account`, `remote`, `container` | Add, list, sign in to, rename or remove accounts; prepare SSH workers; approve container environments. |
 | Talking to the overseer | `channel` | List, add, remove or check the owner's chat bindings. |

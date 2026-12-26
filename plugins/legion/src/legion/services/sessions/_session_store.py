@@ -161,9 +161,10 @@ class SessionStore:
         self.delete(session_id)
         (self.sessions_folder() / session_id).rmdir()
 
-    def read(self, session_id: str, *, warn: Callable[[str], None] | None = None) -> Session:
+    def read(self, session_id: str) -> Session:
         session = self._read_session_snapshot(session_id).session
-        return replace(session, conversations=self._conversations(session_id, warn))
+        problems: list[str] = []
+        return replace(session, conversations=self._conversations(session_id, problems), problems=problems)
 
     def _read_session_snapshot(self, session_id: str) -> SessionSnapshot:
         try:
@@ -193,6 +194,7 @@ class SessionStore:
         except (ValueError, OSError, OverflowError, KeyError, RecursionError):
             raise ValueError(f"session {session_id} is missing or unreadable") from None
 
+    # `warn` gets the records that name no session. A session carries its own problems.
     def list_sessions(self, warn: Callable[[str], None]) -> list[Session]:
         root = self.sessions_folder()
         sessions = []
@@ -207,7 +209,7 @@ class SessionStore:
                     if not owner_path_safe(path, self.home):
                         raise OSError
                     record.lstat()
-                    sessions.append(self.read(path.name, warn=warn))
+                    sessions.append(self.read(path.name))
                 except (FileNotFoundError, NotADirectoryError):
                     continue
                 except (OSError, ValueError):
@@ -223,7 +225,7 @@ class SessionStore:
             raise ValueError("invalid conversation ID")
         return self._record_path(session_id, f"conversations/{conversation_id}.json")
 
-    def _conversations(self, session_id: str, warn: Callable[[str], None] | None) -> list[Conversation]:
+    def _conversations(self, session_id: str, problems: list[str]) -> list[Conversation]:
         folder = self._record_path(session_id, "conversations")
         conversations = []
         for path in folder.glob("*.json"):
@@ -232,8 +234,7 @@ class SessionStore:
             except FileNotFoundError:
                 continue
             except (OSError, ValueError, OverflowError, RecursionError):
-                if warn is not None:
-                    warn(f"session {session_id} conversation record is unreadable; check or restore {path}")
+                problems.append(f"session {session_id} conversation record is unreadable; check or restore {path}")
         return sorted(conversations, key=lambda item: (item.last_activity, item.created, item.id), reverse=True)
 
     def create_conversation(self, session_id: str, tool: str, account: str, folder: Path, *, open_chat: bool = False, thread: str = "") -> Conversation:

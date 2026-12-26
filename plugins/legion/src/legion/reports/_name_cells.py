@@ -1,11 +1,11 @@
 from collections.abc import Iterable
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from legion.console import Cell
 from legion.core import _validate
 from legion.core._settings_models import ToolDescriptor
-from legion.services.sessions._session import activity_text
+from legion.services.sessions._session import RECENT, activity_text
 
 
 def account_tools(tools: Iterable[str]) -> dict[str, ToolDescriptor | None]:
@@ -38,4 +38,4 @@ def account_cell(name: str, tool: str, descriptor: ToolDescriptor | None, *, cur
 def activity_cell(at: datetime | None, now: datetime) -> Cell:
     if at is None:
         return Cell("none", role="muted")
-    return Cell(activity_text(at, now), role="recent" if now - at < timedelta(hours=1) else "muted")
+    return Cell(activity_text(at, now), role="recent" if now - at < RECENT else "muted")

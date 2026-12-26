@@ -20,10 +20,10 @@ def report_options(json_help: str, *, history: bool = False) -> Callable[[Callab
     return options
 
 
-def show_report(context: click.Context, report: "Report", as_json: bool, no_color: bool, width: int | None) -> None:
+def show_report(context: click.Context, report: "Report", as_json: bool, no_color: bool, width: int | None, *, as_html: bool = False) -> None:
     from legion.cli._report_output import ReportOutput
 
-    output = ReportOutput(sys.stdout, sys.stderr, as_json=as_json, no_color=no_color or context.color is False, width=width)
+    output = ReportOutput(sys.stdout, sys.stderr, as_json=as_json, no_color=no_color or context.color is False, width=width, as_html=as_html)
     code = output.show(report)
     if code:
         context.exit(code)

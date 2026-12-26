@@ -247,10 +247,10 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Not built.** [Its two views](dashboard.md#two-views-of-the-same-facts) are drawn in its own document and use the parts of [a page](#a-page-in-the-terminal).
+**Built** as the views of `legion dashboard`. **Not built** as a page. [Its two views](dashboard.md#two-views-of-the-same-facts) are drawn in its own document and use the parts of [a page](#a-page-in-the-terminal).
 
 - Under work is cyan with `■`. Quiet is muted and has no mark.
-- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue and "not closed" yellow, Failed and Lost red.
+- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
 - The number of letters that need the owner is amber.
 
 ### Guardians
@@ -902,7 +902,7 @@ Letters ────────────────────────
 
 A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.
 
-So the look is changed in that file. The HTML form of a view uses the same roles with its own styles.
+So the look is changed in that file. The HTML form of a view uses the same roles and the colours for dark. **Not built:** the colours for light.
 
 **Built.** The terminal renderer draws a view from these pieces:
 

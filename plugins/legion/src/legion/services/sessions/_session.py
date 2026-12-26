@@ -5,6 +5,7 @@ from unicodedata import category
 
 from legion.services.sessions._conversation import Conversation
 
+RECENT = timedelta(hours=1)
 CALL_ID_PATTERN = re.compile(r"[0-9a-f]{4}-[0-9a-f]{32}", re.IGNORECASE)
 
 
@@ -49,6 +50,7 @@ class Session:
     title_by_owner: bool = False
     pinned: bool = False
     conversations: list[Conversation] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)  # Its conversation records that cannot be read.
 
     @property
     def latest(self) -> Conversation | None:

@@ -1,0 +1,79 @@
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from legion.core._strategy_models import GoalList
+from legion.services.dispatch._run_state import RunState
+from legion.services.post.letters import InboxRow
+
+type ProblemPlace = Literal["runs", "sessions", "guardians", "projects", "letters", "guardian", "project"]
+
+
+class DashboardConversation(BaseModel):
+    id: str
+    session: str
+    title: str | None
+    account: str
+    tool: str = Field(exclude=True)
+    last_activity: datetime
+    projects: list[Path]
+
+
+class DashboardGuardian(BaseModel):
+    id: str
+    name: str
+    conversations: list[DashboardConversation]
+
+
+class DashboardProject(BaseModel):
+    id: str
+    path: Path
+    name: str
+    under_work: bool | None  # None when a damaged record may hide its work.
+    goal: str | None
+    milestone: str | None
+    letters: int | None  # None without the service.
+
+
+class DashboardRun(BaseModel):
+    id: str
+    guardian: str
+    project: Path | None
+    task_key: str | None
+    title: str
+    intent: str | None
+    account: str
+    tool: str = Field(exclude=True)
+    review: bool
+    state: RunState
+    requested: datetime = Field(exclude=True)
+    started: datetime | None
+    ended: datetime | None
+    expected_minutes: int | None
+
+
+class DashboardProblem(BaseModel):
+    about: ProblemPlace
+    id: str | None = None  # The Guardian or the project it stands at.
+    message: str
+    fix: str | None = None
+
+
+class ProjectDetails(BaseModel):
+    id: str
+    roadmap: GoalList
+    letters: list[InboxRow] | None
+    backlog: int
+
+
+class Dashboard(BaseModel):
+    read_at: datetime
+    guardians: list[DashboardGuardian]
+    projects: list[DashboardProject]
+    runs: list[DashboardRun] | None
+    problems: list[DashboardProblem]
+    known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.
+    # Only when one project was asked for.
+    project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)
