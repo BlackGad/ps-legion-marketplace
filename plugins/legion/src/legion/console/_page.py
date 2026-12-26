@@ -19,6 +19,7 @@ from prompt_toolkit.filters import Always
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyPressEvent
 from prompt_toolkit.key_binding.bindings.completion import generate_completions
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import (
     BufferControl,
     FormattedTextControl,
@@ -80,33 +81,40 @@ class Page[T]:
 
         first_read = not self.groups
         timed = reload_interval is not None
-        displayed = self.alternate if self.flipped and self.alternate is not None else self
+        manual = reload is not None and not timed
 
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
         back_action: Action[T | None] = Action("", Cell(last, role="side"), close, enter=leave)
 
         def publish(updated: Page[T]) -> None:
-            nonlocal first_read
+            nonlocal first_read, at
             self.view, self.groups, self.alternate = updated.view, updated.groups, updated.alternate
-            show_rows()
+            previous_order = order
+            update_rows()
+            at = self._updated_choice(at, previous_order, order, first_read, timed=timed)
             first_read = False
 
         reading = PageReload(reload, publish, reload_interval, initial=first_read)
         refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), reading.request, enter="Refresh")
-        closing = [back_action] if reload is None or timed else [refresh_action, back_action]
+        closing = [refresh_action, back_action] if manual else [back_action]
         closing_group = ActionGroup(closing, rule=True, separate_rows=True)
-        groups: list[ActionGroup[T | None]] = [*displayed.groups, closing_group]
+        displayed: Page[T]
+        groups: list[ActionGroup[T | None]]
+        render_group: Callable[[int, int], list[str]]
         actions: dict[str, Action[T | None]] = {}
         order: list[str] = []
 
-        def update_actions() -> None:
-            nonlocal actions, order
+        def update_rows() -> None:
+            nonlocal displayed, groups, render_group, actions, order
+            displayed = self.alternate if self.flipped and self.alternate is not None else self
+            groups = [*displayed.groups, closing_group]
+            render_group = self._group_renderer(groups, previews)
             actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
             order = list(actions)
 
-        update_actions()
-        at = selected if selected and selected in actions else order[0] if reload is None or timed else ""
+        update_rows()
+        at = selected if selected and selected in actions else "" if manual else order[0]
 
         def move(event: KeyPressEvent) -> None:
             nonlocal at
@@ -122,12 +130,10 @@ class Page[T]:
         keys = PageKeys()
         keys.bind(["up", "down"], "Move", move)
         keys.bind("enter", "", select, hint=False)
-        keys.hints.append(lambda: self._action_hints(actions[at]))
-        self._bind_shortcuts(keys, actions, lambda: actions[at])
-        if reload is not None and not timed:
+        self._bind_shortcuts(keys, lambda: actions[at])
+        if manual:
             keys.bind("f5", "Refresh", reading.request)
 
-        render_group = self._group_renderer(groups, previews)
         control = FormattedTextControl(lambda: self._rows(groups, at, render_group), focusable=True)
         body = Window(
             control,
@@ -139,19 +145,12 @@ class Page[T]:
             wrap_lines=False,
         )
 
-        def show_rows(*, reset: bool = False) -> None:
-            nonlocal displayed, groups, render_group, at
-            displayed = self.alternate if self.flipped and self.alternate is not None else self
-            groups = [*displayed.groups, closing_group]
-            render_group = self._group_renderer(groups, previews)
-            previous_order = order
-            update_actions()
-            at = order[0] if reset else self._updated_choice(at, previous_order, order, first_read, timed=timed)
-            body.vertical_scroll = 0 if reset else body.vertical_scroll
-
         def switch(_event: KeyPressEvent) -> None:
+            nonlocal at
             self.flipped = not self.flipped
-            show_rows(reset=True)
+            update_rows()
+            at = order[0]
+            body.vertical_scroll = 0
 
         self._bind_view_switch(keys, switch)
         keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
@@ -169,6 +168,17 @@ class Page[T]:
             result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render)
             if result is not None or not first or self._confirm_leave():
                 return None if result is close else result
+
+    def _bind_shortcuts(self, keys: PageKeys, selected: Callable[[], Action[T | None]]) -> None:
+        keys.hints.append(lambda: self._action_hints(selected()))
+
+        @keys.bindings.add(Keys.Any)
+        def shortcut(event: KeyPressEvent) -> None:
+            key = event.data.lower()
+            for action in selected().shortcuts:
+                if action.key and action.key.lower() == key:
+                    event.app.exit(result=action.run)
+                    return
 
     def _bind_view_switch(self, keys: PageKeys, switch: Callable[[KeyPressEvent], None]) -> None:
         if self.alternate is not None:
@@ -199,25 +209,13 @@ class Page[T]:
         return View([Lines([Cell(parts=cells)])] if cells else [])
 
     @staticmethod
-    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, *, timed: bool = False) -> str:
+    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, *, timed: bool) -> str:
         # Refresh has its own place, outside the ordered issue choices.
         choices = (new_order[:-1] or [""]) if timed else [*new_order[:-2], ""]
         # Nobody chose Back while it was the only row.
         if at == "" and (first_read or (timed and len(order) == 1)):
             return choices[0]
         return at if at in new_order else choices[min(order.index(at), len(choices) - 1)]
-
-    @staticmethod
-    def _bind_shortcuts[R](keys: PageKeys, actions: Mapping[str, Action[R]], selected: Callable[[], Action[R]]) -> None:
-        def shortcut(event: KeyPressEvent) -> None:
-            key = event.data.lower()
-            for action in selected().shortcuts:
-                if action.key and action.key.lower() == key:
-                    event.app.exit(result=action.run)
-                    return
-
-        for key in dict.fromkeys(shortcut.key.lower() for action in actions.values() for shortcut in action.shortcuts if shortcut.key):
-            keys.bind(key, "", shortcut, hint=False)
 
     def _group_renderer(self, groups: Sequence[ActionGroup[T | None]], previews: Mapping[str, Cell] | None = None) -> Callable[[int, int], list[str]]:
         def render(index: int, width: int, details: Mapping[str, Cell]) -> list[str]:

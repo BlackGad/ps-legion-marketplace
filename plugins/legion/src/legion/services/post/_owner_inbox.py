@@ -36,10 +36,9 @@ class OwnerInbox:
     _activity: Callable[[str], datetime | None]
     _clock: Callable[[], float]
 
-    def envelopes(self, *, finished: bool = False, reply_to: str | None = None, release_deleted: bool = True) -> list[Envelope]:
+    def envelopes(self, *, finished: bool = False, reply_to: str | None = None) -> list[Envelope]:
         cutoff = self._index.finished_cutoff()
-        if release_deleted:
-            self._index.release_deleted()
+        self._index.release_deleted()
         rows = self._index.inbox_rows(cutoff, finished=finished, reply_to=reply_to)
         return [envelope(row) for row in rows]
 
@@ -102,10 +101,10 @@ class OwnerInbox:
             reason = attention.text(str(letter.taken_guardian) if attention.kind == "taken" else "") if attention else ""
             yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "attention": attention, "revision": letter.revision})
 
-    def list(self, query: InboxRequest, *, owner: bool = True, release_deleted: bool = True) -> InboxListing:
+    def list(self, query: InboxRequest, *, owner: bool = True) -> InboxListing:
         read_at = self._clock()
         finished = query.action == "finished"
-        envelopes = self.envelopes(finished=finished, release_deleted=release_deleted)
+        envelopes = self.envelopes(finished=finished)
         other_count = finished_bytes = 0
         keep_days = self._index.finished_days()
         if finished:

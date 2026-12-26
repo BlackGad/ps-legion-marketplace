@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import Executor
-from functools import partial
 from secrets import token_hex
 
 from fastapi import FastAPI, Request
@@ -63,7 +62,7 @@ class DashboardDoor:
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, partial(self.render, by, query.get("project")))
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, by, query.get("project"))
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response

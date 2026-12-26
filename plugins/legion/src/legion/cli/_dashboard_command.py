@@ -44,7 +44,7 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
 
         opening: dict[str, str] = {"by": by}
         if project is not None:
-            report = DashboardReport(stores, lambda: InboxListing(letters=[], total=0), project=project)
+            report = DashboardReport(stores, lambda: InboxListing(letters=[]), project=project)
             try:
                 selected = report.read().data.project
             except ReportError as error:

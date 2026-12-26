@@ -151,7 +151,7 @@ def browser_view_key(browser: TestClient, owner: dict[str, str] | None = None) -
     return exchange.json()["key"]
 
 
-def test_browser_dashboard_has_its_own_read_only_door(tmp_path: Path, app: FastAPI, state: ServiceState) -> None:
+def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, state: ServiceState) -> None:
     project = mailbox(tmp_path, "shop")
     launch = caller(tmp_path, project, open_chat=True)
     sessions = SessionStore(tmp_path)
@@ -162,8 +162,12 @@ def test_browser_dashboard_has_its_own_read_only_door(tmp_path: Path, app: FastA
         owner = {"Authorization": state.authorization}
         post: PostServices = app.state.mail
         destination = Mailbox(repository=project, guardian="missing")
-        with post.letters.upload(Reader("keeper", "fixture", "fixture"), destination, "fixture-letter", Manifest(text="Fixture private first line")):
+        with post.letters.upload(Reader("keeper", "fixture", "fixture"), destination, "fixture-letter", Manifest(text="Fixture private first line")) as upload:
             pass
+        removed = caller(tmp_path, project, open_chat=True)
+        assert upload.letter_id is not None
+        post.index.take(upload.letter_id, removed.guardian, removed.session_id, removed.conversation_id, 1)
+        sessions.delete(removed.session_id)
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         program = post.keys.issue("quill", create=Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
         own_program = {"Authorization": f"Bearer {program.value}"}
@@ -191,6 +195,9 @@ def test_browser_dashboard_has_its_own_read_only_door(tmp_path: Path, app: FastA
             assert browser.get(path, headers=auth | {"Host": "elsewhere.invalid"}).status_code == 403
         overview = browser.get("/dashboard/view", headers=view)
         assert overview.status_code == 200
+        letter = post.index.lookup(upload.letter_id)
+        assert letter is not None
+        assert letter["state"] == "new"
         assert overview.headers["cache-control"] == "no-store"
         assert "&lt;b&gt;Work&lt;/b&gt;" in overview.text
         assert f"project={repo_key(project)}" in overview.text
@@ -219,11 +226,11 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
     entered, release = Event(), Event()
     original = OwnerInbox.list
 
-    def slow(inbox: OwnerInbox, query: InboxRequest, *, owner: bool = True, release_deleted: bool = True) -> InboxListing:
-        if not release_deleted:
+    def slow(inbox: OwnerInbox, query: InboxRequest, *, owner: bool = True) -> InboxListing:
+        if not entered.is_set():
             entered.set()
             assert release.wait(5)
-        return original(inbox, query, owner=owner, release_deleted=release_deleted)
+        return original(inbox, query, owner=owner)
 
     monkeypatch.setattr(OwnerInbox, "list", slow)
     view_key = browser_view_key(client)

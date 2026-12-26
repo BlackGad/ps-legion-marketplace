@@ -30,7 +30,9 @@ from dashboard_home import (
     drawn_home,
 )
 from legion.cli._dashboard_page import DashboardPage
-from legion.console import Renderer
+from legion.console import Action, Cell, Renderer, View
+from legion.console._action_group import ActionGroup
+from legion.console._page import Page as ConsolePage
 from legion.core._home import dispatch_journal, repository_notes_path
 from legion.core import _place
 from legion.core._run import RunResult
@@ -146,6 +148,26 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert details is not None
     assert details.backlog == 1
     assert [letter.first_line for letter in details.letters or []] == ["Which card brands do we accept?"]
+
+
+def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPatch) -> None:
+    shortcut = Action("rename", Cell("Rename"), lambda: "rename", key="r")
+    row = Action("river", Cell("River"), lambda: "open", shortcuts=[shortcut])
+    page = ConsolePage[str](View([]))
+    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def rename() -> None:
+            try:
+                eventually(lambda: "[R] Rename" in screen.getvalue(), "the new row", timeout=5)
+            finally:
+                pipe.send_text("R\x1b")
+
+        typing = driver.submit(rename)
+        action = page.choose(first=False, reload=lambda: ConsolePage(View([]), [ActionGroup([row])]))
+        typing.result()
+        assert action is not None
+        assert action() == "rename"
 
 
 def test_live_dashboard_switches_views_and_returns_to_the_chosen_row(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:

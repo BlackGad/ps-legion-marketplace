@@ -5,7 +5,6 @@ from os import scandir
 from pathlib import Path
 
 from legion.core._home import is_reparse, is_reparse_stat
-
 from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._stop_event import registered_launcher
 from legion.services.sessions._conversation import Conversation

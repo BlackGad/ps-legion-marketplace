@@ -77,13 +77,13 @@ def open_app(
         )
         channel_door: ChannelDoor | None = None
 
-        def dashboard_letters() -> post_letters.InboxListing:
+        def letters() -> post_letters.InboxListing:
             if post is None or not post.index.available:
                 raise post_letters.PostError("Post storage is unavailable")
-            return post.inbox.list(post_letters.InboxRequest(action="list"), release_deleted=False)
+            return post.inbox.list(post_letters.InboxRequest(action="list"))
 
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
-        dashboard = DashboardDoor(stores, dashboard_letters, dashboard_worker, clock)
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock)
         dashboard.mount(app)
 
         @app.get("/status", response_model=Health)
@@ -122,9 +122,6 @@ def open_app(
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             work = partial(post_work, workers)
             file_work = partial(post_work, None)
-
-            def letters() -> post_letters.InboxListing:
-                return services.inbox.list(post_letters.InboxRequest(action="list"))
 
             caller = GuardianCaller(stores.sessions, os.environ)
             letter_door = LetterDoor(stores, caller, work, notices, services.letters, services.orders, services.channels, services.topic_post, services.inbox.ids)
