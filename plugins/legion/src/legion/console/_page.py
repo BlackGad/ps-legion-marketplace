@@ -9,7 +9,6 @@ from concurrent.futures import Future
 from contextlib import suppress
 from functools import lru_cache
 from io import StringIO
-from threading import Thread
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
@@ -42,6 +41,7 @@ from legion.console._danger_box import DangerBox
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
 from legion.console._page_keys import PageKeys, caption, page_renderer
+from legion.console._page_reload import PageReload, start_read
 from legion.console._section import Section
 from legion.console._view import View
 
@@ -52,10 +52,13 @@ else:
 
 
 class Page[T]:
-    def __init__(self, view: View, groups: Sequence[ActionGroup[T]] = (), *, color: bool = False) -> None:
+    def __init__(self, view: View, groups: Sequence[ActionGroup[T]] = (), *, color: bool = False, alternate: Page[T] | None = None, switch_label: str = "") -> None:
         self.view = view
         self.groups = groups
         self.color = color
+        self.alternate = alternate
+        self.switch_label = switch_label
+        self.flipped = False
         # The lines of the current row below its first one.
         self.lines_below = 0
 
@@ -67,6 +70,7 @@ class Page[T]:
         previews: Mapping[str, Cell] | None = None,
         load_previews: Callable[[Callable[[], None]], None] | None = None,
         reload: Callable[[], Page[T]] | None = None,
+        reload_interval: float | None = None,
         scroll_view: bool = False,
         back: str = "",
     ) -> Callable[[], T | None] | None:
@@ -74,21 +78,25 @@ class Page[T]:
         def close() -> None:
             return None
 
-        pending: Future[Page[T]] | None = None
-        failed = False
         first_read = not self.groups
-
-        def request_read(_event: KeyPressEvent | None = None) -> None:
-            nonlocal pending
-            pending = self._read_once(reload) if reload is not None and pending is None else pending
+        timed = reload_interval is not None
+        displayed = self.alternate if self.flipped and self.alternate is not None else self
 
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
         back_action: Action[T | None] = Action("", Cell(last, role="side"), close, enter=leave)
-        refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), request_read, enter="Refresh")
-        closing = [back_action] if reload is None else [refresh_action, back_action]
+
+        def publish(updated: Page[T]) -> None:
+            nonlocal first_read
+            self.view, self.groups, self.alternate = updated.view, updated.groups, updated.alternate
+            show_rows()
+            first_read = False
+
+        reading = PageReload(reload, publish, reload_interval, initial=first_read)
+        refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), reading.request, enter="Refresh")
+        closing = [back_action] if reload is None or timed else [refresh_action, back_action]
         closing_group = ActionGroup(closing, rule=True, separate_rows=True)
-        groups: list[ActionGroup[T | None]] = [*self.groups, closing_group]
+        groups: list[ActionGroup[T | None]] = [*displayed.groups, closing_group]
         actions: dict[str, Action[T | None]] = {}
         order: list[str] = []
 
@@ -98,7 +106,7 @@ class Page[T]:
             order = list(actions)
 
         update_actions()
-        at = selected if selected and selected in actions else order[0] if reload is None else ""
+        at = selected if selected and selected in actions else order[0] if reload is None or timed else ""
 
         def move(event: KeyPressEvent) -> None:
             nonlocal at
@@ -107,8 +115,8 @@ class Page[T]:
         def select(event: KeyPressEvent) -> None:
             action = actions[at]
             if action is refresh_action:
-                request_read()
-            else:
+                reading.request()
+            elif action.enter:
                 event.app.exit(result=action.run)
 
         keys = PageKeys()
@@ -116,10 +124,8 @@ class Page[T]:
         keys.bind("enter", "", select, hint=False)
         keys.hints.append(lambda: self._action_hints(actions[at]))
         self._bind_shortcuts(keys, actions, lambda: actions[at])
-        if reload is not None:
-            keys.bind("f5", "Refresh", request_read)
-        keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
-        keys.cancel()
+        if reload is not None and not timed:
+            keys.bind("f5", "Refresh", reading.request)
 
         render_group = self._group_renderer(groups, previews)
         control = FormattedTextControl(lambda: self._rows(groups, at, render_group), focusable=True)
@@ -133,38 +139,42 @@ class Page[T]:
             wrap_lines=False,
         )
 
-        intro = self._choice_intro(keys, lambda: self.view, scroll_view, lambda: self._read_notice(pending is not None, failed))
-        layout = Layout(HSplit([*intro, body, keys.window(self.color)]), focused_element=body)
-
-        def before_render(_app: Application[Callable[[], T | None] | None]) -> None:
-            nonlocal pending, failed, first_read, groups, render_group, at
-            if pending is None or not pending.done():
-                return
-            result, pending = pending, None
-            failed = result.exception() is not None
-            if failed:
-                return
-            # Replace the rows and their actions together, when the terminal draws them.
-            updated = result.result()
-            self.view, self.groups = updated.view, updated.groups
-            groups = [*self.groups, closing_group]
+        def show_rows(*, reset: bool = False) -> None:
+            nonlocal displayed, groups, render_group, at
+            displayed = self.alternate if self.flipped and self.alternate is not None else self
+            groups = [*displayed.groups, closing_group]
             render_group = self._group_renderer(groups, previews)
             previous_order = order
             update_actions()
-            at = self._updated_choice(at, previous_order, order, first_read)
-            first_read = False
+            at = order[0] if reset else self._updated_choice(at, previous_order, order, first_read, timed=timed)
+            body.vertical_scroll = 0 if reset else body.vertical_scroll
+
+        def switch(_event: KeyPressEvent) -> None:
+            self.flipped = not self.flipped
+            show_rows(reset=True)
+
+        self._bind_view_switch(keys, switch)
+        keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
+        keys.cancel()
+        intro = self._choice_intro(keys, lambda: displayed.view, scroll_view, lambda: self._read_notice(reading.loading, reading.failed))
+        layout = Layout(HSplit([*intro, body, keys.window(self.color)]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
             app.after_render -= after_render
             if load_previews is not None:
                 load_previews(app.invalidate)
-            app.before_render += before_render
-            request_read()
+            reading.watch(app)
 
         while True:
             result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render)
             if result is not None or not first or self._confirm_leave():
                 return None if result is close else result
+
+    def _bind_view_switch(self, keys: PageKeys, switch: Callable[[KeyPressEvent], None]) -> None:
+        if self.alternate is not None:
+            other_label = self.alternate.switch_label
+            keys.bind("v", "", switch, hint=False)
+            keys.hints.append(lambda: caption("v", Cell(self.switch_label if self.flipped else other_label, role="hint")))
 
     def _choice_intro(self, keys: PageKeys, view: Callable[[], View], scroll: bool, notice: Callable[[], View]) -> list[Window]:
         if not (self.view.pieces or self.view.note):
@@ -177,7 +187,7 @@ class Page[T]:
     @staticmethod
     def _action_hints(action: Action[T | None]) -> list[Cell]:
         return [
-            *caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")),
+            *(caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")) if action.enter else []),
             *(cell for shortcut in action.shortcuts if shortcut.key for cell in caption(shortcut.key, shortcut.label)),
         ]
 
@@ -189,20 +199,12 @@ class Page[T]:
         return View([Lines([Cell(parts=cells)])] if cells else [])
 
     @staticmethod
-    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool) -> str:
+    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, *, timed: bool = False) -> str:
         # Refresh has its own place, outside the ordered issue choices.
-        choices = [*new_order[:-2], ""]
+        choices = (new_order[:-1] or [""]) if timed else [*new_order[:-2], ""]
         if first_read and at == "":
             return choices[0]
         return at if at in new_order else choices[min(order.index(at), len(choices) - 1)]
-
-    def _read_once(self, load: Callable[[], Page[T]]) -> Future[Page[T]]:
-        app = get_app()
-        result: Future[Page[T]] = Future()
-        result.add_done_callback(lambda _: app.invalidate())
-        self._start_read(load, result)
-        app.invalidate()
-        return result
 
     @staticmethod
     def _bind_shortcuts[R](keys: PageKeys, actions: Mapping[str, Action[R]], selected: Callable[[], Action[R]]) -> None:
@@ -216,20 +218,11 @@ class Page[T]:
         for key in dict.fromkeys(shortcut.key.lower() for action in actions.values() for shortcut in action.shortcuts if shortcut.key):
             keys.bind(key, "", shortcut, hint=False)
 
-    @staticmethod
-    def _start_read[R](load: Callable[[], R], result: Future[R]) -> None:
-        def read() -> None:
-            try:
-                result.set_result(load())
-            except Exception as error:
-                result.set_exception(error)
-
-        result.set_running_or_notify_cancel()
-        Thread(target=read, daemon=True).start()
-
     def _group_renderer(self, groups: Sequence[ActionGroup[T | None]], previews: Mapping[str, Cell] | None = None) -> Callable[[int, int], list[str]]:
         def render(index: int, width: int, details: Mapping[str, Cell]) -> list[str]:
             group = groups[index]
+            if group.listing is not None:
+                return page_renderer(width - (3 if group.listing.right_state else 2), self.color).choice_rows(group.listing, [])
             rows = []
             for action in group.actions:
                 row = [action.label, *action.cells]
@@ -260,15 +253,16 @@ class Page[T]:
         surface = _style.selection_background(renderer.screen_colors) if renderer.color else ""
         pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
         for index, group in enumerate(groups):
-            if not group.actions and not group.heading and not group.empty:
+            content = group.content or (View([Section(group.heading)]) if group.heading else None)
+            if not group.actions and content is None and not group.empty:
                 continue
             if group.rule:
                 fragments.extend(ANSI(renderer.rule()).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             elif fragments:
                 fragments.append(("", "\n"))
-            if group.heading:
-                fragments.extend(ANSI(self._render(View([Section(group.heading)]), width)).__pt_formatted_text__())
+            if content is not None:
+                fragments.extend(ANSI(self._render(content, width)).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             if not group.actions and group.empty:
                 empty = View([Lines([Cell(group.empty, role="side")])])
@@ -284,7 +278,7 @@ class Page[T]:
             for action, label in zip(group.actions, labels, strict=True):
                 if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
                     fragments.append(("", "\n"))
-                current = action.id == at
+                current = action.id == at and action.run is not None
                 lines = label.split("\n")
                 if current:
                     fragments.append(("[SetCursorPosition]", ""))
@@ -327,7 +321,7 @@ class Page[T]:
                 observing = True
                 result.add_done_callback(lambda _result: app.invalidate())
                 if pending is None:
-                    self._start_read(load, result)
+                    start_read(load, result)
             if result.done() and result.exception() is not None and not app.is_done:
                 app.exit()
 

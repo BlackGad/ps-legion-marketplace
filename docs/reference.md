@@ -251,7 +251,7 @@ On Start, open **Options** to choose how long finished letters can be read: 1 to
 
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
-Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. Use `legion dashboard` to see who works on what and why. For recently closed runs, ask a Guardian to read the takeover brief.
+Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. Choose Dashboard in `legion` to see who works on what and why as it changes. Press V to switch views and Enter to open the selected row's project. Use `legion dashboard` to print one reading. For recently closed runs, ask a Guardian to read the takeover brief.
 
 The dashboard, Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
@@ -337,7 +337,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
+| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Dashboard, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
 | `legion --session <short id> [--account <id>]` | Continue a session without opening the start page. Set `--account` to choose the account. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and the most recent session activity. If a Guardian needs a repair, the list shows its ID and the fix. |
