@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +19,7 @@ from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
-from legion.core._home import repo_key
+from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.core._stop_event import registered_launcher
@@ -31,6 +32,8 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services import limits
+from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
 from legion.services.post.channels import (
     Capabilities,
     Channel,
@@ -286,6 +289,76 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
         response = reading.result(timeout=5)
         assert response.status_code == 200
         assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
+
+
+def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ["codex-a", "codex-b", "codex-c", "codex-d"]
+    config = settings_path(tmp_path)
+    config.parent.mkdir(parents=True)
+    config.write_text(
+        json.dumps({"schemaVersion": 1, "channels": [], "agents": [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in names]}),
+        encoding="utf-8",
+    )
+    entered, release = Event(), Event()
+    clock = Mock(return_value=10.0)
+    calls = 0
+
+    def probe(*_args: object, **_options: object) -> Measurement:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+        if calls == 4:
+            raise ProbeError("unreadable reply")
+        rows = [LimitRow(window="7d", used="82%", reset_at=datetime(2030, 1, 1, tzinfo=UTC))]
+        rows.append(LimitRow(window="paid", used="11%") if calls < 3 else LimitRow(window="paid", status="paid usage off"))
+        return Measurement(rows, time(), {}, identity=["fixture-shared"] if calls < 3 else None)
+
+    monkeypatch.setattr(limits, "probe", probe)
+    route = "/dashboard/limits"
+    with (
+        open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe(), clock=clock) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        owner = {"Authorization": state.authorization}
+        headers = {"Authorization": f"Bearer {browser_view_key(browser, owner)}"}
+        assert browser.get(route, headers=owner).status_code == 403
+        assert browser.get(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
+
+        def read() -> httpx.Response:
+            return browser.get(route, headers=headers)
+
+        try:
+            assert read().status_code == 202
+            assert entered.wait(5)
+            assert read().status_code == 202
+            assert browser.get("/dashboard/view", headers=headers).status_code == 200
+        finally:
+            release.set()
+        eventually(lambda: read().status_code == 200, "browser limits finish")
+        first = read()
+        assert first.headers["cache-control"] == "no-store"
+        answer = first.json()
+        shared, separate, unknown = answer["subscriptions"]
+        assert shared["name"] == "codex-a"
+        assert shared["mates"] == ["codex-b"]
+        (week,) = shared["windows"]
+        assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
+        assert week["countdown"]
+        assert week["reset"]
+        assert shared["paid"]["percent"] == 89
+        assert separate["paid"] is None
+        assert (unknown["name"], unknown["status"], unknown["reason"]) == ("codex-d", "unknown", "unreadable reply")
+        clock.return_value = 309.0
+        assert read().json() == answer
+        assert calls == 4
+        config.write_text("broken", encoding="utf-8")
+        clock.return_value = 310.0
+        assert read().status_code == 202
+        eventually(lambda: read().status_code == 200, "failed limits refresh finishes")
+        assert read().json() == answer | {"failed": True}
+        assert calls == 4
 
 
 @pytest.mark.parametrize(

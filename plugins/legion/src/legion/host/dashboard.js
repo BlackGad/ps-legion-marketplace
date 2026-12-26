@@ -5,6 +5,8 @@ const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, data, work, known, display, previous;
+const limitsInterval = 300000;
+let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function element(tag, parent, text, style) {
   const node = document.createElement(tag);
@@ -416,6 +418,57 @@ function focusView(group) {
   }
 }
 
+function quotaStatus() {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(quota?.read_at)) / 60000));
+  const age = quota?.read_at && (minutes ? "read " + minutes + " min ago" : "read just now");
+  return [age, quotaFailed && "Limits read failed."].filter(Boolean).join(" · ") || "Loading…";
+}
+
+function quotaBlock(parent, subscription, expanded) {
+  const name = element("b", parent, "● " + subscription.name);
+  if (subscription.color) name.style.color = subscription.color;
+  if (expanded) {
+    for (const mate of subscription.mates) element("div", parent, "↳ " + mate, "quota-mate meta");
+  }
+  if (subscription.status) element("div", parent, subscription.status, "meta");
+  if (expanded && subscription.reason) element("div", parent, subscription.reason, "meta");
+  for (const fact of [...subscription.windows, subscription.paid].filter(Boolean)) {
+    const line = element("div", parent, null, "quota-line muted");
+    element("span", line, fact.label);
+    if (fact.percent !== null) progress(line, fact.percent, 100, fact.role);
+    element(fact.percent === null ? "span" : "b", line, fact.text, "quota-value " + fact.role);
+    if (expanded && fact.countdown) {
+      const when = element("div", parent, fact.countdown, "quota-when");
+      if (fact.reset) element("span", when, " · " + fact.reset, "muted");
+    }
+  }
+}
+
+function drawLimits(counts) {
+  const old = counts.nextElementSibling;
+  const focused = old?.classList.contains("quota") && old.contains(document.activeElement);
+  if (old?.classList.contains("quota")) old.remove();
+  const subscriptions = quota?.subscriptions;
+  if (subscriptions?.length === 0 && !quotaFailed) {
+    if (opened === "limits") closePanel();
+    if (focused) counts.querySelector("button").focus({preventScroll:true});
+    return;
+  }
+  const card = widget(view, "limits", "Limits", () => {
+    title("Limits", "What is left on each account");
+    element("div", details, quotaStatus(), "meta quota-status");
+    for (const subscription of subscriptions || []) quotaBlock(element("div", details, null, "tile quota-tile"), subscription, true);
+  });
+  card.className = "quota";
+  counts.after(card);
+  const header = card.querySelector("h2");
+  header.classList.add("split");
+  element("span", header, quotaStatus(), "quota-status");
+  const blocks = element("div", card, null, "quota-blocks");
+  for (const subscription of subscriptions || []) quotaBlock(element("div", blocks), subscription, false);
+  if (focused) find("limits").focus({preventScroll:true});
+}
+
 function allWork() {
   const counts = element("div", view, null, "counts");
   const letters = data.letters;
@@ -430,6 +483,7 @@ function allWork() {
   counter("running", work.filter(active));
   counter("to close", work.filter(toClose));
   counter("open chats", work.filter(item => item.session));
+  drawLimits(counts);
   const {left, right} = columns(true);
   const quiet = [];
   let index = 0;
@@ -536,6 +590,45 @@ function request(path, bearer) {
   return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000)});
 }
 
+async function readLimits() {
+  clearTimeout(quotaTimer);
+  if (!key || document.hidden || quotaReading) return;
+  for (const node of document.querySelectorAll(".quota-status")) node.textContent = quotaStatus();
+  let delay = quotaDue - performance.now();
+  if (delay > 0) {
+    quotaTimer = setTimeout(readLimits, Math.min(delay, 30000));
+    return;
+  }
+  quotaReading = true;
+  const opening = attempt;
+  delay = limitsInterval;
+  try {
+    const reply = await request("/dashboard/limits", key);
+    if (reply.status === 202) {
+      delay = 1000;
+      return;
+    }
+    if (!reply.ok) throw new Error();
+    const answer = await reply.json();
+    if (attempt !== opening) return;
+    quota = answer;
+    quotaFailed = answer.failed;
+  } catch {
+    if (attempt === opening) quotaFailed = true;
+  } finally {
+    quotaReading = false;
+    if (attempt === opening) {
+      quotaDue = performance.now() + delay;
+      const counts = view.querySelector(".counts");
+      if (delay === limitsInterval && counts) {
+        drawLimits(counts);
+        if (opened === "limits") showPanel(find("limits"));
+      }
+    }
+    if (key && !document.hidden) quotaTimer = setTimeout(readLimits, attempt === opening ? Math.min(delay, 30000) : 0);
+  }
+}
+
 function navigate() {
   changed = true;
   read();
@@ -604,6 +697,9 @@ async function openView() {
   history.replaceState(null, "", location.pathname);
   const code = opening.get("code"), current = ++attempt;
   key = null;
+  quota = null;
+  quotaDue = 0;
+  quotaFailed = false;
   closePanel();
   setStatus(reopen);
   if (!code) return;
@@ -621,8 +717,10 @@ async function openView() {
   selection = opening.has("project") ? "project:" + opening.get("project") : "all";
   setStatus("Loading…");
   navigate();
+  readLimits();
 }
 
 document.addEventListener("visibilitychange", read);
+document.addEventListener("visibilitychange", readLimits);
 window.addEventListener("hashchange", openView);
 openView();

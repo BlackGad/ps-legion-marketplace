@@ -3,6 +3,9 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import ModuleType
+from typing import Literal
+
+from pydantic import BaseModel
 
 from legion.reports._name_cells import account_cell, account_tools
 from legion.console import (
@@ -24,7 +27,7 @@ _HEADERS = ["Account", "5 hours", "Week", "Month", "Paid"]
 _LOW = 25
 
 
-def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False) -> Cell:
+def _reset_words(at: datetime, now: datetime, *, clock_only: bool) -> tuple[int, str, str]:
     seconds = max(0, (at - now).total_seconds())
     if seconds < 3600:
         count, unit = ceil(seconds / 60), "min"
@@ -38,6 +41,11 @@ def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bo
     when = f"{local:%H:%M}"
     if not clock_only:
         when = f"{local:%a} {local.day} {local:%b}" if seconds > 7 * 86400 else f"{local:%a} {when}"
+    return count, unit, when
+
+
+def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False) -> Cell:
+    count, unit, when = _reset_words(at, now, clock_only=clock_only)
     countdown = Cell(f"in {count:>2} {unit:<4}")
     if blocked:
         return Cell(
@@ -47,10 +55,13 @@ def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bo
     return Cell(parts=[countdown, Cell(f" {when}", role="muted", hide_when_tight=True)])
 
 
+def _percent_role(value: int) -> Literal["empty", "low", "done"]:
+    return "empty" if value == 0 else "low" if value < _LOW else "done"
+
+
 def _percentage(left: str, *, bar: bool = False, below: list[Cell] | None = None) -> Cell:
     value = int(left[:-1])
-    low = value < _LOW
-    role: CellRole = "empty" if value == 0 else "low" if low else "done"
+    role = _percent_role(value)
     parts = []
     if bar:
         filled = (value + 5) // 10
@@ -62,7 +73,7 @@ def _percentage(left: str, *, bar: bool = False, below: list[Cell] | None = None
             ]
         )
     parts.append(Cell(f"{left:>4}" if bar else left, role=role))
-    if low:
+    if role != "done":
         parts.append(Cell(" ", role="danger"))
         parts.append(Cell(mark="low", role="danger"))
     return Cell(parts=parts, below=below or [])
@@ -74,8 +85,20 @@ def _window(row: LimitRow | None, now: datetime, *, clock_only: bool) -> Cell:
     resets = [_reset(row.reset_at, now, clock_only=clock_only)] if row.reset_at is not None else []
     if row.left.endswith("%"):
         return _percentage(row.left, bar=True, below=resets or [Cell("not started", role="muted")])
-    label = row.status if row.status == "unlimited" else row.left
+    label = _window_label(row)
     return Cell(label, below=resets if label == "unknown" else [])
+
+
+def _window_label(row: LimitRow) -> str:
+    return row.status if row.status == "unlimited" else row.left
+
+
+def _paid_amount(row: LimitRow) -> str | None:
+    return f"{row.left_amount} {row.unit or ''}".rstrip() if row.left_amount is not None else None
+
+
+def _paid_row(report: AccountLimits) -> LimitRow | None:
+    return next((row for row in report.rows if row.window == "paid"), None)
 
 
 def _paid(row: LimitRow | None) -> Cell:
@@ -83,8 +106,8 @@ def _paid(row: LimitRow | None) -> Cell:
         return Cell(mark="missing", role="muted")
     if row.left.endswith("%"):
         return _percentage(row.left)
-    if row.left_amount is not None:
-        return Cell(f"{row.left_amount} {row.unit or ''}".rstrip())
+    if (amount := _paid_amount(row)) is not None:
+        return Cell(amount)
     label = {"paid usage off": "off", "-": row.left}.get(row.status, row.status)
     return Cell(label, role="muted" if label in ("off", "no credits") else None)
 
@@ -109,37 +132,47 @@ def remaining_capacity_cell(report: AccountLimits) -> Cell:
     return Cell("not known", role="muted")
 
 
-def _block(accounts: dict[str, AccountLimits], now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
-    first = next(iter(accounts.values()))
-    report = next((item for item in accounts.values() if item.state == "current"), first)
-    empty = Cell()
+def _subscription_status(report: AccountLimits) -> str | None:
     if report.state == "unknown":
-        cells = [Cell("unknown", group_message=True), empty, empty, empty]
-    elif report.state == "unlimited":
-        cells = [Cell(report.rows[0].status, group_message=True), empty, empty, Cell(mark="missing", role="muted")]
+        return "unknown"
+    return report.rows[0].status if report.state == "unlimited" else None
+
+
+def _mates(report: AccountLimits) -> list[str]:
+    return [mate for mate in report.pool or [] if mate != report.account]
+
+
+def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
+    empty = Cell()
+    if (status := _subscription_status(report)) is not None:
+        paid = Cell(mark="missing", role="muted") if report.state == "unlimited" else empty
+        cells = [Cell(status, group_message=True), empty, empty, paid]
     else:
         display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
-        paid = _paid(next((row for row in report.rows if row.window == "paid"), None))
         cells = [_window(row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display))]
-        cells.append(paid)
+        cells.append(_paid(_paid_row(report)))
     descriptor = tools.get(report.tool)
     account = account_cell(report.account, report.tool, descriptor, current=report.account == session)
-    mates = [account_cell(mate, report.tool, descriptor, current=mate == session, mate=True) for mate in report.pool or [] if mate != report.account]
+    mates = [account_cell(mate, report.tool, descriptor, current=mate == session, mate=True) for mate in _mates(report)]
     rows = [[replace(account, below=mates), *cells]]
     if report.reset_at is not None:
         rows.append([empty, _reset(report.reset_at, now, blocked=True), empty, empty, empty])
     return rows
 
 
-def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None, chat: bool = False) -> View:
-    if now is None:
-        now = datetime.now(UTC)
+def _subscriptions(reports: list[AccountLimits]) -> list[AccountLimits]:
     pools: dict[str, dict[str, AccountLimits]] = {}
     for report in reports:
         pool = report.pool[0] if report.pool else report.account
         pools.setdefault(pool, {}).setdefault(report.account, report)
+    return [next((item for item in pool.values() if item.state == "current"), next(iter(pool.values()))) for pool in pools.values()]
+
+
+def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None, chat: bool = False) -> View:
+    if now is None:
+        now = datetime.now(UTC)
     tools = account_tools(report.tool for report in reports)
-    blocks = [_block(accounts, now, session, tools) for accounts in pools.values()]
+    blocks = [_block(report, now, session, tools) for report in _subscriptions(reports)]
     legend = [Cell(f"Read at {now.astimezone():%H:%M}{SEPARATOR}left, and when it resets", role="muted")]
     if session and any(session in (report.pool or [report.account]) for report in reports):
         legend.extend([Cell(SEPARATOR), Cell(" this session", mark="current", role="muted")])
@@ -148,6 +181,63 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
     if not chat and any(cell.text == "unknown" for block in blocks for row in block for cell in row[1:]):
         pieces.append(Lines(["See legion limits --details for why."]))
     return View(pieces, note=Cell(parts=legend))
+
+
+class BrowserLimitLine(BaseModel):
+    label: str
+    text: str
+    percent: int | None = None
+    role: CellRole = "muted"
+    countdown: str | None = None
+    reset: str | None = None
+
+
+class BrowserSubscription(BaseModel):
+    name: str
+    color: str | None
+    mates: list[str]
+    status: str | None
+    reason: str | None
+    windows: list[BrowserLimitLine]
+    paid: BrowserLimitLine | None
+
+
+def _browser_line(label: str, row: LimitRow, now: datetime, *, clock_only: bool = False, paid: bool = False) -> BrowserLimitLine:
+    percent = int(row.left[:-1]) if row.left.endswith("%") else None
+    line = BrowserLimitLine(label=label, text=(_paid_amount(row) or row.left) if paid else _window_label(row), percent=percent)
+    if percent is not None:
+        line.role = _percent_role(percent)
+    if not paid and row.reset_at is not None:
+        count, unit, line.reset = _reset_words(row.reset_at, now, clock_only=clock_only)
+        line.countdown = f"in {count} {unit}"
+    elif not paid and percent is not None:
+        line.countdown = "not started"
+    return line
+
+
+def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserSubscription]:
+    tools = account_tools(report.tool for report in reports)
+    subscriptions = []
+    for report in _subscriptions(reports):
+        descriptor = tools.get(report.tool)
+        status = _subscription_status(report)
+        windows = []
+        if status is None:
+            display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
+            windows = [_browser_line(_HEADERS[index + 1], row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display)) if row is not None]
+        paid = _paid_row(report)
+        subscriptions.append(
+            BrowserSubscription(
+                name=report.account,
+                color=descriptor.account_color if descriptor else None,
+                mates=_mates(report),
+                status=status,
+                reason=(report.reason or "no limit readout") if report.state == "unknown" else None,
+                windows=windows,
+                paid=_browser_line(_HEADERS[-1], paid, now, paid=True) if paid and (paid.left.endswith("%") or _paid_amount(paid) is not None) else None,
+            )
+        )
+    return subscriptions
 
 
 _DETAIL_HEADERS = ["Account", "Tool", "Plan", "Window", "Left", "Resets at", "Status"]

@@ -253,6 +253,8 @@ Status shows the worker's version from the last deploy by this Legion home. An o
 
 Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. Choose Dashboard in `legion` to see who works on what and why as it changes. Use arrows to move through All work, projects, Guardians and their widgets. Enter opens an entry or its details. Esc closes details, goes to All work or leaves the page. Use `legion dashboard` to open the live view in your default browser or `legion dashboard --text` to print one reading. For recently closed runs, ask a Guardian to read the takeover brief.
 
+In the browser, All work shows Limits below the counts when accounts are configured. Open it to see which accounts share a subscription and when each window resets. Paid appears when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
+
 The dashboard, Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
 For commands with `--json`, read `data` when `ok` is true. A failure exits 1 with the reason in `error.message`. Success can include `warnings`. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
