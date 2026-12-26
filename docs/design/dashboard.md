@@ -136,11 +136,11 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-Other programs change the facts and share no signal. So one part of the engine reads a report again, compares and draws. Only the trigger differs. The dashboard uses a timer, two seconds after the last read ended. [Status](visual-identity.md#status) is refreshed by hand, with `F5` or Refresh, and after a fix.
+Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
-    X["Timer, F5, Refresh or a fix"] --> R["Report reads"]
+    X["Timer"] --> R["Report reads"]
     F["Journal, sessions, roadmaps, Inbox"] --> R
     R --> D["Data"]
     D -->|shown values changed| V["View"]

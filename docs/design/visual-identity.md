@@ -216,9 +216,11 @@ Workers ────────────────────────
   build-box         Linux           0.54.0   Older version  Update
   mac-box           macOS           Unknown  Unknown
 ───────────────────────────────────────────────────────────────────────
+  Refresh
+
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Sign in · [Esc] Back
+↑/↓ Move · [Enter] Sign in · [F5] Refresh · [Esc] Back
 ```
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
@@ -226,8 +228,10 @@ Workers ────────────────────────
 - Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
-- Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
-- After a fix the page reads again. **Not built.** `F5` does the same, and so does a small side action Refresh above Back. The page has [no timer](dashboard.md#staying-fresh).
+- Up and Down stop at items with a problem, Refresh and Back. A long page scrolls with them.
+- A rule separates the closing choices from the report. Refresh is muted, with a blank line above Back.
+- F5, Enter on Refresh and returning from an issue action read the report again. The last good rows stay visible while reading. The pointer stays on the same choice when it can.
+- While reading, Status shows muted `Loading…` below the title. A failed read keeps the last good rows and shows `Read failed.` in red until a read succeeds. During a retry the same line reads `Read failed. Loading…`.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
 
 ### Dashboard
