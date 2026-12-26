@@ -26,6 +26,8 @@ from legion.services.post.channels import (
 from legion.services.post.letters import BLOCK_BYTES, PostError, Work
 
 
+STEADY_SECONDS = 60
+
 type MenuAnswer = Callable[[str, str | None, str | None, ReportAction], None]
 
 
@@ -103,7 +105,6 @@ class SkillRunner:
                     lost.set_result(reported_error(data))
                 return None
             if name == "channel":
-                self.healthy()
                 return await self.work(partial(channel_view, self.channels, self.mailbox.topics, self.channel))
             if name != "letter":
                 raise PostError("Unknown channel call")
@@ -114,13 +115,18 @@ class SkillRunner:
             return receipt.model_dump(mode="json", exclude={"action", "epoch"}, exclude_none=True)
 
         pipe = await ChannelPipe.start(self.library.program(kind), receive)
+        steady = None
         try:
             opened = await pipe.call("open", {"secrets": dict(secrets), "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)
             if opened is not None:
                 raise ConnectionError
             self.state = ""
+            # A quiet channel also counts as healthy once its connection has held.
+            steady = asyncio.get_running_loop().call_later(STEADY_SECONDS, self.healthy)
             await self.serve(pipe, lost, secrets)
         finally:
+            if steady:
+                steady.cancel()
             await pipe.close()
             await self.work(partial(self.delivery.interrupted, self.channel))
 

@@ -30,6 +30,7 @@ import test_post_door
 from app_fakes import make_link
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from legion.host import _skill_runner
 from legion.host._channel_client import ChannelClient
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
@@ -240,7 +241,9 @@ class Lamp:
 
     async def read(self) -> Incoming | Refusal | None:
         self.server.reads += 1
-        if self.server.fault == "recover" and self.server.reads != 3:
+        if self.server.fault == "recover":
+            if self.server.reads == 3:
+                await asyncio.sleep(2)  # wait-ok: this connection holds longer than the shortened steady time
             raise ValueError
         if self.server.fault in {"offline", "bad-key"} and any(d.manifest for d in self.server.sent):
             raise KeyRefusedError if self.server.fault == "bad-key" else ValueError
@@ -973,10 +976,11 @@ def test_a_waiting_message_does_not_repeat_the_warning(client: TestClient, lante
     assert sum("fern" in line and "ConnectionError" in line for line in caplog.messages) == 1
 
 
-def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
+def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_skill_runner, "STEADY_SECONDS", 1)
     lantern.fault = "recover"
     connect(client, lantern)
-    eventually(lambda: lantern.opened >= 4, "short retry after good read", timeout=6)
+    eventually(lambda: lantern.opened >= 4, "retry after a quiet connection that held", timeout=15)
     assert sum("fern" in line and "ConnectionError" in line for line in caplog.messages) == 2
 
 

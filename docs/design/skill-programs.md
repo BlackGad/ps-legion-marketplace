@@ -150,7 +150,7 @@ An `error` and a `problem` have a `code` and a `detail`. With the code `key` the
 - Pairing and each connection have their own program. A new attempt starts a new one, after the old one has ended.
 - To stop it, Legion closes its input. The program stops its calls to the provider and exits. This also works when the service is killed, because the input closes then too. While the service runs, it ends a program that is still there after five seconds. A program that ignores its closed input can outlive a killed service. Legion does not search for it. There is no call to cancel one entry.
 - A pending `entry` holds its topic while the program is connected. Other topics and channels can keep sending. Long deliveries and provider polling can run without a deadline.
-- If the program ends by itself, the channel shows that it is not connected. Legion starts it again with the same pauses as after a lost connection.
+- If the program ends by itself, the channel shows that it is not connected. Legion starts it again with the same pauses as after a lost connection: one second at first, then longer, up to a minute. They begin at one second again after a letter, a delivered entry or a connection that held for a minute.
 - Standard output is only for the contract. The program must keep the messages of its packages away from it. Legion discards standard error, because it could hold a key.
 
 Rules for the one who builds either side:
