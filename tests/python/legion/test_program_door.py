@@ -90,7 +90,7 @@ def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastA
     events = ProgramEvents()
     with (
         open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: clock[0], entries_ready=events.signal, waiting_per_topic=1) as store,
-        open_test_app(state, lambda: None, stores, store, events, safe=MissingSafe(), notices=PostNotices(stores.sessions, lambda *_: False)) as app,
+        open_test_app(state, lambda: None, stores, store, events, safe=MissingSafe(), notices=PostNotices(stores.sessions, lambda *_: False, lambda _: True)) as app,
         TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner,
     ):
         yield owner, app, store

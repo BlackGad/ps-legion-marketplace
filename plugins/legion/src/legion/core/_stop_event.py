@@ -48,7 +48,6 @@ def registered(
     home: Path,
     on_stop: Callable[[], None] | None = None,
     *,
-    wait_for_stop: bool = False,
     account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None,
     launch_id: str = "",
     guardian: str = "",
@@ -64,7 +63,7 @@ def registered(
         contents += f"\n{guardian}\n{repo}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
-        with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
+        with watching(home, on_stop, wait_for_stop=False) if on_stop else contextlib.nullcontext():
             yield
     finally:
         try:

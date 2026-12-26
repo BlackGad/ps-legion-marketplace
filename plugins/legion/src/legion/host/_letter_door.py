@@ -11,10 +11,9 @@ from functools import partial
 from typing import cast
 
 from fastapi import FastAPI, Request
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import Response
 
 from legion.core._launch_record import GuardianLaunch
-from legion.core._letter_notice import LETTER_EVENTS
 from legion.host._post_file import PostFile, stream_file
 from legion.host._post_form import PostForm
 from legion.host import _post_metadata
@@ -72,7 +71,6 @@ class LetterDoor:
         app.add_api_route("/post/filters", self.filters, methods=["POST"])
         app.add_api_route("/post/messages", self.submit_message, methods=["POST"])
         app.add_api_route("/post/summary", self.summary, methods=["POST"])
-        app.add_api_route(LETTER_EVENTS, self.letter_events, methods=["GET"])
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
         app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
@@ -129,17 +127,6 @@ class LetterDoor:
 
     def read_as(self, request: Request) -> Reader:
         return self.reader(self.verify(request))
-
-    async def letter_events(self, request: Request) -> StreamingResponse:
-        launch = await self.work(partial(self.verify, request))
-        if launch.open_chat:
-            raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
-
-        def waiting() -> bool:
-            return bool(self.letters.waiting(self.reader(launch), limit=1, view="waiting"))
-
-        stream = self.notices.lines.stream(launch, partial(self.work, waiting))
-        return StreamingResponse(stream, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def submit(self, request: Request) -> dict[str, str]:
         launch = await self.work(partial(self.verify, request))

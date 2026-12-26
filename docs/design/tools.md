@@ -6,9 +6,9 @@ declared in its own skill, and the design of each tool says how it does it:
 [Claude Code](claude-code.md), [Codex](codex.md) and
 [Copilot CLI](copilot-cli.md).
 
-**Built.** The manifest describes each role, both starts use the tool's
-saved options and the Options page changes them. **Not built.** The wake
-call described in [Tool roles, scripts and options](tool-roles.md).
+**Built.** The manifest describes each role. Starts and wakes go through
+the skill's scripts, and the Options page changes the tool's options. See
+[Tool roles, scripts and options](tool-roles.md).
 
 ## What a tool is to Legion
 
@@ -86,7 +86,7 @@ interactive session then do not apply. See
 | A session-start hook | Both | No | An overseer can attach by calling `overseer({})`. A member follows the staged brief. |
 | A turn-end hook | Overseer | No | The overseer uses foreground waits. |
 | Reopen a saved session | Both | No | A fresh session takes over with the brief. |
-| Session name, inbox nudge, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
+| Session name, Inbox wake, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
 | Container or SSH placement | Member | No | The member runs on this machine. |
 
 A quick test: if the tool fails any "Yes" row for a role and you have no
@@ -185,7 +185,7 @@ roles.
 | Conversation ID | The receipt identifies the Guardian on its own; the chat cannot be reopened. |
 | Turn-end hook | The overseer uses foreground waits. |
 | Channels and pairing | The owner works at the console. |
-| Inbox nudge | The overseer reads stored messages directly. |
+| Inbox wake | The overseer reads stored messages directly. |
 | Reopen a saved conversation | A fresh session takes over with the brief. |
 | Session naming | The session has no name. |
 
@@ -589,11 +589,7 @@ if __name__ == "__main__":
   reopen arguments when the chat is available. Declare `hooks.threadEvidence`
   when the tool reports its ID at startup.
 - [ ] **Naming** *(optional)*. Use `name` in the script where the tool accepts it.
-- [ ] **Wake for letters** *(optional)*. Declare the `wake` capability when a background hook or extension can run `legion _wait-letters`
-  at session start and after the turn ends. Declare `hooks.letterWake` if the tool can wake
-  when the command exits 2. Add any flags needed by the extension in the start script.
-  For a queue command, declare `wake` and set `inboxQueueArgs`. The command uses the conversation ID
-  that `hooks.threadEvidence` records. Without either, the overseer reads letters on its next turn.
+- [ ] **Wake for letters** *(optional)*. Declare `wake` in the overseer section when the skill can signal a launched chat. Follow the [wake contract](tool-roles.md#something-arrived) and check it in the real tool.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
   supported channel skill, following the
   [channel reference format](channels.md). Without it: console only.
@@ -748,8 +744,6 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `localLoginFileOnlyOn` | Local status | M | Host systems where `loginFiles.ready` is the only sign-in store. |
 | `accountSettings`, `allowRules` | `PROFILE` uses them | O, M | Profile settings or permission rules. |
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry | O, M | Deployment prefix, aliases, preferred token. |
-| `inboxQueueArgs` | Inbox nudge | O | Arguments with whole-argument `{session}` and `{pointer}`. |
-| `hooks.letterWake` | Background letter notice | O | A hook or extension opens a Post notice line and can wake the session when the command exits 2. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
 | `member.capabilities` | Placement beyond local | M | Declare `container` with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker check the `ssh-<system>` capabilities. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
 
@@ -828,7 +822,7 @@ lets dispatch go ahead.
 
 Hooks live in the skill's `hooks/<name>.json`, in the tool's own format;
 the generator publishes them in the [plugin's hooks](../../plugins/legion/hooks)
-and checks `plugin.rootEnv`.
+and checks `plugin.rootEnv`. It copies hook scripts beside their manifests and extensions to the plugin's `extensions/` folder.
 
 **Startup.** The command runs `session_start.py --format text` or
 `--format context-json` from the plugin root, offline:

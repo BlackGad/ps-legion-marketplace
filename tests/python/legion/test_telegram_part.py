@@ -209,7 +209,7 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
     events = ProgramEvents()
     with (
         open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
-        open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False)) as app,
+        open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False, lambda _: True)) as app,
     ):
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]

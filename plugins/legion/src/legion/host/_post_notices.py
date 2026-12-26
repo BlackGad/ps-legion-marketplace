@@ -1,27 +1,27 @@
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from functools import partial
 from pathlib import Path
 from threading import Thread
 
 from legion.core._home import same_path
-from legion.core._launch_record import GuardianLaunch, session_launches, tool_hooks
-from legion.core._letter_notice import LETTER_POINTER
-from legion.host._letter_lines import LetterLines
+from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.services.post.letters import Mailbox
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
+
+
+LETTER_POINTER = "A letter arrived. Read it with inbox and take it before working."
 
 
 Wake = Callable[[GuardianLaunch, str, Path, Callable[[str], None]], bool]
 
 
 class PostNotices:
-    def __init__(self, sessions: SessionStore, wake: Wake) -> None:
+    def __init__(self, sessions: SessionStore, wake: Wake, is_open: Callable[[GuardianLaunch], bool]) -> None:
         self.sessions = sessions
         self.wake = wake
-        self.lines = LetterLines()
+        self.is_open = is_open
 
     def start(self, destination: Mailbox, sender: str, reply_session: str | None) -> bool:
         targets: dict[str, list[GuardianLaunch]] = {}
@@ -29,6 +29,8 @@ class PostNotices:
             if launch.session_id == sender or launch.pairing is not None or not launch.conversation_id:
                 continue
             with suppress(OSError, ValueError):
+                if not self.is_open(launch):
+                    continue
                 if destination.guardian is not None:
                     if launch.guardian != destination.guardian:
                         continue
@@ -54,25 +56,14 @@ class PostNotices:
         preferred = eligible_sessions.get(reply_session or "")
         batches = [preferred] if preferred else list(eligible_sessions.values())
         for launches in batches:
-            self.lines.schedule(self.tell, launches)
+            Thread(target=self.tell, args=(launches,), daemon=True).start()
         return True
 
     def tell(self, launches: list[GuardianLaunch]) -> None:
-        conversations = frozenset(launch.conversation_id for launch in launches)
-        if not any(self.lines.deliver(launch.conversation_id, conversations) for launch in launches):
-            Thread(target=self.queue, args=(launches,), daemon=True).start()
-
-    def queue(self, launches: list[GuardianLaunch]) -> None:
-        pending = False
         for launch in launches:
+            if not launch.thread:
+                continue
             with suppress(OSError, ValueError):
                 if self.wake(launch, LETTER_POINTER, self.sessions.home, lambda _: None):
                     return
-            with suppress(OSError, ValueError, KeyError):
-                if tool_hooks(launch.tool).get("letterWake"):
-                    pending = True
-                    continue
             logging.getLogger("legion.host").warning("Letter saved; wake failed.")
-        if pending:
-            conversations = frozenset(launch.conversation_id for launch in launches)
-            self.lines.schedule(partial(self.lines.remember, launches[0].session_id), conversations)

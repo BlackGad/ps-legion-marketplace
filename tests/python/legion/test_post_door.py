@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
+from legion.core._stop_event import registered_launcher
 from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._post_notices import PostNotices
@@ -84,7 +85,7 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         notices.append(launch)
         return True
 
-    post_notices = PostNotices(stores.sessions, wake)
+    post_notices = PostNotices(stores.sessions, wake, lambda _: True)
     with (
         open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
@@ -647,28 +648,44 @@ def test_context_summary_previews_and_tracks_the_holder(tmp_path: Path, client: 
     assert client.get(f"{LETTERS}/{identifier}", headers=headers).status_code == 503
 
 
+def test_post_does_not_wake_a_window_with_only_a_launch_note(tmp_path: Path) -> None:
+    window = caller(tmp_path, mailbox(tmp_path, "target"))
+    wake = Mock(return_value=True)
+    notices = PostNotices(SessionStore(tmp_path), wake, lambda launch: registered_launcher(tmp_path, launch) is not None)
+
+    assert not notices.start(Mailbox(guardian=window.guardian), "sender", None)
+    wake.assert_not_called()
+
+
 def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state: ServiceState, caplog: pytest.LogCaptureFixture) -> None:
     src = mailbox(tmp_path, "source", "sender")
     dst = mailbox(tmp_path, "target")
     sender = caller(tmp_path, src, guardian="sender")
     stores = Stores(tmp_path)
     first = caller(tmp_path, dst)
-    alternate = stores.sessions.create_conversation(first.session_id, first.tool, first.account, dst)
-    second = replace(first, launch_id="b" * 32, conversation_id=alternate.id)
-    publish_launch(tmp_path, second)
+    for launch_id, thread in (("e", "later"), ("d", "ready"), ("c", ""), ("b", "closed"), ("a", "try first")):
+        conversation = stores.sessions.create_conversation(first.session_id, first.tool, first.account, dst)
+        publish_launch(tmp_path, replace(first, launch_id=launch_id * 32, conversation_id=conversation.id, thread=thread))
     tried: list[str] = []
 
     def wake(launch: GuardianLaunch, _pointer: str, _home: Path, _warn: Callable[[str], None]) -> bool:
-        tried.append(launch.conversation_id)
+        tried.append(launch.thread)
         return len(tried) == 2
 
     with (
-        open_test_app(state, lambda: None, stores, open_test_post(tmp_path, session_exists=stores.sessions.session_exists), notices=PostNotices(stores.sessions, wake), safe=MissingSafe()) as app,
+        open_test_app(
+            state,
+            lambda: None,
+            stores,
+            open_test_post(tmp_path, session_exists=stores.sessions.session_exists),
+            notices=PostNotices(stores.sessions, wake, lambda window: window.thread != "closed"),
+            safe=MissingSafe(),
+        ) as app,
         TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200
         eventually(lambda: len(tried) == 2, "the second wake attempt")
-        assert set(tried) == {first.conversation_id, second.conversation_id}
+        assert tried == ["try first", "ready"]
         assert caplog.messages.count("Letter saved; wake failed.") == 1
 
 

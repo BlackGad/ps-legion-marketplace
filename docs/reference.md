@@ -156,7 +156,9 @@ copilot plugin install legion@ps-legion-marketplace
 
 Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. Legion reminds you when an update changes the hook file or its script. If Codex asks for review, open `/hooks` in the affected account, inspect the Legion commands and approve them there. When a session's start hook has not checked in, the Guardian tells you that letters may not wake the session. Approve the hooks and start the session again. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
 
-Opening a Copilot Guardian session turns on experimental mode for that Copilot account. This also applies to members and to sessions you open yourself with that account. Copilot may ask you to allow the Legion letter extension to launch, including after `/clear` if you allowed it only for the previous conversation. After `/clear` or a Legion update, letters wake the session again after its next turn.
+Opening a Copilot Guardian session turns on experimental mode for that Copilot account. This also applies to members and to sessions you open yourself with that account. Copilot may ask you to allow the Legion letter extension to launch, including after `/clear` if you allowed it only for the previous conversation. After `/clear`, Copilot can wake again after its next turn, when Legion learns the new chat ID.
+
+After an update, close and reopen Guardian windows to load the current hooks or extension.
 
 ## Uninstall
 
@@ -538,7 +540,7 @@ Legion reads the bot token from the selected folder's `.env` in-process and keep
 
 Run `legion channel list` to find bot token files in tool-default channel folders. A second poller can take messages meant for the Guardian. Move the token into the Guardian's channel folder or delete the extra file.
 
-- A launch skips a busy default channel and prints one line. A busy channel named with `--channel` is refused. A channel in use needs its token file. Console-only sessions, members, direct account runs, probes and message nudges use `~/.legion/channels/telegram/.none`. Keep it empty.
+- A launch skips a busy default channel and prints one line. A busy channel named with `--channel` is refused. A channel in use needs its token file. Console-only sessions, members, direct account runs, probes and wake commands use `~/.legion/channels/telegram/.none`. Keep it empty.
 - Codex waits five seconds before retrying a crashed listener, with up to five restarts in any rolling ten minutes. While the session is active, Legion warns in the terminal and tries once to warn the connected Telegram chat if retries run out, the listener refuses the channel, another program is polling, or the bot token is rejected. If the chat send fails, the terminal shows the reason.
 - Claude warns once in the terminal, tries once to send the warning to the connected Telegram chat, and shows the reason on the console if that fails, when the receiver fails to start within 60 seconds or the session stays open three seconds after the receiver exits. Close and reopen the session to reconnect.
 
@@ -578,7 +580,7 @@ Read the base and place context in full at takeover, including after a resume an
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, and the caller's handoff. The base includes owner and Guardian notes, the Guardian's name, duties and profile, the session's “Now” and short summaries of its Guardian's five latest other sessions. The place answer includes its notes and rules.
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
-- **Letters.** Guardians use `inbox` to read letters and `inbox_write` to send, answer and manage work. Post can wake Claude Code, Codex and Copilot Guardian sessions opened by Legion. If the Copilot letter extension does not load, letters wait for the next turn. Answers go back to the Guardian or talk topic that sent the letter. The context shows up to five letters each for work you took, new letters and work held by other sessions. The first place read shows repository mail. Complete that read before using the letter tools on new repository mail. The context also shows what the owner's topics want, and a Guardian tells them with `inbox_write`. [Letter tools](../plugins/legion/skills/legion-overseer/references/inbox.md)
+- **Letters.** Guardians use `inbox` to read letters and `inbox_write` to send, answer and manage work. Post can wake Claude Code, Codex and Copilot Guardian sessions opened by Legion. When a window misses a signal, letters wait in Inbox for the next turn. Answers go back to the Guardian or talk topic that sent the letter. The context shows up to five letters each for work you took, new letters and work held by other sessions. The first place read shows repository mail. Complete that read before using the letter tools on new repository mail. The context also shows what the owner's topics want, and a Guardian tells them with `inbox_write`. [Letter tools](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 

@@ -476,7 +476,6 @@ class Hooks(CatalogHooks):
     expands_rule_imports: bool = False
     thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Conversation evidence (event field, matching values separated by |, and ID field).")] | None = None
     turn_end: Annotated[list[Text], Field(min_length=2, max_length=2, description="Event field and matching value.")] | None = None
-    letter_wake: bool = Field(default=False, description="The tool opens a Post notice line through a background hook or extension.")
 
 
 class Platform(ToolModel):
@@ -603,7 +602,6 @@ class ToolDescriptor(ToolModel):
     foundry: Optional[Foundry]
     overseer: OverseerRole | None = None
     member: MemberRole | None = None
-    inbox_queue_args: list[str] = Field(default_factory=list)
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None
     version_banner: Optional[Annotated[str, Field(pattern=r"\{version\}", json_schema_extra={"format": "regex"}), AfterValidator(_version_banner)]] = None

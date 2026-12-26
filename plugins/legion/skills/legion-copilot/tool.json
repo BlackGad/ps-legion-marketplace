@@ -34,7 +34,7 @@
     "list": ["plugin", "list", "--json"],
     "listing": {"format": "json", "idField": "name", "marketplaceField": "marketplace", "enabledField": "enabled"}
   },
-  "hooks": {"hint": "", "rulesFile": "AGENTS.md", "importPrefix": "@", "expandsRuleImports": true, "threadEvidence": ["source", "startup|resume|new", "sessionId"], "turnEnd": ["stopReason", "end_turn"], "letterWake": true},
+  "hooks": {"hint": "", "rulesFile": "AGENTS.md", "importPrefix": "@", "expandsRuleImports": true, "threadEvidence": ["source", "startup|resume|new", "sessionId"], "turnEnd": ["stopReason", "end_turn"]},
   "install": {
     "check": ["copilot", "--version"], "hint": "See the Copilot CLI installation guide at https://gh.io/install-copilot-readme",
     "windows": {

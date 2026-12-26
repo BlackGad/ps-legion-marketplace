@@ -47,7 +47,7 @@ the tool and the kind can both support.
 | Way | Pick it when | The tool must provide | The kind must provide | Status |
 | --- | --- | --- | --- | --- |
 | [Push](#push) | The tool has its own part for this kind that puts messages into the live session | Launch arguments in `attach` that start that part | A send for answers | Built |
-| [Queue and wake](#queue-and-wake) | The tool cannot take messages in by itself, but a running session can be told to read | `inboxQueueArgs`, and a conversation ID recorded by its startup hook (`hooks.threadEvidence`) | Legion's listener for the kind, and a service that keeps unconfirmed messages and sends them again | Built for the shipped kind. A new kind needs a listener. |
+| [Queue and wake](#queue-and-wake) | The tool cannot take messages in by itself, but a running session can be told to read | `wake`, and a conversation ID recorded by its startup hook (`hooks.threadEvidence`) | Legion's listener for the kind, and a service that keeps unconfirmed messages and sends them again | Built for the shipped kind. A new kind needs a listener. |
 | [Pull](#pull) | Nothing can reach a running session | The `channel` tool | As for queue and wake | Built for the shipped kind. |
 
 What each way needs for owner messages on a channel, required and
@@ -60,7 +60,7 @@ optional:
 | `state` (channel folder and credential file) | Required for Legion to send answers and for monitoring or pairing | Required | Required |
 | `receiverPidFile` | Optional; see [Push without a receiver file](#push) | Required | Required |
 | `listener: true` | No | Required | Required |
-| `inboxQueueArgs` and `hooks.threadEvidence` in the tool's `tool.json` | No | Required | No |
+| Overseer capability `wake` and `hooks.threadEvidence` in the tool's `tool.json` | No | Required | No |
 | The kind's send (and react) in Legion | Required for answers | Required | Required |
 
 Owner messages arrive by push or by queue and wake, as the kind's reference file says.
@@ -140,7 +140,7 @@ own reply tools stay unused, as the reference file says.
 
 ### Queue and wake
 
-**Not built.** The capability `wake` in the [role section](tool-roles.md#the-manifest) replaces `inboxQueueArgs` here and in the tables above.
+**Built.** The listener uses the same [wake call](tool-roles.md#something-arrived) as Post.
 
 ```mermaid
 sequenceDiagram
@@ -154,7 +154,7 @@ sequenceDiagram
     K-->>R: batch
     R->>R: check ownership again
     R->>Q: save files, then records
-    R-->>S: wake pointer (inboxQueueArgs)
+    R-->>S: wake pointer
     R->>K: next fetch confirms the batch
     S->>Q: channel (read and mark read)
 ```
@@ -180,17 +180,7 @@ The listener:
    channel `<id>`; read it with the channel tool." The service learns that
    the batch arrived from the next fetch, after the wake.
 
-**Not built.** The tool's own script does the waking, with the same call as
-for letters. See [Something arrived](tool-roles.md#something-arrived).
-
-The wake runs the tool's command with `inboxQueueArgs`, replacing the
-whole arguments `{session}` and `{pointer}`, under the account's profile
-and a 15 second budget. It goes to the launch that received the message, and only
-when Legion knows that launch's conversation ID, which the tool's
-startup hook records through `hooks.threadEvidence`. On Windows no wake is sent when any final
-argument holds `%`, `!`, `^` or `"`, which a second command-shell pass
-could change. A failed or skipped wake changes nothing saved; the session
-finds the message at its next read.
+The listener asks the tool's skill to signal the window that received the message. Legion needs that window's chat ID from the start hook. The session can read the saved message even if the wake fails or is skipped.
 
 The session reads with `channel` and calls again while `more` is true.
 Any launch of the same Guardian and binding can read the queue, whatever
@@ -461,10 +451,10 @@ listener (see step 2 above):
 # Beacon with Quill
 ```
 
-For a wake, the tool's `tool.json` also needs `inboxQueueArgs` and
+For a wake, the tool's `overseer` section declares `wake` and its `tool.json` needs
 `hooks.threadEvidence`, so its startup hook records the conversation ID;
 see [Tools, roles and accounts](tools.md#descriptor-fields). Without them
-the same file gives pull.
+the listener still saves messages for the next read.
 
 Checklist:
 
@@ -589,7 +579,7 @@ The [Post design](post.md) describes the common mail service and its mailbox sto
 
 ## Related designs
 
-- [Tools, roles and accounts](tools.md) for `inboxQueueArgs`,
+- [Tools, roles and accounts](tools.md) for `wake`,
   `hooks.threadEvidence` and adding a tool.
 - [Commands and answers](commands.md) for the shell bridge, the answer
   shape and tools by noun.

@@ -14,6 +14,7 @@ from ps.service import Service, ServiceError
 from legion.core import _home
 from legion.core._place import repository_root
 from legion.core._service_contract import COMMAND_FAILED, login_fenced
+from legion.core._stop_event import registered_launcher
 from legion.host._commands import HostCommands
 from legion.host._door import open_app
 from legion.host._host import Host
@@ -29,7 +30,7 @@ from legion.host._system_safe import SystemSafe
 import legion.services.post.channels as post_channels
 import legion.services.post.letters as post_letters
 from legion.services.repository._repository import PROJECT_FILE
-from legion.services.sessions._wake import nudge
+from legion.services.sessions._wake import wake
 from legion.services.stores import Stores
 
 
@@ -56,7 +57,7 @@ def build_container(home: Path) -> DI:
 
     def start_app(state: ServiceState, stop: Callable[[], None], events: ProgramEvents) -> contextlib.AbstractContextManager[FastAPI]:
         stores = container.require(Stores)
-        notices = PostNotices(stores.sessions, nudge)
+        notices = PostNotices(stores.sessions, wake, lambda launch: registered_launcher(home, launch) is not None)
         factory = post_letters.open_post(
             home,
             session_exists=stores.sessions.session_exists,

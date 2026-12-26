@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -25,8 +26,8 @@ def read_request() -> dict:
         request = json.load(sys.stdin)
     except ValueError:
         sys.exit("request is not valid JSON")
-    if not isinstance(request, dict) or request.get("call") != "start":
-        sys.exit("expected a start call")
+    if not isinstance(request, dict) or request.get("call") not in ("start", "wake"):
+        sys.exit("expected a start or wake call")
     return request
 
 
@@ -45,10 +46,31 @@ def start(request: dict, options: OverseerOptions) -> dict:  # noqa: ARG001 - Th
     return {"args": args, "thread": thread}
 
 
+def wake(request: dict) -> dict:
+    launch = request["launch"]
+    if not re.fullmatch(r"[0-9a-f]{32}", launch):
+        return {"woken": False}
+    path = Path(request["profile"]) / f".legion-wake-{launch}"
+    with suppress(OSError):
+        if path.is_file() and not path.is_symlink():
+            with path.open("r+b") as signal:
+                pending = path.with_suffix(".pending")
+                if pending.is_symlink():
+                    return {"woken": False}
+                pending.write_text(json.dumps({"thread": request["thread"], "message": request["message"]}), encoding="ascii")
+                signal.write(b"1")
+            return {"woken": True}
+    return {"woken": False}
+
+
 if __name__ == "__main__":
     request = read_request()
-    try:
-        options = OverseerOptions.model_validate(request.get("options"))
-    except ValidationError:
-        sys.exit("invalid overseer options")
-    print(json.dumps(start(request, options)))
+    if request["call"] == "wake":
+        reply = wake(request)
+    else:
+        try:
+            options = OverseerOptions.model_validate(request.get("options"))
+        except ValidationError:
+            sys.exit("invalid overseer options")
+        reply = start(request, options)
+    print(json.dumps(reply))

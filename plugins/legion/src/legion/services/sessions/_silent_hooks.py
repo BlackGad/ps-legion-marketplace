@@ -26,7 +26,7 @@ def silent_hook_warning(home: Path, launch: GuardianLaunch) -> str | None:
     if time.time() - started < START_SECONDS:
         return None
     warning = "Tell the owner: Legion's start hook has not checked in"
-    warning += ", so letters may not wake this session." if tool.hooks.letter_wake or tool.inbox_queue_args else "."
+    warning += ", so letters may not wake this session." if tool.overseer and "wake" in tool.overseer.capabilities else "."
     if tool.hooks.approve:
         warning += f" Approve Legion's hooks {tool.hooks.approve} and start the session again."
     return warning

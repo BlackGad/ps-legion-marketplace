@@ -107,9 +107,9 @@ def open_app(
                 return post_channels.SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, events.change)
 
             skills = SkillChannels(services.channels, work, replies, library, storage, start_runner, clock)
-            maintenance = PostMaintenance(stores.home, notices, work, services.maintain, events, replies, skills)
+            maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
-            app.state.stop_events = maintenance.stop_events
+            app.state.stop_events = events.stop
             app.add_middleware(LocalGuard, state=state, programs=programs)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)

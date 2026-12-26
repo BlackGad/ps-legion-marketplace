@@ -60,12 +60,21 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     neutral = read_json(PLUGIN / "hooks/copilot-hooks.json")["hooks"]["sessionStart"][0]
     codex = read_json(PLUGIN / "hooks/codex-hooks.json")["hooks"]
     claude = read_json(PLUGIN / "hooks/hooks.json")["hooks"]
-    assert set(codex) == set(claude) == {"SessionStart", "Stop"}
+    assert set(codex) == {"SessionStart", "Stop"}
+    assert set(claude) == {"SessionStart", "Stop", "FileChanged", "SessionEnd"}
     for event in codex:
-        assert len(codex[event]) == len(claude[event]) == 1
-        [original, wake] = claude[event][0]["hooks"]
-        assert wake == {"type": "command", "command": "legion _wait-letters", "asyncRewake": True, "timeout": 2147483}
+        assert len(codex[event]) == 1
+        [original] = claude[event][0]["hooks"]
         assert codex[event][0]["hooks"] == [{key: value.replace("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT") if isinstance(value, str) else value for key, value in original.items()}]
+    assert len(claude["SessionStart"]) == 2
+    assert len(claude["Stop"]) == 1
+    [wake] = claude["SessionStart"][1]["hooks"]
+    assert wake["command"].endswith('"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py"')
+    assert "asyncRewake" not in wake
+    assert "commandWindows" not in wake
+    assert claude["SessionEnd"] == [{"hooks": [wake]}]
+    assert claude["FileChanged"] == [{"hooks": [wake | {"asyncRewake": True}]}]
+    assert (PLUGIN / "hooks/claude-wake.py").read_bytes() == (SKILLS / "legion-claude/hooks/claude-wake.py").read_bytes()
     [start] = codex["SessionStart"][0]["hooks"]
     assert codex["Stop"][0]["hooks"] == [{"type": "command", "command": "legion _turn-end || echo '{}'", "commandWindows": "legion _turn-end; if (-not $?) { '{}' }", "timeout": 5}]
     uv = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" '

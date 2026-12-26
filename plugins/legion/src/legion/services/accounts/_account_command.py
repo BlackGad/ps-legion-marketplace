@@ -1,4 +1,4 @@
-# The command and environment shared by launches, explicit probes and inbox nudges.
+# The command and environment shared by launches, explicit probes and wakes.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field

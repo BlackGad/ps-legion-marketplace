@@ -1,41 +1,28 @@
-import { execFile } from "node:child_process";
-
-function waitForLetter(sessionId) {
-    return new Promise((resolve) => {
-        const waiter = execFile("legion", ["_wait-letters"], { windowsHide: true }, (error, _stdout, stderr) => {
-            // Exit 2 with the single stderr line is the same wake signal used by the Claude hook.
-            const notice = stderr.trim();
-            resolve(error?.code === 2 && !/[\r\n]/.test(notice) ? notice : "");
-        });
-        waiter.stdin.on("error", () => {});
-        waiter.stdin.end(JSON.stringify({ sessionId }));
-    });
-}
+import { closeSync, openSync, readFileSync, watch } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 async function listen() {
-    const { LEGION_LAUNCH_ID, LEGION_ROLE, LEGION_TASK } = process.env;
-    if (!LEGION_LAUNCH_ID || LEGION_ROLE?.toLowerCase() === "member" || LEGION_TASK) return;
+    const { COPILOT_HOME, LEGION_LAUNCH_ID, LEGION_ROLE, LEGION_TASK, LEGION_PAIRING } = process.env;
+    if (!COPILOT_HOME || !isAbsolute(COPILOT_HOME) || !/^[0-9a-f]{32}$/.test(LEGION_LAUNCH_ID ?? "")
+        || LEGION_ROLE?.toLowerCase() === "member"
+        || LEGION_TASK || LEGION_PAIRING) return;
 
     const { joinSession } = await import("@microsoft/copilot-sdk/extension");
     const session = await joinSession({});
-    let release;
-    // session.idle waits for background shells and agents too, so letters would wait with it.
-    session.on("assistant.idle", () => release?.());
-    const nextIdle = () => new Promise((resolve) => { release = resolve; });
+    const path = join(COPILOT_HOME, ".legion-wake-" + LEGION_LAUNCH_ID);
+    closeSync(openSync(path, "w", 0o600));
 
-    while (true) {
-        // The first wait can end at once, because Copilot reports its session only with the first turn.
-        let idle = nextIdle();
-        const prompt = await waitForLetter(session.sessionId);
-        if (prompt) {
-            // A fast turn can become idle before send returns.
-            idle = nextIdle();
-            // A busy session reads it after its present step, not after the whole turn.
-            await session.send({ prompt, mode: "immediate" }).catch(() => {}); // The letter stays in Inbox.
-        }
-        await idle;
-    }
+    let last;
+    const watcher = watch(path, { persistent: false }, () => {
+        try {
+            const { thread, message, signal } = JSON.parse(readFileSync(path, "utf8"));
+            if (signal && signal !== last && thread === session.sessionId && message) {
+                last = signal;
+                session.send({ prompt: message, mode: "immediate" }).catch(() => {});
+            }
+        } catch {} // An overlapping write can leave a partial signal. The message is already saved.
+    });
+    watcher.on("error", () => watcher.close());
 }
 
 await listen().catch(() => {});
-process.exit(0);

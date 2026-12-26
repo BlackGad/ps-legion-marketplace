@@ -8,7 +8,6 @@
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
   "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]},
   "member": {"script": "member.py", "options": "member.options.json", "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]},
-  "inboxQueueArgs": ["queue", "--thread", "{session}", "--message", "{pointer}"],
   "identityEnvironment": {
     "localPresenceOnly": true,
     "prefixes": ["CODEX_", "OPENAI_", "AZURE_OPENAI_"],

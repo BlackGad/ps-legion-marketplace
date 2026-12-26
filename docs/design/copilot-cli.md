@@ -11,7 +11,7 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | Overseer | Open a window, continue a chat, name every new chat, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers, with version 1.0.125 or later. Continue a session. Install and update check the same version on this computer |
 
-**Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
+**Built.** The [role sections](tool-roles.md#the-manifest) and the start and wake calls.
 
 ## A window
 
@@ -36,15 +36,9 @@ The start script puts the chat and any name first, then the owner's arguments an
 
 Copilot has no command that reaches an open chat. An extension of the plugin runs inside the window and can send a message into its chat. Copilot loads extensions only in its experimental mode.
 
-**Built.** Legion opens the window with `--experimental`. The extension runs `legion _wait-letters` beside the chat. When a letter arrives, that program ends with code 2 and the extension sends its message.
+**Built.** The extension makes and watches a file in the account's profile for its window. The skill writes the chat ID and pointer there. The extension compares the chat ID with its current session ID and sends each matching signal once with immediate delivery. An idle chat can start a turn. A busy chat can read the pointer after the present step.
 
-- An idle chat starts a turn. A busy chat reads the first letter after the present step and later ones when the turn ends.
-- After `/clear` letters wake the chat again after its next turn.
-- Copilot can ask whether the extension may start, and again after `/clear` when the owner allowed it only for that chat.
-- The mode stays on for the whole account, also for members and for windows that the owner opens without Legion.
-- In those windows and in members the extension does nothing.
-
-**Not built.** The extension waits without a second program. It makes and watches [a file for its window](claude-code.md#the-file-of-a-window). `wake` in `overseer.py` writes to that file, and the extension passes the message on.
+Copilot can ask the owner to allow the extension to start, including after `/clear` when the owner allowed it only for that chat. Legion opens the window with experimental mode, which applies to the whole account. The extension watches in a Legion launch outside member work and pairing. A few bytes stay after exit. Post only asks open Guardian windows to wake, so the old file goes unread. After `/clear`, Copilot can wake again after its next turn, when Legion learns the new chat ID.
 
 ## A member
 

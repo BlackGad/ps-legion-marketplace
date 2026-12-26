@@ -266,7 +266,15 @@ def app(tmp_path: Path, state: ServiceState, lantern: Lantern, events: ProgramEv
     with (
         open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: lantern.now, entries_ready=events.signal, messages_per_minute=1) as mail,
         open_test_app(
-            state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=lantern.safe, clock=lambda: lantern.now, notices=PostNotices(stores.sessions, lambda *_: False)
+            state,
+            lambda: None,
+            stores,
+            mail,
+            events,
+            library=SkillLibrary(tmp_path),
+            safe=lantern.safe,
+            clock=lambda: lantern.now,
+            notices=PostNotices(stores.sessions, lambda *_: False, lambda _: True),
         ) as app,
     ):
         app.state.mail = mail
