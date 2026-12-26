@@ -1,6 +1,6 @@
 # Telegram
 
-**Built and tested in memory.** The [Telegram package](../../plugins/legion/skills/legion-telegram/channel/) implements [a channel from a skill](post.md#a-channel-from-a-skill). Only the [tests](../../tests/python/legion/test_telegram_part.py) install the example manifest. The shipped skill still serves [Channels](channels.md). The Post menu entry and the Guardian's writing guide are **not built**. **Not built:** the package becomes [a program](skill-programs.md) that Legion starts. It runs with Legion's Python and needs no download. What this document says about Telegram stays, except that the program saves a file before it brings the letter.
+**Built and tested in memory.** The [Telegram package](../../plugins/legion/skills/legion-telegram/channel/) implements [a channel from a skill](post.md#a-channel-from-a-skill). Only the [tests](../../tests/python/legion/test_telegram_part.py) install the example manifest. The shipped skill still serves [Channels](channels.md). The Post menu entry and the Guardian's writing guide are **not built**. **Not built:** the package becomes [a program](skill-programs.md) that Legion starts. It runs with Legion's Python and needs no download. What this document says about Telegram stays, except that the program saves each file before it brings the letter, so a repeated message may be downloaded again.
 
 ## Pairing and reading
 

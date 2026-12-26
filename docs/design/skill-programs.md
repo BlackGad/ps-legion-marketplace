@@ -24,10 +24,15 @@ The separation protects versions and keeps a crash away from the service. It doe
 
 ## The manifest
 
+A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `program` instead of `part`. The list of packages is optional:
+
 ```json
 {
   "id": "lantern",
   "program": "channel",
+  "name": "Lantern",
+  "description": "A lamp that you talk to",
+  "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple"]},
   "dependencies": ["lantern-sdk==2.4.1"]
 }
 ```
@@ -46,8 +51,8 @@ The packages that a dependency brings along are chosen by `uv`, so their version
 | Moment | What happens |
 | --- | --- |
 | Legion is installed or updated | Nothing |
-| The owner chooses the channel under "Connect a channel" for the first time, or adds the first account of the tool | Legion names the packages and asks once. After the yes it makes the environment and goes on |
-| A connected channel, a window or a member starts, and the environment for the present list is missing | Legion makes it without a question. This is how an update of the list arrives |
+| The owner chooses a channel with packages under "Connect a channel" for the first time, or adds the first account of a tool with packages | Legion names the packages and asks once. After the yes it makes the environment and goes on |
+| A connected channel, a window or a member starts, and the environment for the present list is missing | Legion makes it without a question. This is how an update of the list arrives, also when a skill names its first package |
 | The service starts | Before it starts a channel, it removes every environment that no connected channel and no tool with an account needs. If it cannot read the settings, it removes nothing |
 
 While an environment is made, the page shows "Installing packages…" and other channels go on. If it fails, for example without internet, the owner sees the reason in one line:
@@ -59,7 +64,7 @@ While an environment is made, the page shows "Installing packages…" and other 
 
 ## The environment
 
-An environment is a folder `packages/<skill>/<fingerprint>` in Legion's home. The fingerprint is 12 characters made from the list and the version of Python, so an update of Legion with the same list keeps it. Legion does not change an environment later. It makes it under a temporary name and renames it when it is complete. If two programs make the same one, the first complete one stays and both use it.
+An environment is a folder `packages/<skill>/<fingerprint>` in Legion's home. The fingerprint is 12 characters made from everything that Legion asks `uv` for and the version of Python, so an update of Legion with the same list keeps it. Legion does not change an environment later. It makes it under a temporary name and renames it when it is complete. If two programs make the same one, the first complete one stays and both use it.
 
 Legion makes it with `uv venv --relocatable`, with the Python that runs Legion. The service looks for `uv` on the `PATH` and then in the folders that Legion's installer uses, because a program started at login can have a shorter `PATH`.
 
@@ -67,62 +72,85 @@ The environment of a tool also gets pydantic, which every role script may use.
 
 ## The contract through the pipe
 
-Each side writes one JSON object on one line, in UTF-8. A call has a number, a name and its `data`. The answer has the same number with `result` or `error`. The JSON inside `data` and `result` is the one of the contract, unchanged. Both sides can ask, and answers can come in any order.
+Each side writes one JSON object on one line, in UTF-8. A call has a number, a name and its `data`. The answer has the same number with `result` or `error`. Both sides can ask, and answers can come in any order. Each side counts its own calls.
+
+The JSON inside is the one of the contract. It has one description, in [Calls for an own program](post.md#calls-for-an-own-program). A left out `sender` means the owner here too, so `null` is not written for it.
 
 | Call | From | Same as for an own program |
 | --- | --- | --- |
 | `channel` | Program | `GET /channel` |
-| `letter` | Program | `POST /channel/letters`. The call carries what the form has as `metadata` |
-| `entry` | Legion | `GET /channel/entries/{entry}`. Legion sends a ready entry by itself, so the program does not ask for a list |
-| `result` | Program | `POST /channel/entries/{entry}/result` |
-
-The fields, the meaning of a left out `sender`, the commands, the results and the refusal codes are the same. The contract has one description, in [Calls for an own program](post.md#calls-for-an-own-program). A program that gets the refusal `rate` waits and brings the letter again.
+| `letter` | Program | `POST /channel/letters`. `data` is what the form has as `metadata` |
+| `entry` | Legion | `GET /channel/entries/{entry}`. Legion sends each ready entry by itself, so the program does not ask for a list. The answer is the JSON of `POST /channel/entries/{entry}/result` |
 
 A channel from a skill needs a few things that an own program does not have:
 
-| Call or field | From | Means |
-| --- | --- | --- |
-| `pair` | Legion | Begin the [pairing](post.md#pairing). The answer is the account, the address, the person, the place and the code |
-| `ask`, `show`, `code`, `wait` | Program | The four calls of the pairing |
-| `open` | Legion | Connect. It brings the secrets by name, the private folder, and the writer and place from the pairing |
-| `writer` and `place` in `letter` | Program | Who wrote it and where. Post checks them for each letter |
-| `path` of a file | Both | The absolute path of the file, instead of its bytes |
+| Call | From | Data | Answer |
+| --- | --- | --- | --- |
+| `pair` | Legion | None | `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show |
+| `ask` | Program, while pairing | `label`, `help_text`, optional `secret_name` | What the owner typed |
+| `code` | Program, while pairing | `instructions` | The six digits to wait for |
+| `show`, `wait` | Program, while pairing | `text` | `null` |
+| `open` | Legion | `secrets` by name, `folder`, `writer`, `place` | `null` when it is connected, within a minute |
+| `problem` | Program | `code`, `detail` | `null`. The connection is lost, for example during a long wait for messages |
+
+Legion makes and checks the code and asks "Is this you?" itself, as [today](post.md#pairing).
 
 ```mermaid
 sequenceDiagram
     participant S as Service
     participant C as Channel program
     participant V as Provider
-    S->>C: {"id": 1, "call": "open", "data": {"secrets": …, "folder": …}}
+    S->>C: {"id": 1, "call": "open", "data": {"secrets": …, "folder": …, "writer": …, "place": …}}
     C->>V: connect
     C-->>S: {"id": 1, "result": null}
     V->>C: "hi"
-    C->>S: {"id": 1, "call": "letter", "data": {"id": "m81", "manifest": {"text": "hi"}}}
+    C->>S: {"id": 1, "call": "letter", "data": {"id": "m81", "manifest": {"text": "hi"}, …}}
     S-->>C: {"id": 1, "result": {"status": "accepted"}}
-    S->>C: {"id": 2, "call": "entry", "data": {"id": "e43", "text": "hello"}}
-    C-->>S: {"id": 2, "result": null}
+    S->>C: {"id": 2, "call": "entry", "data": {"id": "e43", "text": "hello", …}}
     C->>V: "hello"
-    C->>S: {"id": 2, "call": "result", "data": {"entry": "e43", "status": "arrived"}}
+    C-->>S: {"id": 2, "result": {"status": "arrived", "message_ids": ["82"]}}
 ```
 
-The lines in the drawing are shortened. Each side counts its own calls.
+### Letters to Legion
 
-**Files.** The size of a file has no limit here either, because only its path goes through the pipe. For a file to Legion, the program saves it in its private folder and names the path in `letter`. After the answer it deletes the file, so for a moment the file needs its size twice. The program downloads files only for the writer and place that `open` named. A file from Legion can be read until the program reports the result.
+- `letter` also carries `writer` and `place`. Post compares them with the pairing, whatever the program thinks. A letter from somebody else is counted and dropped without an answer.
+- The program gives the time of the provider unchanged. The rules of a channel from a skill apply to [clocks](post.md#when-a-topic-changes) and [orders](post.md#orders).
+- The answer has a `status` of `accepted`, `changed`, `unread` or `dropped`, and sometimes a text in `answer` for the writer. The program sends that text once, then marks the message as read at the provider. It does so even if the text could not be sent.
+- On the refusal `rate`, on a passing error or without any answer, the message stays unread. The program brings it again later with the same ID, and Post recognises a repeat. A letter that can never be accepted comes back as `dropped`, so the next one is not held up.
+- For something that it cannot bring, such as an edit or a file that is too large, the program tells the paired person itself and marks it as read.
 
-**What the program says itself.** When Post answers a letter with a text for the writer, such as "Nobody reads this topic.", the program sends it. For something that it cannot bring, such as an edit or a file that is too large, it tells the paired person itself. Others get no answer.
+### Entries for the provider
 
-**Keys.** The secrets go through the pipe. They are not on the command line, in the environment or in a file.
+- Legion sends one entry per topic at a time. Entries of different topics can run together.
+- Legion checks the files of a message before it hands it over. If the program ends before it answered, a message "may have arrived". A command or an emoji is sent again.
+- A command can therefore repeat. For `topic_add` the program saves the ID of the provider under Legion's topic ID before it answers, and uses it again.
 
-**Errors.** When the provider refuses the key, the program answers or reports the error code `key`. The channel stops until the owner changes the key. An error with a text for the owner is shown on the page of the channel.
+### Files
+
+Only the path goes through the pipe, so a file has no limit of size here either. Next to the contract's JSON the call has `paths`, a list of file ID and absolute path. A path is not part of the letter, so the same file under another path is still the same letter.
+
+- **To Legion:** the program saves the file in the folder `downloads` of its private folder, then brings the letter with size and digest as in the contract. Legion takes a checked copy. After the answer the program deletes the file, and it empties the folder at `open`. For a moment a file needs its size twice.
+- The program downloads only what the `writer` and `place` of `open` sent.
+- **From Legion:** the file can be read until the program answers the entry.
+
+### Keys and errors
+
+The secrets go through the pipe. They are not on the command line, in the environment or in a file.
+
+An `error` and a `problem` have a `code` and a `detail`. With the code `key` the provider refuses the key, and the channel stops until the owner changes it. With `channel` the owner sees the detail on the page. Legion removes secrets from it. Any other code is a lost connection.
 
 ## The life of the program
 
-- Pairing and each connection have their own program. A new attempt starts a new one.
-- To stop it, Legion closes its input. The program ends what it can and exits. This also happens when the service is killed. If it is still there after five seconds, Legion ends the program that it started. There is no call to cancel one entry.
-- If the program ends by itself, the channel shows that it is not connected. Legion starts it again with the same pauses as after a lost connection. An entry without a result counts as "may have arrived".
+- Pairing and each connection have their own program. A new attempt starts a new one, after the old one has ended.
+- To stop it, Legion closes its input. The program stops its calls to the provider and exits. This also works when the service is killed. While the service runs, it ends a program that is still there after five seconds. There is no call to cancel one entry.
+- If the program ends by itself, the channel shows that it is not connected. Legion starts it again with the same pauses as after a lost connection.
 - Standard output is only for the contract. The program must keep the messages of its packages away from it. Legion discards standard error, because it could hold a key.
 
-Rules for the one who builds either side: read the pipe in a thread, because the asynchronous loop of Python cannot read standard input on Windows. Do not limit the length of a line, because a letter can have a very long text. On Windows the Python of an environment can start a second process, so ending the program must end both.
+Rules for the one who builds either side:
+
+- Read the pipe in a thread, also while a call to the provider runs. The asynchronous loop of Python cannot read standard input on Windows.
+- Write each line whole and send it at once. Do not limit the length of a line, because a letter can have a very long text.
+- On Windows the Python of an environment can start a second process. Ending the program must end both.
 
 ## How a tool runs
 
