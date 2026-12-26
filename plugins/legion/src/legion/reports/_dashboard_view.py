@@ -215,14 +215,18 @@ def _focus(cells: WorkCells, group: Group) -> View:
     heading_rows = [[title, Cell(status, role="owner")]]
     inbox = _inbox(cells, letters, "Inbox" if project else "Needs you", group.name, project=project)
     problems = _problems(cells, (problem for problem in data.problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
+    top: list[Piece] = []
     if project:
-        if heading(group):
-            heading_rows.append([Cell(heading(group), role="muted"), Cell()])
         left = [_work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else "")), inbox]
         details = data.project
-        right = [*roadmap_boxes(details), backlog_box(group, details)] if details and details.id == group.id else []
-        if not right:
-            problems.append(Lines([Cell(roadmap_status(data, group.id), role="muted")]))
+        right = []
+        if details and details.id == group.id:
+            goal, milestone = roadmap_boxes(details)
+            top.append(BoxGrid([[goal]]))
+            left.append(backlog_box(group, details))
+            right.append(milestone)
+        else:
+            top.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(Cell(roadmap_status(data, group.id), role="muted"))])]]))
     else:
         projects = [item for item in data.projects if any(cells.in_project(work, item) for work in items)]
         closing = sum(_closing(item) for item in items)
@@ -235,7 +239,7 @@ def _focus(cells: WorkCells, group: Group) -> View:
                 intro = [Cell(heading(item), role="muted")] if item and heading(item) else []
                 left.append(_work_box(cells, f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), group_items, intro=intro, hide_guardian=True))
         right = [inbox, _account_box(cells, items)]
-    return View([ListPiece([], heading_rows, right_state=True), *problems, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50)])
+    return View([ListPiece([], heading_rows, right_state=True), *problems, *top, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50)])
 
 
 def dashboard_view(data: Dashboard, *, by: str) -> View:

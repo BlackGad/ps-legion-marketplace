@@ -149,7 +149,7 @@ function showPanel(node) {
 }
 
 function closePanel() {
-  panel.close();
+  if (panel.open) panel.close();
   find(opened)?.focus({preventScroll:true});
   opened = null;
   details.replaceChildren();
@@ -157,6 +157,20 @@ function closePanel() {
 
 $("#close").onclick = closePanel;
 panel.oncancel = event => { event.preventDefault(); closePanel(); };
+panel.onclose = () => { if (!panel.open && opened) closePanel(); };
+if (!("closedBy" in panel)) {
+  let startedOutside = false;
+  const outside = event => {
+    const {left, top, right, bottom} = panel.getBoundingClientRect();
+    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+  };
+  panel.onpointerdown = event => { startedOutside = event.button === 0 && outside(event); };
+  panel.onpointercancel = () => { startedOutside = false; };
+  panel.onclick = event => {
+    if (startedOutside && event.detail && outside(event)) closePanel();
+    startedOutside = false;
+  };
+}
 
 function title(label, text) {
   element("h2", details, label);
@@ -238,7 +252,8 @@ function workPanel(item) {
     const position = (milestone.tasks || []).findIndex(task => task.id === number);
     const task = position < 0 ? "Task " + number + " not found" : "task " + (position + 1) + " of " + milestone.tasks.length;
     element("div", details, milestone.title + " · " + task, "label");
-    taskRows(details, milestone, number);
+    description(details, milestone.description);
+    for (const task of milestone.tasks || []) taskRow(details, task, number);
   } else {
     const status = !projectId || (roadmap && !roadmap.problems.length) ? "Not known" : roadmapStatus(projectId);
     element("div", details, "Task " + number + " · " + status, "label");
@@ -281,87 +296,132 @@ function current(items) {
   return items.find(item => item.status === "active") || items.find(item => item.status === "waiting");
 }
 
-function taskRows(parent, milestone, selected, open) {
-  for (const task of milestone.tasks || []) {
-    const row = open ? opener(parent, "task:" + milestone.id + "/" + task.id, null, open, "row") : element("div", parent, null, "row");
-    const style = {active:"running", done:"done", waiting:"owner"}[task.status] || "muted";
-    const line = split(row, task.id + " " + task.title, task.status, style);
-    if (selected === task.id) line.firstChild.className = "selected";
-  }
+function description(parent, text) {
+  if (text) element("div", parent, text, "description muted");
 }
 
-function milestoneState(milestone, done, total) {
-  return milestone.status === "active" && total ? done + " of " + total : milestone.status;
+function taskRow(parent, task, selected, open) {
+  const row = open ? opener(parent, "task:" + task.id, null, open, "row") : element("div", parent, null, "row");
+  const style = {active:"running", done:"done", waiting:"owner"}[task.status] || "muted";
+  const line = split(row, task.id + " " + task.title, task.status, style);
+  if (selected === task.id) line.firstChild.className = "selected";
+  if (!open || ["active", "waiting"].includes(task.status)) description(row, task.description);
 }
 
-function goalPanel(goal, goals) {
-  const milestones = goal.milestones || [];
-  const now = current(milestones);
-  const done = [...data.project.done_milestones, ...milestones.filter(m => m.status === "done").map(m => m.title)];
-  const later = milestones.filter(m => m !== now && !["done", "dropped"].includes(m.status));
-  const total = done.length + later.length + Number(!!now);
+function goalPanel(goal, goals, steps, done, label) {
+  title("Goal · " + label, goal.title);
+  description(details, goal.description);
   const uncertain = data.project.history_problems.length;
-  title(uncertain ? "Goal · Earlier milestones · Not known" : "Goal · " + done.length + " of " + total + " milestones done", goal.title);
-  if (!uncertain) progress(details, done.length, total);
+  if (!uncertain) progress(details, done, steps.length);
   if (uncertain || data.project.done_milestones.length) element("div", details, "Earlier milestones are found by the goal’s title.", "meta");
   for (const problem of data.project.history_problems) element("div", details, problem, "low");
   const line = element("ol", details);
-  for (const name of done) timeline(line, name, "done", "past");
-  if (now) {
-    const tasks = now.tasks || [];
-    const status = milestoneState(now, tasks.filter(t => t.status === "done").length, tasks.length);
-    taskRows(timeline(line, now.title, status, "current", now.status === "waiting" ? "owner" : "running"), now);
+  for (const step of steps) {
+    const row = timeline(line, step.name, step.state, step.stage, step.color);
+    description(row, step.milestone?.description);
+    if (step.stage === "current") {
+      for (const task of step.milestone.tasks || []) taskRow(row, task);
+    }
   }
-  later.forEach((m, i) => timeline(line, m.title, m.status === "planned" ? i ? "later" : "next" : m.status, ""));
   for (const other of goals) {
     if (goal === other) continue;
     const fold = element("details", details);
     fold.dataset.goal = other.id;
     element("summary", fold, other.title + " · " + other.status);
+    description(fold, other.description);
     for (const m of other.milestones || []) {
       split(fold, m.title, m.status, "muted");
-      taskRows(fold, m);
+      description(fold, m.description);
+      for (const task of m.tasks || []) taskRow(fold, task);
     }
   }
 }
 
-function milestoneWidgets(parent, roadmap) {
+function milestonePanel(goal, milestone) {
+  title("Milestone", milestone.title);
+  description(details, milestone.description);
+  const tasks = milestone.tasks || [], done = tasks.filter(t => t.status === "done").length;
+  split(element("div", details, null, "label"), "Goal · " + goal.title, tasks.length ? done + " of " + tasks.length : "", "running");
+  progress(details, done, tasks.length);
+  for (const task of tasks) taskRow(details, task);
+}
+
+function goalWidget(projectDetails) {
+  const {roadmap, done_milestones: earlier, history_problems: problems} = projectDetails;
   const goals = roadmap.goals.filter(g => !["done", "dropped"].includes(g.status));
   const goal = current(goals) || goals[0];
+  const empty = roadmap.problems.length ? "Roadmap not available" : "None planned";
   if (!goal) {
-    if (roadmap.problems.length) element("div", parent, "Roadmap not available", "muted");
-    return;
+    element("div", element("section", view), "Goal · " + empty, "muted");
+    return {};
   }
   const milestones = goal.milestones || [], now = current(milestones);
-  const render = () => goalPanel(goal, goals);
-  if (now) {
-    const tasks = now.tasks || [], done = tasks.filter(t => t.status === "done").length;
-    const card = widget(parent, "milestone", now.title + " · " + milestoneState(now, done, tasks.length), render);
-    progress(card, done, tasks.length);
-    taskRows(card, now, null, render);
+  const tasks = now?.tasks || [], doneTasks = tasks.filter(t => t.status === "done").length;
+  const past = milestones.filter(m => m.status === "done");
+  const later = milestones.filter(m => m !== now && !["done", "dropped"].includes(m.status));
+  const steps = [
+    ...earlier.map(name => ({name, state:"done", stage:"past", color:"done"})),
+    ...past.map(m => ({name:m.title, milestone:m, state:"done", stage:"past", color:"done"})),
+    ...(now ? [{name:now.title, milestone:now, state:"now" + (tasks.length ? " · " + doneTasks + " of " + tasks.length + " tasks" : ""), stage:"current", color:now.status === "waiting" ? "owner" : "running"}] : []),
+    ...later.map((m, i) => ({name:m.title, milestone:m, state:m.status === "planned" ? i ? "later" : "next" : m.status, stage:"", color:"muted"})),
+  ];
+  const done = earlier.length + past.length;
+  const label = problems.length ? "Earlier milestones · Not known" : done + " of " + steps.length + " milestones done";
+  const card = widget(view, "goal:" + goal.id, "Goal", () => goalPanel(goal, goals, steps, done, label));
+  card.className = "goal-summary";
+  element("span", card.querySelector("h2"), label, "muted");
+  element("h3", card, goal.title);
+  description(card, goal.description);
+  const line = element("ol", card, null, "milestone-line");
+  for (const step of steps) {
+    const slot = element("li", line, null, step.stage);
+    if (!step.milestone) slot.onclick = event => event.stopPropagation();
+    const node = step.milestone ? opener(slot, "milestone:" + step.milestone.id, null, () => milestonePanel(goal, step.milestone)) : slot;
+    element("b", node, step.name).title = step.name;
+    element("span", node, step.state, step.color);
   }
-  const next = widget(parent, "goal:" + goal.id, now ? "Next milestones" : goal.title, render);
-  for (const m of milestones) {
-    if (m === now || ["done", "dropped"].includes(m.status)) continue;
-    split(opener(next, "next:" + m.id, null, render, "row"), m.title, m.status, "muted");
+  return {goal, now, tasks, doneTasks};
+}
+
+function milestoneWidget(parent, {goal, now, tasks, doneTasks}, empty) {
+  if (!now) {
+    element("div", element("section", parent), "Current milestone · " + empty, "muted");
+    return;
   }
-  if (next.childElementCount === 1) element("div", next, "None planned", "muted");
+  const render = () => milestonePanel(goal, now);
+  const card = widget(parent, "milestone", "Current milestone", render);
+  card.className = "milestone-summary";
+  if (tasks.length) element("span", card.querySelector("h2"), doneTasks + " of " + tasks.length, "running");
+  element("h3", card, now.title);
+  description(card, now.description);
+  progress(card, doneTasks, tasks.length);
+  if (doneTasks) split(opener(card, "done-tasks", null, render, "row"), count(doneTasks, "task"), "done", "done");
+  const active = tasks.filter(t => ["active", "waiting"].includes(t.status));
+  const planned = tasks.filter(t => t.status === "planned");
+  for (const task of [...active, ...planned.slice(0, 3)]) taskRow(card, task, null, render);
+  if (planned.length > 3) opener(card, "more-tasks", (planned.length - 3) + " more", render, "row muted");
 }
 
 function backlogWidget(parent, p, items) {
+  const day = (item, options) => new Date(item.id.slice(0, 4), item.id.slice(4, 6) - 1, item.id.slice(6, 8)).toLocaleDateString("en-GB", options);
   const render = () => {
     title("Backlog of " + p.name, count(items.length, "item"));
     for (const item of items) {
       const card = element("div", details, null, "tile");
-      const day = new Date(item.id.slice(0, 4), item.id.slice(4, 6) - 1, item.id.slice(6, 8)).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"});
-      split(card, item.title + (item.status === "planned" ? " · planned" : ""), day, "muted", true);
+      split(card, item.title + (item.status === "planned" ? " · planned" : ""), day(item, {day:"numeric", month:"short", year:"numeric"}), "muted", true);
       element("div", card, item.reason, "reason");
     }
   };
   const card = widget(parent, "backlog", "Backlog", render);
-  split(opener(card, "items", null, render, "row"), "Items", String(items.length), "muted");
+  card.className = "backlog-summary";
+  element("span", card.querySelector("h2"), items.length);
+  for (const item of items.slice(0, 3)) {
+    const row = opener(card, "backlog:" + item.id, null, render, "row");
+    split(row, item.title, day(item, {day:"numeric", month:"short"}), "muted");
+  }
+  if (items.length > 3) opener(card, "more-backlog", (items.length - 3) + " more", render, "row muted");
+  if (!items.length) element("div", card, "No open items", "muted");
 }
-
 function accountWidget(parent, items) {
   const card = widget(parent, "accounts", "Accounts at work", () => workList("Accounts at work", items));
   for (const account of new Set(items.map(item => item.account))) {
@@ -394,15 +454,17 @@ function focusView(group) {
   const name = element("div", head);
   element("b", name, group.name, group.path ? "project" : "guardian");
   if (letters?.length) element("span", name, letterCount(letters.length), "pill owner");
-  const {left, right} = columns();
   if (group.path) {
-    element("div", head, heading(group), "muted");
+    const projectDetails = data.project?.id === group.id ? data.project : null;
+    const roadmap = projectDetails && goalWidget(projectDetails);
+    const {left, right} = columns();
     workRows(widget(left, "now", "Now", () => workList("Now", items)), items, "now");
     inboxWidget(left, group);
-    if (data.project?.id !== group.id) return void element("div", right, roadmapStatus(group.id), "muted");
-    milestoneWidgets(right, data.project.roadmap);
-    backlogWidget(right, group, data.project.backlog_items);
+    if (!projectDetails) return void element("div", right, roadmapStatus(group.id), "muted");
+    backlogWidget(left, group, projectDetails.backlog_items);
+    milestoneWidget(right, roadmap, projectDetails.roadmap.problems.length ? "Not known" : "None");
   } else {
+    const {left, right} = columns();
     const projects = [...data.projects, null].filter(p => items.some(item => inProject(item, p)));
     const closing = items.filter(toClose).length;
     element("div", head, known || items.length ? (items.length - closing) + " running or open · " + closing + " to close · " + count(projects.filter(Boolean).length, "project") : "Not known", "muted");
@@ -595,7 +657,7 @@ document.addEventListener("keydown", event => {
   let next;
   if (index < 0) next = find(selection);
   else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("button") : column?.nextElementSibling?.querySelector("button") || buttons[index+1];
-  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector("button") || (current.closest(".counts") && buttons[index-1]) || find(selection);
+  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector("button") || (current.closest(".counts, .goal-summary") && buttons[index-1]) || find(selection);
   else next = buttons[index + (key === "ArrowDown" ? 1 : -1)];
   next?.focus();
 });

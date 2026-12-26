@@ -133,7 +133,15 @@ def task_rows(data: Dashboard, run: DashboardRun, project: DashboardProject | No
     label = f"task {position} of {len(tasks)}" if position else f"Task {task_id} not found"
     return [
         Cell(f"{milestone.title} · {label}", role="id"),
-        *(Cell(f"{'•' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}") for task in tasks),
+        *([Cell(milestone.description, role="muted")] if milestone.description else []),
+        *(
+            line
+            for task in tasks
+            for line in (
+                Cell(f"{'•' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}"),
+                *([Cell(task.description, role="muted")] if task.description else []),
+            )
+        ),
     ]
 
 

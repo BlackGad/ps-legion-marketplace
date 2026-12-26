@@ -31,6 +31,27 @@ h2 button { font-weight:inherit }
 .muted, .meta { color:var(--muted) }
 .meta { font-size:12.5px }
 .reason { color:var(--detail) }
+.description { margin-top:3px }
+#view .description { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.goal-summary { margin-bottom:14px }
+:is(.goal-summary, .milestone-summary, .backlog-summary) h2 { display:flex; gap:8px; justify-content:space-between }
+:is(.goal-summary, .milestone-summary, .backlog-summary) h2 button { width:auto }
+:is(.goal-summary, .milestone-summary, .backlog-summary) h2 span { text-align:right }
+:is(.goal-summary, .milestone-summary) h3 { margin:6px 0 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.milestone-line { display:flex; flex-wrap:wrap; gap:10px 0; padding:0; margin-top:12px }
+.milestone-line:empty { display:none }
+.milestone-line li { flex:1 0 min(125px,100%); min-width:0; padding:0; border:0 }
+.milestone-line li::before { left:0; top:2px; z-index:1; pointer-events:none }
+.milestone-line li:not(:last-child)::after { content:""; position:absolute; left:6px; right:0; top:7px; height:2px; background:var(--line); pointer-events:none }
+.milestone-line li.past::after { background:var(--done) }
+.milestone-line :is(b, span) { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding-right:8px }
+.milestone-line button { border-radius:4px; padding-top:16px }
+.milestone-line li:not(:has(button)) { cursor:default; padding-top:16px }
+.milestone-line b { color:var(--muted) }
+.milestone-line .past b { color:var(--detail) }
+.milestone-line .current b { color:var(--text) }
+:is(.milestone-summary, .backlog-summary) .split > :first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+:is(.milestone-summary, .backlog-summary) .split > :nth-child(2) { flex:none }
 .grid, .counts, .facts { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:14px; align-items:start }
 .all, .facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .counts { grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:16px; align-items:stretch }

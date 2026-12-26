@@ -65,7 +65,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | List | Things to look through or pick from | Aligned columns without borders | **Built** |
 | Lines | Text such as guidance or the roadmap | Plain lines that can wrap | **Built** |
 | Table | Numbers to compare | Borders around each block, as in `legion limits`. Rows that belong together, such as accounts of one subscription, share a block and start with `↳` | **Built** |
-| Box | A widget with rows and an optional count | Rounded border with a title and a mark on the right | **Built** |
+| Box | A widget with rows and an optional count | Rounded border with a title and a mark on the right. Timeline rows share a strip when they fit. Descriptions in a widget can wrap to a set number of lines and end with an ellipsis. | **Built** |
 | Facts | A few names with one value each | `Repository   Shared` | **Built** |
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
