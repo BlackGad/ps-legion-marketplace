@@ -140,7 +140,7 @@ class DashboardHome:
                 "UPDATE dispatches SET state = ?, runner_pid = ?, runner_started = ?, started_at = ?, ended_at = ? WHERE id = ?", state, me.pid, me.create_time() if watched else 1.0, began, ended, id
             )
         if project is None:
-            self.change("UPDATE dispatches SET request = json_remove(request, '$.repo') WHERE id = ?", id)
+            self.change("UPDATE dispatches SET request = json_set(request, '$.repo', NULL) WHERE id = ?", id)
 
     def change(self, statement: str, *values: str | float | None) -> None:
         connection = sqlite3.connect(dispatch_journal(self.home))

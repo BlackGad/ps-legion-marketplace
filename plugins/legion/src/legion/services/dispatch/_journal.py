@@ -173,7 +173,7 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
 # None for a run of another repository. Damage in the rest of its record does not matter there.
 def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
     request = json.loads(row["request"])
-    repo = Path(request["repo"]) if request.get("repo") is not None else None
+    repo = Path(request["repo"]) if request["repo"] is not None else None
     if repository is not None and (repo is None or not _home.same_path(repository, _home.resolve_directory(repo))):
         return None
     task, intent, account, report = request.get("task"), request.get("intent"), request["account"], request["report"]
