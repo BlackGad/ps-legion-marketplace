@@ -248,9 +248,9 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Built.** The terminal page and `legion dashboard` share the report rows. The live browser page draws widgets from the report’s JSON. [The terminal drawings](dashboard.md#two-views-of-the-same-facts) show the pointer and keys for both views. The browser uses dark cards, orange letter counts and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
+**Built.** The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange letter counts and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
-- Under work is cyan with `■`. Quiet is muted and has no mark.
+- Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
 - The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
 - The number of letters that need the owner is amber.
 

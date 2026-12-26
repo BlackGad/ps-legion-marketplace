@@ -36,7 +36,7 @@ from legion.services.strategy._read import (
 
 
 class DashboardReader:
-    # Reads the facts once, without a lock, a wait or a repair of its own.
+    # Reads the facts once without repairing them, allowing a short wait for a busy journal.
     def __init__(self, stores: Stores, letters: Callable[[], InboxListing]) -> None:
         self.stores = stores
         self.letters = letters  # The letters that need the owner.
@@ -74,7 +74,8 @@ class DashboardReader:
         projects = self._projects(guardians, runs or [], letters, known=known)
         key = self._selected_id(selected) if selected is not None else project_id
         details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
-        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details)
+        previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
+        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews)
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
         problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix)
@@ -92,7 +93,7 @@ class DashboardReader:
     def _runs(self) -> list[DashboardRun] | None:
         damaged: list[str] = []
         try:
-            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=0, damaged=damaged)
+            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=1, damaged=damaged)
         except (DispatchError, OSError, ValueError) as error:
             self._error("runs", str(error))
             return None
@@ -243,4 +244,5 @@ class DashboardReader:
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
             done_milestones=done,
             history_problems=problems,
+            backlog_problems=backlog.problems,
         )

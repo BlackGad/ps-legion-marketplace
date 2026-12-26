@@ -14,6 +14,7 @@ DANGER_TOP = "╭╮"
 DANGER_BOTTOM = "╰╯"
 DANGER_WIDTH = 64
 POINTER = "❯ "
+POINTER_ROLE = "pointer"
 SEPARATOR = " · "
 ELLIPSIS = "…"
 DIAMOND = "◆"
@@ -38,6 +39,7 @@ MARKS = {
 }
 
 COLORS = {
+    POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
     "running": "#00CADD",
     "review": "#A79BFF",
@@ -59,9 +61,13 @@ COLORS = {
     "empty": "#F06474",
     "danger": "#F06474",
     "tool": "",
+    "strong": "bold #E8EEF6",
+    "box_title": "bold #A9B6C6",
+    "selected": "bold on #142334",
 }
 
 COLORS_16 = {
+    POINTER_ROLE: "bold bright_blue",
     "name": "bright_cyan",
     "running": "bright_cyan",
     "review": "bright_magenta",
@@ -83,6 +89,9 @@ COLORS_16 = {
     "empty": "bright_red",
     "danger": "bright_red",
     "tool": "",
+    "strong": "bold bright_white",
+    "box_title": "bold white",
+    "selected": "bold reverse",
 }
 
 HTML_WIDTH = 100

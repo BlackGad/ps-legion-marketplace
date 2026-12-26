@@ -4,7 +4,7 @@ const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), 
 const reopen = "Run legion dashboard --browser again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, data, work, known, previous;
+let by, selection, opened, data, work, known, display, previous;
 
 function element(tag, parent, text, style) {
   const node = document.createElement(tag);
@@ -48,10 +48,6 @@ function date(time) {
   return day + when.toTimeString().slice(0, 5);
 }
 
-function minutes(from, to = data.read_at) {
-  return Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60000));
-}
-
 function guardian(id) {
   return data.guardians.find(g => g.id === id)?.name || id || "Unassigned";
 }
@@ -65,23 +61,15 @@ function heading(p) {
 }
 
 function active(item) {
-  return ["starting", "running", "overdue"].includes(item.state);
+  return !!display[item.uid].active;
 }
 
 function recent(chat) {
-  return minutes(chat.last_activity) < 60;
+  return display[chat.uid].color === "done";
 }
 
 function underWork(group, items) {
   return group?.path ? group.under_work : items.some(item => item.session ? recent(item) : active(item));
-}
-
-function activity(chat) {
-  const age = minutes(chat.last_activity), hours = Math.floor(age / 60), days = Math.floor(hours / 24);
-  if (!age) return "active just now";
-  if (age < 60) return "active " + age + " min ago";
-  if (hours < 24) return "active " + count(hours, "hour") + " ago";
-  return days === 1 ? "active yesterday" : "active " + days + " days ago";
 }
 
 const toClose = item => !item.session && !active(item);
@@ -179,40 +167,19 @@ function widget(parent, id, text, render) {
   return card;
 }
 
-function runState(item) {
-  switch (item.state) {
-    case "starting": return "Starting";
-    case "running": return item.review ? "In progress" : "Running";
-    case "overdue": return "Overdue";
-    case "no_watcher": return "No watcher";
-    case "not_started": return "Did not start";
-    default: return item.state[0].toUpperCase() + item.state.slice(1) + ", not closed";
-  }
-}
-
-function workCard(parent, item, hideGuardian = false) {
-  let state, color;
-  if (item.session) {
-    state = activity(item);
-    color = recent(item) ? "done" : "muted";
-  } else if (active(item)) {
-    state = runState(item) + " " + minutes(item.started || item.requested) + " min";
-    color = item.state === "overdue" ? "low" : item.review ? "review" : "running";
-  } else {
-    state = runState(item);
-    color = ["failed", "lost"].includes(item.state) ? "danger" : "low";
-  }
-  split(parent, item.title || "Untitled conversation", state, color, true);
+function workCard(parent, item, hideGuardian = false, overview = false) {
+  const {label, color, endLabel, endColor} = display[item.uid];
+  split(parent, item.title || (item.session ? "Untitled conversation" : item.id), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
   if (item.intent) element("span", parent, item.intent, "reason");
   const meta = element("span", parent, null, "meta");
   if (!hideGuardian) element("i", meta, guardian(item.guardian) + " · ", "guardian");
   meta.append(item.account);
 }
 
-function workRows(card, items, prefix, hideGuardian = false) {
+function workRows(card, items, prefix, hideGuardian = false, overview = false) {
   for (const item of items) {
     const row = opener(card, prefix + "/" + item.uid, null, () => workPanel(item), "work", item.task_key ? project(item.project)?.id : null);
-    workCard(row, item, hideGuardian);
+    workCard(row, item, hideGuardian, overview);
   }
   if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
 }
@@ -222,20 +189,20 @@ function workList(label, items) {
   for (const item of items) workCard(element("div", details, null, "tile"), item);
 }
 
-function timeline(parent, label, value, stage) {
+function timeline(parent, label, value, stage, color = stage === "past" ? "done" : stage === "current" ? "running" : "muted") {
   const row = element("li", parent, null, stage);
-  split(row, label, value, stage === "past" ? "done" : stage === "current" ? "running" : "muted");
+  split(row, label, value, color);
   return row;
 }
 
 function workPanel(item) {
-  title(item.session ? "Conversation" : "Work", item.title || "Untitled conversation");
+  title(item.session ? "Conversation" : "Work", item.title || (item.session ? "Untitled conversation" : item.id));
   if (item.intent) element("div", details, item.intent, "reason");
   if (!item.session) {
     const began = item.started || item.requested;
     const timed = active(item) || item.ended;
     if (timed) {
-      const elapsed = minutes(began, item.ended || data.read_at);
+      const elapsed = display[item.uid].elapsed;
       const total = element("div", details, null, "total");
       element("b", total, elapsed + " min", "big running");
       element("span", total, item.expected_minutes ? "of " + item.expected_minutes + " expected" : "No estimate", "muted");
@@ -243,8 +210,8 @@ function workPanel(item) {
     }
     const line = element("ol", details);
     timeline(line, "Given to " + item.account, date(item.requested), "past");
-    timeline(line, item.ended ? "Started" : runState(item), item.started ? date(item.started) : "Not started", item.ended ? "past" : "current");
-    if (item.ended) timeline(line, runState(item), date(item.ended), "past");
+    timeline(line, item.ended ? "Started" : display[item.uid].state, item.started ? date(item.started) : "Not started", item.ended ? "past" : "current");
+    if (item.ended) timeline(line, display[item.uid].state, date(item.ended), "past");
     if (timed && item.expected_minutes) timeline(line, "Expected end", date(Date.parse(began) + item.expected_minutes * 60000), "");
   }
   const facts = element("div", details, null, "facts");
@@ -319,6 +286,10 @@ function taskRows(parent, milestone, selected, open) {
   }
 }
 
+function milestoneState(milestone, done, total) {
+  return milestone.status === "active" && total ? done + " of " + total : milestone.status;
+}
+
 function goalPanel(goal, goals) {
   const milestones = goal.milestones || [];
   const now = current(milestones);
@@ -334,8 +305,8 @@ function goalPanel(goal, goals) {
   for (const name of done) timeline(line, name, "done", "past");
   if (now) {
     const tasks = now.tasks || [];
-    const status = now.status === "active" && tasks.length ? tasks.filter(t => t.status === "done").length + " of " + tasks.length : now.status;
-    taskRows(timeline(line, now.title, status, "current"), now);
+    const status = milestoneState(now, tasks.filter(t => t.status === "done").length, tasks.length);
+    taskRows(timeline(line, now.title, status, "current", now.status === "waiting" ? "owner" : "running"), now);
   }
   later.forEach((m, i) => timeline(line, m.title, m.status === "planned" ? i ? "later" : "next" : m.status, ""));
   for (const other of goals) {
@@ -361,7 +332,7 @@ function milestoneWidgets(parent, roadmap) {
   const render = () => goalPanel(goal, goals);
   if (now) {
     const tasks = now.tasks || [], done = tasks.filter(t => t.status === "done").length;
-    const card = widget(parent, "milestone", now.title + " · " + done + " of " + tasks.length + " done", render);
+    const card = widget(parent, "milestone", now.title + " · " + milestoneState(now, done, tasks.length), render);
     progress(card, done, tasks.length);
     taskRows(card, now, null, render);
   }
@@ -474,12 +445,23 @@ function allWork() {
     const open = button(card, "card:" + id, null, () => choose(id));
     const line = split(open, group.name, mail?.length ? count(mail.length, "letter") : "", "owner", true);
     line.firstChild.className = "group " + (group.path ? "project" : "guardian");
-    if (group.path) element("span", open, heading(group), "muted");
-    workRows(card, items, id);
+    if (group.path) {
+      element("span", open, heading(group), "muted");
+      if (group.under_work) element("span", open, "Under work", "running");
+    }
+    workRows(card, items, id, false, true);
   }
   const none = work.filter(item => !item.projects.length);
-  if (none.length && by === "project") workRows(widget(right, "none", "No project", () => workList("No project", none)), none, "none");
-  if (quiet.length) element("section", right, (known && letters ? "Quiet · " : "Not known · ") + quiet.join(", "), "muted");
+  const loose = (letters || []).filter(letter => !projectById(letter.project));
+  if ((none.length || loose.length) && by === "project") {
+    const card = widget(right, "none", "No project", () => {
+      if (none.length) workList("No project", none);
+      if (loose.length) inboxPanel("No project", loose);
+    });
+    if (none.length) workRows(card, none, "none", false, true);
+    for (const letter of loose) split(opener(card, "loose:" + letter.id, null, () => inboxPanel("No project", [letter]), "row"), "Letter", "needs you", "owner");
+  }
+  if (quiet.length) element("section", right, (known ? "Quiet · " : "Not known · ") + quiet.join(", "), "muted");
   if (!data.projects.length && by === "project") element("div", left, "No projects yet. A project appears when a Guardian has read its whole context or works on it.", "muted");
   if (!work.length && known) element("div", left, "Nothing is running.", "muted");
 }
@@ -597,10 +579,11 @@ async function read() {
     const answer = await reply.json();
     if (opening !== attempt || changed) return;
     setStatus("");
-    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16)});
+    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    known = !data.problems.some(p => p.about === "runs" || p.about === "sessions");
+    known = answer.display.known;
+    display = answer.display.work;
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

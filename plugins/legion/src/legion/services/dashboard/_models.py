@@ -85,6 +85,7 @@ class ProjectDetails(BaseModel):
     backlog_items: list[DashboardBacklogItem]
     done_milestones: list[str]
     history_problems: list[str]
+    backlog_problems: list[str] = Field(default_factory=list, exclude=True)
 
 
 class Dashboard(BaseModel):
@@ -95,5 +96,6 @@ class Dashboard(BaseModel):
     runs: list[DashboardRun] | None
     problems: list[DashboardProblem]
     known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.
+    letter_previews: dict[str, str] = Field(default_factory=dict, exclude=True)
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)
