@@ -54,7 +54,7 @@ Read `ok` first. On success, `data` holds the result and `error` is null. On fai
 
 | Command | `data` in the JSON answer |
 | --- | --- |
-| `legion status [--json]` | Returns `legion`, `accounts`, `workers` and `issues`. `legion` has the installed version, service state, start time and running version, Post availability, knowledge and the Legion folder. Each issue has `code`, `item`, `message` and `fix`. Exit 0 means the report was built. See [Status issues](#status-issues). |
+| `legion status [--json]` | Returns `legion`, `accounts`, `channels`, `containers`, `workers` and `issues`. `legion` has the installed version, service state, start time and running version, Post availability, knowledge and the Legion folder. Each issue has `code`, `item`, `message` and `fix`. Exit 0 means the report was built. See [Status issues](#status-issues). |
 | `legion mcp status -p view takeover [-p repo <path>]` | Takeover brief with operational state and local account limits. Requires a Guardian launch receipt. Limit-check progress goes to stderr. See [Takeover brief](#takeover-brief). |
 | `legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` | One metadata check per selected account, over SSH for remote accounts. Bare text selects all configured accounts and displays a quota table grouped by subscription with local reset times and a read-time legend. Shared accounts start on the reset row and share the quota values. A block without a reading shows `unknown`. The default table uses colour in terminals that support it unless `NO_COLOR` or `--no-color` is set. `--width` sets the table width. Reset countdowns stay with their quota window in tight and stacked output. Very narrow output stacks aligned fields and shows account messages on their own lines. `--details` shows all windows with resets rounded to the nearest minute in UTC. JSON reads require explicit IDs when accounts exist and return an array of snapshots with `account`, `tool`, `running`, `pool` and `plan`. JSON preserves exact ISO reset timestamps and ignores drawing options. A bare read with no accounts returns an empty array in JSON or a hint in text. Defined by the [limits model](plugins/legion/src/legion/services/limits/__init__.py). |
 | `legion goals list [--all] [--json]` | [Goal list](plugins/legion/schemas/goal-list.schema.json) |
@@ -124,6 +124,8 @@ Python callers use `legion.services.post.letters` and `legion.services.post.chan
 
 The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The interactive page reads the report on open, on F5 or Refresh, and after an issue action. The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
 
+`channels` lists `id`, `name`, `kind` and a display `state`. Use the issue code to detect faults. When live state is unavailable, saved channels show `Unknown`. `containers` is null when no configured account uses a local container. Otherwise its `state` is `running` or `not running`.
+
 An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
 
 | Code | Meaning |
@@ -137,6 +139,8 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `post.unavailable` | The service is running and reports Post unavailable. |
 | `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. |
 | `account.signed_out` | The account is missing its sign-in file and Legion knows the account needs sign-in. |
+| `channel.connection` | The Post channel needs attention. `item` is the channel ID. Open the channel's page in the console. |
+| `container.engine_unavailable` | The local container engine did not pass the startup check. A person starts the engine and checks access. |
 | `worker.needs_deploy` | The SSH worker has no recorded operating system, or its recorded release is older than the installed release. |
 
 

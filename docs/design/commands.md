@@ -67,7 +67,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare read with no accounts returns an empty array. |
+| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare limits read with no accounts returns an empty array. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
@@ -298,11 +298,9 @@ way, so learning one teaches the rest.
 Commands use the explicit `--home` when given, then `LEGION_HOME`, then
 the login home.
 
-`account list` and `channel list` show what `status` already knows: the
-registered accounts with tool, placement and plugin version, and the
-channel bindings with kind, Guardian and supported tools. They start no
-CLI, open no SSH connection and read no quota or sign-in state; `limits`,
-`account signin` and `channel check` do that.
+`account list` lists registered accounts with tool, placement and plugin
+version. `channel list` shows channel bindings with kind, Guardian and
+supported tools. Status shows the connection state of channels in Post.
 
 ### What is hidden and why it still exists
 
@@ -344,35 +342,6 @@ the shared drawing engine. The text fits the terminal or a chosen `--width`.
 | Status shows each problem and its fix beside the affected item. | See below. |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
-
-```text
-$ legion status
-Accounts ────────
-Account   Tool    Placement  Details                         Folder
-claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
-claude-b  claude  container  login file present
-codex-a   codex   local      legion 0.48.1                   ~/.codex-a
-
-Channels ────────
-Channel      Kind      Guardian    Supports
-my-telegram  telegram  guardian-a  claude, codex
-
-Guardians ────────
-Guardian    Session  Folder       Last activity
-guardian-a  a1b2     ~/my-project  active 2 min ago
-
-Knowledge          on
-Repository         Private
-Newest tag         none
-Handoff            saved
-Strategy           no current work
-Backlog            0
-
-Problems ────────
-project.json is reached through a link.
-Fix: Replace the linked file or folder with a real copy at the same path.
-1 problem found.
-```
 
 ```text
 $ legion account list
@@ -421,15 +390,18 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 
-Status reports the health of Legion, its accounts and SSH workers. It checks
+Status reports the health of Legion, its accounts, channel connections, the
+local container engine and SSH workers. It checks
 the home settings and Guardian records. It compares recorded worker releases with
 the installed release without an SSH connection. Status reads local sign-in file
 presence when the tool supports it. Unknown sign-in state is informational.
+The [Status page](visual-identity.md#status) shows channel states from the service
+and checks the engine only when a configured account uses a local container.
 
 `legion status --json` and the MCP overview give the same report. Read
 `data.issues` for each problem and fix. Status exits 0 when it builds the
 report. The Status page places fixes beside the affected row. Press F5 or choose Refresh to read it again. Text prints
-the fix command below the row. A fresh home gets first-account guidance.
+the fix command or repair instructions below the row. A fresh home gets first-account guidance.
 Fix commands and guidance include `--home` when needed to target the selected home.
 
 The takeover brief reads repository and project facts, dispatches and

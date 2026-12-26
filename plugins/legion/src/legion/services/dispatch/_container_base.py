@@ -35,15 +35,15 @@ def docker_client_environment() -> dict[str, str]:
 
 
 class BaseEngine:
-    def __init__(self, *, endpoint: str | None = None) -> None:
+    def __init__(self, *, endpoint: str | None = None, timeout: int | None = None) -> None:
         self.docker = _contained.required_program("docker")
         env = docker_client_environment()
-        self.endpoint = _contained.selected_local_endpoint(self.docker, env=env) if endpoint is None else endpoint
+        self.endpoint = _contained.selected_local_endpoint(self.docker, env=env, timeout=timeout) if endpoint is None else endpoint
         if not self.endpoint.isprintable():
             raise SecurityError(_ENGINE_UNAVAILABLE)
         env.pop("DOCKER_CONTEXT", None)
         self.env = {**env, "DOCKER_HOST": self.endpoint}
-        result = self.run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}")
+        result = self.run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}", timeout=timeout)
         info = result.output.split() if result.exit_code == 0 else []
         if info and info[0] == "windows":
             raise SecurityError("Docker is running Windows containers; switch Docker Desktop to Linux containers.")

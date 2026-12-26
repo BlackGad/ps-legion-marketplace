@@ -9,7 +9,7 @@ from legion.services.post._channel_errors import (
     problem,
 )
 from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
-from legion.services.post._channel_overview import ChannelOverview
+from legion.services.post._channel_overview import CHANNEL_STATES, ChannelHealth, ChannelOverview, channel_health, offline_channels
 from legion.services.post._channels import Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History
@@ -78,6 +78,10 @@ __all__ = [
     "ChannelChange",
     "ChannelEnds",
     "ChannelOverview",
+    "ChannelHealth",
+    "CHANNEL_STATES",
+    "channel_health",
+    "offline_channels",
     "CLEANUP_WARNING",
     "COMMAND_PATTERN",
     "Ends",

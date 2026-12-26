@@ -195,7 +195,7 @@ left, and when it resets · ! below 25%
 **Built.** Status is mechanical data about Legion: whether it is healthy on this computer. Runs, goals and the backlog are logical work and do not belong here. The [dashboard](dashboard.md) shows them.
 
 ```text
-Status / 2 problems ───────────────────────────────────────────────────
+Status / 4 problems ───────────────────────────────────────────────────
 
 Legion ────────────────────────────────────────────────────────────────
   Version         0.55.0
@@ -211,6 +211,15 @@ Accounts ───────────────────────�
   ● codex-box       container       Unknown  Ready
   ● claude-remote   build-box       0.54.0   Unknown
 
+Channels ──────────────────────────────────────────────────────────────
+  Channel           Kind            State
+  Quill             own-program     Key expired    Open channel
+  Lantern           lantern         Connected
+
+Containers ────────────────────────────────────────────────────────────
+  Container         State
+  Engine            Not running     Show details
+
 Workers ───────────────────────────────────────────────────────────────
   Worker            System          Legion   State
   build-box         Linux           0.54.0   Older version  Update
@@ -225,6 +234,8 @@ Workers ────────────────────────
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
 - A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
+- Channels appears below Accounts when Post has channels. If the service is stopped, their state is Unknown and only the service adds a problem. A channel that is connecting, waiting for its first program call or installing packages adds no problem.
+- Containers appears when an account uses a local container. It has one row for the engine.
 - Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".

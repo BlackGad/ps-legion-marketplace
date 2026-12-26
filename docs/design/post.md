@@ -934,6 +934,8 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
+The service status includes each channel's ID, name, kind and connection state. It uses the connection words from Channels and a general failure message for provider details. When live state is unavailable, Status reads the saved channel identities and shows Unknown.
+
 These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |

@@ -6,7 +6,7 @@ from legion.cli._command_context import command_stores, owner_hint, select_home
 from legion.cli._report_command import report_options, show_report
 
 
-@click.command("status", help="Check the health of Legion, accounts and workers")
+@click.command("status", help="Check the health of Legion, accounts, channels, the container engine and workers")
 @report_options("Print the typed status report as JSON.")
 def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.reports._status import StatusReport

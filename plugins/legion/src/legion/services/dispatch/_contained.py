@@ -104,13 +104,13 @@ def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str]
     return result
 
 
-def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None) -> str:
+def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None, timeout: int | None = None) -> str:
     env = _container_base.docker_client_environment() if env is None else env
     endpoint = env.get("DOCKER_HOST")
     if endpoint and env.get("DOCKER_CONTEXT"):
         raise SecurityError("DOCKER_HOST and DOCKER_CONTEXT are both set; keep one so the Docker engine is unambiguous")
     if not endpoint:
-        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], env=env)
+        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], CHECK_SECONDS if timeout is None else timeout, env=env)
         if result.exit_code or not result.output.strip():
             raise SecurityError("Docker could not resolve the selected context; select a working local context or set DOCKER_HOST to its local socket")
         endpoint = result.output.strip()

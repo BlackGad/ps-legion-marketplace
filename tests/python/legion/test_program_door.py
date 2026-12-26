@@ -96,16 +96,21 @@ def door(tmp_path: Path, clock: list[float]) -> Iterator[tuple[TestClient, FastA
         yield owner, app, store
 
 
-def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI, PostServices]) -> None:
+def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI, PostServices], clock: list[float]) -> None:
     owner, _, _ = door
     key = create(owner, _SETTINGS_SIMPLE)
     access = auth(key)
     assert owner.get(_OWNER).json()[0]["state"] == "waiting"
+    assert owner.get("/status").json()["channels"][0]["state"] == "Waiting for the program"
     refused = owner.get("/channel")
     assert refused.status_code == 401
     assert refused.json() == {"code": "unauthorized", "detail": "Use the current program key"}
     assert owner.get("/channel", headers=access).json()["id"] == "bridge"
     assert owner.get(_OWNER).json()[0]["state"] == "connected"
+    health = owner.get("/status")
+    assert health.json()["channels"][0]["state"] == "Connected"
+    if key in health.text:
+        pytest.fail("the status response includes the program key")
     assert owner.get(_OWNER, headers=access).status_code == 403
     assert key not in owner.get(_OWNER).text
     assert switch(owner, "modes", "topics", on=True) == 204
@@ -122,6 +127,9 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     assert owner.request("DELETE", f"{_OWNER}/bridge", json={"ends": []}).status_code == 204
     assert owner.get("/channel", headers=new_access).status_code == 401
     assert owner.get("/channel", headers=other).status_code == 200
+    create(owner, _SETTINGS_SIMPLE, "quill")
+    clock[0] += 600
+    assert [channel["state"] for channel in owner.get("/status").json()["channels"]] == ["Connected", "Key expired"]
 
 
 def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_path: Path) -> None:
