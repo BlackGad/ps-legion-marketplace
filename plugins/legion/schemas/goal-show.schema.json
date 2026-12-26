@@ -28,6 +28,10 @@
         },
         "why": {
           "type": "string"
+        },
+        "parent": {
+          "default": "",
+          "type": "string"
         }
       },
       "required": [

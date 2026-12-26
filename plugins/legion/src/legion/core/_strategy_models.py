@@ -150,6 +150,7 @@ class ClosedItem(_Model):
     date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
     outcome: str
     why: str
+    parent: str = ""
 
 
 # Reads of a tracked repository also say the tag of each state file read (`none`: the file does not exist) and whether

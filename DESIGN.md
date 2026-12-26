@@ -68,7 +68,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |
-| `services/dashboard/` | Reads the open runs and conversations, all Guardians and the projects without a lock. The service puts back letters taken by deleted sessions when it lists the Inbox. The dashboard report supplies the same rows to the terminal, browser and command. [Dashboard design](docs/design/dashboard.md) |
+| `services/dashboard/` | Reads the open runs and conversations, all Guardians and the projects without a lock. The service puts back letters taken by deleted sessions when it lists the Inbox. The browser draws widgets and detail panels from the dashboard command’s JSON report without letter text. [Dashboard design](docs/design/dashboard.md) |
 | `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.

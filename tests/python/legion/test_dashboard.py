@@ -50,7 +50,7 @@ from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._report import ReportError
 from legion.services.dashboard._models import Dashboard, DashboardProject
-from legion.services.post.letters import InboxListing, PostError
+from legion.services.post.letters import InboxListing, InboxReason, PostError
 from legion.services.sessions._reads import Reads
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
@@ -132,6 +132,7 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     shop = tmp_path / "shop"
     write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Card form", "active", None), ("2", "Receipts", "planned", None)])
     write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", item("20260501-100200-c001", "Gift cards", "open", origin="owner", reason="later"))
+    write_json(shop / ".legion/state/backlog/20260501-100200-c002.json", item("20260501-100200-c002", "Coupons", "planned", origin="owner", reason="next"))
     place.run("form-2", "stone", shop, None, state="failed", task_key=f"{MILESTONE}/1")
 
     source = report(place, project=shop)
@@ -147,12 +148,59 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     text = "\n".join(now)
     assert "Which card brands do we accept?" in text
     assert "Waiting 2 days" in text
-    assert "1 open item" in text
+    assert "2 open items" in text
     assert "Compare three hosts" not in text
     details = source.read().data.project
     assert details is not None
-    assert details.backlog == 1
+    assert details.backlog == 2
+    assert [entry.model_dump() for entry in details.backlog_items] == [
+        {"id": "20260501-100200-c001", "title": "Gift cards", "status": "open", "reason": "later"},
+        {"id": "20260501-100200-c002", "title": "Coupons", "status": "planned", "reason": "next"},
+    ]
+    assert details.done_milestones == []
     assert [letter.first_line for letter in details.letters or []] == ["Which card brands do we accept?"]
+
+
+def test_taken_letter_names_the_guardian(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.letter(place.root / "shop", "Question")
+    row = place.letters[0]
+    row.taken_guardian = "river"
+    row.attention = InboxReason(kind="taken", detail="last active yesterday")
+    row.reason = row.attention.text("river")
+    letters = read(place).letters
+    assert letters
+    assert letters[0].reason == "Taken by River, last active yesterday"
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, closed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    shop = tmp_path / "shop"
+    source = report(drawn_home(tmp_path), project=shop)
+    history = shop / ".legion/state/history"
+    history.mkdir(exist_ok=True)
+    (history / "goals-2026.md").write_text(
+        "| id | kind | title | parent | date | outcome | why | link |\n"
+        "| a | milestone | Catalogue | Open the spring shop | 2026-01-01 | done | private | - |\n"
+        "| b | milestone | Another | Other | 2026-01-02 | done | private | - |\n"
+        "| damaged |\n",
+        encoding="utf-8",
+    )
+    details = source.read().data.project
+    assert details is not None
+    assert details.done_milestones == ["Catalogue"]
+    assert "private" not in details.model_dump_json()
+    assert "line 4" in details.history_problems[0]
+    second = "20260501-100300-a002"
+    if closed:
+        (history / "goals-2025.md").write_text("| c | goal | Open the spring shop | - | 2025-12-01 | done | private | - |\n", encoding="utf-8")
+    else:
+        write_json(shop / f".legion/state/goals/{second}/goal.json", item(second, "Open the spring shop", "planned"))
+    ambiguous = source.read().data.project
+    assert ambiguous is not None
+    assert ambiguous.done_milestones == []
+    assert "not known" in ambiguous.history_problems[0]
 
 
 def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -521,6 +569,7 @@ def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, wor
     assert lines[next(index for index, line in enumerate(lines) if line.startswith("Inbox")) + 1] == words
     data = page.read().data
     assert data.projects[0].letters is None
+    assert data.letters is None
     assert (START_HINT in str(data.problems[0].fix)) == (words == "Not available, the Legion service is stopped")
 
 
@@ -836,9 +885,10 @@ def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardH
     command = ["--home", str(place.home), "dashboard", "--browser"]
     project_id = read(place).projects[0].id
     for options, selection in (
-        ([], {"by": ["guardian"]}),
+        ([], {"by": ["project"]}),
+        (["--by", "guardian"], {"by": ["guardian"]}),
         (["--by", "project"], {"by": ["project"]}),
-        (["--project", str(project)], {"by": ["guardian"], "project": [project_id]}),
+        (["--project", str(project)], {"by": ["project"], "project": [project_id]}),
     ):
         assert run([*command, *options]) == 0
         url = urlsplit(opener.call_args.args[0])

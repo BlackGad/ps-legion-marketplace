@@ -971,7 +971,7 @@ def test_close_task_archives_only_that_task(plain: Path, number: str, status: st
     assert rows[-1] == f"| {number} | task | {task['title']} | Publish guide | {date} | {status} | request settled | - |"
     goals = goals_list(plain, True)
     assert goals.problems == []
-    assert {"id": number, "kind": "task", "title": task["title"], "date": date, "outcome": status, "why": "request settled"} in [row.model_dump() for row in goals.closed]
+    assert {"id": number, "kind": "task", "title": task["title"], "date": date, "outcome": status, "why": "request settled", "parent": "Publish guide"} in [row.model_dump() for row in goals.closed]
 
 
 @pytest.mark.parametrize(("milestone", "number", "status"), [(REVIEW, "1", "planned"), (DOCS, "2", "active"), (DOCS, "3", "waiting")])

@@ -173,16 +173,17 @@ flowchart LR
 | Text, once | `legion dashboard`, with `--by project` for the second view or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
 | JSON, once | The same command with `--json` |
 | One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
-| Live in a browser | `legion dashboard --browser`. Add `--by project` or `--project <folder>` to choose the opening view. Use `--json` and `--html` separately |
+| Live in a browser | `legion dashboard --browser`. Add `--by guardian` or `--project <folder>` to choose the opening view. Use `--json` and `--html` separately |
 
-JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters` and the number of `backlog` items of that project. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
+JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The ID starts with the UTC date. `done_milestones` lists archived titles for the current goal. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
 ```json
 {
   "read_at": "2026-05-04T10:12:00Z",
   "guardians": [{"id": "river", "name": "River", "conversations": [{"id": "5f0c", "session": "7c1e", "title": "Payment page", "account": "claude-a", "last_activity": "2026-05-04T10:11:48Z", "projects": ["/work/shop"]}]}],
   "projects": [{"id": "shop-1a2b3c4d5e6f", "path": "/work/shop", "name": "shop", "under_work": true, "goal": "Open the spring shop", "milestone": "Payment", "letters": 1}],
-  "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "review": false, "state": "running", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
+  "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "review": false, "state": "running", "requested": "2026-05-04T09:59:00Z", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
+  "letters": [{"id": "00000000000000000000000000000000", "project": "shop-1a2b3c4d5e6f", "guardian": null, "sender": "Stone", "saved_at": 1777881600.0, "reason": "Waiting 2 days"}],
   "problems": []
 }
 ```
@@ -207,13 +208,13 @@ sequenceDiagram
     S-->>C: an opening code
     C->>B: open the page, with the opening code after #
     B->>S: GET /dashboard, without any key
-    S-->>B: an empty page with a small script
+    S-->>B: the page with its style and script
     B->>B: clear the fragment
     B->>S: GET /dashboard/key, with the opening code in a header
     S-->>B: the view key
     loop while the tab is visible
-        B->>S: GET /dashboard/view, with the view key, the view and the project ID
-        S-->>B: HTML and read time, or 202 while busy
+        B->>S: GET /dashboard/view, with the view key and optional project ID
+        S-->>B: JSON and read time, or 202 while busy
         B->>B: pause before the next read
     end
 ```
@@ -224,11 +225,15 @@ sequenceDiagram
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
 - The service checks `Host` and `Origin` on all four routes. Only the empty page needs no key or code.
-- The browser sends which view is open and, for one project, its ID from the last answer. The service looks this ID up in its own list and accepts no path.
-- The service draws the HTML, and the renderer escapes every value. The script replaces the view when the HTML differs and keeps the scroll position and the focused project link if it is still present. The page may load nothing from elsewhere and may not stand inside another page.
-- The By project or By Guardian button switches groups. A project link keeps the project colour and is underlined on hover or keyboard focus. Back returns to the previous group.
+- The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
+- The service returns the command's JSON answer without `project.letters`. Only the top-level `letters` summaries carry letter details. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
+- All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
+- The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
+- Choose a project for Now, Inbox, current tasks, next milestones and backlog. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus. Esc again goes back to All work.
+- The goal panel follows milestones from done to later with current tasks visible and other goals folded. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
+- An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll. The milestone widget follows the current milestone. A missing row closes its panel with an explanation. Only a missing project or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
-- The browser shows why each letter needs attention and leaves its first line in the terminal.
+- Partial readings count the work found and flag the problem above. Empty counts for uncertain work say Not known.
 - After a reload or a refused opening code or view key, the page asks the owner to run the command again. Each request has a 15-second limit. If the service stops answering, the page marks the last view out of date and asks the owner to run the command again.
 
 ## Empty and broken
@@ -249,6 +254,6 @@ sequenceDiagram
 
 - Starting, stopping, collecting or closing a run. The owner asks a Guardian.
 - Limits, sign-ins, workers and versions. They have their own pages.
-- Pull requests and checks of a code host, history and charts.
+- Pull requests and checks of a code host, run history and charts.
 - The text of a task, the report and the output of a member.
 - Access from another computer or a phone.

@@ -45,7 +45,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 **Built.** The saved HTML page is the drawing of the terminal with its colours. It is 100 columns wide unless `--width` is given, and `--no-color` takes the colours away.
 
-**Built.** The live browser dashboard uses the same drawing with the full width of its rows. The renderer uses the row choices to link to projects.
+**Built.** The live browser dashboard draws widgets from the JSON report. Only the single HTML file uses the terminal drawing.
 
 ### When data changes
 

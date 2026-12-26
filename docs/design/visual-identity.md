@@ -248,7 +248,7 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Built.** The terminal page, browser page and `legion dashboard` share the report rows. [The terminal drawings](dashboard.md#two-views-of-the-same-facts) show the pointer and keys for both views. The browser keeps the colours for dark and uses buttons and project links. Project links keep their project colour and gain an underline on hover or keyboard focus.
+**Built.** The terminal page and `legion dashboard` share the report rows. The live browser page draws widgets from the report’s JSON. [The terminal drawings](dashboard.md#two-views-of-the-same-facts) show the pointer and keys for both views. The browser uses dark cards, orange letter counts and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan with `■`. Quiet is muted and has no mark.
 - The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.

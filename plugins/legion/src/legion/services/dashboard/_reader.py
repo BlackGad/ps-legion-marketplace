@@ -8,7 +8,9 @@ from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
 from legion.services.dashboard._models import (
     Dashboard,
+    DashboardBacklogItem,
     DashboardConversation,
+    DashboardLetter,
     DashboardGuardian,
     DashboardProblem,
     DashboardProject,
@@ -25,7 +27,12 @@ from legion.services.sessions._open_conversations import open_conversations
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session import RECENT
 from legion.services.stores import Stores
-from legion.services.strategy._read import backlog_list, goals_list, headings
+from legion.services.strategy._read import (
+    backlog_list,
+    done_milestones,
+    goals_list,
+    headings,
+)
 
 
 class DashboardReader:
@@ -44,11 +51,30 @@ class DashboardReader:
         known = not self.problems
         self._find_projects(runs or [], [item for items in conversations.values() for item in items])
         guardians = self._guardians(conversations, runs or [])
-        letters = self._letters()
+        inbox = self._letters()
+        letters: dict[str, list[InboxRow]] | None = None
+        summaries = None
+        if inbox is not None:
+            names = {guardian.id: guardian.name for guardian in guardians}
+            letters = defaultdict(list)
+            summaries = []
+            for row in inbox.letters:
+                project = repo_key(row.destination.repository) if row.destination.repository else None
+                if project:
+                    letters[project].append(row)
+                sender = row.source_name or row.topic_name or ""
+                if row.source and row.source.guardian:
+                    sender = names.get(row.source.guardian, row.source.guardian)
+                elif row.source and row.source.repository:
+                    sender = row.source.repository.name
+                reason = row.reason
+                if row.attention and row.attention.kind == "taken" and row.taken_guardian:
+                    reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
+                summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
         projects = self._projects(guardians, runs or [], letters, known=known)
         key = self._selected_id(selected) if selected is not None else project_id
         details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
-        return Dashboard(read_at=self.now, guardians=guardians, projects=projects, runs=runs, problems=self.problems, known=known, project=details)
+        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details)
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
         problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix)
@@ -158,14 +184,9 @@ class DashboardReader:
         order = sorted(names.keys() | newest.keys() | damaged, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
         return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier), conversations=conversations.get(identifier, [])) for identifier in order]
 
-    def _letters(self) -> dict[str, list[InboxRow]] | None:
-        # The letters of each project by its ID.
-        found: dict[str, list[InboxRow]] = defaultdict(list)
+    def _letters(self) -> InboxListing | None:
         try:
-            for row in self.letters().letters:
-                if row.destination.repository:
-                    found[repo_key(row.destination.repository)].append(row)
-            return found
+            return self.letters()
         except PostError as error:
             # A refusal has its own class. It is an answer, so the service is not stopped.
             stopped = error.code == "unavailable" and type(error) is PostError
@@ -212,4 +233,14 @@ class DashboardReader:
         roadmap, backlog = goals_list(path), backlog_list(path)
         for problem in [*roadmap.problems, *backlog.problems]:
             self._problem("project", problem, key)
-        return ProjectDetails(id=key, roadmap=roadmap, letters=letters[key] if letters is not None else None, backlog=len(backlog.items))
+        problems: list[str] = []
+        done = done_milestones(path, roadmap, problems)
+        return ProjectDetails(
+            id=key,
+            roadmap=roadmap,
+            letters=letters[key] if letters is not None else None,
+            backlog=len(backlog.items),
+            backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
+            done_milestones=done,
+            history_problems=problems,
+        )
