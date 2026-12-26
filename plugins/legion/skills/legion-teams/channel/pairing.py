@@ -1,11 +1,10 @@
 import asyncio
 import hashlib
-import re
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from .client import ChannelError, Client, KeyRefusedError
-from .message import NEW_POST, reason
+from .message import NEW_POST, new_post, reason, without_mentions
 
 Call = Callable[[str, dict], Awaitable[str]]
 
@@ -30,13 +29,11 @@ async def pair(client: Client, call: Call) -> dict:
     await call("wait", {"text": "Waiting for the code…"})
     while not client.lost.is_set():
         post = await client.posts.get()
-        text = post.get("text", "")
-        for entity in post.get("entities", []):
-            if entity.get("type") == "mention" and re.fullmatch(r"<at>[^<]*</at>", entity.get("text", "")):
-                text = text.replace(entity["text"], "")
-        if "".join(text.split()) != expected:
+        if "".join(without_mentions(post, pairing=True).split()) != expected:
             continue
         try:
+            if not new_post(post):
+                raise ChannelError(NEW_POST)
             if problem := reason(post, client.keys["tenant_id"]):
                 raise ChannelError(problem)
             author, source = post["from"], post["channelData"]

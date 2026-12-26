@@ -21,7 +21,7 @@ Each named topic uses a standard channel. There is no command menu.
 | --- | --- |
 | `topic_add` | Return the saved channel ID, reuse a free standard channel with the same name or create one. Save its ID before answering so a retry can find it |
 | `topic_update` | Rename the channel by its saved ID |
-| `topic_delete` | Leave the channel and its posts in Teams. Further messages there get “Nobody reads this topic.” |
+| `topic_delete` | Free the channel for reuse and leave its posts in Teams. Until another topic uses it, live messages there get “Nobody reads this topic.” |
 | `mode_update` | Acknowledge without changing Teams |
 
 Names lose forbidden characters and fit 50 characters. An empty name becomes “Topic”.
@@ -41,7 +41,8 @@ Only the paired writer in the paired team can bring a letter. Plain words can co
 Quotes and text of uncertain origin count as information. An edit gets “Send it as a new message.”
 The bot asks for text instead of attachments. Unknown channels get the same answer as deleted topics.
 
-Socket Mode does not replay missed messages. After opening, the program reads recent history for General and its topic channels.
+Socket Mode does not replay missed messages. The first connection starts with an empty history. On later starts and whenever Socket Mode renews or restores a connection, the program checks General and its topic channels for missed posts and replies.
+It combines renewals close together. A permanent loss of one region stops reading at once. Otherwise all regions have two minutes to be ready again.
 It pages from the last time saved for each channel and handles older messages first, ahead of new live traffic.
 
 The private `state.json` holds team and channel IDs, topic mappings, thread roots, the last Legion message per thread, recent message IDs and a time per channel. It holds no message text.

@@ -1,6 +1,7 @@
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from functools import partial
 from urllib.parse import quote
 
@@ -60,3 +61,28 @@ class Graph:
                 raise
         await asyncio.sleep(1)
         return await self.add(team, name, used, retry=False)
+
+    async def history(self, team: str, channel: str, since: float) -> list[dict]:
+        page = f"{GRAPH}{team}/channels/{quote(channel, safe='')}/messages?$top=50&$expand=replies"
+        messages = []
+        while page:
+            data = await self.call("GET", page, wait=30)
+            older = False
+            for root in data["value"]:
+                # Graph sorts whole chains by last modification. An old root can have a new reply on a continuation page.
+                chain = [root, *root.get("replies", [])]
+                more = root.get("replies@odata.nextLink")
+                while more:
+                    replies = await self.call("GET", more, wait=30)
+                    chain.extend(replies["value"])
+                    more = replies.get("@odata.nextLink")
+                recent = False
+                for item in chain:
+                    sent = item.get("lastEditedDateTime") or item["createdDateTime"]
+                    if datetime.fromisoformat(sent).timestamp() >= since:
+                        messages.append(item)
+                    if datetime.fromisoformat(item.get("lastModifiedDateTime") or sent).timestamp() >= since:
+                        recent = True
+                older |= not recent
+            page = None if older else data.get("@odata.nextLink")
+        return messages

@@ -82,7 +82,7 @@ class Sender:
                 result["retry_at"] = time.time() + delay
             return result
 
-    async def message(self, channel: str, root: str | None, text: str, ids: list[str]) -> None:
+    async def message(self, channel: str, root: str | None, text: str, ids: list[str], *, remember: bool = True) -> None:
         for piece in pieces(text):
             payload = self.client.models.MessageActivityInput(text=piece, text_format="plain")
             sent = await self.client.call(self.client.api.conversations.create_activity, thread(channel, root) if root else channel, payload, wait=30 if ids else None)
@@ -90,13 +90,15 @@ class Sender:
                 raise ValueError
             ids.append(sent.id)
             root = root or ids[-1]
-            with suppress(OSError):
-                self.storage.remember(channel, sent.id, root)
+            if remember:
+                with suppress(OSError):
+                    self.storage.remember(channel, sent.id, root)
 
     async def command(self, entry: dict) -> dict:
         kind = entry["command"]
         if kind == "topic_delete":
-            self.state.topics.pop(entry["topic"], None)
+            if channel := self.state.topics.pop(entry["topic"], None):
+                self.state.since.pop(channel, None)
             self.storage.save()
             return {"status": "done"}
         if kind == "mode_update":
@@ -108,6 +110,7 @@ class Sender:
                 used = {self.general, *self.state.topics.values()}
                 channel = await self.client.graph.add(self.state.team, entry["name"], used)
                 self.state.topics[topic] = channel
+                self.state.since[channel] = time.time()
             self.storage.save()
             return {"status": "done", "topic_id": channel}
         if kind == "topic_update" and channel:

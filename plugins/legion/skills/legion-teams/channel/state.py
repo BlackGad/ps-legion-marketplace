@@ -8,6 +8,14 @@ class State(BaseModel):
     team: str
     topics: dict[str, str] = {}
     roots: dict[str, str] = {}
+    last: dict[str, str] = {}
+    brought: dict[str, bool] = {}
+    since: dict[str, float] = {}
+
+    def remember(self, channel: str, message: str, root: str) -> None:
+        self.roots[f"{channel}/{message}"] = root
+        if len(self.roots) > 4096:
+            del self.roots[next(iter(self.roots))]
 
 
 class Storage:
@@ -18,10 +26,13 @@ class Storage:
             self.state = State(team=team)
 
     def remember(self, channel: str, message: str, root: str) -> None:
-        roots = self.state.roots
-        roots[f"{channel}/{message}"] = root
-        while len(roots) > 4096:
-            del roots[next(iter(roots))]
+        self.state.remember(channel, message, root)
+        last = self.state.last
+        key = f"{channel}/{root}"
+        last.pop(key, None)
+        last[key] = message
+        if len(last) > 4096:
+            del last[next(iter(last))]
         self.save()
 
     def save(self) -> None:

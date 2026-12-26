@@ -2,9 +2,11 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
 from .client import Client, detail
 from .pairing import credentials, pair
+from .reader import Reader
 from .sender import Sender
 from .state import Storage
 
@@ -32,8 +34,8 @@ class TeamsProgram:
                 frame = json.loads(line)
                 if "call" in frame:
                     self.start(self.answer(frame))
-                else:
-                    self.pending[frame["id"]].set_result(frame)
+                elif (pending := self.pending.get(frame["id"])) and not pending.done():
+                    pending.set_result(frame)
         finally:
             for task in self.tasks:
                 task.cancel()
@@ -41,15 +43,20 @@ class TeamsProgram:
             if self.client:
                 await self.client.close()
 
-    async def call(self, name: str, data: dict) -> str:
-        self.number += 1
-        number = self.number
-        future = self.pending[number] = asyncio.get_running_loop().create_future()
-        try:
-            self.send({"id": number, "call": name, "data": data})
-            return (await future)["result"]
-        finally:
-            self.pending.pop(number)
+    async def call(self, name: str, data: dict) -> Any:
+        while True:
+            self.number += 1
+            number = self.number
+            future = self.pending[number] = asyncio.get_running_loop().create_future()
+            try:
+                self.send({"id": number, "call": name, "data": data})
+                frame = await future
+                if name == "letter" and frame.get("error", {}).get("code") == "rate":
+                    await asyncio.sleep(1)
+                else:
+                    return frame["result"]
+            finally:
+                self.pending.pop(number)
 
     async def answer(self, frame: dict) -> None:
         reply = {"id": frame["id"]}
@@ -65,16 +72,22 @@ class TeamsProgram:
                         storage = Storage(Path(data["folder"]), data["place"])
                         general = await self.client.check_team(data["place"], data["writer"])
                         self.sender = Sender(self.client, storage, general)
+                        self.client.reading = True
                     await self.client.connect()
                 if name == "pair":
                     reply["result"] = await pair(self.client, self.call)
                 else:
                     reply["result"] = None
-                    self.start(self.watch(self.client))
+                    self.start(self.watch(self.client, Reader(self.sender, data["writer"], self.call)))
         except Exception as error:
             reply["error"] = detail(error)
         self.send(reply)
 
-    async def watch(self, client: Client) -> None:
-        await client.lost.wait()
+    async def watch(self, client: Client, reader: Reader) -> None:
+        reading = asyncio.create_task(reader.run())
+        try:
+            await client.lost.wait()
+        finally:
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
         await self.call("problem", detail(client.error))

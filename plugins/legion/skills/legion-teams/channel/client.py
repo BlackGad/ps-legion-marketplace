@@ -61,6 +61,9 @@ class Client:
         self.lost = asyncio.Event()
         self.error: Exception = ConnectionError()
         self.serving: asyncio.Task[None] | None = None
+        self.incoming: asyncio.Queue[tuple[dict, asyncio.Future[int]] | None] = asyncio.Queue()
+        self.renewed = False
+        self.reading = False
         self.posts: asyncio.Queue[dict] | None = None
 
     async def token(self, scope: str) -> Any:
@@ -105,16 +108,22 @@ class Client:
         general = await self.graph.primary(team)
         if channel is not None and channel != general:
             raise ChannelError(NEW_POST)
+        await self.members(general, writer)
+        return general
+
+    async def members(self, general: str, writer: str) -> None:
         page = await self.call(self.api.conversations.get_paged_members, general)
         if page.continuation_token or [member.aad_object_id for member in page.members] != [writer]:
             raise ChannelError("Use a private team where you are the only member.")
-        return general
 
     def connected(self, _event: Any) -> None:
         if self.socket.status == "ready":
             if self.deadline:
                 self.deadline.cancel()
                 self.deadline = None
+            if self.ready.is_set() and not self.renewed:
+                self.renewed = True
+                self.incoming.put_nowait(None)
             self.ready.set()
 
     def disconnected(self, event: Any) -> None:
@@ -147,7 +156,10 @@ class Client:
         if self.posts is not None and not self.lost.is_set() and self.posts.qsize() < 64:
             self.posts.put_nowait(event.body.model_dump(by_alias=True, exclude_none=True))
             return self.models.InvokeResponse()
-        # Reading starts here in the next part. Do not confirm delivery yet.
+        if self.reading and not self.lost.is_set():
+            done = asyncio.get_running_loop().create_future()
+            self.incoming.put_nowait((event.body.model_dump(by_alias=True, exclude_none=True), done))
+            return self.models.InvokeResponse(status=await asyncio.shield(done))
         return self.models.InvokeResponse(status=503)
 
     async def close(self) -> None:

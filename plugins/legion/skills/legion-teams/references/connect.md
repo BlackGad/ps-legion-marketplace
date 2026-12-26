@@ -86,7 +86,7 @@ Microsoft pages · [Developer Portal client secrets (Microsoft Q&A)](https://lea
 
 1. In Legion, open **Channels** and select the connection. Choose **Delete this channel**. Review the topics that will be lost before confirming. The team and its posts stay in Teams.
 2. In Teams, choose **Apps** → **Manage your apps**. Expand the app and choose **Remove** beside the team.
-3. To retire the bot, open **Tools** → **Bot management** in Developer Portal. On the bot's row, choose **…** → **Delete** and confirm. Remove the matching app under **Apps** too. [Bot removal screenshots](https://devblogs.dewiride.com/blog/how-to-delete-a-bot-in-the-teams-developer-portal)
+3. To retire the bot, open **Tools** → **Bot management** in Developer Portal. On the bot's row, choose **…** → **Delete** and confirm. Remove the matching app under **Apps** too. Check the bot ID before deleting it.
 4. In Entra, check **App registrations** for the bot's client ID. If its dedicated registration remains, open **Overview** → **Delete** and confirm. Ask your administrator if you cannot remove it.
 
 Microsoft pages · [Remove an app in Microsoft Teams](https://support.microsoft.com/en-us/teams/apps-service/remove-an-app-in-microsoft-teams) · [Remove a registered app](https://learn.microsoft.com/en-us/entra/identity-platform/howto-remove-app)
