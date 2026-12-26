@@ -126,7 +126,7 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
 
 def read_channel(path: Path) -> ChannelDescriptor | None:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "part" in data:
+    if isinstance(data, dict) and "program" in data:
         # A Post channel has no session binding in settings.
         return None
     channel = ChannelDescriptor.model_validate(data)

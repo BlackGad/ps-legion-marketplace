@@ -204,8 +204,7 @@ def bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Telegram:
     folder = tmp_path / "skills/legion-telegram"
     shutil.copytree(source, folder / "channel")
     (folder / "SKILL.md").write_text("Telegram")
-    design = (REPO / "docs/design/post.md").read_text(encoding="utf-8")
-    (folder / "channel.json").write_text(design.split("### A channel from a skill")[1].split(chr(96) * 3)[1].removeprefix("json"))
+    shutil.copyfile(source.parent / "channel.json", folder / "channel.json")
     memory_program(monkeypatch, lambda source, write: module.TelegramProgram(source.readline, write, server, server.wait).run())
     return server
 
