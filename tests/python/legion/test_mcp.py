@@ -126,8 +126,8 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
     assert schema["properties"]["action"]["enum"] == ["start", "progress", "collect", "close"]
     request = schema["$defs"]["Request"]
-    assert set(request["required"]) == {"id", "account", "mode", "brief", "report", "repo", "intent"}
-    assert set(request["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
+    assert set(request["required"]) == {"id", "account", "brief", "report", "intent"}
+    assert set(request["properties"]) == {"id", "account", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
     attachments = request["properties"]["attachments"]
     assert attachments["type"] == "array"
     assert attachments["items"]["type"] == "string"
