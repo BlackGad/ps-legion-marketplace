@@ -31,9 +31,9 @@ class PairPageFlow:
                 if page.step == "error":
                     raise PostError(page.text)
                 if page.step == "packages":
-                    view = View([title, Lines(["This channel needs these Python packages.", *page.packages])])
+                    view = View([title, Lines(["This channel needs these Python packages.", "uv also installs the packages that these need.", *page.packages])])
                     actions = [Action("yes", Cell("Yes"), lambda: True), Action("no", Cell("No"), lambda: False)]
-                    choice = Page(view, [ActionGroup(actions, "Install the packages?")], color=self.color).choose(first=False)
+                    choice = Page(view, [ActionGroup(actions, "Install the packages?")], color=self.color).choose(first=False, scroll_view=True)
                     if not choice or not choice():
                         return None
                     page = self.client.pair(action="install", session=page.session)

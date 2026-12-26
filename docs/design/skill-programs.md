@@ -47,16 +47,16 @@ The program imports nothing from Legion or from another skill. Without `dependen
 
 The program inherits only `SYSTEMROOT`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` when set. Running the folder as a program gives `__main__.py` no package for relative imports. To use them, add the folder's parent to `sys.path` and import the folder as a package, as Telegram does.
 
-The packages that a dependency brings along are chosen by `uv`, so their versions can differ between two computers.
+The version starts with a digit. `uv` checks the version and chooses the packages that each pin needs, so those extra versions can differ between computers.
 
 ## When Legion installs channel packages
 
 | Moment | What happens |
 | --- | --- |
 | Legion is installed or updated | Nothing |
-| The owner chooses a channel with packages under "Connect a channel" and its environment is missing | Legion names the packages and asks before asking for a key. Yes makes the environment and continues pairing. No ends pairing |
+| The owner chooses a channel with packages under "Connect a channel" and its environment is missing | The owner can scroll through the list before deciding. The page says that `uv` also installs the packages these need. Yes makes the environment and continues pairing. No ends pairing |
 | A connected channel starts or the owner changes its key, and the environment for the current list is missing | Legion makes it without a question. This also covers a skill that adds its first package |
-| The service starts | Before it starts a channel, it removes completed environments that no connected channel needs. If it cannot read saved channels, it removes nothing |
+| The service starts | It keeps ready environments that connected channels need. It removes unused environments and ones missing Python. If it cannot read saved channels, it removes nothing |
 
 While an environment is made, the page shows "Installing packages…" and other channels go on. If it fails, for example without internet, the owner sees the reason in one line:
 
@@ -65,9 +65,13 @@ While an environment is made, the page shows "Installing packages…" and other 
 
 ## The environment
 
-The environment is a folder `<home>/.legion/packages/<skill>/<fingerprint>`. The fingerprint has 12 characters and covers the package list, Python and the install arguments. Reordering the list keeps the same environment. Legion makes it under a short temporary name beside its final folder and renames it when it is complete. If two programs make the same one, the first complete one stays and both use it. Startup removes temporary folders only after a day and when their maker's process ID is gone.
+The environment is a folder `<home>/.legion/packages/<skill>/<fingerprint>`. The fingerprint has 12 characters and covers the package list, Python and the install arguments. Reordering the list keeps the same environment. Legion makes it under a short temporary name beside its final folder and renames it when it is complete. If two programs make the same one, the first complete one stays and both use it. Cleanup moves an environment under a temporary name before deleting it. If a file in use prevents the move, the environment stays whole. Startup removes leftover temporary folders after a day.
 
 Legion makes it with `uv venv --relocatable` and the Python that runs Legion. It looks for `uv` on the `PATH` and then in the folders that Legion's installer uses, because a program started at login can have a shorter `PATH`. Each uv command can take up to five minutes. Stopping the channel stops the install. Legion shows which step failed and discards raw uv diagnostics, which can contain package source credentials.
+
+Legion runs `uv` from `<home>/.legion/packages/<skill>`. `uv` uses its own settings to choose the package source, including user and system `uv.toml` files.
+
+To try the package list by hand, use the same Python version and uv settings as the service. From the skill's package folder, run `uv venv --python <legion-python> <test-env>` with a fresh test folder, then `uv pip install --python <test-env-python> -- 'example-package==1.0'`. Use the test environment's `Scripts/python.exe` on Windows or `bin/python` elsewhere. Put each pin from the manifest in its own quoted argument. Keep raw diagnostics private. On Windows, packages with very long file names can fail to install when long paths are disabled.
 
 ## The contract through the pipe
 

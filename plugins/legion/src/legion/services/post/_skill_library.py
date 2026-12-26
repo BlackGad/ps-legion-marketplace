@@ -8,12 +8,7 @@ from legion.services.post._clean_text import short_name
 from legion.services.post._topic_data import Capabilities, PostData
 
 _PACKAGE_NAME = r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?"
-_VERSION = (
-    r"v?(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*"
-    r"(?:[._-]?(?:a|b|c|rc|alpha|beta|pre|preview)[._-]?[0-9]*)?"
-    r"(?:-[0-9]+|[._-]?(?:post|rev|r)[._-]?[0-9]*)?"
-    r"(?:[._-]?dev[._-]?[0-9]*)?(?:\+[a-z0-9]+(?:[._-][a-z0-9]+)*)?"
-)
+_VERSION = r"[0-9][a-z0-9.!+_-]*"
 _DEPENDENCY = re.compile(rf"{_PACKAGE_NAME}(?:\[{_PACKAGE_NAME}\])?=={_VERSION}", re.ASCII | re.IGNORECASE)
 
 

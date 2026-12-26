@@ -585,7 +585,7 @@ Legion starts the skill's [program](skill-programs.md) with the Python of its pa
 
 ### Pairing
 
-If a new channel needs a package environment, Legion lists the packages and asks before the first provider step. Yes installs the packages and continues. No ends pairing. The skill decides the provider steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. During pairing the program can ask Legion to draw four kinds of steps:
+If a new channel needs a package environment, Legion shows a scrollable package list before the first provider step. Yes installs the packages and what they need. No ends pairing. The skill decides the provider steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. During pairing the program can ask Legion to draw four kinds of steps:
 
 | Call | What the owner sees |
 | --- | --- |

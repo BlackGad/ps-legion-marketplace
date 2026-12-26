@@ -87,7 +87,8 @@ def test_packages_publish_once_and_ignore_a_killed_install(tmp_path: Path, fake_
     asyncio.run(exercise())
 
 
-def test_offline_package_is_visible_only_in_the_channel_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("config_scope", ["skill", "user"])
+def test_offline_package_is_visible_only_in_the_channel_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_scope: str) -> None:
     executable = shutil.which("uv.exe" if sys.platform == "win32" else "uv")
     if not executable:
         pytest.skip("uv is unavailable")
@@ -99,8 +100,11 @@ def test_offline_package_is_visible_only_in_the_channel_environment(tmp_path: Pa
         wheel.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: legion-lamp-fixture\nVersion: 1.0\n")
         wheel.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
         wheel.writestr(f"{info}/RECORD", "")
-    for name, value in {"UV_OFFLINE": "1", "UV_NO_INDEX": "1", "UV_FIND_LINKS": str(wheels), "UV_CACHE_DIR": str(tmp_path / "uv")}.items():
+    for name, value in {"UV_OFFLINE": "1", "UV_NO_INDEX": "1", "UV_CACHE_DIR": str(tmp_path / "uv")}.items():
         monkeypatch.setenv(name, value)
+    for name in ("UV_CONFIG_FILE", "UV_NO_CONFIG", "UV_FIND_LINKS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
     program = tmp_path / "program"
     program.mkdir()
     (program / "__main__.py").write_text(
@@ -124,8 +128,11 @@ def test_offline_package_is_visible_only_in_the_channel_environment(tmp_path: Pa
         async def receive(_name: str, _data: object, _paths: object) -> None:
             raise AssertionError("Unexpected call")
 
-        environment = SkillEnvironment(tmp_path, lambda: executable)
+        environment = SkillEnvironment(tmp_path)
         packages = ["legion-lamp-fixture==1.0"]
+        config = environment.folder("lantern", packages).parent if config_scope == "skill" else Path(os.environ["APPDATA" if sys.platform == "win32" else "XDG_CONFIG_HOME"]) / "uv"
+        config.mkdir(parents=True)
+        (config / "uv.toml").write_text(f"find-links = [{json.dumps(wheels.as_posix())}]\n", encoding="utf-8")
         python = await environment.python("lantern", packages)
         pipe = await ChannelPipe.start(program, receive, python=python)
         try:

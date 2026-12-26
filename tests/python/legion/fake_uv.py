@@ -11,8 +11,8 @@ from fake_cli import log_call, stall, write_shim
 
 
 def main(args: list[str]) -> int:
-    if args[:2] == ["--no-config", "--no-python-downloads"]:
-        return packages(args[2:])
+    if args[0] == "--no-python-downloads":
+        return packages(args[1:])
     state_file = Path(os.environ["FAKE_UV_STATE"])
     log_call(state_file.with_suffix(".log"), args)
     group, *operands = args
@@ -72,8 +72,8 @@ def packages(args: list[str]) -> int:
     if release := os.environ.get("FAKE_UV_PACKAGE_RELEASE"):
         while not Path(release).is_file():
             time.sleep(0.05)  # wait-ok: fake uv stays busy until its test releases or kills it
-    if os.environ.get("FAKE_UV_PACKAGE_FAIL"):
-        print("failed to fetch https://example.invalid/private-diagnostic", file=sys.stderr)
+    if diagnostic := os.environ.get("FAKE_UV_PACKAGE_FAIL"):
+        print(f"{diagnostic}: https://example.invalid/private-diagnostic", file=sys.stderr)
         return 1
     (folder / "installed").write_text("\n".join(args[5:]))
     return 0

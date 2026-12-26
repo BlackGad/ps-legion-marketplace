@@ -424,7 +424,7 @@ class Page[T]:
                 last = max(0, info.content_height - info.window_height)
                 line = min(last, max(0, line + (step if event.key_sequence[0].key == "pagedown" else -step)))
 
-        keys.bind(["pageup", "pagedown"], "Read letter", scroll)
+        keys.bind(["pageup", "pagedown"], "Scroll", scroll)
         return window
 
     def _run[R](

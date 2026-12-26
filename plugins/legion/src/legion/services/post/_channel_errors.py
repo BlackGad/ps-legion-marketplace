@@ -1,7 +1,6 @@
 import re
 from collections.abc import Collection
 
-from legion.services.installation._skill_environment import PackageError
 from legion.services.post._clean_text import one_line
 from legion.services.post._safe import SafeLockedError, SafeMissingError
 
@@ -39,6 +38,6 @@ def problem(error: Exception, secrets: Collection[str] = (), *, pairing: bool = 
         return LOCKED
     if isinstance(error, KeyRefusedError):
         return "The key was refused. Start again with a different key." if pairing else REFUSED
-    if isinstance(error, (ChannelError, PackageError)):
+    if isinstance(error, ChannelError):
         return plain(str(error), secrets) or FAILED
     return FAILED
