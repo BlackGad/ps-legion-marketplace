@@ -1,4 +1,5 @@
 import json
+from functools import partial
 from pathlib import Path
 
 from legion.core._launch_record import SHORT_ID, GuardianLaunch
@@ -7,6 +8,7 @@ from legion.mcp._context_mail import context_mail
 from legion.mcp._paging import Page, paged
 from legion.mcp._threading import finish_in_thread
 from legion.services.context._context import context_call, overseer_pack
+from legion.services.repository._project_list import ProjectList
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._silent_hooks import silent_hook_warning
 from legion.services.sessions._session_store import SessionStore
@@ -33,6 +35,8 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
         async def complete() -> None:
             if not pack.unreadable:
                 await finish_in_thread(lambda: reads.record(key, pack.read_tag, generation, repository=place.main if place else None))
+                if place is not None and place.sealed:
+                    await finish_in_thread(partial(ProjectList(home).add, place.main))
 
         # Required inputs stay in the read tag. Optional mail stays in the page-one snapshot.
         return await paged(

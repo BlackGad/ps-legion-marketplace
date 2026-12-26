@@ -56,8 +56,12 @@ def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
 
 
+def repositories_folder(home: Path) -> Path:
+    return home / ".legion" / "repos"
+
+
 def repository_notes_path(home: Path, repo: Path) -> Path:
-    return home / ".legion" / "repos" / repo_key(repo) / "notes.md"
+    return repositories_folder(home) / repo_key(repo) / "notes.md"
 
 
 def container_locks(home: Path) -> Path:
