@@ -156,9 +156,16 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert changes["annotations"]["openWorldHint"] is False
     goals_item = next(tool for tool in tools if tool["name"] == "goals_write")["inputSchema"]["properties"]["item"]
     assert goals_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
+    description = goals_item["properties"]["description"]
+    assert description["minLength"] == 1
+    assert description["maxLength"] == 200
+    assert "dashboard" in description["description"]
     assert "required" not in goals_item
-    backlog_item = next(tool for tool in tools if tool["name"] == "backlog_write")["inputSchema"]["properties"]["item"]
+    backlog = next(tool for tool in tools if tool["name"] == "backlog_write")["inputSchema"]["properties"]
+    backlog_item = backlog["item"]
     assert backlog_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
+    assert "description" not in backlog_item["properties"]
+    assert backlog["target"]["properties"]["description"] == description
 
 
 def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_path: Path) -> None:
@@ -672,13 +679,20 @@ def test_open_chat_can_write_strategy_and_repository_notes(tmp_path: Path) -> No
             annotations = tools["goals_write"].annotations
             assert annotations is not None
             assert annotations.readOnlyHint is False
-            goal = {"action": "add", "item": {"title": "A goal", "status": "active"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
+            goal = {
+                "action": "add",
+                "item": {"title": "A goal", "description": "Track the work.", "status": "active"},
+                "target": {"kind": "goal"},
+                "intent": "Start it.",
+                "tags": {},
+                "repo": str(repo),
+            }
             refusal = await session.call_tool("goals_write", goal)
             assert refusal.isError
             assert any(part.type == "text" and "item.status: not accepted" in part.text for part in refusal.content)
             started = await session.call_tool("overseer", {"guardian": "river", "path": str(repo), "max_tokens": 0})
             call_id = attached(started)
-            goal = {**goal, "item": {"title": "A goal"}, "session": call_id}
+            goal = {**goal, "item": {"title": "A goal", "description": "Track the work."}, "session": call_id}
             del goal["repo"]
             unread = await session.call_tool("goals_write", goal)
             assert unread.isError

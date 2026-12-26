@@ -102,6 +102,21 @@
           "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
           "type": "string"
         },
+        "description": {
+          "anyOf": [
+            {
+              "description": "One plain line on what the item brings for a person reading the dashboard.",
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "status": {
           "enum": [
             "planned",
@@ -202,6 +217,21 @@
         "id": {
           "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
           "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "description": "One plain line on what the item brings for a person reading the dashboard.",
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "status": {
           "enum": [
@@ -337,6 +367,21 @@
         "id": {
           "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
           "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "description": "One plain line on what the item brings for a person reading the dashboard.",
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "status": {
           "enum": [
