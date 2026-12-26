@@ -50,6 +50,7 @@ from legion.services.stores import Stores
 from missing_safe import MissingSafe
 from post_fixtures import (
     caller,
+    http_for,
     mailbox,
     open_test_app,
     open_test_post,
@@ -91,8 +92,8 @@ def app(tmp_path: Path, state: ServiceState, clock: Clock) -> Iterator[FastAPI]:
 def owner(tmp_path: Path, client: TestClient, state: ServiceState) -> Iterator[PostClient]:
     folder = ServiceFolder(tmp_path)
     folder.publish(state)
-    with folder.acquire():
-        yield PostClient(client, tmp_path)
+    with folder.acquire(), http_for(client) as http:
+        yield PostClient(http, tmp_path)
 
 
 def choose_days(home: Path, days: int) -> None:

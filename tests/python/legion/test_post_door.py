@@ -51,6 +51,7 @@ from post_fixtures import (
     PARTS,
     TEST_BINDING,
     caller,
+    http_for,
     mailbox,
     open_test_app,
     open_test_post,
@@ -123,10 +124,10 @@ def test_post_refusal_round_trip(app: FastAPI, client: TestClient, tmp_path: Pat
     def refuse() -> None:
         raise PostError(sentence, code=code)
 
-    with client.stream("GET", "/post/test-refusal") as response:
+    with http_for(client) as http, http.stream("GET", "/post/test-refusal") as response:
         assert response.status_code == status
         with pytest.raises(PostError) as caught:
-            PostClient(client, tmp_path).checked_response(response)
+            PostClient(http, tmp_path).checked_response(response)
     assert str(caught.value) == sentence
     assert caught.value.code == code
 
@@ -143,10 +144,10 @@ def test_post_refusal_round_trip(app: FastAPI, client: TestClient, tmp_path: Pat
         (400, b'{"code":"invalid","detail":"' + b"x" * 4096 + b'"}', "Post is unavailable"),
     ],
 )
-def test_unrecognized_post_refusal_uses_a_general_sentence(client: TestClient, tmp_path: Path, status: int, body: bytes, sentence: str) -> None:
+def test_unrecognized_post_refusal_uses_a_general_sentence(tmp_path: Path, status: int, body: bytes, sentence: str) -> None:
     response = httpx.Response(status, content=body)
-    with pytest.raises(PostError) as caught:
-        PostClient(client, tmp_path).checked_response(response)
+    with httpx.Client() as http, pytest.raises(PostError) as caught:
+        PostClient(http, tmp_path).checked_response(response)
     assert str(caught.value) == sentence
 
 
@@ -248,10 +249,11 @@ def test_repository_mail_requires_a_completed_read_and_deleted_session_releases_
     assert release.json()["state"] == "new"
     assert client.post(f"{letter}/take", headers=proof(second)).json()["envelope"]["taken_session"] == second.session_id
     sessions.delete(second.session_id)
-    removed = client.get(LETTERS, headers=proof(second))
-    assert removed.status_code == 403
-    with pytest.raises(PostError) as caught:
-        PostClient(client, tmp_path).checked_response(removed)
+    with http_for(client) as http:
+        removed = http.get(LETTERS, headers=proof(second))
+        assert removed.status_code == 403
+        with pytest.raises(PostError) as caught:
+            PostClient(http, tmp_path).checked_response(removed)
     assert str(caught.value) == "The Guardian session was removed."
     assert caught.value.code == "forbidden"
     resumed = caller(tmp_path, repo, session=sessions.read(first.session_id))

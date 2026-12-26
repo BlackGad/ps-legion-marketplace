@@ -11,6 +11,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -387,7 +388,7 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
     for topic in ("first", "second"):
         assert save_topic(owner, topic, topic, **_TALK) == 204
 
-    def bring(identifier: str, topic: str) -> httpx.Response:
+    def bring(identifier: str, topic: str) -> httpx2.Response:
         return owner.post("/channel/letters", files={"metadata": (None, metadata(identifier, topic=topic)["metadata"])}, headers=access)
 
     first = bring("message-1", "first").json()

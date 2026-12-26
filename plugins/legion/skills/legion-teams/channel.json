@@ -1,0 +1,12 @@
+{
+  "id": "teams",
+  "program": "channel",
+  "name": "Microsoft Teams",
+  "description": "A private team with a channel for each topic",
+  "dependencies": ["microsoft-teams-apps==2.3.1", "httpx==0.28.1", "pydantic==2.14.4"],
+  "capabilities": {
+    "toLegion": ["text"],
+    "fromLegion": ["text", "emojis"],
+    "modes": ["topics"]
+  }
+}

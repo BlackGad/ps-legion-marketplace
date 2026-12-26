@@ -32,7 +32,12 @@ from legion.services.post.channels import (
 )
 from legion.services.post.letters import PostServices
 from legion.services.stores import Stores
-from post_fixtures import mailbox, open_test_post, set_test_topic
+from post_fixtures import (
+    http_for,
+    mailbox,
+    open_test_post,
+    set_test_topic,
+)
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -60,13 +65,14 @@ def service(tmp_path: Path, state: ServiceState) -> Iterator[Callable[[], None]]
 
 
 @pytest.fixture
-def channels(tmp_path: Path, client: TestClient, service: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> ChannelClient:
+def channels(tmp_path: Path, client: TestClient, service: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> Iterator[ChannelClient]:
     # The owner's calls, with the service running.
     del service  # asked for only to be running
     # The pages open their own connection to the same service.
     monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(client.app))
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Review work"]), "# Stone")
-    return ChannelClient(PostClient(client, tmp_path))
+    with http_for(client) as http:
+        yield ChannelClient(PostClient(http, tmp_path))
 
 
 @pytest.fixture

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+import httpx2
 import pytest
 import test_post_door
 from fastapi.testclient import TestClient
@@ -44,7 +45,7 @@ def arrive(client: TestClient, access: dict[str, str]) -> str:
     return client.post("/channel/letters", files={"metadata": (None, json.dumps(fields))}, headers=access).json()["letter_id"]
 
 
-def react(client: TestClient, headers: dict[str, str], letter: str, emoji: str) -> httpx.Response:
+def react(client: TestClient, headers: dict[str, str], letter: str, emoji: str) -> httpx2.Response:
     return client.post(f"{LETTERS}/{letter}/emoji", json={"emoji": emoji}, headers=headers)
 
 

@@ -8,7 +8,9 @@ from pathlib import Path
 from time import monotonic, time
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from legion.core._home import resolve_directory
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
@@ -34,6 +36,15 @@ from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
+
+
+def http_for(client: TestClient) -> httpx.Client:
+    # Starlette uses httpx2. Give Legion's clients their own httpx requests and responses.
+    def request_to_door(request: httpx.Request) -> httpx.Response:
+        response = client.request(request.method, str(request.url), headers=request.headers.raw, content=request.read())
+        return httpx.Response(response.status_code, headers=response.headers.raw, content=response.content)
+
+    return httpx.Client(transport=httpx.MockTransport(request_to_door), base_url=str(client.base_url))
 
 
 def open_test_app(
