@@ -4,7 +4,7 @@ const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), 
 const reopen = "Run legion dashboard --browser again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, data, work, known;
+let by, selection, opened, data, work, known, previous;
 
 function element(tag, parent, text, style) {
   const node = document.createElement(tag);
@@ -41,7 +41,11 @@ function progress(parent, done, total, color = "done") {
 }
 
 function date(time) {
-  return time ? new Date(time).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "Not known";
+  if (!time) return "Not known";
+  const when = new Date(time);
+  const today = when.toDateString() === new Date(data.read_at).toDateString();
+  const day = today ? "" : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
+  return day + when.toTimeString().slice(0, 5);
 }
 
 function minutes(from, to = data.read_at) {
@@ -62,6 +66,13 @@ function heading(p) {
 
 function active(item) {
   return ["starting", "running", "overdue"].includes(item.state);
+}
+
+const toClose = item => !item.session && !active(item);
+const projectById = id => data.projects.find(p => p.id === id);
+
+function roadmapStatus(id) {
+  return data.problems.some(p => p.about === "project" && p.id === id) ? "Roadmap not available" : "Loading…";
 }
 
 function inProject(item, p) {
@@ -207,16 +218,19 @@ function workPanel(item) {
   if (item.intent) element("div", details, item.intent, "reason");
   if (!item.session) {
     const began = item.started || item.requested;
-    const elapsed = minutes(began, item.ended || data.read_at);
-    const total = element("div", details, null, "total");
-    element("b", total, elapsed + " min", "big running");
-    element("span", total, item.expected_minutes ? "of " + item.expected_minutes + " expected" : "No estimate", "muted");
-    progress(details, elapsed, item.expected_minutes, "running");
+    const timed = active(item) || item.ended;
+    if (timed) {
+      const elapsed = minutes(began, item.ended || data.read_at);
+      const total = element("div", details, null, "total");
+      element("b", total, elapsed + " min", "big running");
+      element("span", total, item.expected_minutes ? "of " + item.expected_minutes + " expected" : "No estimate", "muted");
+      progress(details, elapsed, item.expected_minutes, "running");
+    }
     const line = element("ol", details);
     timeline(line, "Given to " + item.account, date(item.requested), "past");
     timeline(line, item.ended ? "Started" : runState(item), item.started ? date(item.started) : "Not started", item.ended ? "past" : "current");
     if (item.ended) timeline(line, runState(item), date(item.ended), "past");
-    if (item.expected_minutes) timeline(line, "Expected end", date(Date.parse(began) + item.expected_minutes * 60000), "");
+    if (timed && item.expected_minutes) timeline(line, "Expected end", date(Date.parse(began) + item.expected_minutes * 60000), "");
   }
   const facts = element("div", details, null, "facts");
   const who = element("div", facts);
@@ -239,17 +253,24 @@ function workPanel(item) {
     const task = position < 0 ? "Task " + number + " not found" : "task " + (position + 1) + " of " + milestone.tasks.length;
     element("div", details, milestone.title + " · " + task, "label");
     taskRows(details, milestone, number);
-  } else element("div", details, "Task " + number + " · " + (roadmap || !projectId ? "Not known" : "Loading…"), "label");
+  } else {
+    const status = !projectId || (roadmap && !roadmap.problems.length) ? "Not known" : roadmapStatus(projectId);
+    element("div", details, "Task " + number + " · " + status, "label");
+  }
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
   if (others.length) element("div", details, "Other runs for this task", "label");
   for (const other of others) workCard(element("div", details, null, "tile"), other);
 }
 
+function letterCount(n) {
+  return count(n, "letter") + (n === 1 ? " needs you" : " need you");
+}
+
 function inboxPanel(name, letters) {
-  title("Inbox" + (name ? " · " + name : ""), letters ? count(letters.length, "letter") + (letters.length === 1 ? " needs you" : " need you") : "Not known");
+  title("Inbox" + (name ? " · " + name : ""), letters ? letterCount(letters.length) : "Not known");
   for (const letter of letters || []) {
     const card = element("div", details, null, "tile");
-    const to = letter.guardian ? guardian(letter.guardian) : data.projects.find(p => p.id === letter.project)?.name || "Unassigned";
+    const to = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
     element("b", card, (letter.sender || "Unknown sender") + " → " + to, "guardian");
     element("div", card, "Written " + date(letter.saved_at * 1000), "meta");
     element("div", card, letter.reason, "owner");
@@ -263,7 +284,7 @@ function inboxWidget(parent, group) {
   const render = () => inboxPanel(group.name, letters);
   const card = widget(parent, "inbox", group.path ? "Inbox" : "Needs you", render);
   for (const letter of letters || []) {
-    const where = data.projects.find(p => p.id === letter.project);
+    const where = projectById(letter.project);
     const label = group.path && letter.guardian ? "Letter to " + guardian(letter.guardian) : where ? "Letter in " + where.name : "Letter";
     split(opener(card, "letter:" + letter.id, null, render, "row"), label, "needs you", "owner");
   }
@@ -289,8 +310,10 @@ function goalPanel(goal, goals) {
   const done = [...data.project.done_milestones, ...milestones.filter(m => m.status === "done").map(m => m.title)];
   const later = milestones.filter(m => m !== now && !["done", "dropped"].includes(m.status));
   const total = done.length + later.length + Number(!!now);
-  title("Goal · " + done.length + " of " + total + " milestones done", goal.title);
-  progress(details, done.length, total);
+  const uncertain = data.project.history_problems.length;
+  title(uncertain ? "Goal · Earlier milestones · Not known" : "Goal · " + done.length + " of " + total + " milestones done", goal.title);
+  if (!uncertain) progress(details, done.length, total);
+  if (uncertain || data.project.done_milestones.length) element("div", details, "Earlier milestones are found by the goal’s title.", "meta");
   for (const problem of data.project.history_problems) element("div", details, problem, "low");
   const line = element("ol", details);
   for (const name of done) timeline(line, name, "done", "past");
@@ -315,12 +338,15 @@ function goalPanel(goal, goals) {
 function milestoneWidgets(parent, roadmap) {
   const goals = roadmap.goals.filter(g => !["done", "dropped"].includes(g.status));
   const goal = current(goals) || goals[0];
-  if (!goal) return;
+  if (!goal) {
+    if (roadmap.problems.length) element("div", parent, "Roadmap not available", "muted");
+    return;
+  }
   const milestones = goal.milestones || [], now = current(milestones);
   const render = () => goalPanel(goal, goals);
   if (now) {
     const tasks = now.tasks || [], done = tasks.filter(t => t.status === "done").length;
-    const card = widget(parent, "milestone:" + now.id, now.title + " · " + done + " of " + tasks.length + " done", render);
+    const card = widget(parent, "milestone", now.title + " · " + done + " of " + tasks.length + " done", render);
     progress(card, done, tasks.length);
     taskRows(card, now, null, render);
   }
@@ -334,16 +360,16 @@ function milestoneWidgets(parent, roadmap) {
 
 function backlogWidget(parent, p, items) {
   const render = () => {
-    title("Backlog of " + p.name, count(items.length, "open item"));
+    title("Backlog of " + p.name, count(items.length, "item"));
     for (const item of items) {
       const card = element("div", details, null, "tile");
       const day = item.id.slice(0, 8);
-      split(card, item.title, day.slice(0,4) + "-" + day.slice(4,6) + "-" + day.slice(6), "muted", true);
+      split(card, item.title + (item.status === "planned" ? " · planned" : ""), day.slice(0,4) + "-" + day.slice(4,6) + "-" + day.slice(6), "muted", true);
       element("div", card, item.reason, "reason");
     }
   };
   const card = widget(parent, "backlog", "Backlog", render);
-  split(opener(card, "items", null, render, "row"), "Open items", String(items.length), "muted");
+  split(opener(card, "items", null, render, "row"), "Items", String(items.length), "muted");
 }
 
 function accountWidget(parent, items) {
@@ -377,24 +403,27 @@ function focusView(group) {
   const head = element("header", view);
   const name = element("div", head);
   element("b", name, group.name, group.path ? "project" : "guardian");
-  if (letters?.length) element("span", head, count(letters.length, "letter") + (letters.length === 1 ? " needs you" : " need you"), "pill owner");
+  if (letters?.length) element("span", name, letterCount(letters.length), "pill owner");
   const {left, right} = columns();
   if (group.path) {
-    element("div", name, heading(group), "muted");
+    element("div", head, heading(group), "muted");
     workRows(widget(left, "now", "Now", () => workList("Now", items)), items, "now");
     inboxWidget(left, group);
-    if (data.project?.id !== group.id) return void element("div", right, "Loading…", "muted");
+    if (data.project?.id !== group.id) return void element("div", right, roadmapStatus(group.id), "muted");
     milestoneWidgets(right, data.project.roadmap);
     backlogWidget(right, group, data.project.backlog_items);
   } else {
     const projects = [...data.projects, null].filter(p => items.some(item => inProject(item, p)));
-    const closing = items.filter(item => !item.session && !active(item)).length;
-    element("div", name, known ? (items.length - closing) + " running or open · " + closing + " to close · " + count(projects.filter(Boolean).length, "project") : "Not known", "muted");
+    const closing = items.filter(toClose).length;
+    element("div", head, known || items.length ? (items.length - closing) + " running or open · " + closing + " to close · " + count(projects.filter(Boolean).length, "project") : "Not known", "muted");
     for (const p of projects) {
       const rows = items.filter(item => inProject(item, p));
       const id = "group:" + (p?.id || "");
-      const label = p ? [p.name, heading(p)].filter(Boolean).join(" · ") : "No project";
-      workRows(widget(left, id, label, () => workList(label, rows)), rows, id, true);
+      const card = widget(left, id, null, () => workList(open.textContent, rows));
+      const open = card.querySelector("button");
+      element("span", open, p?.name || "No project", p ? "project" : "");
+      if (p && heading(p)) open.append(" · " + heading(p));
+      workRows(card, rows, id, true);
     }
     inboxWidget(right, group);
     accountWidget(right, items);
@@ -409,11 +438,11 @@ function allWork() {
   inbox.append("needs you");
   function counter(label, items) {
     const node = opener(counts, label, null, () => workList(label, items));
-    element("b", node, known ? items.length : "Not known");
+    element("b", node, known || items.length ? items.length : "Not known");
     node.append(label);
   }
   counter("running", work.filter(active));
-  counter("to close", work.filter(item => !item.session && !active(item)));
+  counter("to close", work.filter(toClose));
   counter("open chats", work.filter(item => item.session));
   const {left, right} = columns(true);
   const quiet = [];
@@ -440,19 +469,16 @@ function allWork() {
   if (!work.length && known) element("div", left, "Nothing is running.", "muted");
 }
 
-function fallback() {
-  closePanel();
-  selection = "all";
-  $("#notice").textContent = "That selection is no longer available. Showing All work.";
-  draw();
-  find("all").focus();
-}
-
 function draw() {
-  const focus = document.activeElement.dataset.id;
+  let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
   const group = [...data.projects, ...data.guardians].find(g => groupId(g) === selection);
-  if (!group && selection !== "all") return fallback();
+  if (!group && selection !== "all") {
+    closePanel();
+    selection = "all";
+    focus = selection;
+    $("#notice").textContent = "That selection is no longer available. Showing All work.";
+  }
   nav.replaceChildren();
   element("h1", nav, "Legion");
   navigation(null);
@@ -462,15 +488,19 @@ function draw() {
   data.guardians.forEach(navigation);
   view.replaceChildren();
   for (const issue of data.problems) {
-    const target = data.projects.find(p => p.id === issue.id)?.name || (issue.id && guardian(issue.id));
+    const target = projectById(issue.id)?.name || (issue.id && guardian(issue.id));
     element("div", view, [target, issue.message, issue.fix].filter(Boolean).join(" · "), "low");
   }
   if (group) focusView(group);
   else allWork();
   if (opened) {
     const node = find(opened);
-    if (!node) return fallback();
-    showPanel(node);
+    if (node) showPanel(node);
+    else {
+      closePanel();
+      $("#notice").textContent = "That item is no longer available.";
+      focus = selection;
+    }
   }
   if (focus) (find(focus) || find(selection)).focus({preventScroll:true});
   main.scrollTop = top;
@@ -514,6 +544,11 @@ function navigate() {
   read();
 }
 
+function setStatus(text) {
+  const status = $("#status");
+  if (status.textContent !== text) status.textContent = text;
+}
+
 async function read() {
   clearTimeout(timer);
   if (!key || document.hidden || reading) return;
@@ -532,29 +567,33 @@ async function read() {
     }
     if (reply.status === 403) {
       key = null;
-      $("#status").textContent = reopen;
+      setStatus(reopen);
       return;
     }
     if (reply.status === 404) {
-      if (data) fallback();
-      else selection = "all";
-      $("#notice").textContent = "This project is no longer available. Showing All work.";
+      closePanel();
+      if (selection.startsWith("project:")) selection = "all";
+      $("#notice").textContent = "This project is no longer available.";
+      if (data) draw();
       changed = true;
       return;
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
     if (opening !== attempt || changed) return;
+    setStatus("");
+    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16)});
+    if (previous === snapshot) return;
     data = answer.data;
     known = !data.problems.some(p => p.about === "runs" || p.about === "sessions");
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
     }
-    $("#status").textContent = "";
     draw();
+    previous = snapshot;
   } catch {
-    if (opening === attempt) $("#status").textContent = "Read failed. " + stale + " " + reopen;
+    if (opening === attempt) setStatus("Read failed. " + stale + " " + reopen);
   } finally {
     reading = false;
     const pause = Math.max(2000, 10 * Math.min(serviceMs, performance.now() - started));
@@ -568,7 +607,7 @@ async function openView() {
   const code = opening.get("code"), current = ++attempt;
   key = null;
   closePanel();
-  $("#status").textContent = reopen;
+  setStatus(reopen);
   if (!code) return;
   try {
     const reply = await request("/dashboard/key", code);
@@ -579,9 +618,10 @@ async function openView() {
   } catch {
     return;
   }
+  previous = null;
   by = opening.get("by") === "guardian" ? "guardian" : "project";
   selection = opening.has("project") ? "project:" + opening.get("project") : "all";
-  $("#status").textContent = "Loading…";
+  setStatus("Loading…");
   navigate();
 }
 

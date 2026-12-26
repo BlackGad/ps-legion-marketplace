@@ -9,7 +9,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
-from legion.reports._dashboard import DashboardGroup, DashboardReport
+from legion.reports._dashboard import DashboardReport
 from legion.reports._report import ReportError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -58,34 +58,27 @@ class DashboardDoor:
 
     async def page(self) -> HTMLResponse:
         nonce = token_hex(16)
-        policy = (
-            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-            "style-src-attr 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-        )
+        policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
     async def view(self, request: Request) -> Response:
-        query = request.query_params
-        by = query.get("by", "guardian")
-        if by not in ("guardian", "project"):
-            return Response(status_code=400, headers=NO_STORE)
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, by, query.get("project"))
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("project"))
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
-    def render(self, by: DashboardGroup, project_id: str | None) -> Response:
-        report = DashboardReport(self.stores, self.letters, by=by)
+    def render(self, project_id: str | None) -> Response:
+        report = DashboardReport(self.stores, self.letters)
         try:
             reading = report.read(project_id=project_id)
         except ReportError:
             return Response(status_code=500, headers=NO_STORE)
-        if project_id is not None and reading.data.project is None:
+        if project_id is not None and not any(project.id == project_id for project in reading.data.projects):
             return Response(status_code=404, headers=NO_STORE)
-        data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters": {"__all__": {"first_line", "note"}}}})
+        data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters"}})
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         return JSONResponse(answer.model_dump(), headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})

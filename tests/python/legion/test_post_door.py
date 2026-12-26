@@ -14,6 +14,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
@@ -151,6 +152,24 @@ def browser_view_key(browser: TestClient, owner: dict[str, str] | None = None) -
     return exchange.json()["key"]
 
 
+def test_browser_dashboard_keeps_listed_project_without_roadmap(tmp_path: Path, state: ServiceState) -> None:
+    place = DashboardHome(tmp_path)
+    shop = tmp_path / "shop"
+    shop.mkdir()
+    place.run("form", "river", shop, "Build form")
+    with (
+        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        key = browser_view_key(browser, {"Authorization": state.authorization})
+        response = browser.get("/dashboard/view", params={"project": repo_key(shop)}, headers={"Authorization": f"Bearer {key}"})
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert "project" not in data
+        assert data["projects"][0]["name"] == "shop"
+        assert data["runs"][0]["title"] == "Build form"
+
+
 def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, state: ServiceState) -> None:
     project = mailbox(tmp_path, "shop")
     launch = caller(tmp_path, project, open_chat=True)
@@ -212,6 +231,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         details = browser.get("/dashboard/view", params={"project": repo_key(project)}, headers=view)
         assert details.status_code == 200
         assert details.json()["data"]["project"]["id"] == repo_key(project)
+        assert "letters" not in details.json()["data"]["project"]
         assert "first_line" not in details.text
         assert "is deleted" in details.text
         assert "Fixture private first line" not in details.text
@@ -226,7 +246,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert browser.get("/dashboard", headers=owner).status_code == 200
         new_key = browser_view_key(browser, owner)
         assert new_key != view_key
-        response = browser.get("/dashboard/view?by=project", headers={"Authorization": f"Bearer {new_key}"})
+        response = browser.get("/dashboard/view", headers={"Authorization": f"Bearer {new_key}"})
         assert response.status_code == 200
         assert "Post storage is unavailable" in response.text
 
@@ -253,7 +273,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
             assert status_read.result(timeout=2).status_code == 200
             inbox_read = requests.submit(client.post, "/post/owner/inbox", json={"action": "list"})
             assert inbox_read.result(timeout=2).status_code == 200
-            other_tab = requests.submit(client.get, "/dashboard/view?by=project", headers=view)
+            other_tab = requests.submit(client.get, "/dashboard/view", headers=view)
             busy = other_tab.result(timeout=2)
             assert busy.status_code == 202
             assert "Dashboard-Read-Ms" not in busy.headers

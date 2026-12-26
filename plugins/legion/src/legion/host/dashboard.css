@@ -16,7 +16,8 @@ nav small { font-size:12px; flex-shrink:0; max-width:65% }
 .quiet { color:var(--quiet) }
 main { padding:18px 20px; overflow:auto }
 #status, #notice, .low { color:var(--low) }
-header { display:flex; gap:12px; align-items:baseline; margin-bottom:14px }
+header { margin-bottom:14px }
+header > div:first-child { display:flex; gap:12px; align-items:baseline }
 header b { font-size:22px }
 h2 { font-size:13px; color:var(--muted); margin:0; font-weight:600 }
 h2 button { font-weight:inherit }
@@ -63,6 +64,7 @@ dialog {
 }
 dialog::backdrop { background:transparent }
 body:has(dialog[open]) main { opacity:.45 }
+#close:focus:not(:focus-visible) { outline:none }
 #close { float:right; width:26px; text-align:center; color:var(--muted); font-size:18px }
 h3 { margin:2px 0; font-size:18px }
 .tile, .facts div { background:var(--tile); border-radius:9px; padding:10px 12px; margin-top:10px }
@@ -74,11 +76,14 @@ summary { cursor:pointer }
 .total { margin:10px 0 }
 ol { list-style:none; margin:10px 0 0; padding:0 0 0 7px }
 li { border-left:2px solid var(--line); padding:0 0 13px 18px; position:relative }
+li > .split > :first-child { font-weight:600; color:var(--muted) }
+li.past > .split > :first-child { color:var(--detail) }
+li.current > .split > :first-child { color:var(--text) }
 li.past { border-color:var(--done) }
 li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--card); border:2px solid var(--quiet); box-sizing:border-box }
 li.past::before { background:var(--done); border-color:var(--done) }
-li.current::before { background:var(--running); border-color:var(--running) }
+li.current::before { background:var(--running); border-color:var(--running); box-shadow:0 0 0 4px color-mix(in srgb,var(--running) 20%,transparent) }
 li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
 @media (max-width:700px) {
   body { grid-template-columns:100%; grid-template-rows:auto 1fr auto }

@@ -67,7 +67,10 @@ class DashboardReader:
                     sender = names.get(row.source.guardian, row.source.guardian)
                 elif row.source and row.source.repository:
                     sender = row.source.repository.name
-                summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=row.reason))
+                reason = row.reason
+                if row.attention and row.attention.kind == "taken" and row.taken_guardian:
+                    reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
+                summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
         projects = self._projects(guardians, runs or [], letters, known=known)
         key = self._selected_id(selected) if selected is not None else project_id
         details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
@@ -237,7 +240,7 @@ class DashboardReader:
             roadmap=roadmap,
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
-            backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason) for item in backlog.items if item.status == "open"],
+            backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
             done_milestones=done,
             history_problems=problems,
         )

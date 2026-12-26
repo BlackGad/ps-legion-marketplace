@@ -357,7 +357,7 @@ def test_closed_show_and_ambiguous_title(repo: Path, capsys: pytest.CaptureFixtu
     code, out, _ = command(capsys, "backlog", "show", ITEM_THREE, "--all", "--json")
     shown = json.loads(out)["data"]
     assert shown["items"] == []
-    assert shown["closed"] == [{"id": ITEM_THREE, "kind": "backlog", "title": "Old | idea", "date": "2026-11-04", "outcome": "removed", "why": "not needed"}]
+    assert shown["closed"] == [{"id": ITEM_THREE, "kind": "backlog", "title": "Old | idea", "date": "2026-11-04", "outcome": "removed", "why": "not needed", "parent": ""}]
     code, out, _ = command(capsys, "backlog", "list", "--all", "--json")
     listed = json.loads(out)["data"]
     assert [entry["id"] for entry in listed["items"]] == [ITEM_TWO, ITEM_ONE]

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from legion.core._strategy_models import GoalList
+from legion.core._strategy_models import BacklogStatus, GoalList
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
 
@@ -71,6 +71,7 @@ class DashboardLetter(BaseModel):
 
 
 class DashboardBacklogItem(BaseModel):
+    status: BacklogStatus
     id: str
     title: str
     reason: str
