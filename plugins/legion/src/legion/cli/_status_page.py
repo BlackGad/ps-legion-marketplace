@@ -27,7 +27,7 @@ class StatusPage:
 
     def show(self) -> None:
         selected = ""
-        page: Page[str] = Page(View([Section("Status"), Lines(["Loading…"])]), color=self.color)
+        page: Page[str] = Page(View([Section("Status")]), color=self.color)
         while True:
             action = page.choose(first=False, selected=selected, reload=self._reader())
             if action is None:

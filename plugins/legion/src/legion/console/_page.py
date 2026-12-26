@@ -7,7 +7,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
-from functools import lru_cache, partial
+from functools import lru_cache
 from io import StringIO
 from threading import Thread
 
@@ -75,18 +75,25 @@ class Page[T]:
         def close() -> None:
             return None
 
+        pending: Future[Page[T] | None] | None = None
+        failed = False
+        first_read = True
+
+        def request_read(_event: KeyPressEvent | None = None) -> None:
+            nonlocal pending
+            pending = self._read_once(reload) if reload is not None and pending is None else pending
+
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
-        back_group: ActionGroup[T | None] = ActionGroup([Action("", Cell(last, role="side"), close, enter=leave)], rule=True)
-        groups: list[ActionGroup[T | None]] = [*self.groups, back_group]
+        back_action: Action[T | None] = Action("", Cell(last, role="side"), close, enter=leave)
+        refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), request_read, enter="Refresh")
+        closing = [back_action] if reload is None else [refresh_action, back_action]
+        closing_group = ActionGroup(closing, rule=True, separate_rows=True)
+        groups: list[ActionGroup[T | None]] = [*self.groups, closing_group]
         actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
         order = list(actions)
-        at = selected if selected and selected in actions else order[0]
-        keys = PageKeys()
+        at = "" if reload is not None else selected if selected and selected in actions else order[0]
         view = self.view
-        next_page: Page[T] | None = None
-        failed = shown_failed = False
-        waiting_for_first = reload is not None
 
         def move(event: KeyPressEvent) -> None:
             nonlocal at
@@ -95,24 +102,20 @@ class Page[T]:
                 body.vertical_scroll = 0
 
         def select(event: KeyPressEvent) -> None:
-            event.app.exit(result=actions[at].run)
+            action = actions[at].run
+            if action is request_read:
+                request_read()
+            else:
+                event.app.exit(result=action)
 
-        def escape(event: KeyPressEvent) -> None:
-            event.app.exit()
-
-        def selected_hints() -> list[Cell]:
-            action = actions[at]
-            return [
-                *caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")),
-                *(cell for shortcut in action.shortcuts if shortcut.key for cell in caption(shortcut.key, shortcut.label)),
-            ]
-
+        keys = PageKeys()
         keys.bind(["up", "down"], "Move", move)
         keys.bind("enter", "", select, hint=False)
-        keys.hints.append(selected_hints)
-
-        self._bind_shortcuts(keys, actions, lambda: actions[at], live=reload is not None)
-        keys.bind("escape", leave, escape, eager=True)
+        keys.hints.append(lambda: self._action_hints(actions[at]))
+        self._bind_shortcuts(keys, actions, lambda: actions[at])
+        if reload is not None:
+            keys.bind("f5", "Refresh", request_read)
+        keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
         keys.cancel()
 
         render_group = self._group_renderer(groups, previews)
@@ -127,68 +130,88 @@ class Page[T]:
             wrap_lines=False,
         )
 
-        intro = self._choice_intro(keys, lambda: view, scroll_view, failed=(lambda: shown_failed) if reload is not None else None)
+        intro = self._choice_intro(keys, lambda: view, scroll_view, lambda: self._read_notice(pending is not None, failed))
         layout = Layout(HSplit([*intro, body, keys.window(self.color)]), focused_element=body)
 
         def before_render(_app: Application[Callable[[], T | None] | None]) -> None:
-            nonlocal next_page, view, groups, render_group, actions, at, order, shown_failed, waiting_for_first
-            # Replace the rows and their actions together, when the terminal draws them.
-            shown_failed = failed
-            if next_page is None:
+            nonlocal pending, failed, first_read, view, groups, render_group, actions, at, order
+            if pending is None or not pending.done():
                 return
-            view = next_page.view
-            groups = [*next_page.groups, back_group]
-            next_page = None
+            result, pending = pending, None
+            initial, first_read = first_read, False
+            failed = result.exception() is not None
+            if failed or (updated := result.result()) is None:
+                return
+            # Replace the rows and their actions together, when the terminal draws them.
+            view = updated.view
+            groups = [*updated.groups, closing_group]
             render_group = self._group_renderer(groups, previews)
             actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
             new_order = list(actions)
-            at = self._updated_selection(selected, waiting_for_first, at, order, new_order)
-            waiting_for_first = False
+            at = self._updated_choice(at, selected, order, new_order, initial)
             order = new_order
 
-        def ready(page: Page[T] | None, read_failed: bool) -> bool:
-            nonlocal next_page, failed
-            next_page = page or next_page
-            failed = read_failed
-            return next_page is not None or failed != shown_failed
-
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
-            nonlocal observing
-            if refresh is not None and not observing:
-                observing = True
+            app.after_render -= after_render
+            if refresh is not None:
                 refresh(app.invalidate)
+            app.before_render += before_render
+            request_read()
 
-        start = partial(self._start_poll, reload, ready, before_render)
         while True:
-            observing = False
-            result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render, start=start)
+            result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render)
             if result is not None or not first or self._confirm_leave():
                 return None if result is close else result
 
-    def _choice_intro(self, keys: PageKeys, view: Callable[[], View], scroll: bool, *, failed: Callable[[], bool] | None) -> list[Window]:
+    def _choice_intro(self, keys: PageKeys, view: Callable[[], View], scroll: bool, notice: Callable[[], View]) -> list[Window]:
+        if not (self.view.pieces or self.view.note):
+            return []
         heading = self._scroll_view(keys, view) if scroll else self._view_window(view)
-
-        def space() -> Dimension:
-            # A small window needs these rows for the list.
-            return Dimension.exact(int((failed is not None and failed()) or get_app().output.get_size().rows >= 12))
-
-        if failed is not None:
-            warning = View([Lines([Cell("Read failed. Retrying.", role="danger")])])
-            message = self._view_window(lambda: warning if failed() else View([]))
-            message.height = space
-            return [heading, message]
-        return [heading, Window(height=space)] if self.view.pieces or self.view.note else []
+        status = self._view_window(notice)
+        status.height = lambda: Dimension.exact(int(bool(notice().pieces) or get_app().output.get_size().rows >= 12))
+        return [heading, status]
 
     @staticmethod
-    def _updated_selection(selected: str, first_read: bool, at: str, old_order: list[str], new_order: list[str]) -> str:
-        if first_read:
-            return selected if selected and selected in new_order else new_order[0]
-        if at in new_order:
-            return at
-        return new_order[min(old_order.index(at), len(new_order) - 1)]
+    def _action_hints(action: Action[T | None]) -> list[Cell]:
+        return [
+            *caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")),
+            *(cell for shortcut in action.shortcuts if shortcut.key for cell in caption(shortcut.key, shortcut.label)),
+        ]
 
     @staticmethod
-    def _bind_shortcuts[R](keys: PageKeys, actions: Mapping[str, Action[R]], selected: Callable[[], Action[R]], *, live: bool) -> None:
+    def _read_notice(reading: bool, failed: bool) -> View:
+        cells = [Cell("Read failed.", role="danger")] if failed else []
+        if reading:
+            cells.append(Cell(f"{' ' if failed else ''}Loading{_style.ELLIPSIS}", role="muted"))
+        return View([Lines(cells)] if cells else [])
+
+    @staticmethod
+    def _updated_choice(at: str, selected: str, order: list[str], new_order: list[str], first_read: bool) -> str:
+        # Refresh has its own place, outside the ordered issue choices.
+        choices = [*new_order[:-2], ""]
+        if first_read and at == "":
+            return selected if selected and selected in new_order else choices[0]
+        return at if at in new_order else choices[min(order.index(at), len(choices) - 1)]
+
+    def _read_once(self, load: Callable[[], Page[T] | None]) -> Future[Page[T] | None]:
+        app = get_app()
+        result: Future[Page[T] | None] = Future()
+
+        async def start() -> None:
+            if self._pending_reload is not None:
+                # A previous visit may have closed before its read finished.
+                with suppress(Exception):
+                    await asyncio.wrap_future(self._pending_reload)
+            self._pending_reload = result
+            self._start_read(load, result)
+
+        result.add_done_callback(lambda _: app.invalidate())
+        app.create_background_task(start())
+        app.invalidate()
+        return result
+
+    @staticmethod
+    def _bind_shortcuts[R](keys: PageKeys, actions: Mapping[str, Action[R]], selected: Callable[[], Action[R]]) -> None:
         def shortcut(event: KeyPressEvent) -> None:
             key = event.data.lower()
             for action in selected().shortcuts:
@@ -196,43 +219,8 @@ class Page[T]:
                     event.app.exit(result=action.run)
                     return
 
-        if live:
-            keys.bind("<any>", "", shortcut, hint=False)
-        else:
-            for key in dict.fromkeys(shortcut.key.lower() for action in actions.values() for shortcut in action.shortcuts if shortcut.key):
-                keys.bind(key, "", shortcut, hint=False)
-
-    def _start_poll(
-        self,
-        load: Callable[[], Page[T] | None] | None,
-        ready: Callable[[Page[T] | None, bool], bool],
-        before_render: Callable[[Application[Callable[[], T | None] | None]], None],
-    ) -> None:
-        if load is not None:
-            app = get_app()
-            app.before_render += before_render
-            app.create_background_task(self._poll(load, ready))
-
-    async def _poll(self, load: Callable[[], Page[T] | None], ready: Callable[[Page[T] | None, bool], bool]) -> None:
-        app = get_app()
-        # A previous visit can close while its last read is still finishing.
-        if self._pending_reload is not None:
-            with suppress(Exception):
-                await asyncio.wrap_future(self._pending_reload)
-        while not app.is_done:
-            result: Future[Page[T] | None] = Future()
-            self._pending_reload = result
-            self._start_read(load, result)
-            try:
-                page = await asyncio.wrap_future(result)
-            except Exception:
-                changed = ready(None, True)
-            else:
-                changed = ready(page, False)
-            self._pending_reload = None
-            if changed:
-                app.invalidate()
-            await asyncio.sleep(2)
+        for key in dict.fromkeys(shortcut.key.lower() for action in actions.values() for shortcut in action.shortcuts if shortcut.key):
+            keys.bind(key, "", shortcut, hint=False)
 
     @staticmethod
     def _start_read[R](load: Callable[[], R], result: Future[R]) -> None:

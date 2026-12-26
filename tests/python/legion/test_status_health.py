@@ -207,7 +207,7 @@ def test_healthy_status_enter_leaves_the_page(tmp_path: Path, monkeypatch: pytes
     assert "❯ ● codex-a" not in output
 
 
-def test_open_status_updates_and_keeps_the_selected_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f5_refreshes_status_and_keeps_the_selected_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_configuration(tmp_path, tool="claude")
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
     monkeypatch.setattr(HostClient, "health", running)
@@ -226,9 +226,12 @@ def test_open_status_updates_and_keeps_the_selected_worker(tmp_path: Path, monke
         def change() -> None:
             try:
                 eventually(lambda: displays("Status / 1 problem", "❯ build-box"), "worker selected", timeout=8)
+                assert displays("[F5] Refresh")
                 ready.unlink()
+                pipe.send_text("\x1b[15~")
                 eventually(lambda: displays("Status / 2 problems", "Signed out", "❯ build-box"), "new issue with worker still selected", timeout=8)
                 write_configuration(tmp_path, worker_os="linux", tool="claude")
+                pipe.send_text("\x1b[15~")
                 eventually(lambda: displays("Status / 1 problem", "❯ Back"), "Back selected when the worker is repaired", timeout=8)
                 pipe.send_text("\r")
             except BaseException:
@@ -240,11 +243,10 @@ def test_open_status_updates_and_keeps_the_selected_worker(tmp_path: Path, monke
         driving.result()
 
 
-def test_open_status_keeps_its_last_reading_until_recovery_and_closes_during_a_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_while_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     report = StatusReport(Stores(tmp_path))
     reading = report.read()
     reads = 0
-    fail_read = Event()
     slow_read = Event()
     finish_read = Event()
     read_finished = Event()
@@ -254,7 +256,6 @@ def test_open_status_keeps_its_last_reading_until_recovery_and_closes_during_a_r
         nonlocal reads
         reads += 1
         if reads == 3:
-            eventually(fail_read.is_set, "permission to fail the read", timeout=10)
             raise OSError("fixture report failed")
         if reads == 5:
             slow_read.set()
@@ -265,42 +266,49 @@ def test_open_status_keeps_its_last_reading_until_recovery_and_closes_during_a_r
     monkeypatch.setattr(report, "read", read)
     page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
     with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        session = get_app_session()
-        pipe = cast(PipeInput, session.input)
-        flush = Mock(wraps=session.output.flush)
-        monkeypatch.setattr(session.output, "flush", flush)
+        pipe = cast(PipeInput, get_app_session().input)
 
         def check() -> None:
             def frame() -> str:
                 return "\n".join(shown(screen.getvalue(), 100, 32))
 
-            warning = "Read failed. Retrying."
+            warning = "Read failed."
             try:
                 eventually(lambda: "No workers yet." in frame(), "initial report", timeout=8)
-                draws = flush.call_count
-                eventually(lambda: reads == 3, "unchanged report completed before the next read", timeout=8)
-                assert flush.call_count == draws
-                fail_read.set()
+                lines = frame().splitlines()
+                refresh_row = next(index for index, line in enumerate(lines) if line.strip() == "Refresh")
+                assert lines[refresh_row - 1].startswith("──")
+                assert lines[refresh_row + 1].strip() == ""
+                assert lines[refresh_row + 2].strip() == "❯ Back"
+                deadline = monotonic() + 2.2
+
+                def stayed_idle() -> bool:
+                    assert reads == 1
+                    return monotonic() >= deadline
+
+                eventually(stayed_idle, "no read without a trigger", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: reads == 2 and "Loading…" not in frame() and "❯ Back" in frame(), "unchanged report leaves Back selected", timeout=8)
+                pipe.send_text("\x1b[15~")
                 eventually(lambda: warning in frame(), "failed report warning", timeout=8)
                 assert "No workers yet." in frame()
                 assert "fixture report failed" not in frame()
-                eventually(lambda: warning not in frame() and "No workers yet." in frame(), "warning clears on recovery", timeout=8)
+                pipe.send_text("\x1b[A\r")
+                eventually(lambda: reads == 4 and warning not in frame() and "❯ Refresh" in frame(), "Enter refreshes and clears the warning", timeout=8)
+                pipe.send_text("\x1b[15~")
                 eventually(slow_read.is_set, "slow read started", timeout=8)
+                eventually(lambda: "Loading…" in frame(), "reading indicator", timeout=8)
+                pipe.send_text("\x1b[15~\x1b[B")
+                eventually(lambda: "❯ Back" in frame(), "keys work while reading", timeout=8)
+                assert reads == 5
                 pipe.send_text("\x1b")
                 eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
             finally:
                 pipe.send_text("\x1b")
-                fail_read.set()
                 finish_read.set()
 
             eventually(read_finished.is_set, "the in-flight read finishes", timeout=8)
-            deadline = monotonic() + 2.2
-
-            def stayed_closed() -> bool:
-                assert reads == 5
-                return monotonic() >= deadline
-
-            eventually(stayed_closed, "no additional read after closing", timeout=8)
+            assert reads == 5
 
         driving = driver.submit(check)
         try:
@@ -331,9 +339,12 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
         pipe = cast(PipeInput, get_app_session().input)
         closed = Event()
 
+        def report_visible(output: str) -> bool:
+            return any(line.startswith("Legion ─") for line in shown(output, columns, 32))
+
         def press_keys() -> None:
             try:
-                eventually(lambda: "Legion ─" in screen.getvalue(), "Status rendered")
+                eventually(lambda: report_visible(screen.getvalue()), "Status rendered", timeout=8)
                 before_action = len(screen.getvalue())
                 pipe.send_text("\r")
                 if details:
@@ -342,7 +353,7 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
                     finally:
                         before_action = len(screen.getvalue())
                         pipe.send_text("\r")
-                eventually(lambda: "Legion ─" in screen.getvalue()[before_action:], "Status refreshed", timeout=5)
+                eventually(lambda: report_visible(screen.getvalue()[before_action:]), "Status refreshed", timeout=8)
             finally:
                 # A page that is just opening can miss a key.
                 while not closed.is_set():
