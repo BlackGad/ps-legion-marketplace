@@ -397,6 +397,8 @@ the installed release without an SSH connection. Status reads local sign-in file
 presence when the tool supports it. Unknown sign-in state is informational.
 The [Status page](visual-identity.md#status) shows channel states from the service
 and checks the engine only when a configured account uses a local container.
+A failed channel read while the service and Post are up adds a Channels
+problem. The text command announces the engine check on stderr.
 
 `legion status --json` and the MCP overview give the same report. Read
 `data.issues` for each problem and fix. Status exits 0 when it builds the

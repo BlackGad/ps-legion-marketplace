@@ -14,7 +14,12 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
     select_home(context, as_json=as_json)
     stores = command_stores(context)
 
-    show_report(context, StatusReport(stores, owner_hint(context)), as_json, no_color, width)
+    progress = None if as_json else _status_progress
+    show_report(context, StatusReport(stores, owner_hint(context), progress=progress), as_json, no_color, width)
+
+
+def _status_progress(message: str) -> None:
+    click.echo(message, err=True)
 
 
 def _limit_check_progress(account: str) -> None:

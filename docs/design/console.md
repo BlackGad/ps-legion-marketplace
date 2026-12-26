@@ -173,7 +173,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Only a person can finish it | A channel has a connection problem | Opens that channel's page |
-| Only a person can finish it | The container engine is unavailable | Shows how to start the engine and check access |
+| Only a person can finish it | The container engine is unavailable | Shows the reason or repair for that engine check |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
 - Each issue appears beside its item. Use the session list for conversation activity.

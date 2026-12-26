@@ -799,12 +799,27 @@ def test_two_secrets_pair_and_change_together(client: TestClient, lantern: Lante
         pytest.fail("The channel reopened without its saved secrets")
 
 
-def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
+def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    retry = Event()
+    open_lamp = Lamp.open
+
+    async def open_after_status(lamp: Lamp, secrets: Mapping[str, str], place: str, folder: Path) -> None:
+        if lamp.server.opened == 1:
+            await asyncio.to_thread(eventually, retry.is_set, "permission for the second connection attempt")
+        await open_lamp(lamp, secrets, place, folder)
+
+    monkeypatch.setattr(Lamp, "open", open_after_status)
     lantern.fault = "pair"
     page = begin(client, lantern)
     check_hidden(lantern, str(page))
     lantern.fault = "open"
     connect(client, lantern)
+    try:
+        eventually(lambda: any("fern" in line and "ConnectionError" in line for line in caplog.messages), "first connection failure")
+        assert client.get("/status").json()["channels"][0]["state"] == "Connecting"
+    finally:
+        retry.set()
+    eventually(lambda: client.get("/status").json()["channels"][0]["state"] == "The channel could not connect. Try again.", "repeated connection failure")
     eventually(lambda: lantern.opened == 3, "retry", timeout=6)
     check_hidden(lantern, caplog.text + client.get(BASE).text)
     assert sum("fern" in line and "ConnectionError" in line for line in caplog.messages) == 1

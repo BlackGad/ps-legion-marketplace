@@ -60,14 +60,11 @@ class ChannelDoor:
     async def list_channels(self) -> list[ChannelOverview]:
         return await self.door.work(self.overviews)
 
-    async def health(self) -> list[ChannelHealth]:
-        def read() -> list[ChannelHealth]:
-            return [
-                channel_health(config, "connected" if config.binding else self.keys.status(config.id).state, self.skills.state(config.id) if config.binding else "")
-                for config in self.channels.channel_list()
-            ]
-
-        return await self.door.work(read)
+    def health(self) -> list[ChannelHealth]:
+        return [
+            channel_health(config, "connected" if config.binding else self.keys.status(config.id).state, self.skills.state(config.id) if config.binding else "")
+            for config in self.channels.channel_list()
+        ]
 
     def overviews(self) -> list[ChannelOverview]:
         channels = []

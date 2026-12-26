@@ -1,19 +1,14 @@
-import sqlite3
-from contextlib import closing
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, computed_field
 
-from legion.services.post._channel_errors import FAILED, LOCKED, NO_SAFE, REFUSED
-from legion.services.post._error import PostError
-from legion.services.post._pack_files import PackFiles
+from legion.services.post._channel_errors import CONNECTING, FAILED, INSTALLING, LOCKED, NO_SAFE, REFUSED, SKILL_MISSING, UNSUPPORTED_MODE
 from legion.services.post._topic_data import Channel, Entry, TopicStatus
 
 
 CHANNEL_STATES = {"connected": "Connected", "waiting": "Waiting for the program", "expired": "Key expired", "off": "No key"}
-_TRANSIENT = {"Connecting", "Installing packages…"}
-_SKILL_STATES = {*_TRANSIENT, LOCKED, NO_SAFE, REFUSED, "Install the channel skill", "Choose a supported mode"}
+_TRANSIENT = {CONNECTING, INSTALLING}
+_SKILL_STATES = {*_TRANSIENT, LOCKED, NO_SAFE, REFUSED, SKILL_MISSING, UNSUPPORTED_MODE}
 
 
 class ChannelHealth(BaseModel, frozen=True):
@@ -25,18 +20,6 @@ class ChannelHealth(BaseModel, frozen=True):
     @property
     def fault(self) -> bool:
         return self.state not in {*_TRANSIENT, CHANNEL_STATES["connected"], CHANNEL_STATES["waiting"], "Unknown"}
-
-
-def offline_channels(home: Path) -> list[ChannelHealth]:
-    try:
-        index = PackFiles.existing_index(home)
-        if index is not None:
-            with closing(sqlite3.connect(f"{index.as_uri()}?mode=ro", uri=True, timeout=0.2)) as db:
-                rows = db.execute("SELECT id, json_extract(data, '$.name'), json_extract(data, '$.binding.kind') FROM channels WHERE removed = 0 ORDER BY id")
-                return [ChannelHealth(id=id, name=name, kind=kind or "own-program") for id, name, kind in rows]
-    except (OSError, ValueError, sqlite3.Error, PostError):
-        pass  # The service or Post already has its own issue.
-    return []
 
 
 def channel_health(channel: Channel, key_state: str, detail: str) -> ChannelHealth:

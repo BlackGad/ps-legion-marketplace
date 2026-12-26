@@ -3,11 +3,13 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 from zipfile import ZipFile
 
 import httpx
@@ -40,6 +42,7 @@ from missing_safe import MissingSafe
 from post_fixtures import open_test_app, open_test_post, set_test_topic
 from pydantic import SecretStr
 from starlette.types import Message
+from waiting import eventually
 
 _OWNER = "/post/owner/channels"
 _SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}}
@@ -130,6 +133,31 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     create(owner, _SETTINGS_SIMPLE, "quill")
     clock[0] += 600
     assert [channel["state"] for channel in owner.get("/status").json()["channels"]] == ["Connected", "Key expired"]
+
+
+def test_service_status_answers_while_channel_read_is_blocked(door: tuple[TestClient, FastAPI, PostServices], monkeypatch: pytest.MonkeyPatch) -> None:
+    owner, _, store = door
+    reading = Event()
+    release = Event()
+    channel_list = store.channels.channel_list
+
+    def blocked() -> list[Channel]:
+        reading.set()
+        eventually(release.is_set, "permission to read channels", timeout=10)
+        return channel_list()
+
+    monkeypatch.setattr(store.channels, "channel_list", blocked)
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        response = caller.submit(owner.get, "/status")
+        try:
+            eventually(reading.is_set, "service starts reading channels")
+            health = response.result(timeout=1)
+            assert health.status_code == 200
+            assert health.json()["pid"] == 42
+            assert health.json()["post_available"] is True
+            assert health.json()["channels"] is None
+        finally:
+            release.set()
 
 
 def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_path: Path) -> None:

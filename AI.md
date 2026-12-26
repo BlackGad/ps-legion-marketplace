@@ -124,7 +124,7 @@ Python callers use `legion.services.post.letters` and `legion.services.post.chan
 
 The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The interactive page reads the report on open, on F5 or Refresh, and after an issue action. The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
 
-`channels` lists `id`, `name`, `kind` and a display `state`. Use the issue code to detect faults. When live state is unavailable, saved channels show `Unknown`. `containers` is null when no configured account uses a local container. Otherwise its `state` is `running` or `not running`.
+`channels` lists `id`, `name`, `kind` and a display `state`. Use the issue code to detect faults. When live state is unavailable, saved channels show `Unknown`. A failed read adds `check.failed` for `Channels` if the service is running and Post is ready. For an own program, `Connected` records the first use of its current key and can remain visible after the program stops. `containers` is null when no configured account uses a local container. Otherwise its `state` is `running`, `not running` when Docker reports the daemon is stopped, or `not available` when the check cannot confirm a working Linux engine.
 
 An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
 
@@ -140,7 +140,7 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. |
 | `account.signed_out` | The account is missing its sign-in file and Legion knows the account needs sign-in. |
 | `channel.connection` | The Post channel needs attention. `item` is the channel ID. Open the channel's page in the console. |
-| `container.engine_unavailable` | The local container engine did not pass the startup check. A person starts the engine and checks access. |
+| `container.engine_unavailable` | The local container engine did not pass the startup check. The message gives the reason or repair that applies. |
 | `worker.needs_deploy` | The SSH worker has no recorded operating system, or its recorded release is older than the installed release. |
 
 

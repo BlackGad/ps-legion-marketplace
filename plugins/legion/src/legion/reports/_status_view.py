@@ -130,8 +130,8 @@ def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGro
         channels.append(StatusRow(channel.id, [Cell(channel.name, role="channel"), Cell(channel.kind), Cell(channel.state, role="danger" if issue else None)], issue))
     containers = []
     if report.containers:
-        issue = _row_issue(report.issues, "Engine", IssueCode.CONTAINER_ENGINE_UNAVAILABLE, "Engine")
-        state = Cell("Not running", role="danger") if issue else Cell("Running", role="done")
+        issue = next((issue for issue in report.issues if issue.code == IssueCode.CONTAINER_ENGINE_UNAVAILABLE), None)
+        state = Cell(report.containers.state.capitalize(), role="danger" if issue else "done")
         containers.append(StatusRow("Engine", [Cell("Engine"), state], issue))
     attached = [row.issue for row in [*accounts, *channels, *containers, *workers] if row.issue]
     findings = [issue for issue in report.issues if issue not in attached]

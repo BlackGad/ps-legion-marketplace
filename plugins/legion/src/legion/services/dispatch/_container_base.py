@@ -22,6 +22,10 @@ _ENGINE_UNAVAILABLE = "the Contained Docker engine is unavailable; start Docker 
 _MISSING = frozenset({"glibc Linux", "Git", "CA certificates", "POSIX shell", "GNU timeout", "useradd", "free UID 1000"})
 
 
+class EngineNotRunningError(SecurityError):
+    pass
+
+
 def host_environment() -> dict[str, str]:
     return {key: os.environ[key] for key in _HOST_KEYS if key in os.environ}
 
@@ -40,18 +44,22 @@ class BaseEngine:
         env = docker_client_environment()
         self.endpoint = _contained.selected_local_endpoint(self.docker, env=env, timeout=timeout) if endpoint is None else endpoint
         if not self.endpoint.isprintable():
-            raise SecurityError(_ENGINE_UNAVAILABLE)
+            raise SecurityError("Select a local Docker context with a valid socket address")
         env.pop("DOCKER_CONTEXT", None)
         self.env = {**env, "DOCKER_HOST": self.endpoint}
         result = self.run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}", timeout=timeout)
-        info = result.output.split() if result.exit_code == 0 else []
+        if result.exit_code:
+            if result.error.strip().lower().rstrip(".") in {"the docker daemon is not running", "docker daemon is not running"}:
+                raise EngineNotRunningError("Start Docker to make the container engine available")
+            raise SecurityError("Check that Docker is running and this login can access its socket")
+        info = result.output.split()
         if info and info[0] == "windows":
             raise SecurityError("Docker is running Windows containers; switch Docker Desktop to Linux containers.")
         if len(info) != 3 or info[0] != "linux" or not re.fullmatch(r"[A-Za-z0-9._:-]+", info[2]):
-            raise SecurityError(_ENGINE_UNAVAILABLE)
+            raise SecurityError("Check Docker's engine information for a valid Linux engine")
         arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(info[1], info[1])
         if not re.fullmatch(r"[a-z0-9_]+", arch):
-            raise SecurityError(_ENGINE_UNAVAILABLE)
+            raise SecurityError("Check Docker's engine information for a valid Linux architecture")
         self.platform = f"linux/{arch}"
         self.id = info[2]
 

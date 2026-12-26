@@ -654,7 +654,7 @@ sequenceDiagram
     X->>P: messages, each call with the key
 ```
 
-The first call with the key connects the program. Only the owner has seen the key, so there is no other question. A new channel has no purpose yet, so until the owner chooses one it carries nothing. A key that nobody uses within ten minutes expires.
+The first call with the key connects the program. For an own program, Connected records the first use of its current key and can remain visible after the program stops. Only the owner has seen the key, so there is no other question. A new channel has no purpose yet, so until the owner chooses one it carries nothing. A key that nobody uses within ten minutes expires.
 
 ### Orders
 

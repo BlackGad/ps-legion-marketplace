@@ -87,7 +87,7 @@ class LegionStatus(BaseModel, frozen=True):
 
 
 class ContainerStatus(BaseModel, frozen=True):
-    state: Literal["running", "not running"]
+    state: Literal["running", "not running", "not available"]
 
 
 class StatusReport(BaseModel, frozen=True):

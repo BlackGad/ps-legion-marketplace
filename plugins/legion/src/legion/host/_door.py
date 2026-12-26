@@ -7,7 +7,6 @@ from concurrent.futures import Executor, ThreadPoolExecutor
 from functools import partial
 
 from fastapi import FastAPI, Request, Response
-from pydantic import ValidationError
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -81,8 +80,19 @@ def open_app(
         async def status() -> Health:
             channels = None
             if channel_door is not None and post is not None and post.index.available:
-                with contextlib.suppress(post_letters.PostError, ValidationError):
-                    channels = await channel_door.health()
+                # Channel storage shares Post's workers. Service health has its own deadline.
+                read = None
+                try:
+                    read = asyncio.get_running_loop().run_in_executor(workers, channel_door.health)
+                    done, _ = await asyncio.wait([read], timeout=0.5)
+                    if done:
+                        channels = read.result()
+                except Exception:
+                    logging.getLogger("legion.host").info("Channel health is unavailable")
+                finally:
+                    if read is not None and not read.cancel() and not read.cancelled():
+                        # A request cancelled as the read finishes must still collect its exception.
+                        read.exception()
             return state.health.model_copy(update={"post_available": post is not None and post.index.available, "post_error": startup_error, "channels": channels})
 
         @app.post("/stop", status_code=204, response_class=Response)

@@ -1,7 +1,11 @@
 # Channels, topics and delivery.
 from legion.services.post._channel_change import CapabilitySwitch, ChannelChange, switched
 from legion.services.post._channel_errors import (
+    CONNECTING,
+    INSTALLING,
     LOCKED,
+    SKILL_MISSING,
+    UNSUPPORTED_MODE,
     ChannelError,
     KeyRefusedError,
     hide_secrets,
@@ -9,10 +13,11 @@ from legion.services.post._channel_errors import (
     problem,
 )
 from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
-from legion.services.post._channel_overview import CHANNEL_STATES, ChannelHealth, ChannelOverview, channel_health, offline_channels
+from legion.services.post._channel_overview import CHANNEL_STATES, ChannelHealth, ChannelOverview, channel_health
 from legion.services.post._channels import Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History
+from legion.services.post._mail_index import offline_channels
 from legion.services.post._menu_change import MenuChange
 from legion.services.post._order_rights import OrderRights
 from legion.services.post._pair_data import PairPage, PairRequest
@@ -104,6 +109,10 @@ __all__ = [
     "PairRequest",
     "Pick",
     "LOCKED",
+    "CONNECTING",
+    "INSTALLING",
+    "SKILL_MISSING",
+    "UNSUPPORTED_MODE",
     "ChannelError",
     "KeyRefusedError",
     "hide_secrets",
