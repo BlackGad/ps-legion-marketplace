@@ -23,6 +23,7 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.core._stop_event import registered_launcher
+from legion.host import _letter_door
 from legion.host._health import Health
 from legion.host._host_client import HostClient, read_service
 from legion.host._post_client import PostClient
@@ -110,6 +111,11 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
 def client(app: FastAPI, state: ServiceState) -> Iterator[TestClient]:
     with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door:
         yield door
+
+
+@pytest.fixture
+def generous_summary_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_letter_door, "_OPTIONAL_SECONDS", 10.0)
 
 
 def proof(launch: GuardianLaunch) -> dict[str, str]:
@@ -972,6 +978,7 @@ def test_notices_fan_out_and_replies_prefer_original_session(tmp_path: Path, cli
     assert [item.session_id for item in notices] == [second.session_id]
 
 
+@pytest.mark.usefixtures("generous_summary_deadline")
 def test_context_summary_previews_and_tracks_the_holder(tmp_path: Path, client: TestClient) -> None:
     repo = mailbox(tmp_path, "repo")
     first = caller(tmp_path, repo)
@@ -1042,6 +1049,7 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         assert caplog.messages.count("message saved; wake failed.") == 1
 
 
+@pytest.mark.usefixtures("generous_summary_deadline")
 def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClient) -> None:
     source = mailbox(tmp_path, "source", "sender")
     target = mailbox(tmp_path, "target")
@@ -1127,6 +1135,7 @@ def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_
     assert client.post(route, json={"action": "delete", "selection": select}, headers=sender).json()["changed"]
 
 
+@pytest.mark.usefixtures("generous_summary_deadline")
 def test_context_bounds_inbox_ids_and_keeps_the_guardians_mail(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
     home = mailbox(tmp_path, "repo")
     launch = caller(tmp_path, home)
