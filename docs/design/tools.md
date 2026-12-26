@@ -727,7 +727,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
-| `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. Copilot uses GitHub's Bash installer on both systems. |
+| `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
 | `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
 | `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list` | Required | O, M | Name the marketplace `ps-legion-marketplace` and the plugin `legion@ps-legion-marketplace`, or `legion` with `marketplaceField`. Legion reuses install, uninstall and marketplace removal for the optional wiki plugin by swapping these whole words. `update` may be `[]`; `{marketplace}` works only in `list`. |
@@ -739,7 +739,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks.approve` | The owner must approve the hooks | O | The words after "approve them" in the warning that the hooks did not run. |
 | `hooks.approvalManifest` | Hook approval | O | The plugin manifest that names the hook file to check for approval after an update. Defaults to `plugin.manifestPath`. |
 | `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. Repository setup uses the prefix to detect references between rules files. |
-| `hooks.expandsRuleImports` | Tool expands rules imports | O | Defaults to false. Claude Code and Copilot CLI declare true. Without it, a rules file reached only by an import comes in full in place context. |
+| `hooks.expandsRuleImports` | Tool expands rules imports | O | Defaults to false. Without it, a rules file reached only by an import comes in full in place context. |
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
 | `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
@@ -754,7 +754,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `accountSettings`, `allowRules` | `PROFILE` uses them | O, M | Profile settings or permission rules. |
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry | O, M | Deployment prefix, aliases, preferred token. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
-| `member.capabilities` | Placement beyond local | M | Declare `container` with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker check the `ssh-<system>` capabilities. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
+| `member.capabilities` | Placement beyond local | M | Declare `container` with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker check the `ssh-<system>` capabilities. See [the platform evidence](../../DESIGN.md#copilot-members). |
 
 ### account.py exports
 
@@ -845,7 +845,7 @@ Standard input is an optional JSON event.
 launch other than pairing it prints the `overseer` call ID and records `threadEvidence`.
 Resume, clear, fork, new and compact events clear that session's context reads. A member receives the member text.
 
-Claude Code and Codex send a start event after shortening a conversation when their hooks are enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. Every Guardian is instructed to reread the base and current place after compaction.
+A tool may send a start event after shortening a conversation. Not every tool does. Every Guardian is instructed to reread the base and current place after compaction.
 
 **Turn end.** The stop hook runs `legion _turn-end || echo '{}'` with a
 timeout of about 5 seconds; the command itself answers within 3. Standard

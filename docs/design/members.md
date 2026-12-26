@@ -11,7 +11,7 @@ or backlog or to send a message.
 
 The same rule applies to every member and every tool. A local member, a
 member on an SSH worker and a member in a container are treated the same
-way, and Claude Code, Codex and Copilot members are treated the same way.
+way, whatever their tool is.
 There is no list of tools a member may use, and a new Legion tool
 needs no member decision.
 
@@ -67,9 +67,8 @@ works from its brief, attachments and checkout and answers through its report.
 A member is recognised by its role marker or its task marker in the
 environment, so either one alone is enough to apply the boundary.
 
-- **Launch without the Legion server.** Claude members start with no MCP
-  server. Codex members start with the Legion server disabled and Copilot
-  members with it excluded, on fresh and resumed launches in every
+- **Launch without the Legion server.** The member script of each tool starts
+  it without Legion's MCP server, on fresh and resumed launches in every
   placement. Overseer launches keep the server.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
   before selecting a home, reading an input file or running a tool.

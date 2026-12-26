@@ -285,11 +285,11 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 | Notes, character, duties or rules | The old reading no longer counts, so Legion refuses such writes and starts. The Guardian reads that answer again before the next one, and at the latest before it ends its turn. A note saved by the session keeps its affected read current if nothing else in that answer changed |
 | Topics, letters, other Guardians, the handoff or the knowledge hub | No reread. Post [refuses a message](post.md#the-rule) that was judged by an old topic list. The other lists are read when they are needed |
 | New launch | It starts with no reads. A nested tool's `startup` event leaves its parent's reads alone |
-| Resume, clear, fork, new conversation or reported compaction | The start hook clears the session's reads in any folder. The Guardian reads the base and the place it works in. In Codex `/new` looks like a second Codex and leaves the reads alone |
+| Resume, clear, fork, new conversation or reported compaction | The start hook clears the session's reads in any folder. The Guardian reads the base and the place it works in. If a tool does not tell a new chat from a second copy of itself, the reads stay |
 | Compaction without a start event | The Guardian rereads the base and its current place on its own |
 | Reread interval elapsed | The turn-end hook names each answer whose read is due |
 
-Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. The base context tells every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
+Not every tool reports compaction to the start hook. The base context tells every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
 In a Legion launch the turn-end hook reports due reads alongside unreadable files. It checks for runs needing waits or collection in the launch place, and for this Guardian's own runs in every repository.
 
