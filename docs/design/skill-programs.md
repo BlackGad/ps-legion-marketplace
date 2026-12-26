@@ -1,22 +1,23 @@
-# Packages of a skill
+# Programs and packages of a skill
 
-A skill for a tool or a channel can need Python packages that Legion does not use. This document says how the skill names them, when Legion installs them and how its code then runs.
+This document says how the code of a channel runs, how it talks to Legion and how a skill for a channel or a tool brings its own Python packages.
 
-**Not built.** This is approved design. The channel is built first, the tool second.
+**Not built.** This is approved design. Today a channel from a skill is Python code [inside the service](post.md#a-channel-from-a-skill). That way goes when this one is built. The order is: the channel program with [Telegram](telegram.md), then packages for channels, then packages for tools.
 
 ## The idea
 
-- The skill names its packages in its manifest. Legion's own files name no package of a single tool or channel.
-- Nothing is installed in advance. Legion asks the owner once, when the tool or channel is first used.
-- Each such skill gets its own Python environment. It holds only the packages of the skill, so their versions cannot clash with those of Legion or of another skill.
-- A channel with packages runs as its own program. It speaks the same contract as [an own program](post.md#calls-for-an-own-program) of the owner. Only the way of delivery differs: Legion starts it and uses its standard input and output instead of HTTP.
+- Every channel from a skill runs as its own program. There is no second way.
+- It speaks the same contract as [an own program](post.md#calls-for-an-own-program) of the owner. Only the way of delivery differs: Legion starts it and uses its standard input and output instead of HTTP.
+- If a channel crashes, the service and the other channels go on.
+- A skill can name Python packages in its manifest. Legion's own files name no package of a single tool or channel.
+- Packages are not installed in advance. Legion asks the owner once, when the tool or channel is first used.
+- A skill with packages gets its own Python environment. It holds only these packages, so their versions cannot clash with those of Legion or of another skill. Without packages there is no environment.
 
 ```mermaid
 flowchart LR
     X["Own program, started by the owner"] <-->|"contract, by HTTP"| P["Post in Legion's service"]
-    C["Channel program of a skill, started by Legion"] <-->|"contract, by pipe"| P
-    C <--> V["Provider"]
-    E["Environment with the skill's packages"] --- C
+    T["Channel without packages, on Legion's Python"] <-->|"contract, by pipe"| P
+    C["Channel with packages, on its own environment"] <-->|"contract, by pipe"| P
 ```
 
 The separation protects versions and keeps a crash away from the service. It does not protect from a harmful package. A package runs with the rights of the owner's account, as Legion does.
@@ -33,10 +34,10 @@ The separation protects versions and keeps a crash away from the service. It doe
 
 | Field | In | Means |
 | --- | --- | --- |
-| `program` | `channel.json`, instead of `part` | A folder of the skill with a `__main__.py`. Legion runs it as a program |
-| `dependencies` | `channel.json` and `tool.json` | Packages, each as `name==version` or `name[extra]==version`. Links, paths and options are refused |
+| `program` | `channel.json` | A folder of the skill with a `__main__.py`. Legion runs it with `python -I -X utf8 <folder>` |
+| `dependencies` | `channel.json` and `tool.json`, optional | Packages, each as `name==version` or `name[extra]==version`. Links, paths and options are refused |
 
-A channel has either `part` or `program`. A `part` is Python code that runs [inside the service](post.md#a-channel-from-a-skill) and uses the libraries installed with Legion, such as [Telegram](telegram.md). `dependencies` need a `program`.
+The program imports nothing from Legion or from another skill. Without `dependencies` it runs with Legion's Python and can use the libraries that are installed there, such as `httpx`, `pydantic` and `truststore`. With `dependencies` it has only its own packages, so it also names `httpx` if it needs it.
 
 The packages that a dependency brings along are chosen by `uv`, so their versions can differ between two computers.
 
@@ -75,7 +76,7 @@ Each side writes one JSON object on one line, in UTF-8. A call has a number and 
 | `entry` | Legion | `GET /channel/entries/{entry}`. Legion sends a ready entry by itself, so the program does not ask for a list |
 | `result` | Program | `POST /channel/entries/{entry}/result` |
 
-The fields, the meaning of a left out `sender`, the commands, the results and the refusal codes are the same. The contract has one description, in [Calls for an own program](post.md#calls-for-an-own-program).
+The fields, the meaning of a left out `sender`, the commands, the results and the refusal codes are the same. The contract has one description, in [Calls for an own program](post.md#calls-for-an-own-program). A program that gets the refusal `rate` waits and brings the letter again.
 
 A channel from a skill needs a few things that an own program does not have:
 
@@ -106,6 +107,8 @@ sequenceDiagram
 The lines in the drawing are shortened.
 
 **Files.** The size of a file has no limit here either, because only its path goes through the pipe. For a file to Legion, the program saves it in its private folder and names the path in `letter`. After the answer it deletes the file, so for a moment the file needs its size twice. The program downloads files only for the writer and place that `open` named. A file from Legion can be read until the program reports the result.
+
+**What the program says itself.** When Post answers a letter with a text for the writer, such as "Nobody reads this topic.", the program sends it. For something that it cannot bring, such as an edit or a file that is too large, it tells the paired person itself. Others get no answer.
 
 **Keys.** The secrets go through the pipe. They are not on the command line, in the environment or in a file.
 
