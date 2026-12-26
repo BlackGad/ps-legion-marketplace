@@ -22,6 +22,10 @@ def _task_count(milestone: Milestone) -> str:
     return f"{sum(task.status == 'done' for task in tasks)} of {len(tasks)}"
 
 
+def _milestone_state(milestone: Milestone) -> Cell:
+    return Cell(_task_count(milestone), role="running") if milestone.status == "active" and milestone.tasks else _status(milestone.status)
+
+
 def _later(goal: Goal, current: Milestone | None) -> list[Milestone]:
     return [item for item in goal.milestones or [] if item != current and item.status not in ("done", "dropped")]
 
@@ -38,11 +42,21 @@ def _goal_detail(details: ProjectDetails, goal: Goal, current: Milestone | None,
     if details.done_milestones or details.history_problems:
         lines.append(Cell("Earlier milestones are found by the goal’s title.", role="muted"))
     lines.extend(Cell(problem, role="low") for problem in details.history_problems)
-    timeline = [[Cell(parts=[Cell("●  ", role="done"), Cell(name, role="strong")]), _status("done")] for name in done]
+    connector = Cell("│", role="line")
+    timeline: list[list[Cell]] = []
+    for name in done:
+        if timeline:
+            timeline.append([connector, Cell()])
+        timeline.append([Cell(parts=[Cell("●  ", role="done"), Cell(name, role="strong")]), _status("done")])
     if current is not None:
-        timeline.append([Cell(parts=[Cell("◉  ", role="running"), Cell(current.title, role="strong")]), Cell(_task_count(current), role="running")])
-        timeline.extend([Cell(f"│  {row.label.text}"), row.value] for row in _tasks(current))
+        if timeline:
+            timeline.append([connector, Cell()])
+        status = _milestone_state(current)
+        timeline.append([Cell(parts=[Cell("◉  ", role=status.role), Cell(current.title, role="strong")]), status])
+        timeline.extend([Cell(parts=[connector, Cell(f"  {row.label.text}")]), row.value] for row in _tasks(current))
     for index, item in enumerate(later):
+        if timeline:
+            timeline.append([connector, Cell()])
         status = ("later" if index else "next") if item.status == "planned" else item.status
         timeline.append([Cell(f"○  {item.title}", role="muted"), _status(status)])
     other_goals: list[Cell | str] = []
@@ -65,8 +79,8 @@ def roadmap_boxes(details: ProjectDetails) -> list[Box]:
     boxes = []
     if current is not None:
         tasks = current.tasks or []
-        bar = progress(sum(task.status == "done" for task in tasks), len(tasks))
-        boxes.append(Box(f"milestone:{current.id}", Cell(current.title, role="id"), _tasks(current), Cell(_task_count(current)), detail, intro=[bar]))
+        bar = [progress(sum(task.status == "done" for task in tasks), len(tasks))] if tasks else []
+        boxes.append(Box("milestone", Cell(current.title), _tasks(current), _milestone_state(current), detail, intro=bar))
     later = _later(goal, current)
     rows = [BoxRow(Cell(item.title), _status(item.status), id=f"next:{item.id}") for item in later]
     empty = "Not known" if details.roadmap.problems else "None planned"

@@ -39,9 +39,7 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     active = bool(selected) and (selected == box.id or selected.startswith(f"{box.id}/"))
     role = "hint" if active else "owner" if box.attention else _style.BORDER
     title = draw(box.title, inner)
-    title.stylize("box_title")
-    if active:
-        title.stylize("hint")
+    title.stylize("bold" if box.title.role else "box_title" if not active else "bold hint")
     if active and selected == box.id:
         title = Text().append(_style.POINTER, _style.POINTER_ROLE).append(title)
     badge = fitted(draw(box.badge, inner), inner // 2)
@@ -65,13 +63,14 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
         label = draw(row.label, inner)
         if box.attention:
             label.stylize("bold")
-        if row.id and selected == f"{box.id}/{row.id}":
-            label = Text().append(_style.POINTER, _style.POINTER_ROLE).append(label)
+        if row.id:
+            pointer = Text().append(_style.POINTER, _style.POINTER_ROLE) if selected == f"{box.id}/{row.id}" else Text("  ")
+            label = pointer.append(label)
         value = row.compact_value if inner < 40 and row.compact_value is not None else row.value
         body.append(right_aligned(label, draw(value, inner), inner))
         for note in row.notes:
             text = draw(note, inner)
-            body.extend([fitted(text, inner)] if row.compact_value is not None else text.wrap(console, inner, overflow="fold"))
+            body.extend([fitted(text, inner)] if row.fit_notes else text.wrap(console, inner, overflow="fold"))
     lines = [top]
     for line in body:
         lines.append(Text().append(_style.VERTICAL, role).append(" ").append(padded(line, inner)).append(" ").append(_style.VERTICAL, role))
@@ -80,7 +79,7 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
 
 
 def grid_columns(grid: BoxGrid, width: int, layout_width: int) -> list[list[Box]]:
-    if layout_width < grid.minimum_width or width < 16 * len(grid.columns):
+    if layout_width < grid.minimum_width or width < 14 * len(grid.columns):
         return [[box for column in grid.columns for box in column]]
     return grid.columns
 

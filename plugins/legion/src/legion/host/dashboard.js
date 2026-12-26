@@ -167,19 +167,19 @@ function widget(parent, id, text, render) {
   return card;
 }
 
-function workCard(parent, item, hideGuardian = false) {
-  const {label, color} = display[item.uid];
-  split(parent, item.title || (item.session ? "Untitled conversation" : item.id), label, color, true);
+function workCard(parent, item, hideGuardian = false, overview = false) {
+  const {label, color, endLabel, endColor} = display[item.uid];
+  split(parent, item.title || (item.session ? "Untitled conversation" : item.id), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
   if (item.intent) element("span", parent, item.intent, "reason");
   const meta = element("span", parent, null, "meta");
   if (!hideGuardian) element("i", meta, guardian(item.guardian) + " · ", "guardian");
   meta.append(item.account);
 }
 
-function workRows(card, items, prefix, hideGuardian = false) {
+function workRows(card, items, prefix, hideGuardian = false, overview = false) {
   for (const item of items) {
     const row = opener(card, prefix + "/" + item.uid, null, () => workPanel(item), "work", item.task_key ? project(item.project)?.id : null);
-    workCard(row, item, hideGuardian);
+    workCard(row, item, hideGuardian, overview);
   }
   if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
 }
@@ -189,9 +189,9 @@ function workList(label, items) {
   for (const item of items) workCard(element("div", details, null, "tile"), item);
 }
 
-function timeline(parent, label, value, stage) {
+function timeline(parent, label, value, stage, color = stage === "past" ? "done" : stage === "current" ? "running" : "muted") {
   const row = element("li", parent, null, stage);
-  split(row, label, value, stage === "past" ? "done" : stage === "current" ? "running" : "muted");
+  split(row, label, value, color);
   return row;
 }
 
@@ -286,6 +286,10 @@ function taskRows(parent, milestone, selected, open) {
   }
 }
 
+function milestoneState(milestone, done, total) {
+  return milestone.status === "active" && total ? done + " of " + total : milestone.status;
+}
+
 function goalPanel(goal, goals) {
   const milestones = goal.milestones || [];
   const now = current(milestones);
@@ -301,8 +305,8 @@ function goalPanel(goal, goals) {
   for (const name of done) timeline(line, name, "done", "past");
   if (now) {
     const tasks = now.tasks || [];
-    const status = now.status === "active" && tasks.length ? tasks.filter(t => t.status === "done").length + " of " + tasks.length : now.status;
-    taskRows(timeline(line, now.title, status, "current"), now);
+    const status = milestoneState(now, tasks.filter(t => t.status === "done").length, tasks.length);
+    taskRows(timeline(line, now.title, status, "current", now.status === "waiting" ? "owner" : "running"), now);
   }
   later.forEach((m, i) => timeline(line, m.title, m.status === "planned" ? i ? "later" : "next" : m.status, ""));
   for (const other of goals) {
@@ -328,7 +332,7 @@ function milestoneWidgets(parent, roadmap) {
   const render = () => goalPanel(goal, goals);
   if (now) {
     const tasks = now.tasks || [], done = tasks.filter(t => t.status === "done").length;
-    const card = widget(parent, "milestone", now.title + " · " + done + " of " + tasks.length + " done", render);
+    const card = widget(parent, "milestone", now.title + " · " + milestoneState(now, done, tasks.length), render);
     progress(card, done, tasks.length);
     taskRows(card, now, null, render);
   }
@@ -445,7 +449,7 @@ function allWork() {
       element("span", open, heading(group), "muted");
       if (group.under_work) element("span", open, "Under work", "running");
     }
-    workRows(card, items, id);
+    workRows(card, items, id, false, true);
   }
   const none = work.filter(item => !item.projects.length);
   const loose = (letters || []).filter(letter => !projectById(letter.project));
@@ -454,7 +458,7 @@ function allWork() {
       if (none.length) workList("No project", none);
       if (loose.length) inboxPanel("No project", loose);
     });
-    if (none.length) workRows(card, none, "none");
+    if (none.length) workRows(card, none, "none", false, true);
     for (const letter of loose) split(opener(card, "loose:" + letter.id, null, () => inboxPanel("No project", [letter]), "row"), "Letter", "needs you", "owner");
   }
   if (quiet.length) element("section", right, (known ? "Quiet · " : "Not known · ") + quiet.join(", "), "muted");

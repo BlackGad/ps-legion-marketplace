@@ -25,86 +25,83 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 ### All work
 
 ```text
- Legion            │ ╭──────────────────╮ ╭──────────────────╮ ╭──────────────────╮ ╭──────────────────╮
-                   │ │ 1                │ │ 2                │ │ 1                │ │ 2                │
- All work        5 │ │ needs you        │ │ running          │ │ to close         │ │ open chats       │
-                   │ ╰──────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰──────────────────╯
- Projects          │
- shop            3 │ ╭─ shop ───────────────────── 1 letter ─╮ ╭─ blog ────────────────────────────────╮
- blog            1 │ │ Open the spring shop › Payment        │ │ Release 2 › Notes                     │
- garden            │ │                                       │ │                                       │
-                   │ │ ■ Build the card form          12 min │ │ • Write the release notes   9 min ago │
- Guardians         │ │   Customers cannot pay by card.       │ │   Stone · claude-a                    │
- River           4 │ │   River · codex-a                     │ ╰───────────────────────────────────────╯
- Stone           1 │ │                                       │
- Fern              │ │ ⬡ Check the login fix           4 min │ ╭─ No project ──────────────────────────╮
- Moss              │ │   River · claude-a                    │ │ ■ Compare three hosts      not closed │
-                   │ │                                       │ │   The owner chooses a host this week. │
-                   │ │ • Payment page               just now │ │   River · codex-a                     │
-                   │ │   River · claude-a                    │ │                                       │
-                   │ ╰───────────────────────────────────────╯ ╰───────────────────────────────────────╯
+ Legion            │ ╭──────────────────╮  ╭─────────────────╮  ╭─────────────────╮  ╭─────────────────╮
+                   │ │ 1                │  │ 2               │  │ 2               │  │ 2               │
+❯ All work       6 │ │ needs you        │  │ running         │  │ to close        │  │ open chats      │
+                   │ ╰──────────────────╯  ╰─────────────────╯  ╰─────────────────╯  ╰─────────────────╯
+  Projects         │
+  shop           2 │ ╭─ shop ───────────────────── 1 letter ─╮  ╭─ blog ───────────────────────────────╮
+  blog           2 │ │ Open the spring shop › Payment        │  │ Release 2 › Notes                    │
+  garden         1 │ │                                       │  │                                      │
+                   │ │   ■ Build the card form        12 min │  │   ■ Check the links           failed │
+  Guardians        │ │   Customers cannot pay by card. This… │  │   Customers need it.                 │
+  Stone          2 │ │   River · ● codex-a                   │  │   Stone · ● codex-a                  │
+  River          3 │ │                                       │  │                                      │
+  Moss           1 │ │   ⬡ Check the login fix         4 min │  │   • Write the release not… 9 min ago │
+  Fern             │ │   Confirms that the login fix can be… │  │   Stone · ● claude-a                 │
+                   │ │   River · ● claude-a                  │  ╰──────────────────────────────────────╯
+                   │ ╰───────────────────────────────────────╯
+                   │                                            ╭─ No project ─────────────────────────╮
+                   │ ╭─ garden ──────────────────────────────╮  │   ■ Compare three hosts   not closed │
+                   │ │ Water plan › Sensors                  │  │   The owner chooses a host this wee… │
+                   │ │                                       │  │   River · ● codex-a                  │
+                   │ │   • Water sensors        14 hours ago │  ╰──────────────────────────────────────╯
+                   │ │   Moss · ● claude-a                   │
+                   │ ╰───────────────────────────────────────╯
                    │
-                   │ Quiet  garden · Fern · Moss
+                   │ Quiet  Fern
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
- [↑↓←→] Move   [Enter] Open   [Esc] Back
+[↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
 ### One project
 
 ```text
- Legion            │ shop                                                            1 letter needs you
+ Legion            │ shop                                                             1 letter needs you
                    │ Open the spring shop › Payment
- All work        5 │
-                   │ ╭─ Now ──────────────────────────────────── 3 ─╮ ╭─ Payment ───────────── 1 of 3 ─╮
- Projects          │ │                                              │ │                                │
- shop            3 │ │ ■ Build the card form         Running 12 min │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
- blog            1 │ │   Customers cannot pay by card.              │ │                                │
- garden            │ │   River · codex-a                            │ │ 1 Prices                  done │
-                   │ │                                              │ │ 2 Card form             active │
- Guardians         │ │ ⬡ Check the login fix      In progress 4 min │ │ 3 Receipts             planned │
- River           4 │ │   Confirms that the fix can be merged.       │ ╰────────────────────────────────╯
- Stone           1 │ │   River · claude-a                           │
- Fern              │ │                                              │ ╭─ Next milestones ────────── 2 ─╮
- Moss              │ │ • Payment page               active just now │ │ Shipping               planned │
-                   │ │   River · claude-a                           │ │ Spring look            planned │
-                   │ ╰──────────────────────────────────────────────╯ ╰────────────────────────────────╯
-                   │
-                   │ ╭─ Inbox ────────────────────────────────── 1 ─╮ ╭─ Backlog ────────────────── 2 ─╮
-                   │ │                                              │ │ Gift cards                     │
-                   │ │ • Letter in shop                   needs you │ │ Second language                │
-                   │ │                                              │ │                                │
-                   │ ╰──────────────────────────────────────────────╯ ╰────────────────────────────────╯
+  All work       6 │
+                   │ ╭─ ❯ Now ───────────────────────────────── 2 ─╮  ╭─ Payment ───────────── 1 of 3 ─╮
+  Projects         │ │   ■ Build the card form      Running 12 min │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+  shop           2 │ │   Customers cannot pay by card. This adds … │  │                                │
+  blog           2 │ │   River · ● codex-a                         │  │   1 Prices                done │
+  garden         1 │ │                                             │  │   2 Card form           active │
+                   │ │   ⬡ Check the login fix   In progress 4 min │  │   3 Receipts           planned │
+  Guardians        │ │   Confirms that the login fix can be merge… │  ╰────────────────────────────────╯
+  Stone          2 │ │   River · ● claude-a                        │
+  River          3 │ ╰─────────────────────────────────────────────╯  ╭─ Next milestones ────────── 2 ─╮
+  Moss           1 │                                                  │   Shipping             planned │
+  Fern             │ ╭─ Inbox ───────────────────────────────── 1 ─╮  │   Spring look          planned │
+                   │ │   • Letter in shop                needs you │  ╰────────────────────────────────╯
+                   │ ╰─────────────────────────────────────────────╯
+                   │                                                  ╭─ Backlog ────────────────── 2 ─╮
+                   │                                                  │   Second language              │
+                   │                                                  │   Gift cards                   │
+                   │                                                  ╰────────────────────────────────╯
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
- [↑↓←→] Move   [Enter] Details   [Esc] Back
+[↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
 ### The details of a widget
 
 ```text
- Legion            │ shop                                     ┃
-                   │ Open the spring shop › Payment           ┃  Goal           1 of 4 milestones done
- All work        5 │                                          ┃  Open the spring shop
-                   │ ╭─ Now ──────────────────────────────────┃
- Projects          │ │                                        ┃  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- shop            3 │ │ ■ Build the card form         Running 1┃
- blog            1 │ │   Customers cannot pay by card.        ┃  ●  Catalogue                     done
- garden            │ │   River · codex-a                      ┃  │
-                   │ │                                        ┃  ◉  Payment                     1 of 3
- Guardians         │ │ ⬡ Check the login fix      In progress ┃  │  1 Prices                      done
- River           4 │ │   Confirms that the fix can be merged. ┃  │  2 Card form                 active
- Stone           1 │ │   River · claude-a                     ┃  │  3 Receipts                 planned
- Fern              │ │                                        ┃  │
- Moss              │ │ • Payment page               active jus┃  ○  Shipping                      next
-                   │ │   River · claude-a                     ┃  │
-                   │ ╰────────────────────────────────────────┃  ○  Spring look                  later
-                   │                                          ┃
-                   │ ╭─ Inbox ────────────────────────────────┃
-                   │ │                                        ┃
-                   │ │ • Letter in shop                   need┃
-                   │ │                                        ┃
-                   │ ╰────────────────────────────────────────┃
+ Legion            │ shop                                      ┃ Goal             0 of 3 milestones done
+                   │ Open the spring shop › Payment            ┃ Open the spring shop
+  All work       6 │                                           ┃
+                   │ ╭─ Now ───────────────────────────────────┃ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Projects         │ │   ■ Build the card form      Running 12 ┃
+  shop           2 │ │   Customers cannot pay by card. This add┃ ◉  Payment                       1 of 3
+  blog           2 │ │   River · ● codex-a                     ┃ │  1 Prices                        done
+  garden         1 │ │                                         ┃ │  2 Card form                   active
+                   │ │   ⬡ Check the login fix   In progress 4 ┃ │  3 Receipts                   planned
+  Guardians        │ │   Confirms that the login fix can be mer┃ │
+  Stone          2 │ │   River · ● claude-a                    ┃ ○  Shipping                        next
+  River          3 │ ╰─────────────────────────────────────────┃ │
+  Moss           1 │                                           ┃ ○  Spring look                    later
+  Fern             │ ╭─ Inbox ─────────────────────────────────┃
+                   │ │   • Letter in shop                needs ┃
+                   │ ╰─────────────────────────────────────────┃
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
- [↑↓] Move   [Esc] Close
+[↑↓] Move  [Esc] Close
 ```
 
 Every widget opens its details in the same place. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
@@ -118,15 +115,16 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | Esc | Close the details, then go back to All work, then leave the page |
 | Page Up, Page Down | Scroll what is longer than the window |
 
-The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position. If an entry or row is gone, the page says so and closes its details.
+The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. If the item is no longer shown, its details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
 
 ### Width
 
-From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. The four overview counts share a row where they fit. Below 80 columns a scrollable list stands above the widgets. It includes entries with work, the current entry and any entries whose work is unknown.
+From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. The four overview counts share a row where they fit. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
 
 ### Rules of the content
 
 - Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. A work row uses up to three lines. Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
+- All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
 - A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a letter needs the owner, cyan while the group is under work, or grey otherwise.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
@@ -208,7 +206,7 @@ flowchart LR
 - The report reads in the background, so keys work during a read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running. Only the opening read may show `Loading…`.
 - The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. When the selected row is gone, the pointer returns to its widget.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
-- These reads take no lock of Legion. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions. This applies to the browser too.
+- The terminal and browser wait up to one second for a busy dispatch journal. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.
 - If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms

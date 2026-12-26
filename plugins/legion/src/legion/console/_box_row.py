@@ -18,3 +18,4 @@ class BoxRow:
     detail: View | None = None
     context: str = ""
     compact_value: Cell | None = None
+    fit_notes: bool = False

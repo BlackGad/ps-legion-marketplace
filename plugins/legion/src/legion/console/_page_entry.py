@@ -8,5 +8,4 @@ class PageEntry:
     id: str
     label: Cell
     badge: Cell = field(default_factory=Cell)
-    quiet: bool = False
     context: str = ""

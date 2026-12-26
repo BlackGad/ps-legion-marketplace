@@ -4,11 +4,12 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import closing, suppress
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -39,6 +40,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._box_grid import BoxGrid
 from legion.console._page import Page as ConsolePage
+from legion.console._widget_book import WidgetBook
 from legion.core._home import dispatch_journal, repository_notes_path
 from legion.core import _place
 from legion.core._run import RunResult
@@ -116,7 +118,7 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("╭─ shop", "needs you", "open chats", "active 14 hours ago", "untitled-run", "Lost, not closed", "Failed, not closed", "No project", "1 letter", "Letter"):
+    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter"):
         assert word in text
 
 
@@ -206,9 +208,17 @@ def test_live_dashboard_panel_covers_the_board_and_right_reaches_the_goal(tmp_pa
                 see("Build the card form")
                 pipe.send_text("\x1b[B\r")
                 see("Payment ─")
+                board = current()
+                pipe.send_text("\r")
+                see("adds the form.")
+                pipe.send_text("\x1b")
+                see("❯ Now")
                 pipe.send_text("\x1b[C")
                 see("❯ ■ Build the card form")
                 before = current()
+                assert next(line.index("Build the card form") for line in board if "Build the card form" in line) == next(
+                    line.index("Build the card form") for line in before if "Build the card form" in line
+                )
                 assert "\n".join(before).count("❯") == 1
                 pipe.send_text("\r")
                 see("Given to codex-a")
@@ -384,7 +394,9 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     assert "Conversation" in current()
                     assert "Payment page" in current()
                     place.stores.sessions.delete(first.id)
-                    eventually(lambda: "The item is gone." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
+                    eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
+                    pipe.send_text("x")
+                    eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
                     unavailable.set()
                     eventually(lambda: "Fixture Inbox unavailable" in current() and "1 letter needs you" not in current(), "partial failure", timeout=5)
                     assert "Read failed." not in current()
@@ -419,6 +431,168 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
     assert len(screen.getvalue()) == output
 
 
+def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    for number in range(14):
+        place.run(f"run-{number}", "river", shop, f"Long board entry {number:02}", minutes=number)
+    failing = Event()
+
+    def inbox() -> InboxListing:
+        if failing.is_set():
+            raise OSError("Fixture report failed")
+        return place.inbox()
+
+    size = [80, 24]
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    with terminal(monkeypatch, None, size=size) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> list[str]:
+            return shown(screen.getvalue(), *size)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(current()), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("open chats")
+                labels = next(line for line in current() if "open chats" in line)
+                assert all(label in labels for label in ("needs you", "running", "to close"))
+                pipe.send_text("\x1b[B\r")
+                see("❯ Now")
+                pipe.send_text("\x1b[C" + "\x1b[B" * 9)
+                see("❯ ■ Long board entry 04")
+                assert "Long board entry 13" not in "\n".join(current())
+                failing.set()
+                see("Read failed.")
+                pipe.send_text("\r")
+                see("Given to codex-a")
+                size[0] = 72
+                pipe.send_text("\x1b[B")
+                see("[Esc] Close")
+                eventually(lambda: any(line.startswith("Read failed.") for line in current()), "notice above narrow details", timeout=5)
+                assert "Long board entry 04" in "\n".join(current())
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    garden = place.project("garden", "Grow a garden", "Sensors")
+    milestone = garden / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
+    write_json(milestone, item(MILESTONE, "Sensors", "waiting", goalId=GOAL, waitingOn="Parts"))
+    block = Event()
+    started = Event()
+    release = Event()
+    finished = Event()
+
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    read_book = page.read
+
+    def hold_overview(project_id: str = "") -> WidgetBook:
+        if not project_id and block.is_set():
+            started.set()
+            assert release.wait(timeout=5)
+            finished.set()
+        return read_book(project_id)
+
+    monkeypatch.setattr(page, "read", hold_overview)
+    with terminal(monkeypatch, None, columns=72, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> str:
+            return "\n".join(shown(screen.getvalue(), 72, 24))
+
+        def see(word: str) -> None:
+            eventually(lambda: word in current(), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  garden")
+                pipe.send_text("\x1b[B\r")
+                see("waiting ─╮")
+                pipe.send_text("\x1b[B\x1b[B\r")
+                see("milestones done")
+                assert "waiting" in current()
+                pipe.send_text("\x1b")
+                see("❯ Sensors")
+                pipe.send_text("\x1b[D\x1b[B\r")
+                see("Accounts at work")
+                # Block the overview read after the project has loaded, then reopen the same project.
+                pipe.send_text("\x1b")
+                see("❯ All work")
+                pipe.send_text("\x1b[B\r")
+                see("waiting ─╮")
+                block.set()
+                pipe.send_text("\x1b")
+                eventually(started.is_set, "read held in Inbox", timeout=5)
+                see("❯ All work")
+                pipe.send_text("\x1b[B\r\x1b[B\x1b[B\r")
+                see("milestones done")
+                block.clear()
+                next_id = "20260601-100100-b001"
+                write_json(milestone, item(MILESTONE, "Sensors", "done", goalId=GOAL))
+                write_json(milestone.parents[1] / next_id / "milestone.json", item(next_id, "Sensors fitted", "active", goalId=GOAL))
+                release.set()
+                eventually(finished.is_set, "held read returned", timeout=5)
+                see("◉  Sensors fitted")
+                assert "milestones done" in current()
+            finally:
+                release.set()
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form-1", "river", shop, "Build the card form")
+    seen = Event()
+
+    def inbox() -> InboxListing:
+        seen.set()
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    with terminal(monkeypatch, None, columns=104, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 104, 24)), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("╭─ shop")
+                pipe.send_text("\x1b[B\r")
+                see("No open items")
+                pipe.send_text("\x1b[C\r")
+                see("Given to codex-a")
+                with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
+                    connection.execute("BEGIN EXCLUSIVE")
+                    seen.clear()
+                    assert not seen.wait(timeout=0.25)  # wait-ok: hold the journal across a scheduled read, within its one-second limit
+                    connection.rollback()
+                eventually(seen.is_set, "read finished after the journal was released", timeout=5)
+                see("Given to codex-a")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
 def test_empty_project_widgets_say_they_are_empty(place: DashboardHome) -> None:
     shop = place.project("shop")
     text = drawn(report(place, project=shop))
@@ -450,10 +624,13 @@ def test_the_words_of_a_run_and_whether_it_counts(place: DashboardHome, words: s
     before = dispatch_journal(place.home).read_bytes()
 
     assert project(read(place), "shop").under_work is under_work
+    ended = options.get("state")
+    card_state = "not closed" if ended == "done" else ended if ended in ("failed", "stopped", "lost") else words
     for by in VIEWS:
         text = drawn(report(place, by=by))
         assert "Build the card form" in text
-        assert words in text
+        assert card_state in text
+    assert words in drawn(report(place, project=shop))
     assert dispatch_journal(place.home).read_bytes() == before
 
 

@@ -65,7 +65,7 @@ def _short_state(item: Work, status: Cell) -> Cell:
     if item.state == "running":
         return replace(status, text=status.text.removeprefix(run_label(item).text + " "))
     if item.ended:
-        return Cell("not closed", role="low")
+        return Cell("not closed", role="low") if item.state == "done" else replace(status, text=status.text.lower(), parts=[])
     return status
 
 
@@ -77,13 +77,17 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     display: dict[str, JsonValue] = {}
     for run in data.runs or []:
         value = state(run, data.read_at)
-        display[f"run:{run.id}"] = {
+        labels: dict[str, JsonValue] = {
             "label": plain_label(value),
             "color": value.role,
             "state": plain_label(run_label(run)),
             "active": run.state in UNDER_WORK,
             "elapsed": duration(run, data.read_at),
         }
+        if run.ended:
+            short = _short_state(run, value)
+            labels.update(endLabel=short.text, endColor=short.role)
+        display[f"run:{run.id}"] = labels
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = activity_cell(chat.last_activity, data.read_at)
@@ -94,11 +98,15 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     return display
 
 
-def task_rows(data: Dashboard, run: DashboardRun) -> list[Cell]:
+def roadmap_status(data: Dashboard, project_id: str) -> str:
+    return "Roadmap not available" if any(problem.about == "project" and problem.id == project_id for problem in data.problems) else "Loading…"
+
+
+def task_rows(data: Dashboard, run: DashboardRun, project: DashboardProject | None) -> list[Cell]:
     if not run.task_key:
         return []
     milestone_id, _, task_id = run.task_key.partition("/")
-    details = data.project
+    details = data.project if project and data.project and data.project.id == project.id else None
     milestone = (
         next(
             (milestone for goal in details.roadmap.goals for milestone in goal.milestones or [] if milestone.id == milestone_id),
@@ -108,7 +116,8 @@ def task_rows(data: Dashboard, run: DashboardRun) -> list[Cell]:
         else None
     )
     if milestone is None:
-        return [Cell(f"Task {task_id} · Not known", role="muted")]
+        word = roadmap_status(data, project.id) if project and (details is None or details.roadmap.problems) else "Not known"
+        return [Cell(f"Task {task_id} · {word}", role="muted")]
     tasks = milestone.tasks or []
     position = next((index for index, task in enumerate(tasks, 1) if task.id == task_id), 0)
     label = f"task {position} of {len(tasks)}" if position else f"Task {task_id} not found"
@@ -142,8 +151,9 @@ class WorkCells:
         run = isinstance(item, DashboardRun)
         title = (item.title or item.id) if run else (item.title or "Untitled conversation")
         status = state(item, self.data.read_at) if run else activity_cell(item.last_activity, self.data.read_at)
+        short = _short_state(item, status)
         mark = "review" if run and item.review else "running" if run else "bullet"
-        mark_role = ("review" if item.review else "running") if run else status.role
+        mark_role = status.role if not run or item.ended else "review" if item.review else "running"
         label = Cell(parts=[Cell(mark=mark, role=mark_role), Cell(" "), Cell(title, role="strong")])
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
@@ -161,12 +171,13 @@ class WorkCells:
             status,
             notes,
             f"{'run' if run else 'chat'}:{item.id}",
-            self.detail(item, title, status, guardian, account) if details else None,
+            self.detail(item, title, status, guardian, account, project) if details else None,
             project.id if details and run and item.task_key and project else "",
-            compact_value=_short_state(item, status),
+            compact_value=short,
+            fit_notes=True,
         )
 
-    def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell) -> View:
+    def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:
         now = self.data.read_at
         run = isinstance(item, DashboardRun)
         lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="strong"), status]
@@ -194,7 +205,7 @@ class WorkCells:
             end = began + timedelta(minutes=item.expected_minutes)
             lines.append(Cell(f"○  Expected end · {_clock(end, now)}", role="muted"))
         pieces = [Lines(lines), Facts(facts)]
-        tasks = task_rows(self.data, item)
+        tasks = task_rows(self.data, item, project)
         if tasks:
             pieces.append(Lines(["", *tasks]))
             others = [other for other in self.data.runs or [] if other.id != item.id and other.project == item.project and other.task_key == item.task_key]

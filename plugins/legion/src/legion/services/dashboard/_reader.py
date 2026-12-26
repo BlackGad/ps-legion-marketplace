@@ -36,7 +36,7 @@ from legion.services.strategy._read import (
 
 
 class DashboardReader:
-    # Reads the facts once, without a lock, a wait or a repair of its own.
+    # Reads the facts once without repairing them, allowing a short wait for a busy journal.
     def __init__(self, stores: Stores, letters: Callable[[], InboxListing]) -> None:
         self.stores = stores
         self.letters = letters  # The letters that need the owner.
@@ -93,7 +93,7 @@ class DashboardReader:
     def _runs(self) -> list[DashboardRun] | None:
         damaged: list[str] = []
         try:
-            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=0, damaged=damaged)
+            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=1, damaged=damaged)
         except (DispatchError, OSError, ValueError) as error:
             self._error("runs", str(error))
             return None

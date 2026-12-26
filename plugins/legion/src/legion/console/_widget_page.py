@@ -15,7 +15,6 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._cell import Cell
 from legion.console._lines import Lines
-from legion.console._page_entry import PageEntry
 from legion.console._page_keys import PageKeys, page_renderer, run_page
 from legion.console._page_reload import PageReload
 from legion.console._view import View
@@ -71,12 +70,13 @@ class WidgetPage:
 
         def start(app: Application[None]) -> None:
             app.after_render -= start
+            app.key_processor.before_key_press += lambda _: self._clear_notice()
             self.reading.watch(app)
 
         run_page(Layout(HSplit([body, keys.window(self.color)]), focused_element=body), keys, color=self.color, after_render=start)
 
-    def _entries(self, width: int) -> list[PageEntry]:
-        return [entry for entry in self.book.entries if width >= 80 or not entry.quiet or entry.id in (self.entry, self.nav)]
+    def _clear_notice(self) -> None:
+        self.notice = ""
 
     def _boxes(self) -> list[Box]:
         return [box for piece in self.view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
@@ -107,17 +107,20 @@ class WidgetPage:
             self.reading.request()
 
     def _publish(self, book: WidgetBook) -> None:
+        wanted = self._context()
+        if book.context != wanted and self.book.context == wanted:
+            return
         self.book = book
         ids = [entry.id for entry in book.entries if entry.id]
         if self.nav not in ids:
             self.nav = book.entries[0].id
         if self.entry not in ids:
             self._choose(book.entries[0].id)
-            self.notice = "The entry is gone."
+            self.notice = "The entry is no longer shown."
             return
         self.view = book.view(self.entry)
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            self.notice = "The item is gone."
+            self.notice = "The item is no longer shown."
             self.opened = False
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
@@ -188,7 +191,7 @@ class WidgetPage:
                     self.box = self.box or boxes[0].id
                     self.focus = "box"
             elif key in ("up", "down"):
-                ids = [entry.id for entry in self._entries(event.app.output.get_size().columns) if entry.id]
+                ids = [entry.id for entry in self.book.entries if entry.id]
                 self.nav = _move(ids, self.nav, step)
         elif self.focus == "box":
             if key == "left":
@@ -212,7 +215,7 @@ class WidgetPage:
         if self.opened:
             self.panel_offset += step
         elif self.focus == "list":
-            entries = [entry.id for entry in self._entries(event.app.output.get_size().columns) if entry.id]
+            entries = [entry.id for entry in self.book.entries if entry.id]
             self.nav = entries[max(0, min(entries.index(self.nav) + step, len(entries) - 1))]
             self.follow = True
         else:
@@ -242,9 +245,9 @@ class WidgetPage:
         else:
             event.app.exit()
 
-    def _sidebar(self, screen_width: int, width: int, height: int) -> list[Text]:
+    def _sidebar(self, width: int, height: int) -> list[Text]:
         renderer = page_renderer(width, self.color)
-        entries = self._entries(screen_width)
+        entries = self.book.entries
         rows = []
         chosen = self.nav if self.focus == "list" else self.entry
         for entry in entries:
@@ -271,7 +274,7 @@ class WidgetPage:
         side = _sidebar_width(width)
         wide = bool(side)
         sidebar_height = height - 2 if wide else max(1, min(5, height // 3))
-        sidebar = self._sidebar(width, side if wide else width, sidebar_height)
+        sidebar = self._sidebar(side if wide else width, sidebar_height)
         if wide:
             sidebar = [Text(" Legion", "section"), Text(), *sidebar]
         else:
@@ -282,8 +285,10 @@ class WidgetPage:
         content = width - (side + 2 if wide else 0)
         selected = self.box if self.focus == "box" else f"{self.box}/{self.row}" if self.focus == "row" else ""
         board = page_renderer(content, self.color, selected=selected, layout_width=width)
-        notices = [Cell(text, role="danger") for text in (self.notice, "Read failed." if self.reading.failed else "") if text]
-        main = board.screen_lines(View([Lines(notices), *self.view.pieces], note=self.view.note))
+        notices = [Cell(text, role="danger") for text in ("Read failed." if self.reading.failed else "", self.notice) if text]
+        fixed = board.screen_lines(View([Lines(notices)]))[:height]
+        height -= len(fixed)
+        main = board.screen_lines(self.view)
         at = next((index for index, line in enumerate(main) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
         if detail is None:
             self.offset = _offset(self.offset, len(main), height, at if self.follow else None)
@@ -296,18 +301,21 @@ class WidgetPage:
             if not panel:
                 main = panel_lines
         if not wide:
-            return ANSI(renderer.screen_text([*sidebar, *main]))
+            return ANSI(renderer.screen_text([*sidebar, *fixed, *main]))
         lines = []
-        for index in range(height):
+        for index in range(height + len(fixed)):
             nav = sidebar[index] if index < len(sidebar) else Text()
             line = padded(nav, side).append("│ ", _style.BORDER)
-            board_line = main[index] if index < len(main) else Text()
-            if panel:
+            row = index - len(fixed)
+            board_line = main[row] if 0 <= row < len(main) else Text()
+            if row < 0:
+                line.append(fixed[index])
+            elif panel:
                 visible = content - panel
                 board_line.truncate(visible, overflow="crop", pad=True)
                 line.append(_behind_panel(board_line)).append("┃ ", "hint")
-                if index < len(panel_lines):
-                    line.append(panel_lines[index])
+                if row < len(panel_lines):
+                    line.append(panel_lines[row])
             else:
                 line.append(padded(board_line, content))
             lines.append(line)
