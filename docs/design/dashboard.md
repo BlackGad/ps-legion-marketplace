@@ -4,7 +4,7 @@ The dashboard shows what Legion works on right now, for whom and why. This docum
 
 **Built** means the code does this. **Not built** is approved design. Everything here is built, except where a part says Not built.
 
-**Not built:** the live page in a browser. `legion` opens the live terminal page. `legion dashboard` prints each view once.
+`legion` opens the live terminal page. `legion dashboard --browser` opens the live browser page. `legion dashboard` prints each view once.
 
 The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
 
@@ -162,7 +162,7 @@ flowchart LR
 - The report reads in the background, so keys work during a read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running. Only the opening read may show `Loading…`.
 - The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same row ID and the page scrolls as needed to keep it in view. When the row is gone, the pointer moves to a neighbour.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
-- These reads take no lock of Legion and do not wait, except for the letters. The service gets at most two seconds for them. When it lists letters for anyone, it also puts back the letters that a deleted session had taken.
+- These reads take no lock of Legion. The terminal gives the service at most two seconds to list letters. That Inbox call also puts back letters that a deleted session had taken.
 - If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms
@@ -173,7 +173,7 @@ flowchart LR
 | Text, once | `legion dashboard`, with `--by project` for the second view or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
 | JSON, once | The same command with `--json` |
 | One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
-| Live in a browser | **Not built.** `legion dashboard --browser` |
+| Live in a browser | `legion dashboard --browser`. Add `--by project` or `--project <folder>` to choose the opening view. Use `--json` and `--html` separately |
 
 JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters` and the number of `backlog` items of that project. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
@@ -196,14 +196,14 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 
 ## In a browser
 
-**Not built.** The Legion service already answers on this computer only and refuses calls from other web pages. [The local door](service.md#the-local-door) is built. The dashboard adds one page to it.
+**Built.** The [local door](service.md#the-local-door) serves the dashboard on this computer. The command opens the default browser and ends.
 
 ```mermaid
 sequenceDiagram
     participant C as legion dashboard --browser
     participant S as Legion service
     participant B as Browser
-    C->>S: ask for the view key, with the service key
+    C->>S: GET /dashboard/key, with the service key
     S-->>C: the view key
     C->>B: open the page, with the view key after #
     B->>S: GET /dashboard, without any key
@@ -216,11 +216,13 @@ sequenceDiagram
 
 - **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
 - **The view key** is made new at each start of the service and is not written to a file. It opens only `/dashboard/view`, which only reads. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
-- A browser does not send the part of an address after `#`. The script takes the key out of the address bar and sends it as a header. There is no cookie.
+- A browser does not send the part of an address after `#`. The script clears the fragment at once and keeps the key in memory for the Authorization header. It uses no cookie or browser storage.
 - The service keeps its checks of `Host` and `Origin` on both routes. Only the empty page needs no key.
 - The browser sends which view is open and, for one project, its ID from the last answer. The service looks this ID up in its own list and accepts no path.
-- The service draws the HTML, and the renderer escapes every value. The script replaces the view when the HTML differs. The page may load nothing from elsewhere and may not stand inside another page.
-- After a reload or a restart of the service the page asks the owner to run the command again.
+- The service draws the HTML, and the renderer escapes every value. The script replaces the view when the HTML differs and keeps the scroll position and the focused project link if it is still present. The page may load nothing from elsewhere and may not stand inside another page.
+- The By project or By Guardian button switches groups. A project link opens its details. Back returns to the previous group.
+- A tab waits for its answer before counting two seconds to the next read and pauses while hidden. The service keeps one dashboard read in a separate worker. Other tabs try on their next tick. The browser shows why each letter needs attention and leaves its first line in the terminal. Its Inbox read leaves the letter state alone.
+- After a reload or a refused view key the page asks the owner to run the command again. If the old address stops answering, the last view stays with a notice that it is out of date and a prompt to run the command again.
 
 ## Empty and broken
 
@@ -228,7 +230,7 @@ sequenceDiagram
 | --- | --- |
 | No runs and no open conversation | "Nothing is running." The projects stay in the second view |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
-| The service is stopped | The console page works. The Inbox of a project, and one line below the projects, say "Not available, the Legion service is stopped". **Not built:** `--browser` says how to start the service |
+| The service is stopped | The console page works. The Inbox of a project, and one line below the projects, say "Not available, the Legion service is stopped". `--browser` says how to start the service. An open browser tab keeps the last view and marks it out of date |
 | The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
 | The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Back stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |

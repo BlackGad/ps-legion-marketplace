@@ -20,11 +20,11 @@ class DashboardReport:
         self.by: DashboardGroup = by
         self.project = project
 
-    def read(self) -> Reading[Dashboard]:
+    def read(self, *, project_id: str | None = None) -> Reading[Dashboard]:
         with report_errors(OSError, ValueError):
-            return Reading(DashboardReader(self.stores, self.letters).read(self.project))
+            return Reading(DashboardReader(self.stores, self.letters).read(self.project, project_id=project_id))
 
-    def view(self, reading: Reading[Dashboard]) -> View:
+    def view(self, reading: Reading[Dashboard], *, show_subject: bool = True) -> View:
         if reading.data.project is not None:
-            return project_view(reading.data, reading.data.project)
+            return project_view(reading.data, reading.data.project, show_subject=show_subject)
         return guardians_view(reading.data) if self.by == "guardian" else projects_view(reading.data)

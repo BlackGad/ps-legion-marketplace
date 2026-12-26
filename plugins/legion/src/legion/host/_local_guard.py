@@ -13,16 +13,18 @@ from starlette.types import (
 )
 
 from legion.host._post_refusal import post_refusal
+from legion.host._dashboard_door import NO_STORE
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
 from legion.services.post.letters import PostError
 
 
 class LocalGuard:
-    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None) -> None:
+    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, view_key: str) -> None:
         self.app = app
         self.state = state
         self.programs = programs
+        self.view_authorization = f"Bearer {view_key}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -32,16 +34,22 @@ class LocalGuard:
         path = scope["path"]
         supplied = headers.getlist("authorization")
         program = path == "/channel" or path.startswith("/channel/")
+        dashboard = path in {"/dashboard", "/dashboard/view", "/dashboard/key"}
+        response_headers = NO_STORE if dashboard else None
         if "origin" in headers or headers.getlist("host") != [self.state.address]:
             if program:
                 log_refusal(403)
-            await Response(status_code=403)(scope, receive, send)
+            await Response(status_code=403, headers=response_headers)(scope, receive, send)
             return
         if not program:
-            if len(supplied) != 1 or not compare_digest(supplied[0].encode("latin-1"), self.state.authorization.encode("ascii")):
+            if path == "/dashboard" and scope["method"] == "GET" and not supplied:
+                await self.app(scope, receive, send)
+                return
+            expected = self.view_authorization if path == "/dashboard/view" else self.state.authorization.encode("ascii")
+            if len(supplied) != 1 or not compare_digest(supplied[0].encode("latin-1"), expected):
                 if any(value.startswith("Bearer ps-") for value in supplied):
                     log_refusal(403)
-                await Response(status_code=403)(scope, receive, send)
+                await Response(status_code=403, headers=response_headers)(scope, receive, send)
                 return
             owner_call = path == "/post/owner/inbox" or path == "/post/owner/channels" or path.startswith("/post/owner/channels/")
             if owner_call and "legion-call-id" in headers:

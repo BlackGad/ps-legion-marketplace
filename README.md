@@ -101,7 +101,7 @@ The installer shows its plan and asks before it changes anything. Then:
 
 On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 
-Choose **Dashboard** to see who works on what and why, with live views by Guardian and project.
+Choose **Dashboard** in `legion` or run `legion dashboard --browser` to see who works on what and why as it changes.
 
 Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 

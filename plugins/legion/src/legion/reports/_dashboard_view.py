@@ -154,7 +154,7 @@ def project_title(name: str) -> str:
     return f"Dashboard / {name}"
 
 
-def project_view(data: Dashboard, details: ProjectDetails) -> View:
+def project_view(data: Dashboard, details: ProjectDetails, *, show_subject: bool = True) -> View:
     cells = _Cells(data)
     project = next(project for project in data.projects if project.id == details.id)
     runs = [run for run in data.runs or [] if run.project == project.path]
@@ -175,7 +175,8 @@ def project_view(data: Dashboard, details: ProjectDetails) -> View:
                 by_task[run.task_key].append(Cell(parts=[Cell(" " * 6), cells.work(run), Cell("  "), cells.state(run)]))
         pieces += goal_list_view(details.roadmap, title="Roadmap", below=by_task).pieces
     if details.letters:
-        pieces += [Section("Inbox"), ListPiece(columns(finished=False), [letter_cells(row, data.read_at, cells.guardians) for row in details.letters], right_state=True)]
+        rows = [letter_cells(row, data.read_at, cells.guardians, show_subject=show_subject) for row in details.letters]
+        pieces += [Section("Inbox"), ListPiece(columns(finished=False, show_subject=show_subject), rows, right_state=True)]
     elif details.letters is None:
         pieces += [Section("Inbox"), *_problems(problem for problem in data.problems if problem.about == "letters")]
     if details.backlog:

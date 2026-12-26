@@ -3,6 +3,7 @@ import hashlib
 import json
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.core._stop_event import registered_launcher
@@ -36,8 +38,11 @@ from legion.services.post.channels import (
     Topic,
 )
 from legion.services.post.letters import (
+    InboxListing,
+    InboxRequest,
     Mailbox,
     Manifest,
+    OwnerInbox,
     PostCode,
     PostError,
     PostServices,
@@ -105,6 +110,101 @@ def client(app: FastAPI, state: ServiceState) -> Iterator[TestClient]:
 
 def proof(launch: GuardianLaunch) -> dict[str, str]:
     return {CALL_HEADER: launch.call_id}
+
+
+def test_browser_dashboard_has_its_own_read_only_door(tmp_path: Path, app: FastAPI, state: ServiceState) -> None:
+    project = mailbox(tmp_path, "shop")
+    launch = caller(tmp_path, project, open_chat=True)
+    sessions = SessionStore(tmp_path)
+    reads = Reads(sessions, launch)
+    reads.record(str(project), "tag", reads.generation, repository=project)
+    sessions.rename_session(launch.session_id, "<b>Work</b>")
+    with TestClient(app, base_url=f"http://{state.address}") as browser:
+        owner = {"Authorization": state.authorization}
+        post: PostServices = app.state.mail
+        destination = Mailbox(repository=project, guardian="missing")
+        with post.letters.upload(Reader("keeper", "fixture", "fixture"), destination, "fixture-letter", Manifest(text="Fixture private first line")):
+            pass
+        caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+        program = post.keys.issue("quill", create=Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
+        own_program = {"Authorization": f"Bearer {program.value}"}
+        grant = browser.get("/dashboard/key", headers=owner)
+        assert grant.status_code == 200
+        assert grant.headers["cache-control"] == "no-store"
+        view_key = grant.json()["key"]
+        view = {"Authorization": f"Bearer {view_key}"}
+        page = browser.get("/dashboard")
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-store"
+        assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        assert "'nonce-" in page.headers["content-security-policy"]
+        assert view_key not in page.text
+        assert "set-cookie" not in page.headers
+        for headers in ({}, owner, own_program, {"Authorization": "Bearer wrong"}):
+            assert browser.get("/dashboard/view", headers=headers).status_code == 403
+        for headers in ({}, own_program):
+            assert browser.get("/dashboard/key", headers=headers).status_code == 403
+        assert browser.get("/dashboard", headers=own_program).status_code == 403
+        for path in ("/dashboard", "/dashboard/key", "/status", "/dashboard/view/"):
+            assert browser.get(path, headers=view, follow_redirects=False).status_code == 403
+        assert browser.post("/stop", headers=view).status_code == 403
+        assert browser.get("/channel/events", headers=view).status_code == 401
+        assert browser.post("/post/owner/inbox", headers=view).status_code == 403
+        for path, auth in (("/dashboard", {}), ("/dashboard/view", view), ("/dashboard/key", owner)):
+            assert browser.get(path, headers=auth | {"Origin": f"http://{state.address}"}).status_code == 403
+            assert browser.get(path, headers=auth | {"Host": "elsewhere.invalid"}).status_code == 403
+        overview = browser.get("/dashboard/view", headers=view)
+        assert overview.status_code == 200
+        assert overview.headers["cache-control"] == "no-store"
+        assert "&lt;b&gt;Work&lt;/b&gt;" in overview.text
+        assert f"project={repo_key(project)}" in overview.text
+        details = browser.get("/dashboard/view", params={"project": repo_key(project)}, headers=view)
+        assert details.status_code == 200
+        assert "Dashboard / shop" in details.text
+        assert "is deleted" in details.text
+        assert "Fixture private first line" not in details.text
+        assert browser.get("/dashboard/view", params={"project": "unknown"}, headers=view).status_code == 404
+        assert browser.get("/dashboard/view", params={"project": str(project)}, headers=view).status_code == 404
+
+    with (
+        open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe()) as restarted,
+        TestClient(restarted, base_url=f"http://{state.address}") as browser,
+    ):
+        assert browser.get("/dashboard/view", headers=view).status_code == 403
+        assert browser.get("/dashboard", headers=owner).status_code == 200
+        new_key = browser.get("/dashboard/key", headers=owner).json()["key"]
+        assert new_key != view_key
+        response = browser.get("/dashboard/view?by=project", headers={"Authorization": f"Bearer {new_key}"})
+        assert response.status_code == 200
+        assert "Post storage is unavailable" in response.text
+
+
+def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    entered, release = Event(), Event()
+    original = OwnerInbox.list
+
+    def slow(inbox: OwnerInbox, query: InboxRequest, *, owner: bool = True, release_deleted: bool = True) -> InboxListing:
+        if not release_deleted:
+            entered.set()
+            assert release.wait(5)
+        return original(inbox, query, owner=owner, release_deleted=release_deleted)
+
+    monkeypatch.setattr(OwnerInbox, "list", slow)
+    view_key = client.get("/dashboard/key").json()["key"]
+    view = {"Authorization": f"Bearer {view_key}"}
+    with ThreadPoolExecutor(max_workers=3) as requests:
+        reading = requests.submit(client.get, "/dashboard/view", headers=view)
+        try:
+            assert entered.wait(5)
+            status_read = requests.submit(client.get, "/status")
+            assert status_read.result(timeout=2).status_code == 200
+            inbox_read = requests.submit(client.post, "/post/owner/inbox", json={"action": "list"})
+            assert inbox_read.result(timeout=2).status_code == 200
+            other_tab = requests.submit(client.get, "/dashboard/view?by=project", headers=view)
+            assert other_tab.result(timeout=2).status_code == 202
+        finally:
+            release.set()
+        assert reading.result(timeout=5).status_code == 200
 
 
 @pytest.mark.parametrize(

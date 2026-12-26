@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from io import StringIO
@@ -13,6 +14,8 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 from typing import cast
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock
 
 import pytest
 from app_fakes import make_link
@@ -30,6 +33,7 @@ from legion.core._home import dispatch_journal, repository_notes_path
 from legion.core import _place
 from legion.core._run import RunResult
 from legion.host._post_refusal import PostRefusalError
+from legion.host._host_client import HostClient
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
@@ -750,6 +754,38 @@ def test_html_is_one_page_that_loads_nothing_and_escapes_values(place: Dashboard
     assert "#00cadd" in page
     assert run([*command, "--no-color"]) == 0
     assert "#00cadd" not in capsys.readouterr().out
+
+
+def test_browser_command_explains_how_to_start_the_stopped_service(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:
+    command = ["--home", str(place.home), "dashboard", "--browser"]
+    assert run(command) == 1
+    assert "service register" in capsys.readouterr().err
+    for option in ("--html", "--json"):
+        assert run([*command, option]) == 2
+        assert "--browser cannot be combined" in capsys.readouterr().err
+
+
+def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    project = place.project("shop")
+    opener = Mock(return_value=True)
+    monkeypatch.setattr(webbrowser, "open", opener)
+    monkeypatch.setattr(HostClient, "dashboard_url", lambda _: "http://127.0.0.1:9090/dashboard#key=fixture")
+    command = ["--home", str(place.home), "dashboard", "--browser"]
+    project_id = read(place).projects[0].id
+    for options, selection in (
+        ([], {"by": ["guardian"]}),
+        (["--by", "project"], {"by": ["project"]}),
+        (["--project", str(project)], {"by": ["guardian"], "project": [project_id]}),
+    ):
+        assert run([*command, *options]) == 0
+        url = urlsplit(opener.call_args.args[0])
+        assert url.path == "/dashboard"
+        assert not url.query
+        assert parse_qs(url.fragment) == {"key": ["fixture"], **selection}
+        assert capsys.readouterr() == ("", "")
+    opener.return_value = False
+    assert run(command) == 1
+    assert "Could not open the default browser." in capsys.readouterr().err
 
 
 @pytest.mark.integration
