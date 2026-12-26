@@ -88,19 +88,20 @@ COLORS_16 = {
 HTML_WIDTH = 100
 _HTML_BODY = "body { background: #080D18; color: #E4EAF2; }"
 _HTML_PRE = 'pre { font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }'
-BROWSER_STYLE = (
-    _HTML_BODY
-    + _HTML_PRE
-    + f"""
-h1, button, #status {{ font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }}
-h1 {{ font-weight: bold; }}
-button {{ color: {COLORS["hint"]}; background: #142334; border: 1px solid {COLORS[BORDER]}; padding: .25em .6em; }}
-:focus-visible {{ outline: 2px solid {COLORS["owner"]}; }}
-a {{ color: inherit; text-decoration: none; }}
-a:hover, a:focus-visible {{ text-decoration: underline; }}
-#status {{ color: {COLORS["low"]}; min-height: 1.2em; }}
-"""
-)
+DASHBOARD_COLORS = {
+    **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low")},
+    "background": "#080C16",
+    "text": "#E8EEF6",
+    "sidebar": "#0B1420",
+    "card": "#0F1A28",
+    "border": "#24364B",
+    "selected": "#142334",
+    "quiet": "#6E7F93",
+    "detail": "#A9B6C6",
+    "panel": "#101D2D",
+    "tile": "#15263A",
+    "shadow": "#000A",
+}
 HTML_PAGE = (
     """<!DOCTYPE html>
 <html lang="en">

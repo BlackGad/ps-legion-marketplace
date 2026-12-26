@@ -4,7 +4,6 @@ from io import StringIO
 from math import ceil
 from typing import Literal, TextIO
 from unicodedata import category
-from urllib.parse import quote, urlencode
 
 from rich.cells import cell_len, set_cell_size
 from rich.color import Color, ColorSystem
@@ -88,14 +87,6 @@ def _placed(row: list[Text], starts: list[int], edge: int | None) -> Text:
             line.append(" " * max(2 if line.plain else 0, column - line.cell_len)).append(cell)
     line.rstrip()
     return line
-
-
-def _link_project_rows(piece: ListPiece, rows: list[list[Text]], console: Console) -> None:
-    for index, choice in piece.choices.items():
-        if choice.target:
-            href = "?" + urlencode({"project": choice.target}) + "#" + quote(choice.id, safe="")
-            end = len(_cell_text(piece.rows[index][0], console).plain)
-            rows[index + bool(piece.headers)][0].stylize(Style(link=href), end=end)
 
 
 def _word_ellipsis(line: Text, width: int) -> Text:
@@ -208,18 +199,10 @@ class Renderer:
 
     def html(self, view: View) -> str:
         # The same drawing as in a terminal, as one page that loads nothing. Rich escapes each value.
-        return self._html(view, interactive=False)
-
-    def html_fragment(self, view: View) -> str:
-        return self._html(view, interactive=True)
-
-    def _html(self, view: View, *, interactive: bool) -> str:
         console = self._console(StringIO(), screen=True)
         console.record = True
-        text = Text("\n").join(self._draw_view(view, console, links=interactive))
-        console.print(text if self.color or interactive else Text(text.plain), soft_wrap=True)
-        if interactive:
-            return console.export_html(code_format="<pre>{code}</pre>", inline_styles=True)
+        text = Text("\n").join(self._draw_view(view, console))
+        console.print(text if self.color else Text(text.plain), soft_wrap=True)
         return console.export_html(code_format=_style.HTML_PAGE)
 
     def inline(self, cells: list[Cell]) -> str:
@@ -313,7 +296,7 @@ class Renderer:
             console.push_theme(_PALETTE_THEME)
         return console
 
-    def _draw_view(self, view: View, console: Console, *, links: bool = False) -> list[Text]:
+    def _draw_view(self, view: View, console: Console) -> list[Text]:
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None
@@ -335,7 +318,7 @@ class Renderer:
                 lines.extend(title_lines)
                 headings.append(title_lines[-1])
             elif isinstance(piece, ListPiece):
-                lines.extend(self._draw_list(piece, console, links=links))
+                lines.extend(self._draw_list(piece, console))
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
             elif isinstance(piece, Facts):
@@ -417,12 +400,10 @@ class Renderer:
             return [line for value in piece.lines for line in self._wrap(_cell_text(value, console) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
 
-    def _draw_list(self, piece: ListPiece, console: Console, *, links: bool = False) -> list[Text]:
+    def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
         if not piece.rows:
             return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
         if (aligned := self._aligned_rows(piece, console)) is not None:
-            if links:
-                _link_project_rows(piece, aligned, console)
             if not piece.headers:
                 self._stack_wide_rows(piece, aligned, console)
                 return [line for row in aligned for line in row]

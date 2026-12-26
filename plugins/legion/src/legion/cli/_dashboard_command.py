@@ -42,7 +42,7 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
         from legion.reports._report import ReportError
         from legion.services.post.letters import InboxListing
 
-        opening: dict[str, str] = {"by": by}
+        opening: dict[str, str] = {"by": "project" if context.get_parameter_source("by") == click.core.ParameterSource.DEFAULT else by}
         if project is not None:
             report = DashboardReport(stores, lambda: InboxListing(letters=[]), project=project)
             try:

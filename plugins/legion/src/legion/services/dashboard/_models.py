@@ -48,7 +48,7 @@ class DashboardRun(BaseModel):
     tool: str = Field(exclude=True)
     review: bool
     state: RunState
-    requested: datetime = Field(exclude=True)
+    requested: datetime
     started: datetime | None
     ended: datetime | None
     expected_minutes: int | None
@@ -61,17 +61,36 @@ class DashboardProblem(BaseModel):
     fix: str | None = None
 
 
+class DashboardLetter(BaseModel):
+    id: str
+    project: str | None
+    guardian: str | None
+    sender: str
+    saved_at: float
+    reason: str
+
+
+class DashboardBacklogItem(BaseModel):
+    id: str
+    title: str
+    reason: str
+
+
 class ProjectDetails(BaseModel):
     id: str
     roadmap: GoalList
     letters: list[InboxRow] | None
     backlog: int
+    backlog_items: list[DashboardBacklogItem]
+    done_milestones: list[str]
+    history_problems: list[str]
 
 
 class Dashboard(BaseModel):
     read_at: datetime
     guardians: list[DashboardGuardian]
     projects: list[DashboardProject]
+    letters: list[DashboardLetter] | None
     runs: list[DashboardRun] | None
     problems: list[DashboardProblem]
     known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.

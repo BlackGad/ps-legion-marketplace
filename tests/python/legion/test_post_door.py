@@ -199,11 +199,20 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert letter is not None
         assert letter["state"] == "new"
         assert overview.headers["cache-control"] == "no-store"
-        assert "&lt;b&gt;Work&lt;/b&gt;" in overview.text
-        assert f"project={repo_key(project)}" in overview.text
+        assert "innerHTML" not in page.text
+        assert "textContent" in page.text
+        assert "--running:" in page.text
+        assert overview.headers["content-type"] == "application/json"
+        assert overview.json()["ok"]
+        data = overview.json()["data"]
+        assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
+        assert data["letters"][0]["guardian"] == "missing"
+        assert data["letters"][0]["project"] == repo_key(project)
+        assert "Fixture private first line" not in overview.text
         details = browser.get("/dashboard/view", params={"project": repo_key(project)}, headers=view)
         assert details.status_code == 200
-        assert "Dashboard / shop" in details.text
+        assert details.json()["data"]["project"]["id"] == repo_key(project)
+        assert "first_line" not in details.text
         assert "is deleted" in details.text
         assert "Fixture private first line" not in details.text
         assert browser.get("/dashboard/view", params={"project": "unknown"}, headers=view).status_code == 404

@@ -175,7 +175,7 @@ flowchart LR
 | One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
 | Live in a browser | `legion dashboard --browser`. Add `--by guardian` or `--project <folder>` to choose the opening view. Use `--json` and `--html` separately |
 
-JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters` the `backlog` count and `backlog_items` with ID, title and reason. The ID starts with the UTC date. `done_milestones` lists archived titles for the current goal. History records the parent title, so a rename can hide earlier work. A matching title shared by open goals makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
+JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title and reason. The ID starts with the UTC date. `done_milestones` lists archived titles for the current goal. History records the parent title, so a rename can hide earlier work. A matching title shared by open goals makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
 ```json
 {
@@ -228,7 +228,7 @@ sequenceDiagram
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path.
 - The service returns the command's JSON answer without letter first lines or notes. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
-- The list stays on the left or above the cards below 700 pixels. It counts unclosed runs and open conversations once per entry. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
+- The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
 - Choose a project for Now, Inbox, current tasks, next milestones and backlog. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc closes the panel and returns focus, then goes back to All work.
 - The goal panel follows milestones from done to later with current tasks visible and other goals folded. Work shows timing, account, Guardian, task and related runs. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons, and an account shows its work across Guardians.
 - Refresh keeps selection, panel, focus and scroll. A missing selection or panel target returns to All work with an explanation.
@@ -254,6 +254,6 @@ sequenceDiagram
 
 - Starting, stopping, collecting or closing a run. The owner asks a Guardian.
 - Limits, sign-ins, workers and versions. They have their own pages.
-- Pull requests and checks of a code host, history and charts.
+- Pull requests and checks of a code host, run history and charts.
 - The text of a task, the report and the output of a member.
 - Access from another computer or a phone.

@@ -64,11 +64,11 @@ def reason(row: InboxRow, names: dict[str, str]) -> str:
     return safe_text(row.reason)
 
 
-def columns(*, finished: bool, show_subject: bool = True) -> list[str]:
-    return ["From", "For", "Letter" if show_subject else "Reason", "Finished" if finished else "Age"]
+def columns(*, finished: bool) -> list[str]:
+    return ["From", "For", "Letter", "Finished" if finished else "Age"]
 
 
-def letter_cells(row: InboxRow, now: datetime, names: dict[str, str], *, show_subject: bool = True) -> list[Cell]:
+def letter_cells(row: InboxRow, now: datetime, names: dict[str, str]) -> list[Cell]:
     at = datetime.fromtimestamp(row.saved_at, UTC)
     detail = Cell(reason(row, names), role="low")
     age = activity_text(at, now).removeprefix("active ").removesuffix(" ago")
@@ -81,7 +81,7 @@ def letter_cells(row: InboxRow, now: datetime, names: dict[str, str], *, show_su
         detail = Cell(holder + note, role="muted")
     elif row.state == "taken" and not row.reason:
         detail = Cell(f"Taken by {holder}", role="muted")
-    letter = Cell(subject(row), below=[detail] if detail.text else [], word_limit=True) if show_subject else detail
+    letter = Cell(subject(row), below=[detail] if detail.text else [], word_limit=True)
     return [sender(row, names), address(row.destination, names), letter, Cell(age, role="muted")]
 
 

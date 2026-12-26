@@ -275,8 +275,7 @@ class _Reader:
                 found[item.id] = item
         return self._arrange(found, folder / "order.json", str)
 
-    def closed(self, prefix: str) -> list[ClosedItem]:
-        rows: list[ClosedItem] = []
+    def history(self, prefix: str, read_row: Callable[[list[str]], None]) -> None:
         folder = self.root / "history"
         for path in self._files(folder, f"{prefix}-", ".md"):
             try:
@@ -291,15 +290,43 @@ class _Reader:
                 if cells[:1] == ["id"] or all(set(cell) <= set("-: ") for cell in cells):
                     continue
                 try:
-                    if prefix == "backlog" and len(cells) == 5:
-                        rows.append(ClosedItem(id=cells[0], kind="backlog", title=cells[1], date=cells[2], outcome=cells[3], why=cells[4]))
-                    elif prefix == "goals" and len(cells) == 8:
-                        rows.append(ClosedItem.model_validate({"id": cells[0], "kind": cells[1], "title": cells[2], "date": cells[4], "outcome": cells[5], "why": cells[6]}))
-                    else:
+                    if len(cells) != (5 if prefix == "backlog" else 8):
                         raise ValueError("not a history row")
+                    read_row(cells)
                 except ValueError as error:
                     self._problem(path, f"line {number}: {_first_line(error)}")
+
+    def closed(self, prefix: str) -> list[ClosedItem]:
+        rows: list[ClosedItem] = []
+
+        def add(cells: list[str]) -> None:
+            if prefix == "backlog":
+                rows.append(ClosedItem(id=cells[0], kind="backlog", title=cells[1], date=cells[2], outcome=cells[3], why=cells[4]))
+            else:
+                rows.append(ClosedItem.model_validate({"id": cells[0], "kind": cells[1], "title": cells[2], "date": cells[4], "outcome": cells[5], "why": cells[6]}))
+
+        self.history(prefix, add)
         return rows
+
+
+def done_milestones(repo: Path, roadmap: GoalList, problems: list[str]) -> list[str]:
+    goal = _in_work(roadmap.goals)
+    if not goal:
+        return []
+    # History keeps the parent title, without its ID.
+    if sum(other.title == goal.title for other in roadmap.goals) > 1:
+        problems.append("More than one goal has this title. Earlier milestones are not known.")
+        return []
+    reader = _Reader(repo)
+    titles: list[str] = []
+
+    def add(cells: list[str]) -> None:
+        if cells[1] == "milestone" and cells[3] == goal.title and cells[5] == "done":
+            titles.append(cells[2])
+
+    reader.history("goals", add)
+    problems.extend(reader.problems)
+    return titles
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
@@ -393,12 +420,13 @@ def summary(repo: Path) -> StrategySummary:
     return summarize([reader.with_children(head)] if head else [], len(reader.backlog()[0]))
 
 
+def _in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:
+    return next((item for status in ("active", "waiting") for item in items if item.status == status), None)
+
+
 def headings(repo: Path) -> StrategyHeadings:
     # The goal and milestone in work, without tasks and backlog. The first active one counts, or else the first waiting one.
-    def in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:
-        return next((item for status in ("active", "waiting") for item in items if item.status == status), None)
-
     reader = _Reader(repo)
-    goal = in_work(reader.goals()[0])
-    milestone = in_work(reader.milestones(goal)[0]) if goal else None
+    goal = _in_work(reader.goals()[0])
+    milestone = _in_work(reader.milestones(goal)[0]) if goal else None
     return StrategyHeadings(goal.title if goal else None, milestone.title if milestone else None, reader.problems)
