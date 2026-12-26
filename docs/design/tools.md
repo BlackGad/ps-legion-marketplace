@@ -6,9 +6,9 @@ declared in its own skill, and the design of each tool says how it does it:
 [Claude Code](claude-code.md), [Codex](codex.md) and
 [Copilot CLI](copilot-cli.md).
 
-**Built.** The manifest describes each role, and member start uses the
-tool's saved options. **Not built.** The overseer calls and the Options
-page described in [Tool roles, scripts and options](tool-roles.md).
+**Built.** The manifest describes each role, member start uses the
+tool's saved options and the Options page changes them. **Not built.** The
+overseer calls described in [Tool roles, scripts and options](tool-roles.md).
 
 ## What a tool is to Legion
 

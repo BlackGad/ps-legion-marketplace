@@ -111,7 +111,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. Member starts read saved choices from `tool_options.member` in `personalisation.json`. The three supported tools have empty member options.
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Member starts read `tool_options.member`. The three supported tools have no options.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 

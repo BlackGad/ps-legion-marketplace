@@ -2,7 +2,7 @@
 
 This document says how a tool's skill describes what the tool can do in each role, how Legion calls the skill's code and how the owner's options reach it. [Tools, roles and accounts](tools.md) says what a tool must offer and how to add one.
 
-**Built** means the code does this. **Not built** is approved design. The manifest, discovery, member start and member options are **Built**. The overseer calls and the Options page are **Not built**.
+**Built** means the code does this. **Not built** is approved design. The manifest, discovery, member start, member options and the Options page are **Built**. The overseer calls are **Not built**.
 
 ## The idea
 
@@ -265,15 +265,17 @@ flowchart LR
 
 Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part.
 
-A saved member choice applies to the next start, including a resumed run. Running members keep their choices. **Not built.** The [Options page](visual-identity.md#options) will let the owner change choices.
+A saved member choice applies to the next start, including a resumed run. Running members keep their choices. The owner changes choices on the [Options page](visual-identity.md#options).
 
-Legion reads choices from `tool_options` in `personalisation.json`:
+Legion keeps choices in `tool_options` in `personalisation.json`:
 
 ```json
 {"tool_options": {"member": {"quill": {"mode": "full rights"}}}}
 ```
 
-After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default. **Not built.** The Options page explains the fallback and clears that entry when the owner next saves an option.
+Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes.
+
+After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries.
 
 ### Places
 
@@ -311,4 +313,4 @@ The rule of JSON only holds for the role scripts. These parts of a skill still r
 - Shared code does not know how a tool is woken or which options it has.
 - A failed or missing `wake` loses no letter.
 - A member gets no new way to reach Legion. The [member boundary](members.md) stays.
-- The example tool of the tests has both roles and one member option. The tests follow the choice from settings to the command line. The tool guide gives examples for each role on its own. **Not built.** Options page coverage and an overseer example with only `wake`.
+- The example tool of the tests has both roles and one member option. The tests follow the choice from settings to the command line. The tool guide gives examples for each role on its own. The tests of the Options page cover a choice, a switch and both roles. **Not built.** An overseer example with only `wake`.

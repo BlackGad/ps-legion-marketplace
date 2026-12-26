@@ -835,21 +835,7 @@ Actions ────────────────────────
 
 ### Options
 
-**Built.**
-
-```text
-Options ───────────────────────────────────────────────────────────────
-❯ Keep finished letters     3 days
-  How long you can read them in the Inbox.
-───────────────────────────────────────────────────────────────────────
-  Back
-───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Change · [Esc] Back
-```
-
-Enter asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
-
-**Not built.** The page groups the [options of the tools](tool-roles.md#options) by role. Each tool stands open below its role. The choices in this example show what a tool can offer.
+**Built.** The page groups the [options of the tools](tool-roles.md#options) by role. Each tool stands open below its role. The choices in this example show what a tool can offer.
 
 ```text
 Options ───────────────────────────────────────────────────────────────
@@ -883,9 +869,10 @@ Letters ────────────────────────
 - Overseer is for the windows in which you talk to a Guardian. Member is for the runs that a Guardian starts.
 - Every tool stands below each role that it has.
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.
-- Enter on a switch turns it. Enter on a choice shows the choices, with the present one selected and the default marked. Esc keeps it.
-- The help line stands below the current row. After a change the page says "Counts from the next start."
-- A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change removes the note.
+- A switch shows `on` or `off`, and Enter turns it. Enter on a choice shows the choices on a page of their own, with the present one selected and the default marked. Esc keeps it.
+- The help line stands below the current row. After a change of a tool's option the page says "Counts from the next start."
+- A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note.
+- Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 
 ## Where the look lives
 
