@@ -38,14 +38,9 @@ class Reader:
         self.writer = writer
         self.downloads = downloads
 
-    async def read(self, letter: Callable[[dict, list[dict]], Awaitable[object]], ready: Callable[[], Awaitable[object]]) -> None:
+    async def read(self, letter: Callable[[dict, list[dict]], Awaitable[object]], updates: list[dict]) -> None:
         state = self.storage.state
-        connected = False
         while True:
-            updates = await self.client.updates(state.offset)
-            if not connected:
-                await ready()
-                connected = True
             if not updates:
                 await asyncio.sleep(0.25)
             for update in updates:
@@ -54,6 +49,7 @@ class Reader:
                     await self.bring(message, "edited_message" in update, letter)
                 state.offset = update["update_id"] + 1
                 self.storage.save()
+            updates = await self.client.updates(state.offset)
 
     async def bring(self, message: dict, edited: bool, letter: Callable[[dict, list[dict]], Awaitable[object]]) -> None:
         state = self.storage.state

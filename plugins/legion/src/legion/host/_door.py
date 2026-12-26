@@ -36,7 +36,7 @@ async def refused(_request: Request, error: Exception) -> JSONResponse:
     return post_refusal(error)
 
 
-async def post_work[T](workers: Executor, operation: Callable[[], T]) -> T:
+async def post_work[T](workers: Executor | None, operation: Callable[[], T]) -> T:
     future = asyncio.get_running_loop().run_in_executor(workers, operation)
     try:
         return await asyncio.shield(future)
@@ -94,6 +94,7 @@ def open_app(
             services = post
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             work = partial(post_work, workers)
+            file_work = partial(post_work, None)
 
             def letters() -> post_letters.InboxListing:
                 return services.inbox.list(post_letters.InboxRequest(action="list"))
@@ -105,7 +106,7 @@ def open_app(
             storage = post_channels.SkillStorage(stores.home, safe)
 
             def start_runner(channel: str, answer: MenuAnswer) -> SkillRunner:
-                return SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, events.change)
+                return SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, file_work, events.change)
 
             skills = SkillChannels(services.channels, work, replies, library, storage, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)

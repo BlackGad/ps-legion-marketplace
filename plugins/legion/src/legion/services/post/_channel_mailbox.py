@@ -80,25 +80,25 @@ class ChannelMailbox:
             stage.upload.complete()
             submission.receipt = self._accept(source, message, manifest, stage, choice, intake.content, starting=intake.topic)
 
-    def _checked(self, db: sqlite3.Connection, source: ChannelSource, message: OutsideMessage) -> Channel | None:
+    def _checked(self, db: sqlite3.Connection, source: ChannelSource, writer: object, place: object) -> Channel | None:
         if isinstance(source, ProgramGrant):
             ProgramKeys.check(db, source)
         config = read_channel(db, source.channel)
         if config is None or (isinstance(source, SkillSource) and (config.binding is None or source.revision != config.binding.revision)):
             raise PostError("Channel not found", code="missing")
-        if config.writer != message.writer or config.place != message.place:
+        if config.writer != writer or config.place != place:
             db.execute("UPDATE channels SET dropped = dropped + 1 WHERE id = ? AND removed = 0", [source.channel])
             return None
         return config
 
-    def drop_stranger(self, source: SkillSource, message: OutsideMessage) -> OutsideReceipt:
+    def drop_stranger(self, source: SkillSource, writer: object, place: object) -> OutsideReceipt:
         with self.index.connection() as db:
-            self._checked(db, source, message)
+            self._checked(db, source, writer, place)
         return OutsideReceipt(status="dropped")
 
     def _inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Intake | OutsideReceipt:
         with self.index.connection() as db:
-            config = self._checked(db, source, message)
+            config = self._checked(db, source, message.writer, message.place)
             if config is None:
                 return OutsideReceipt(status="dropped")
             prepared = PackManifest.prepare(manifest)
@@ -130,7 +130,7 @@ class ChannelMailbox:
         channel = source.channel
         addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
-            config = self._checked(db, source, message)
+            config = self._checked(db, source, message.writer, message.place)
             if config is None:
                 return OutsideReceipt(status="dropped")
             at = self.clock()

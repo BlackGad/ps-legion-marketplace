@@ -12,6 +12,8 @@ from legion.services.post.letters import PostError
 
 type Handler = Callable[[str, object, object], Awaitable[object]]
 
+MAX_UNANSWERED_CALLS = 64
+
 
 def reported_error(data: dict) -> Exception:
     code, detail = data["code"], data["detail"]
@@ -97,6 +99,8 @@ class ChannelPipe:
                 if type(number) is not int:
                     raise ValueError
                 if isinstance(frame.get("call"), str):
+                    if len(self.calls) >= MAX_UNANSWERED_CALLS:
+                        raise ValueError
                     task = asyncio.create_task(self.answer(frame))
                     self.calls.add(task)
                     task.add_done_callback(self.calls.discard)

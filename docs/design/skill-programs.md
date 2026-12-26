@@ -45,6 +45,8 @@ A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `prog
 
 The program imports nothing from Legion or from another skill. Without `dependencies` it runs with Legion's Python and can use the libraries that are installed there, such as `httpx`, `pydantic` and `truststore`. With `dependencies` it has only its own packages, so it also names `httpx` if it needs it.
 
+The program inherits only `SYSTEMROOT`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` when set. Running the folder as a program gives `__main__.py` no package for relative imports. To use them, add the folder's parent to `sys.path` and import the folder as a package, as Telegram does.
+
 The packages that a dependency brings along are chosen by `uv`, so their versions can differ between two computers.
 
 ## When Legion installs packages (not built)
@@ -74,6 +76,8 @@ The environment of a tool also gets pydantic, which every role script may use.
 ## The contract through the pipe
 
 Each side writes one JSON object on one line, in UTF-8. A call has a numeric `id`, a `call` name and its `data`. The answer has the same `id` with `result` or `error`. Both sides can ask, and answers can come in any order. Each side counts its own calls.
+
+If a program sends a call while 64 of its calls are still unanswered, Legion treats the connection as lost.
 
 The JSON inside is the one of the contract. It has one description, in [Calls for an own program](post.md#calls-for-an-own-program). Leave out `sender` for the owner. An explicit `null` is information from an unknown sender.
 
@@ -131,6 +135,7 @@ sequenceDiagram
 Only the path goes through the pipe, so a file has no limit of size here either. Next to `data` the call has `paths`, an optional list of objects with `id` and absolute `path`. A path is not part of the letter, so the same file under another path is still the same letter.
 
 - **To Legion:** the program saves each regular file under `downloads` in its private folder, then brings the letter with size and digest as in the contract. Legion takes a checked copy. After the answer the program deletes the file, and it empties the folder at `open`. For a moment a file needs its size twice.
+- A path through a link or to a Windows alternate data stream is refused. Stopping waits for a file copy or outgoing file check that is already running.
 - The program downloads only what the `writer` and `place` of `open` sent. A repeat may require another download.
 - **From Legion:** the file can be read until the program answers the entry.
 

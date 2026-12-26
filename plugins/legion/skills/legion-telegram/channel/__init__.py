@@ -1,7 +1,7 @@
 import asyncio
 import json
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 
 import httpx
@@ -37,11 +37,8 @@ class TelegramProgram:
     def send(self, frame: dict) -> None:
         self.write(json.dumps(frame, ensure_ascii=True).encode("ascii") + b"\n")
 
-    def start(self, work: Awaitable[None]) -> None:
-        async def run() -> None:
-            await work
-
-        task = asyncio.create_task(run())
+    def start(self, work: Coroutine[None, None, None]) -> None:
+        task = asyncio.create_task(work)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
@@ -79,6 +76,7 @@ class TelegramProgram:
     async def answer(self, frame: dict) -> None:
         name, data = frame["call"], frame["data"]
         reply = {"id": frame["id"]}
+        updates = None
         try:
             if name == "pair":
                 key = await self.call("ask", {"label": "Bot token", "help_text": "Make a bot with @BotFather in Telegram and paste its token here.", "secret_name": BOT_FIELD})
@@ -86,7 +84,7 @@ class TelegramProgram:
                 self.client = Client(key, self.transport, self.wait)
                 reply["result"] = await pair(self.client, self.call)
             elif name == "open":
-                self.open(data)
+                updates = await self.open(data)
                 reply["result"] = None
             elif name == "entry":
                 paths = {item["id"]: Path(item["path"]) for item in frame.get("paths", [])}
@@ -96,10 +94,10 @@ class TelegramProgram:
         except Exception as error:
             reply["error"] = error_detail(error)
         self.send(reply)
-        if name == "open" and "result" in reply:
-            self.start(self.read())
+        if updates is not None:
+            self.start(self.read(updates))
 
-    def open(self, data: dict) -> None:
+    async def open(self, data: dict) -> list[dict]:
         key = data["secrets"].get(BOT_FIELD)
         if not key:
             raise KeyRefusedError
@@ -112,6 +110,7 @@ class TelegramProgram:
         downloads.mkdir()
         self.reader = Reader(self.client, storage, data["writer"], downloads)
         self.sender = Sender(self.client, storage)
+        return await self.client.updates(storage.state.offset, poll_seconds=0)
 
     async def letter(self, data: dict, paths: list[dict]) -> object:
         while True:
@@ -122,8 +121,8 @@ class TelegramProgram:
                     raise RuntimeError from None
                 await asyncio.sleep(1)
 
-    async def read(self) -> None:
+    async def read(self, updates: list[dict]) -> None:
         try:
-            await self.reader.read(self.letter, lambda: self.call("channel", {}))
+            await self.reader.read(self.letter, updates)
         except Exception as error:
             await self.call("problem", error_detail(error))

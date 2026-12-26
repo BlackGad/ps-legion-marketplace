@@ -46,6 +46,7 @@ class SkillRunner:
     storage: SkillStorage
     answer: MenuAnswer
     work: Work
+    file_work: Work
     change: Callable[[str], asyncio.Event]
     state: str = field(default="Connecting", init=False)
     task: asyncio.Task[None] = field(init=False)
@@ -106,7 +107,7 @@ class SkillRunner:
                 return await self.work(partial(channel_view, self.channels, self.mailbox.topics, self.channel))
             if name != "letter":
                 raise PostError("Unknown channel call")
-            receipt = await self.work(partial(inbox.bring, data, paths, secrets.values()))
+            receipt = await self.file_work(partial(inbox.bring, data, paths, secrets.values()))
             self.healthy()
             if receipt.action and isinstance(data, dict):
                 self.answer(self.channel, data.get("topic"), receipt.epoch, receipt.action)
@@ -160,7 +161,7 @@ class SkillRunner:
         sender = self.delivery
         with ExitStack() as files:
             try:
-                call = await self.work(partial(self.prepare, entry, files))
+                call = await self.file_work(partial(self.prepare, entry, files))
                 if entry.kind == "message":
                     await self.work(partial(sender.hand_over, self.channel, entry.id))
             except PostError:

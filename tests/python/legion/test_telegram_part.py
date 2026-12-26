@@ -81,7 +81,8 @@ class Telegram(httpx.AsyncBaseTransport):
         self.reactions: list[dict] = []
         self.offset = 0
         self.closed = 0
-        self.read_faults: deque[int] = deque()
+        self.read_faults: deque[int | type[httpx.HTTPError]] = deque()
+        self.polls: list[dict] = []
         self.attempts: list[dict] = []
         self.pause_download = False
         self.downloading = Event()
@@ -141,6 +142,7 @@ class Telegram(httpx.AsyncBaseTransport):
             return success({"id": 42, "username": "test_bot", "first_name": "Lamp", "is_bot": True})
         if method == "getUpdates":
             assert data["allowed_updates"] == ["message", "edited_message"]
+            self.polls.append(data)
             self.offset = data["offset"]
             self.updates[:] = [u for u in self.updates if u["update_id"] >= self.offset]
             if not self.updates and data["timeout"]:
@@ -241,8 +243,6 @@ class TelegramSession:
             manifest = Manifest.model_validate(data.pop("manifest"))
             paths = {item["id"]: Path(item["path"]) for item in frame.get("paths", [])}
             self.letters.put_nowait(Letter(OutsideMessage.model_validate(data), manifest, paths, frame["id"]))
-        elif frame.get("call") == "channel":
-            self.feed({"id": frame["id"], "result": {}})
         elif frame.get("call") == "problem":
             self.problems.put_nowait(frame["data"])
             self.feed({"id": frame["id"], "result": None})
@@ -353,9 +353,11 @@ async def test_restart(tmp_path: Path, bot: Telegram) -> None:
     bot.add(1, text="one")
     bot.add(2, text="two")
     part = load(tmp_path, bot)
-    await part.open({"bot_token": bot.key}, "9", tmp_path)
+    assert "result" in await part.open({"bot_token": bot.key}, "9", tmp_path)
     first = await part.read()
     assert isinstance(first, Letter)
+    assert bot.polls[0]["timeout"] == 0
+    assert bot.offset == 0
     assert first.text == "one"
     await part.acknowledge(first, OutsideReceipt(status="accepted"))
     second = await part.read()
@@ -363,10 +365,13 @@ async def test_restart(tmp_path: Path, bot: Telegram) -> None:
     assert second.text == "two"
     await part.close()
     part = load(tmp_path, bot)
+    bot.polls.clear()
     await part.open({"bot_token": bot.key}, "9", tmp_path)
     second_again = await part.read()
     assert second_again.message == second.message
     assert second_again.text == second.text
+    assert bot.polls[0]["timeout"] == 0
+    assert bot.offset == 102
     await part.acknowledge(second_again, OutsideReceipt(status="accepted"))
     await until(lambda: bot.offset == 103)
     await part.close()
@@ -643,19 +648,21 @@ async def test_token(tmp_path: Path, bot: Telegram) -> None:
         assert reply["error"]["code"] == "key"
         await part.close()
     assert not bot.calls
-    for fault in (401, 404, 409):
+    for fault, code in {401: "key", 404: "key", 409: "channel", httpx.ConnectTimeout: "connection"}.items():
         bot.read_faults.append(fault)
         part = load(tmp_path, bot)
-        await part.open({"bot_token": bot.key}, "9", tmp_path)
-        problem = await asyncio.wait_for(part.problems.get(), 4)
-        assert problem["code"] == ("channel" if fault == 409 else "key")
+        try:
+            reply = await part.open({"bot_token": bot.key}, "9", tmp_path)
+        finally:
+            await part.close()
+        problem = reply["error"]
+        assert problem["code"] == code
         if fault == 409:
             assert problem["detail"] == "Another program already reads this bot. Stop it there first."
         hidden(bot, str(problem))
-        await part.close()
     part = load(tmp_path, bot)
-    await part.open({"bot_token": bot.key + "a"}, "9", tmp_path)
-    assert (await asyncio.wait_for(part.problems.get(), 4))["code"] == "key"
+    reply = await part.open({"bot_token": bot.key + "a"}, "9", tmp_path)
+    assert reply["error"]["code"] == "key"
     await part.close()
 
 

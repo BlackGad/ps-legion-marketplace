@@ -925,7 +925,7 @@ sequenceDiagram
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Each channel can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. An own program gets HTTP 429 with code `rate` at the minute limit or `backlog` when the topic is full. For a skill, Post retries the same message after a pause at the minute limit. A full topic gets a permanent refusal. Sending continues in both cases. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
+- Each channel can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. An own program gets HTTP 429 with code `rate` at the minute limit or `backlog` when the topic is full. At the minute limit, Post answers a skill program with `rate` and the program retries the same message after a pause. A full topic gets a permanent refusal. Sending continues in both cases. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
 - The service publishes its `address` as `127.0.0.1:<port>` in `<home>/.legion/service/address.json`. A program that cannot connect reads the file again. The port can change, and a reader holding the file open can delay its replacement.
 
@@ -972,7 +972,7 @@ The host opens one store under the host lock, builds the doors with their depend
 | `Delivery` | Hand over entries and record results. |
 | `History` | Show settled entries and resend failures. |
 
-Channel intake carries a program grant or a skill binding revision through the save. A skill call supplies its file IDs with the message. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
+Channel intake carries a program grant or a skill binding revision through the save. A skill call supplies the full manifest with file sizes and digests, plus the file paths. Inbox rows with an attention reason carry its kind and detail alongside the reason text, so the console can use the Guardian's display name.
 
 Keep HTTP and process lifetime in `host/` and Post rules in `services/post/`. Use `core/` for shared path and launch checks. Open Post before publishing readiness. At shutdown, stop admitting work, allow a bounded drain and close storage before releasing the host lock. An interrupted upload follows the same recovery rules as a crash.
 

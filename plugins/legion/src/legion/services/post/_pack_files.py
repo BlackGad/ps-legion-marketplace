@@ -99,23 +99,18 @@ class PackFiles:
         return any(entry.name.startswith("pack-") for entry in root.iterdir())
 
     @contextmanager
-    def stage(self, letter_id: str, manifest: bytes | None) -> Iterator[Path]:
+    def stage(self, letter_id: str, manifest: bytes) -> Iterator[Path]:
         folder = self.root / f"stage-{letter_id}"
         folder.mkdir(mode=0o700)
         try:
-            if manifest is not None:
-                self.write_manifest(folder, manifest)
+            with (folder / _MANIFEST).open("xb") as output:
+                output.write(manifest)
+                output.flush()
+                os.fsync(output.fileno())
             yield folder
         finally:
             with suppress(OSError):
                 self._remove(folder)
-
-    @staticmethod
-    def write_manifest(folder: Path, manifest: bytes) -> None:
-        with (folder / _MANIFEST).open("xb") as output:
-            output.write(manifest)
-            output.flush()
-            os.fsync(output.fileno())
 
     def publish(self, stage: Path, letter_id: str) -> None:
         _sync_directory(stage)

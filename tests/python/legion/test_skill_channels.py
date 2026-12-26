@@ -6,6 +6,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import sys
 from collections.abc import (
     AsyncGenerator,
     Awaitable,
@@ -26,12 +27,14 @@ from time import time
 import pytest
 import test_channel_pages as pages
 import test_post_door
+from app_fakes import make_link
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.host._channel_client import ChannelClient
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
+from legion.host._skill_inbox import SkillInbox
 from legion.services.post.channels import (
     ChannelError,
     Entry,
@@ -731,7 +734,7 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
     message = OutsideMessage(id="one", writer="one", place="home", written_at=lantern.now)
     lantern.incoming.extend(
         [
-            Incoming(message.model_copy(update={"topic": "unknown", "writer": "other"}), "Hello"),
+            Incoming(message.model_copy(update={"id": "x" * 257, "writer": "other"}), "Hello"),
             Incoming(message.model_copy(update={"topic": "unknown"}), "Hello"),
             Incoming(message.model_copy(update={"sender": "x" * 257}), "Hello"),
             Incoming(message, "Hello " + lantern.key),
@@ -741,6 +744,7 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
     eventually(lambda: len(lantern.seen) == 5, "receipts", timeout=5)
     assert lantern.seen == ["dropped", "dropped", "dropped", "accepted", "dropped"]
     assert lantern.answers[0] is None
+    assert dropped_messages(mail, "fern") == 1
     assert lantern.answers[3] is None
     for index in (1, 2, 4):
         assert lantern.answers[index]
@@ -1218,6 +1222,61 @@ def test_own_kind_has_its_own_action(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
     pages.drive(monkeypatch, tmp_path, act)
     assert not channels.channels()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "outside",
+        "parent",
+        "link",
+        "folder",
+        "missing",
+        "relative",
+        pytest.param("device", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows device name")),
+        pytest.param("stream", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows alternate stream")),
+    ],
+)
+def test_refuses_unsafe_download_path(client: TestClient, lantern: Lantern, app: FastAPI, case: str) -> None:
+    connect(client, lantern)
+    folder = eventually(lambda: lantern.folder, "channel opened", timeout=5)
+    assert folder is not None
+    downloads = folder / "downloads"
+    downloads.mkdir(exist_ok=True)
+    target = downloads / "target"
+    target.mkdir()
+    outside = folder / "file"
+    outside.write_bytes(b"a")
+    (target / "file").write_bytes(b"a")
+    if case == "link":
+        make_link(downloads / "link", target)
+    stream = target / "file:extra"
+    if case == "stream":
+        try:
+            stream.write_bytes(b"a")
+        except OSError as error:
+            if error.winerror in {1, 50, 123}:
+                pytest.skip("the test volume cannot make an alternate stream")
+            raise
+    path = {
+        "outside": outside,
+        "parent": downloads / ".." / "file",
+        "link": downloads / "link" / "file",
+        "folder": target,
+        "missing": downloads / "missing",
+        "relative": Path("downloads/target/file"),
+        "device": downloads / "NUL",
+        "stream": stream,
+    }[case]
+    mail: PostServices = app.state.mail
+    talk(mail)
+    inbox = SkillInbox(mail.channel, mail.channels.configuration("fern"), folder)
+    manifest = Manifest(text="test", parts=[Part(part_id="a", display_name="file", size=1, digest=hashlib.sha256(b"a").hexdigest())])
+    data = {"id": "one", "writer": "one", "place": "home", "written_at": lantern.now, "manifest": manifest.model_dump()}
+    receipt = inbox.bring(data, [{"id": "a", "path": str(path)}], ())
+    assert receipt.status == "dropped"
+    assert receipt.answer
+    assert not mail.inbox.envelopes()
 
 
 def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:

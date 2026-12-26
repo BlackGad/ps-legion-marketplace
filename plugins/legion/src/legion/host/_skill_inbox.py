@@ -1,3 +1,4 @@
+import os
 from collections.abc import Collection
 from pathlib import Path
 
@@ -35,11 +36,13 @@ class SkillInbox:
         binding = self.channel.binding
         assert binding
         source = SkillSource(self.channel.id, binding.revision)
+        raw = data if isinstance(data, dict) else {}
+        writer, place = raw.get("writer"), raw.get("place")
         try:
+            if writer != self.channel.writer or place != self.channel.place:
+                return self.mailbox.drop_stranger(source, writer, place)
             incoming = SkillMessage.model_validate(data)
             message = OutsideMessage.model_validate(incoming.model_dump(exclude={"manifest"}, exclude_unset=True))
-            if message.writer != self.channel.writer or message.place != self.channel.place:
-                return self.mailbox.drop_stranger(source, message)
             values = [message.id, message.writer, message.place, message.topic, message.sender, message.answers, message.menu]
             parts = incoming.manifest.parts
             values.extend(value for part in parts for value in (part.part_id, part.display_name, part.type))
@@ -64,6 +67,7 @@ class SkillInbox:
                         if (
                             not item.path.is_absolute()
                             or not item.path.is_relative_to(self.downloads)
+                            or (os.name == "nt" and any(":" in part for part in item.path.parts[1:]))
                             or not owner_path_safe(item.path, self.downloads.parent)
                             or not item.path.resolve().is_relative_to(self.downloads)
                             or not item.path.is_file()

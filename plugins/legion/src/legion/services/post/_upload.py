@@ -26,18 +26,15 @@ class Upload:
         if index is None or self._part is not None:
             raise PostError("Unexpected or duplicate attachment")
         self._part = self._manifest.parts[index]
-        self._start(index)
-
-    def _start(self, index: int) -> None:
         self._size = 0
         self._digest = hashlib.sha256()
         if self._folder is not None:
             self._stream = (self._folder / f"part-{index}").open("xb")
 
     def write(self, data: bytes) -> None:
-        assert self._part is not None or self._stream is not None
+        assert self._part is not None
         self._size += len(data)
-        if self._part is not None and self._size > self._part.size:
+        if self._size > self._part.size:
             raise PostError("Attachment exceeds its declared size")
         self._digest.update(data)
         if self._stream is not None:

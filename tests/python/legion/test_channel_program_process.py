@@ -148,20 +148,27 @@ def test_channel_exits_when_service_is_killed(tmp_path: Path) -> None:
     eventually((program / "eof").exists, "channel received EOF after service was killed", timeout=10)
 
 
-@pytest.mark.parametrize("reply", ["garbage", "silent"])
+@pytest.mark.parametrize("reply", ["garbage", "silent", "flood"])
 def test_unresponsive_program_does_not_block_another(tmp_path: Path, reply: str) -> None:
     busy = tmp_path / "busy"
     busy.mkdir()
     (busy / "__main__.py").write_text(
         dedent(f"""
+        import json
         import sys
         import threading
 
-        sys.stdin.readline()
+        opening = sys.stdin.readline()
         if {reply!r} == "garbage":
             print("garbage", flush=True)
             sys.stdout.write("x" * (1024 * 1024))
             sys.stdout.flush()
+        if {reply!r} == "flood":
+            for number in range(64):
+                print(json.dumps({{"id": number, "call": "channel", "data": None}}), flush=True)
+            print(json.dumps({{"id": json.loads(opening)["id"], "result": None}}), flush=True)
+            sys.stdin.readline()
+            print(json.dumps({{"id": 64, "call": "channel", "data": None}}), flush=True)
         threading.Event().wait()
     """)
     )
@@ -178,16 +185,20 @@ def test_unresponsive_program_does_not_block_another(tmp_path: Path, reply: str)
     )
 
     async def handle(_call: str, _data: object, _paths: object) -> object:
-        raise AssertionError
+        await asyncio.Future()
 
     async def exchange() -> None:
         first = await ChannelPipe.start(busy, handle)
         try:
             second = await ChannelPipe.start(available, handle)
             try:
-                failed = asyncio.create_task(first.call("open", seconds=4 if reply == "garbage" else 1))
+                call = "open"
+                if reply == "flood":
+                    assert await first.call("open", seconds=4) is None
+                    call = "entry"
+                failed = asyncio.create_task(first.call(call, seconds=1 if reply == "silent" else 4))
                 assert await second.call("open", seconds=5) is None
-                with pytest.raises(ConnectionError if reply == "garbage" else TimeoutError):
+                with pytest.raises(TimeoutError if reply == "silent" else ConnectionError):
                     await failed
                 stopping = asyncio.create_task(first.close())
                 assert await second.call("entry", seconds=5) is None

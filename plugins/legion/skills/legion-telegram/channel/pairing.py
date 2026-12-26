@@ -28,7 +28,7 @@ async def pair(client: Client, call: Callable[[str, dict], Awaitable[object]]) -
             if code.replace(" ", "") != expected:
                 continue
             place = message["chat"]["id"]
-            await client.updates(offset, confirm=True)
+            await client.updates(offset, poll_seconds=0)
             with suppress(OfflineError, RejectedError, UnknownResultError):
                 await client.call("sendMessage", {"chat_id": place, "text": "Continue in Legion and send again anything you wrote before the code."})
             return {"account": str(bot["id"]), "address": address, "writer": str(user["id"]), "person": person(user), "place": str(place), "code": code}

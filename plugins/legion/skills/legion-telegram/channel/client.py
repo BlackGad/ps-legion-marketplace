@@ -82,8 +82,8 @@ class Client:
                     check(response.status_code, "")
                 raise UnknownResultError from None
 
-    async def updates(self, offset: int, *, confirm: bool = False) -> list[dict]:
-        return await self.call("getUpdates", {"offset": offset, "timeout": 0 if confirm else 30, "allowed_updates": ["message", "edited_message"]})
+    async def updates(self, offset: int, *, poll_seconds: int = 30) -> list[dict]:
+        return await self.call("getUpdates", {"offset": offset, "timeout": poll_seconds, "allowed_updates": ["message", "edited_message"]})
 
     async def download(self, file_id: str, block_bytes: int) -> AsyncGenerator[bytes]:
         try:
