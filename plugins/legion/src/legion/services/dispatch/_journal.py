@@ -139,8 +139,8 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
     try:
         for row in rows:
             request = json.loads(row["request"])
-            row_repo = Path(request["repo"])
-            if repository is not None and not _home.same_path(repository, _home.resolve_directory(row_repo)):
+            row_repo = Path(request["repo"]) if request["repo"] is not None else None
+            if repository is not None and (row_repo is None or not _home.same_path(repository, _home.resolve_directory(row_repo))):
                 continue
             task, account, report = request.get("task"), request["account"], request["report"]
             intent = request.get("intent")
@@ -240,6 +240,11 @@ def _check_format(connection: sqlite3.Connection, path: Path) -> None:
     connection.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
 
 
+def project(row: Row) -> Path | None:
+    repo = json.loads(row["request"])["repo"]
+    return _home.resolve_directory(Path(repo)) if repo is not None else None
+
+
 def get(home: Path, id: str) -> Row | None:
     with _transaction(home, create=False) as connection:
         if connection is None:
@@ -319,7 +324,7 @@ def reserve(
     home: Path,
     id: str,
     *,
-    repo: str,
+    repo: str | None,
     worktree: str,
     worktree_key: str,
     brief: str,

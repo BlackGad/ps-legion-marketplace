@@ -1,4 +1,6 @@
-Build the assigned task. Read {RULES_FILE}, {PLAN} and the relevant sections of {SPEC}. Base commit: {BASE}.
+Build the assigned task. Read the named rules, plan and spec before editing.
+
+**Inputs when supplied** {RULES_FILE}, {PLAN}, {SPEC}. **Base commit when supplied** {BASE}.
 
 **Attachments** {ATTACHMENT_BASENAMES}
 

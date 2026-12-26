@@ -759,12 +759,16 @@ def change_guest_selector(dispatch: DispatchBench, account: str, selector: str) 
     path.write_text(json.dumps(settings), encoding="utf-8")
 
 
-@pytest.mark.parametrize("problem", ["absent", "unlocked", "copy", "engine", "base", "grant", "size"])
+@pytest.mark.parametrize("problem", ["no project", "absent", "unlocked", "copy", "engine", "base", "grant", "size"])
 def test_named_admission_refuses_without_build_or_reservation(dispatch: DispatchBench, containers: Containers, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
     account = configure_guest(dispatch, worker="container:analysis")
     relock = "Review analysis and run legion container lock analysis again."
     message = relock
-    if problem == "absent":
+    options = {}
+    if problem == "no project":
+        options = {"repo": None, "worktree": None}
+        message = "a named container requires repo"
+    elif problem == "absent":
         another = dispatch.repo.parent / "another"
         git(dispatch.repo.parent, "init", "-q", str(another))
         lock_analysis(dispatch, monkeypatch, repo=another)
@@ -790,11 +794,11 @@ def test_named_admission_refuses_without_build_or_reservation(dispatch: Dispatch
             message = "Runtime secrets exceed the 64 KiB start limit."
     calls, builds = containers.calls(), containers.builds()
     with pytest.raises(DispatchError) as error:
-        dispatch.admit("named", account=account.id)
+        dispatch.admit("named", account=account.id, **options)
     assert str(error.value) == message
     assert containers.builds() == builds
     assert not _home.dispatch_journal(dispatch.home).exists()
-    if problem in {"absent", "unlocked", "copy", "grant", "size"}:
+    if problem in {"no project", "absent", "unlocked", "copy", "grant", "size"}:
         assert containers.calls() == calls
 
 
@@ -1702,7 +1706,7 @@ def test_contained_second_review_collects_only_report_from_a_fresh_container(dis
     configure_guest(dispatch)
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
-    options = {"mode": "review", "commit": commit, "account": "claude-g"}
+    options = {"commit": commit, "account": "claude-g"}
     (containers.state / "review-writes").touch()
     dispatch.start("first", **options)
     first = dispatch.wait("first", CONTAINED_WAIT)
@@ -1755,7 +1759,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     approved = lock.read_bytes()
     git(dispatch.worktree, "switch", "--detach")
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
-    options = {"mode": "review", "commit": commit, "account": "codex-g"}
+    options = {"commit": commit, "account": "codex-g"}
     source, prior_only = tmp_path / "review.txt", tmp_path / "prior.txt"
     source.write_bytes(b"first turn")
     prior_only.touch()
@@ -1827,7 +1831,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     change_guest_selector(dispatch, "codex-g", "container:replacement")
     with pytest.raises(DispatchError) as refused:
         dispatch.admit("changed", resume="empty", **options)
-    assert str(refused.value) == "cannot resume empty; use a settled dispatch with a session on the same account, worker and worktree"
+    assert str(refused.value) == "cannot resume empty; use a settled dispatch with a session on the same account, worker and worktree; omit worktree for a folder Legion made"
     assert containers.calls() == calls
     for id in ("review", "again", "empty"):
         close_run(Stores(dispatch.home), id, fixture_caller(dispatch.home))
@@ -1902,7 +1906,7 @@ def test_contained_records_the_first_codex_session(dispatch: DispatchBench, cont
 @pytest.mark.parametrize("mode", ["build", "review"])
 def test_contained_preserves_tool_failure_and_does_not_import(dispatch: DispatchBench, containers: Containers, mode: str) -> None:
     configure_guest(dispatch)
-    options = {"account": "claude-g", "mode": mode}
+    options = {"account": "claude-g"}
     if mode == "review":
         git(dispatch.worktree, "switch", "--detach")
         options["commit"] = git(dispatch.worktree, "rev-parse", "HEAD")

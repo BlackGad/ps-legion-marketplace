@@ -152,7 +152,7 @@ must accept:
 | Profile | The account's folder. The tool finds it through the variable named in `configEnv`. |
 | Overseer | The interactive session that talks to the owner, plans and dispatches. |
 | Member | An unattended run that does one task in a private checkout and writes a report ([member boundary](members.md)). |
-| Guardian | A named overseer, with its own profile and handoff. Several can oversee one repository; each needs its own launch there to change the roadmap or dispatch. |
+| Guardian | A named overseer, with its own profile and handoff. Several can oversee one repository. A Guardian needs its own launch to change a roadmap or dispatch. |
 | Launch ID | A random ID Legion gives one overseer launch, in `LEGION_LAUNCH_ID`. |
 | Receipt | A file under Legion's home, named by the launch ID, that proves the launch is the Guardian's. It exists while the launched process runs. |
 | Conversation ID | The tool's own ID for a session, saved to reopen it later. For members it is called the session ID. |
@@ -278,7 +278,8 @@ exits nonzero. Dispatch refuses with `<tool> plan failed:` and the first line
 of its error output, up to 200 characters, or `exit <code>` when there is
 none. Resume names a settled earlier dispatch with a recorded UUID
 session, on the same account, worker and checkout, and not a review
-checkout Legion created; it keeps that dispatch's task key. Nothing falls
+checkout Legion created. Resume keeps that dispatch’s task key. For a
+build in a folder Legion created, leave out the worktree to reuse it. Nothing falls
 back to a fresh run silently.
 
 ### How tools may differ
