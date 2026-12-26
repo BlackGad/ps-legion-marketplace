@@ -28,7 +28,7 @@ flowchart LR
 | Text with colour | A person who wants one answer | A command in a terminal, such as `legion limits` |
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
-| HTML | A person in a browser | `legion dashboard --html` for one file or `legion dashboard --browser` for the [live page](dashboard.md#in-a-browser) |
+| HTML | A person in a browser | `legion dashboard --html` for one file or `legion dashboard` for the [live page](dashboard.md#in-a-browser) |
 
 The first three share one view. An interactive page adds a pointer, keys and actions. A tool label identifies its account when the terminal uses no colour or the tool has no usable colour for it. In a table with a Tool column, that column identifies the account.
 

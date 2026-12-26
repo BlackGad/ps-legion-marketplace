@@ -1,7 +1,7 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
 const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), details = $("#details");
-const reopen = "Run legion dashboard --browser again.";
+const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, data, work, known, display, previous;

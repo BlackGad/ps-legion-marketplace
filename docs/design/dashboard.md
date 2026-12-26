@@ -2,7 +2,7 @@
 
 The dashboard shows what Legion works on right now, for whom and why. This document says what stands on it, where each fact comes from and how it stays fresh in a terminal and in a browser. It is for people who build or change it.
 
-`legion` opens the live terminal page. `legion dashboard --browser` opens the live browser page. `legion dashboard` prints each view once.
+`legion` opens the live terminal page. `legion dashboard` opens the live browser page. `legion dashboard --text` prints one reading.
 
 The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
 
@@ -133,7 +133,7 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Printed once
 
-`legion dashboard` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the widgets of one project, each with all its rows.
+`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the widgets of one project, each with all its rows.
 
 ## Under work
 
@@ -214,10 +214,12 @@ flowchart LR
 | Form | How to get it |
 | --- | --- |
 | Live page | Dashboard in `legion`, next to Status among the Legion views |
-| Text, once | `legion dashboard`, with `--by guardian` for Guardian cards or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
-| JSON, once | The same command with `--json` |
+| Text, once | `legion dashboard --text`, with `--by guardian` for Guardian cards or `--project <folder>` for one project |
+| JSON, once | `legion dashboard --json` |
 | One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
-| Live in a browser | `legion dashboard --browser`. Add `--by guardian` or `--project <folder>` to choose the opening view. Use `--json` and `--html` separately |
+| Live in a browser | `legion dashboard`. Add `--by guardian` or `--project <folder>` to choose the opening view |
+
+Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
 
 JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The ID starts with the UTC date. `done_milestones` lists archived titles for the current goal. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
@@ -245,7 +247,7 @@ The [local door](service.md#the-local-door) serves the dashboard on this compute
 
 ```mermaid
 sequenceDiagram
-    participant C as legion dashboard --browser
+    participant C as legion dashboard
     participant S as Legion service
     participant B as Browser
     C->>S: GET /dashboard/code, with the service key
@@ -286,7 +288,7 @@ sequenceDiagram
 | --- | --- |
 | No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
-| The service is stopped | The console page works. Inbox shows "Not known" and the page says "Not available, the Legion service is stopped". `--browser` says how to start the service. An open browser tab keeps the last view and marks it out of date |
+| The service is stopped | The console page works. Inbox shows "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
 | The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
 | The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Esc stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
