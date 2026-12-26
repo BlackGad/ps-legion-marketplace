@@ -3,6 +3,5 @@
   "agents": [
     {"id": "Bad Id", "tool": "claude"}
   ],
-  "channels": [],
   "extra": true
 }

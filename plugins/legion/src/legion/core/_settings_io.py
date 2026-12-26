@@ -12,7 +12,7 @@ from legion.core._home import settings_path
 from legion.core._settings_models import PersonalisationSettings
 
 SCHEMA_URL = "https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json"
-EMPTY = '{"schemaVersion":1,"agents":[],"channels":[]}'
+EMPTY = '{"schemaVersion":1,"agents":[]}'
 
 
 class SettingsError(Exception):
@@ -43,7 +43,7 @@ def load(home: Path) -> PersonalisationSettings:
 
 
 def load_unchecked(home: Path) -> PersonalisationSettings:
-    # Removal can repair a stale channel; save validates the complete remaining settings.
+    # Save validates the complete remaining settings.
     return _load(home, references=False)
 
 

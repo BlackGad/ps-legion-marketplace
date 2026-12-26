@@ -49,7 +49,9 @@ def open_test_app(
     clock: Callable[[], float] = monotonic,
 ) -> AbstractContextManager[FastAPI]:
     opening = nullcontext(post) if post is None or isinstance(post, PostServices) else post
-    return open_app(state, stop, stores, opening, notices or PostNotices(stores.sessions, lambda *_: False, lambda _: True), events or ProgramEvents(), library or SkillLibrary(), safe, clock)
+    return open_app(
+        state, stop, stores, opening, notices or PostNotices(stores.sessions, lambda *_: False, lambda _: True), events or ProgramEvents(), library or SkillLibrary(stores.home), safe, clock
+    )
 
 
 def open_test_post(
@@ -169,7 +171,7 @@ def caller(home: Path, repo: Path, *, guardian: str = "keeper", session: Session
     if open_chat:
         return open_chat_launch(session, conversation)
     identifier = uuid4().hex
-    launch = GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, "", session_id=session.id, conversation_id=conversation.id, thread="fixture-thread")
+    launch = GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, session_id=session.id, conversation_id=conversation.id, thread="fixture-thread")
     publish_launch(home, launch)
     return launch
 

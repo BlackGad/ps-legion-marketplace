@@ -18,7 +18,6 @@ from pydantic import (
     Field,
     JsonValue,
     ModelWrapValidatorHandler,
-    PrivateAttr,
     RootModel,
     ValidationError,
     ValidatorFunctionWrapHandler,
@@ -90,7 +89,7 @@ def _schema_version_const(schema: JsonSchemaValue) -> None:
     schema.pop("maximum")
 
 
-# Account, tool and channel ids; an id names files under the legion home, so it cannot hold a path.
+# Account and tool ids; an id names files under the legion home, so it cannot hold a path.
 Name = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 Text = Annotated[str, Field(min_length=1)]
 # A Literal[1] would accept true; JSON Schema's const 1 does not.
@@ -280,18 +279,10 @@ class Agent(SettingsModel):
         return self
 
 
-class Channel(SettingsModel):
-    id: Name
-    kind: Name
-    target: Text
-    guardian: Name
-
-
 class PersonalisationSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
     agents: list[Agent]
-    channels: list[Channel]
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
     tool_options: dict[Literal["overseer", "member"], dict[Name, dict[str, JsonValue]]] | None = Field(None, alias="tool_options")
@@ -340,67 +331,7 @@ class ProjectSettings(SettingsModel):
     schema_version: SchemaVersion
 
 
-class ChannelState(SettingsModel):
-    variable: str
-    folder: str
-    remove: list[str]
-    token_file: str
-    setup: str
-
-
-def _receiver_filename(name: str) -> str:
-    if name == "." or ".." in name:
-        raise ValueError("receiver PID files must be plain file names")
-    return name
-
-
-ReceiverFilename = Annotated[str, Field(pattern=r"^[^/\\:\x00-\x1f]+$"), AfterValidator(_receiver_filename)]
-
-
-class ChannelPairing(SettingsModel):
-    label: Text
-    steps: list[Text] = Field(min_length=1)
-
-
-class ChannelTool(SettingsModel):
-    attach: list[str]
-    prompt_separator: Optional[Text] = None
-    plugin_folder: Optional[Text] = None
-    state: Optional[ChannelState] = None
-    receiver_pid_file: Optional[ReceiverFilename] = None
-    pairing: Optional[ChannelPairing] = None
-    listener: bool = False
-    command: Optional[Text] = None
-
-
-class ChannelDescriptor(SettingsModel):
-    schema_version: SchemaVersion
-    id: Name
-    state: Optional[ChannelState] = None
-    _tools: dict[str, ChannelTool] = PrivateAttr(default_factory=dict)
-
-    @property
-    def tools(self) -> dict[str, ChannelTool]:
-        return self._tools
-
-    @property
-    def pairing_tool(self) -> str | None:
-        return next((name for name, ref in self.tools.items() if ref.pairing), None)
-
-    @property
-    def pairing(self) -> ChannelPairing | None:
-        return self.tools[self.pairing_tool].pairing if self.pairing_tool else None
-
-    @property
-    def receiver_pid_files(self) -> dict[str, str]:
-        return {name: ref.receiver_pid_file for name, ref in self.tools.items() if ref.receiver_pid_file}
-
-    @property
-    def states(self) -> dict[str, ChannelState]:
-        return {name: state for name, ref in self.tools.items() if (state := ref.state or self.state)}
-
-
-# Tool descriptor patterns use look-ahead, which needs Python's regular expressions.
+# Tool descriptor patterns use look-ahead, which needs Python regular expressions.
 class ToolModel(SettingsModel):
     model_config = ConfigDict(regex_engine="python-re")
 

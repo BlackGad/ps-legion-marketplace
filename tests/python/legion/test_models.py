@@ -11,7 +11,6 @@ from pydantic import (
 
 from legion.core._schemas import generated_schemas
 from legion.core._settings_models import (
-    Channel,
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
@@ -21,8 +20,7 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_alias,
 )
-from legion.core._validate import check_text, problem_line, read_channel
-from legion.services.post.channels import SkillLibrary
+from legion.core._validate import check_text, problem_line
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -82,15 +80,6 @@ def test_every_tool_descriptor_is_accepted(path: Path) -> None:
     assert ToolDescriptor.model_validate_json(path.read_text(encoding="utf-8")).schema_version == 1
 
 
-@pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/channel.json")), *sorted((FIXTURES / "channels").glob("*/channel.json"))], ids=lambda path: path.parent.name)
-def test_every_channel_descriptor_is_accepted(path: Path) -> None:
-    channel = read_channel(path)
-    if channel is None:
-        assert path.parent.name.removeprefix("legion-") in SkillLibrary(SKILLS.parent).kinds()
-    else:
-        assert channel.tools
-
-
 @pytest.mark.parametrize("name", ["valid-owner", "valid-foundry", "invalid-tool", "invalid-duplicate", "invalid-foundry-default", "invalid-foundry-alias"])
 def test_settings_with_the_right_shape_are_accepted(name: str) -> None:
     # Unknown tools and duplicate IDs are reference problems. Status reports them after the shape passes.
@@ -132,16 +121,6 @@ def test_project_rejects_json_types_the_schema_rejects(text: str, expected: str)
     with pytest.raises(ValidationError) as error:
         ProjectSettings.model_validate_json(text)
     assert problems(error) == [expected]
-
-
-def test_channel_row_requires_one_guardian_and_rejects_accounts() -> None:
-    row = {"id": "tg", "kind": "telegram", "target": "1"}
-    text = json.dumps({"schemaVersion": 1, "agents": [], "channels": [row | {"accounts": ["a"]}]})
-    with pytest.raises(ValidationError) as error:
-        PersonalisationSettings.model_validate_json(text)
-    assert problems(error) == ["channels.0.guardian: Field required", "channels.0.accounts: Extra inputs are not permitted"]
-    valid = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]})
-    assert valid.channels[0].model_dump(exclude_none=True) == row | {"guardian": "keeper"}
 
 
 @pytest.mark.parametrize(
@@ -188,14 +167,6 @@ def test_committed_schemas_match_generated_output() -> None:
     assert {f"{name}.schema.json" for name in strategy} <= set(committed)
 
 
-def test_channel_rejects_unknown_settings() -> None:
-    row = {"id": "chat", "kind": "telegram", "target": "1", "guardian": "keeper"}
-    assert Channel.model_validate(row).id == "chat"
-    with pytest.raises(ValidationError) as error:
-        Channel.model_validate(row | {"unknown": True})
-    assert problems(error) == ["unknown: Extra inputs are not permitted"]
-
-
 def test_agent_command_is_a_non_empty_text_and_stays_in_field_order() -> None:
     data = json.loads((FIXTURES / "personalisation" / "valid-owner.json").read_text(encoding="utf-8"))
     settings = PersonalisationSettings.model_validate(data)
@@ -215,7 +186,7 @@ REMOTE_ACCOUNT: dict[str, JsonValue] = {"id": "claude-remote", "tool": "claude",
 
 
 def personalisation(agents: list[dict[str, JsonValue]], workers: list[dict[str, JsonValue]] | None = None) -> dict[str, JsonValue]:
-    data: dict[str, JsonValue] = {"schemaVersion": 1, "agents": list(agents), "channels": []}
+    data: dict[str, JsonValue] = {"schemaVersion": 1, "agents": list(agents)}
     if workers is not None:
         data["workers"] = list(workers)
     return data

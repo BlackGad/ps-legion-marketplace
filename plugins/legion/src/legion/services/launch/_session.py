@@ -17,8 +17,6 @@ from legion.services.stores import Stores
 
 
 def admit_session(launch: LaunchPlan, agent: Agent, unstarted: ExitStack, *, sessions: SessionStore) -> LaunchPlan:
-    if launch.pairing is not None:
-        return launch
     if not launch.session_id:
         session = sessions.create_session(launch.guardian, agent.tool, agent.id, launch.folder, thread=launch.thread)
         unstarted.callback(sessions.discard_unstarted_session, session)
@@ -30,9 +28,8 @@ def admit_session(launch: LaunchPlan, agent: Agent, unstarted: ExitStack, *, ses
     return launch
 
 
-def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool, new_conversation: bool) -> None:
-    if launch.pairing is None:
-        click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
+def announce_session(launch: LaunchPlan, *, resumed: bool, new_conversation: bool) -> None:
+    click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}", err=True)
     if launch.session_id:
         click.echo(f"session {launch.session_id}", err=True)
     if new_conversation:
@@ -77,4 +74,4 @@ def prepare_continuation(request: LaunchRequest, session_id: str, stores: Stores
     if not stores.guardians.guardian_profile(session.guardian).is_file():
         raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
     GuardianLaunchChoice(stores.guardians).require_identity(session.guardian)
-    return build_plan(request, settings, agent, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)
+    return build_plan(request, agent, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)

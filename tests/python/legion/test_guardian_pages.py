@@ -11,7 +11,6 @@ from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
 from legion.reports._guardians import GuardiansReport
-from legion.core._home import settings_path
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian import Guardian
@@ -227,7 +226,7 @@ def test_changed_guardian_keeps_the_draft_and_asks_again(monkeypatch: pytest.Mon
         assert GuardianStore(tmp_path).read_guardian("river") == Guardian("river", "Newer name", ["Original draft", "Other duty"])
 
 
-def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_guardian_list_confirms_deletion_with_a_session_in_use(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     profile = GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Review"]), "Calm")
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Write"]), "Direct")
     session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
@@ -239,21 +238,16 @@ def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeyp
             "a" * 32,
             guardian=session.guardian,
             repo=tmp_path,
-            channel="",
             session_id=session.id,
             conversation_id=session.conversations[0].id,
         ),
     )
-    settings = settings_path(tmp_path)
-    settings.parent.mkdir()
-    settings.write_text('{"schemaVersion":1,"agents":[],"channels":[{"id":"river-bot","kind":"telegram","target":"123","guardian":"river"}]}', encoding="utf-8")
     page = guardians_page(tmp_path)
     with terminal(monkeypatch, "xno\r" + ESC, rows=25) as declined:
         page.show()
     assert profile.exists()
     assert not SessionStore(tmp_path).session_removed(session.id)
-    assert "Will also be deleted" in declined.getvalue()
-    assert "river-bot" in declined.getvalue()
+    assert "Delete this Guardian?" in declined.getvalue()
     with terminal(monkeypatch, "Xyes\r\r" + ESC * 2, rows=25) as confirmed:
         page.show()
     assert "This cannot be undone." in confirmed.getvalue()
@@ -296,7 +290,6 @@ def test_damaged_guardian_can_open_and_be_deleted(monkeypatch: pytest.MonkeyPatc
     assert "river/profile.md is missing" in output
     assert output.index("river/profile.md is missing") < output.index("Use a readable Guardian folder")
     assert "Delete this Guardian?" in output
-    assert "Will also be deleted" not in output
     assert "Stone ─" in output
     assert [row.id for row in guardian_rows(Stores(tmp_path))] == ["fern", "stone"]
 

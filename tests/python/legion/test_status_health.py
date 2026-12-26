@@ -72,7 +72,6 @@ def write_configuration(home: Path, *, worker_os: str | None = None, worker_vers
         json.dumps(
             {
                 "schemaVersion": 1,
-                "channels": [],
                 "knowledgeEnabled": False,
                 "agents": [
                     {"id": f"{tool}-a", "tool": tool, "configDir": f"~/.legion/agents/{tool}-a"},

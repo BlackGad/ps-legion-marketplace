@@ -249,16 +249,6 @@ def update_cache_path(home: Path) -> Path:
     return home / ".legion" / "temp" / "update.json"
 
 
-def message_folder(home: Path, guardian: str, channel: str) -> Path:
-    check_guardian_id(guardian)
-    check_guardian_id(channel)
-    return home / ".legion" / "messages" / guardian / channel
-
-
-def channel_folder(folder: str, channel: str, home: Path) -> Path:
-    return full_path(home) / ".legion" / folder / channel
-
-
 # '~/' or '~\' at the start means the legion home root.
 def home_path(path: str, home: Path) -> Path:
     return home / path[2:] if path.startswith(("~/", "~\\")) else Path(path)

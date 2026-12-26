@@ -93,7 +93,6 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
             identifier,
             guardian=session.guardian,
             repo=tmp_path,
-            channel="",
             session_id=session.id,
             conversation_id=session.conversations[0].id,
         ),
@@ -124,9 +123,7 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     late = SessionStore(home).create_session("river", "codex", "account-a", tmp_path)
     publish_launch(
         home,
-        GuardianLaunch(
-            late.conversations[0].tool, late.conversations[0].account, identifier, guardian=late.guardian, repo=tmp_path, channel="", session_id=late.id, conversation_id=late.conversations[0].id
-        ),
+        GuardianLaunch(late.conversations[0].tool, late.conversations[0].account, identifier, guardian=late.guardian, repo=tmp_path, session_id=late.id, conversation_id=late.conversations[0].id),
     )
     with pytest.raises(RepositoryError, match="Guardian river has no profile"):
         remember(
@@ -164,7 +161,6 @@ def test_call_succeeds_when_the_session_date_cannot_be_updated(tmp_path: Path, m
             identifier,
             guardian=session.guardian,
             repo=tmp_path,
-            channel="",
             session_id=session.id,
             conversation_id=session.conversations[0].id,
         ),
@@ -186,7 +182,7 @@ def test_overseer_attaches_when_the_conversation_file_is_missing(tmp_path: Path,
     session = store.create_session("river", "codex", "account-a", tmp_path)
     [conversation] = session.conversations
     identifier = "a" * 32
-    publish_launch(home, GuardianLaunch("codex", "account-a", identifier, guardian="river", repo=tmp_path, channel="", session_id=session.id, conversation_id=conversation.id))
+    publish_launch(home, GuardianLaunch("codex", "account-a", identifier, guardian="river", repo=tmp_path, session_id=session.id, conversation_id=conversation.id))
     path = store.sessions_folder() / session.id / "conversations" / f"{conversation.id}.json"
     path.unlink()
     monkeypatch.setenv(LAUNCH_ID, identifier)
@@ -241,7 +237,7 @@ def test_two_conversations_can_call_and_refresh_activity_together(tmp_path: Path
         identifier = f"{index:032x}"
         publish_launch(
             tmp_path,
-            GuardianLaunch(conversation.tool, conversation.account, identifier, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id, conversation_id=conversation.id),
+            GuardianLaunch(conversation.tool, conversation.account, identifier, guardian=session.guardian, repo=tmp_path, session_id=session.id, conversation_id=conversation.id),
         )
         launch = read_guardian_launch(tmp_path, identifier)
         assert launch is not None
@@ -286,7 +282,6 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
                 identifier,
                 guardian=session.guardian,
                 repo=folder,
-                channel="",
                 session_id=session.id,
                 conversation_id=session.conversations[0].id,
             ),
@@ -313,7 +308,6 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert call_id.startswith(f"{own.id}-")
             assert "Review the work." in answer(attached)
             assert note in answer(attached)
-            assert "Console only: no channel connected." in answer(attached)
             assert "No handoff saved for this session." in answer(attached)
             assert '"tags": {"handoff.md": "none"}' in answer(attached)
             assert attached.structuredContent is None
@@ -391,15 +385,11 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
     identifier, peer_launch = "d" * 32, "e" * 32
     publish_launch(
         home,
-        GuardianLaunch(
-            own.conversations[0].tool, own.conversations[0].account, identifier, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id, conversation_id=own.conversations[0].id
-        ),
+        GuardianLaunch(own.conversations[0].tool, own.conversations[0].account, identifier, guardian=own.guardian, repo=tmp_path, session_id=own.id, conversation_id=own.conversations[0].id),
     )
     publish_launch(
         home,
-        GuardianLaunch(
-            peer.conversations[0].tool, peer.conversations[0].account, peer_launch, guardian=peer.guardian, repo=tmp_path, channel="", session_id=peer.id, conversation_id=peer.conversations[0].id
-        ),
+        GuardianLaunch(peer.conversations[0].tool, peer.conversations[0].account, peer_launch, guardian=peer.guardian, repo=tmp_path, session_id=peer.id, conversation_id=peer.conversations[0].id),
     )
     launch = read_guardian_launch(home, identifier)
     foreign = read_guardian_launch(home, peer_launch)
@@ -515,7 +505,6 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
                 launch_id,
                 guardian=session.guardian,
                 repo=tmp_path,
-                channel="",
                 session_id=session.id,
                 conversation_id=session.conversations[0].id,
             ),
@@ -648,8 +637,6 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
             identifier,
             guardian=own.guardian,
             repo=tmp_path,
-            channel="bot",
-            channel_kind="telegram",
             session_id=own.id,
             conversation_id=own.conversations[0].id,
         ),
@@ -667,7 +654,6 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
             result = await client.call_tool("overseer")
             assert not result.isError
             assert repair in answer(result)
-            assert "Connected channel: bot." in answer(result)
             assert not reads.path.exists()
             write = await client.call_tool("context_write", {"action": "add", "scope": "global", "text": "Keep the checks short."})
             assert write.isError
@@ -702,9 +688,7 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
     identifier = "d" * 32
     publish_launch(
         home,
-        GuardianLaunch(
-            own.conversations[0].tool, own.conversations[0].account, identifier, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id, conversation_id=own.conversations[0].id
-        ),
+        GuardianLaunch(own.conversations[0].tool, own.conversations[0].account, identifier, guardian=own.guardian, repo=tmp_path, session_id=own.id, conversation_id=own.conversations[0].id),
     )
     monkeypatch.setenv("LEGION_LAUNCH_ID", identifier)
     GuardianStore(home).guardian_notes("river").write_text("Owner note.\n" * 4300, encoding="utf-8")

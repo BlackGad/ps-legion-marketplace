@@ -14,7 +14,5 @@ if __name__ == "__main__":
     thread = request["thread"]
     chat = ["reopen", thread] if thread else []
     compact = ["--compact"] if options.compact else []
-    channel = request["channel"]
-    separator = [channel["separator"]] if channel["separator"] else []
-    args = [*chat, *request["arguments"], *channel["arguments"], "studio", *compact, *separator, request["prompt"]]
+    args = [*chat, *request["arguments"], "studio", *compact, request["prompt"]]
     print(json.dumps({"args": args, "thread": thread}))

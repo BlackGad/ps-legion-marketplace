@@ -306,7 +306,6 @@ def test_steps_keep_first_repeat_order(tmp_path: Path) -> None:
         "remove",
         "repo-private",
         "repo-shared",
-        "channel",
         "foundry-launch",
         "copilot-image",
         "no-pwsh",

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._home import settings_path
-from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
+from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._validate import (
     Problem,
     check_text,
@@ -25,7 +25,6 @@ class SettingsReading:
 class SettingsStatus:
     parsed_settings: PersonalisationSettings | None
     tools: list[ToolDescriptor]
-    channels: list[ChannelDescriptor] | None
     problems: list[Problem]
     descriptors_ready: bool
 
@@ -52,8 +51,8 @@ def read_settings_state(home: Path) -> SettingsReading:
 
 def settings_status(home: Path) -> SettingsStatus:
     reading = read_settings_state(home)
-    tools, channels = validation_descriptors()
+    tools = validation_descriptors()
     settings = reading.settings
     if settings is not None:
-        reading.problems.extend(settings_reference_problems(settings, tools, channels))
-    return SettingsStatus(settings, tools or [], channels, reading.problems, tools is not None and channels is not None)
+        reading.problems.extend(settings_reference_problems(settings, tools))
+    return SettingsStatus(settings, tools or [], reading.problems, tools is not None)

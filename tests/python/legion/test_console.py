@@ -62,7 +62,7 @@ def test_limits_align_shared_accounts_and_show_a_date_for_a_distant_reset() -> N
 
 
 def test_shipped_tools_supply_both_account_colors() -> None:
-    tools = load_descriptors(ToolDescriptor, "tool.json")
+    tools = load_descriptors()
     assert tools
     for tool in tools:
         assert tool.account_color, tool.id

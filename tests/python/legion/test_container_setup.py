@@ -35,7 +35,7 @@ def account(home: Path, tool: str = "codex", folder: Path | None = None) -> Agen
 
 def bind(home: Path, agent: Agent) -> None:
     with _settings_io.writer(home, require_existing=False):
-        settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent], "channels": []})
+        settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent]})
         _settings_io.save_locked(home, settings)
 
 

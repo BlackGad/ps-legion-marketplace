@@ -100,7 +100,7 @@ def test_copilot_signin_enrolls_only_a_saved_login(ssh_fake: Workers, tmp_path: 
     for root, placement in [(host, {"worker": "build-box"}), (worker, {"configDir": f"~/.legion/agents/{account}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)
-        row = {"schemaVersion": 1, "channels": [], "agents": [{"id": account, "tool": "copilot", **placement}]}
+        row = {"schemaVersion": 1, "agents": [{"id": account, "tool": "copilot", **placement}]}
         if root == host:
             row["workers"] = [{"id": "build-box", "os": SYSTEM, "identity": identity}]
         settings.write_text(json.dumps(row), encoding="utf-8")

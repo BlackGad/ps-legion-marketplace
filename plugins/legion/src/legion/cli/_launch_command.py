@@ -49,31 +49,20 @@ def launch_command() -> click.Command:
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the session.")
     @click.option("--tool")
-    @click.option("--channel", "channels", multiple=True)
-    @click.option("--no-channel", is_flag=True)
     @click.option("--repo", type=click.Path(path_type=Path), help="The folder to open (default: current folder).")
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
-    @click.option("--pair", help="Pair a new channel from an interactive session.")
-    @click.option("--kind", help="Channel kind for --pair (default: telegram).")
     @click.pass_context
     def launch(
         context: click.Context,
         account: Optional[str],
         guardian: str | None,
         tool: Optional[str],
-        channels: tuple[str, ...],
-        no_channel: bool,
         repo: Optional[Path],
         arguments: tuple[str, ...],
         session_id: str | None,
-        pair: str | None = None,
-        kind: str | None = None,
     ) -> None:
-        if session_id is not None and any(value is not None for value in (guardian, tool, repo, pair, kind)):
-            raise click.UsageError("--session cannot be combined with --guardian, --tool, --repo, --pair or --kind")
-        if pair is None and kind is not None:
-            raise click.ClickException("--kind requires --pair")
-        from legion.core._launch_record import Pairing
+        if session_id is not None and any(value is not None for value in (guardian, tool, repo)):
+            raise click.UsageError("--session cannot be combined with --guardian, --tool or --repo")
         from legion.services.guardians._guardian_choice import GuardianChoice
         from legion.services.launch._request import LaunchRequest
 
@@ -82,11 +71,8 @@ def launch_command() -> click.Command:
             guardian=GuardianChoice(guardian, "explicit") if guardian is not None else None,
             account=account,
             tool=tool,
-            channels=list(channels),
-            no_channel=no_channel,
             arguments=list(arguments),
             session_id=session_id,
-            pairing=Pairing("telegram" if kind is None else kind, pair) if pair is not None else None,
         )
         report_overseer(context, request)
 

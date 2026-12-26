@@ -348,7 +348,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         agents.append({"id": f"{tool}-a", "tool": tool, "configDir": str(home / tool), "command": str(program)})
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
     monkeypatch.setattr(_wait, "POLL_SECONDS", 0.05)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.delenv("LEGION_TASK", raising=False)
@@ -2136,7 +2136,7 @@ def write_workers(home: Path, identity: str, system: str = "macos") -> None:
     accounts = [{"id": id, "tool": id.split("-")[0], "worker": "build-box"} for id in ("claude-one", "claude-two", "codex-one")]
     file = home / ".legion" / "configuration" / "personalisation.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "build-box", "identity": identity, "os": system}]}), encoding="utf-8")
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "workers": [{"id": "build-box", "identity": identity, "os": system}]}), encoding="utf-8")
 
 
 def test_a_remote_fingerprint_binds_the_worker_identity_the_account_and_the_tool(tmp_path: Path) -> None:

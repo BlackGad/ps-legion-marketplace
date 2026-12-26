@@ -102,7 +102,6 @@ def main() -> int:
         "folder": str(Path.cwd()),
         "stdin": "" if native else sys.stdin.read(),
         "config": {key: os.environ.get(key) for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "AZURE_CONFIG_DIR")},
-        "telegram": [os.environ.get("TELEGRAM_STATE_DIR"), any(name.upper() == "TELEGRAM_BOT_TOKEN" for name in os.environ)],
         "ambient_auth": sorted(key for key in os.environ if key.upper() in ("OPENAI_API_KEY", "GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")),
         "gh_config": os.environ.get("GH_CONFIG_DIR"),
     }

@@ -46,7 +46,7 @@ def test_container_mount_refuses_overlap_with_any_other_host_profile(tmp_path: P
 
 def test_launch_account_must_run_locally_even_when_its_folder_is_on_the_host(tmp_path: Path) -> None:
     account = {"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(tmp_path / "profile")}
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account], "channels": []})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account]})
     with pytest.raises(AccountError, match="runs in a local container"):
         require_agent(settings, "claude-box")
 
@@ -60,7 +60,7 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)
     account = {"id": "claude-a", "tool": "claude", "configDir": str(folder), "worker": "container"}
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account]}), encoding="utf-8")
 
     # The existing receipt has the same tool and profile, but ran locally before the account changed.
     fingerprint = ["claude", None, os.path.normcase(str(folder.resolve()))]

@@ -13,16 +13,12 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
-from filelock import FileLock
 from launch_fakes import read_contexts, seed_guardian
 from legion.cli import main
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
-    PAIRING,
-    PAIRING_KIND,
     GuardianLaunch,
-    Pairing,
     launch_path,
     read_guardian_launch,
 )
@@ -31,14 +27,12 @@ from legion.core._place import find_place
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
-from legion.services.channels import _telegram
 from legion.services.context._context import (
     context_call,
     overseer_pack,
     read_prompt,
     required_reads,
 )
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -104,9 +98,7 @@ def decision(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
     return json.loads(result.stdout)
 
 
-def make_repo(
-    tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True, pairing: Pairing | None = None
-) -> tuple[Path, Path]:
+def make_repo(tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True) -> tuple[Path, Path]:
     home, repo = tmp_path / "home", tmp_path / "repo"
     git = shutil.which("git")
     assert git is not None
@@ -116,7 +108,7 @@ def make_repo(
         session = SessionStore(home).create_session("guardian-a", tool, account, receipt_repo or repo)
         publish_launch(
             home,
-            GuardianLaunch(tool, account, LAUNCH, guardian="guardian-a", repo=receipt_repo or repo, channel="", pairing=pairing, session_id=session.id, conversation_id=session.conversations[0].id),
+            GuardianLaunch(tool, account, LAUNCH, guardian="guardian-a", repo=receipt_repo or repo, session_id=session.id, conversation_id=session.conversations[0].id),
         )
     return home, repo
 
@@ -133,7 +125,6 @@ def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:
             LAUNCH,
             guardian=session.guardian,
             repo=repo,
-            channel="",
             session_id=session.id,
             conversation_id=session.conversations[0].id,
         ),
@@ -167,140 +158,6 @@ def open_runs(home: Path, repo: Path, caller: str = "guardian-a") -> None:
     with closing(sqlite3.connect(home / ".legion/dispatch.sqlite3")) as db, db:
         db.execute("UPDATE dispatches SET caller = ?", (caller,))
         db.execute("UPDATE dispatches SET state = 'done' WHERE id = 'build-b'")
-
-
-@pytest.fixture
-def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path, identity=None, pairing=Pairing("telegram", "bot"))
-    profile = GuardianStore(home).guardian_profile("guardian-a")
-    profile.parent.mkdir(parents=True)
-    profile.write_text("# Fixture\n", encoding="utf-8")
-    settings = settings_path(home)
-    settings.parent.mkdir(parents=True)
-    settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
-    folder = home / ".legion/channels/telegram/bot"
-    folder.mkdir(parents=True)
-    monkeypatch.setenv(LAUNCH_ID, LAUNCH)
-    monkeypatch.setenv(PAIRING, "bot")
-    monkeypatch.setenv(PAIRING_KIND, "telegram")
-    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "other-bot"))
-    monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("the turn-end hook contacted Telegram"))
-    return home, repo, folder
-
-
-def pairing_stop(home: Path, repo: Path, event: dict[str, object] | None = None) -> dict[str, str]:
-    result = CliRunner().invoke(main, ["--home", str(home), "_turn-end"], input=json.dumps({"cwd": str(repo), **STOP, **(event or {})}))
-    assert result.exit_code == 0, result.exception
-    assert result.stderr == ""
-    assert len(result.stdout.splitlines()) == 1
-    return json.loads(result.stdout)
-
-
-def test_telegram_turn_end_saves_the_binding_without_the_bot_token(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42",42],"groups":{"-100":{}},"pending":{"code":{"chatId":"77"}}}', encoding="utf-8")
-    assert pairing_stop(home, repo) == {"systemMessage": "Telegram channel bot is paired. Close this session and relaunch with --channel bot."}
-    assert json.loads(settings_path(home).read_text(encoding="utf-8"))["channels"] == [
-        {"id": "bot", "kind": "telegram", "target": "42", "guardian": "guardian-a"},
-    ]
-
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo) == {"systemMessage": "skip: channel bot (already done)"}
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_pairing_comes_before_attention(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42"],"pending":{"code":{"chatId":"42"}}}', encoding="utf-8")
-    open_runs(home, repo)
-    assert pairing_stop(home, repo) == {"systemMessage": "Telegram channel bot is paired. Close this session and relaunch with --channel bot."}
-
-
-@pytest.mark.parametrize(
-    ("access", "answer"),
-    [
-        (None, {}),
-        ("{", "unreadable"),
-        ('{"allowFrom":[],"pending":{"code":{"chatId":"42"}}}', {}),
-        (
-            '{"allowFrom":["42","77"]}',
-            {"systemMessage": "More than one chat is approved for Telegram channel bot. Use /telegram:access to leave only the intended chat approved. This revokes access for the other chats."},
-        ),
-    ],
-)
-def test_telegram_turn_end_requires_one_approved_chat(pairing: tuple[Path, Path, Path], access: str | None, answer: dict[str, str] | str) -> None:
-    home, repo, folder = pairing
-    if access is not None:
-        (folder / "access.json").write_text(access, encoding="utf-8")
-    saved = settings_path(home).read_bytes()
-    if answer == "unreadable":
-        answer = {"systemMessage": f"cannot read allowed chat IDs from {folder / 'access.json'}"}
-    assert pairing_stop(home, repo) == answer
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_turn_end_skips_when_guardian_already_has_a_binding(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    settings_path(home).write_text(
-        '{"schemaVersion":1,"agents":[],"channels":[{"id":"other","kind":"telegram","target":"77","guardian":"guardian-a"}]}',
-        encoding="utf-8",
-    )
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo) == {"systemMessage": "skip: channel other (already done)"}
-    assert settings_path(home).read_bytes() == saved
-
-
-@pytest.mark.parametrize("updated_ids", [[], ["77"], ["42", "77"]])
-def test_telegram_turn_end_checks_access_again_before_saving(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, updated_ids: list[str]) -> None:
-    home, repo, folder = pairing
-    access = folder / "access.json"
-    access.write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    sync_file = os.fsync
-
-    def change_access(file_descriptor: int) -> None:
-        sync_file(file_descriptor)
-        access.write_text(json.dumps({"allowFrom": updated_ids}), encoding="utf-8")
-
-    # Simulate the plugin changing access after the new settings file is staged.
-    monkeypatch.setattr(os, "fsync", change_access)
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo) == {"systemMessage": "Approved chats changed for Telegram channel bot. Try another turn to finish pairing."}
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_turn_end_retries_when_binding_is_busy(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    path = str(settings_path(home).resolve()) + ".lock"
-    saved = settings_path(home).read_bytes()
-    with FileLock(path, timeout=0):
-        assert pairing_stop(home, repo) == {"systemMessage": "Could not save the binding for Telegram channel bot. Try another turn to finish pairing."}
-    assert settings_path(home).read_bytes() == saved
-
-
-@pytest.mark.parametrize(("tool", "event"), [("codex", STOP), ("copilot", AGENT_STOP)])
-def test_telegram_turn_end_ignores_pairing_markers_for_other_tools(pairing: tuple[Path, Path, Path], tool: str, event: dict[str, object]) -> None:
-    home, repo, folder = pairing
-    publish_launch(home, GuardianLaunch(tool, f"{tool}-a", LAUNCH, guardian="guardian-a", repo=repo, channel="", pairing=Pairing("telegram", "bot")))
-    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo, event) == {}
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42","77"]}', encoding="utf-8")
-    assert pairing_stop(home, repo, {"stop_hook_active": True}) == {}
-    assert pairing_stop(home, repo, {"hook_event_name": "SubagentStop"}) == {}
-    read_current(home)
-    assert pairing_stop(home, repo, {"cwd": str(home)}) == {}
-    monkeypatch.setenv(PAIRING_KIND, "fixture-chat")
-    assert pairing_stop(home, repo) == {}
-    monkeypatch.setenv(PAIRING_KIND, "telegram")
-    monkeypatch.delenv(PAIRING)
-    assert pairing_stop(home, repo) == {}
 
 
 @pytest.mark.integration
@@ -462,7 +319,7 @@ def test_turn_end_uses_the_reads_of_its_own_window(reader: tuple[Path, Path]) ->
     first = read_guardian_launch(home, LAUNCH)
     assert first is not None
     second = "b" * 32
-    publish_launch(home, GuardianLaunch(first.tool, first.account, second, guardian=first.guardian, repo=repo, channel="", session_id=first.session_id, conversation_id=first.conversation_id))
+    publish_launch(home, GuardianLaunch(first.tool, first.account, second, guardian=first.guardian, repo=repo, session_id=first.session_id, conversation_id=first.conversation_id))
     read_current(home)
     assert stop(home, repo) == {}
     assert stop(home, repo, second) == {"decision": "block", "reason": initial_prompt(repo)}
@@ -545,7 +402,7 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
     other_session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
     publish_launch(
         home,
-        GuardianLaunch("claude", "claude-a", peer, guardian="guardian-a", repo=repo, channel="", session_id=other_session.id, conversation_id=other_session.conversations[0].id),
+        GuardianLaunch("claude", "claude-a", peer, guardian="guardian-a", repo=repo, session_id=other_session.id, conversation_id=other_session.conversations[0].id),
     )
     assert bridge("context", "-p", "path", str(repo))["ok"]
     launch = read_guardian_launch(home, LAUNCH)
@@ -643,7 +500,7 @@ def test_zero_interval_still_notices_changed_text(reader: tuple[Path, Path], hou
     data = json.loads(base.read_bytes())
     data["at"] = 1
     base.write_text(json.dumps(data), encoding="utf-8")
-    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "reread_hours": hours}), encoding="utf-8")
+    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "reread_hours": hours}), encoding="utf-8")
     timer = {"decision": "block", "reason": read_prompt([context_call()])}
     assert stop(home, repo) == (timer if hours else {})
     settings_path(home).with_name("notes.md").write_text("An edit.\n", encoding="utf-8")

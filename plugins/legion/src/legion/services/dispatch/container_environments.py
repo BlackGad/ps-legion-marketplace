@@ -34,7 +34,7 @@ from legion.core._runtime_grants import (
     canonical_grants,
     unique_object,
 )
-from legion.core._settings_models import INVALID_CONTAINER_NAME, ToolDescriptor, valid_container_name
+from legion.core._settings_models import INVALID_CONTAINER_NAME, valid_container_name
 from legion.core._skill_limits import load_limits
 from legion.core._validate import load_descriptors
 from legion.services.dispatch import _contained, _security
@@ -439,7 +439,7 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
             except _security.SecurityError:
                 engine = None
     image_status = "unavailable" if engine is None else "not built"
-    labels = {tool.id: load_limits(tool.id, "LABEL").LABEL for tool in load_descriptors(ToolDescriptor, "tool.json") if tool.member and "container" in tool.member.capabilities}
+    labels = {tool.id: load_limits(tool.id, "LABEL").LABEL for tool in load_descriptors() if tool.member and "container" in tool.member.capabilities}
     lines = [
         f"Source: {path}",
         *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in labels.items()),

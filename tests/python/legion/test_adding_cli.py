@@ -56,7 +56,6 @@ from legion.core._runtime_grants import ContainerEnvironmentError, canonical_gra
 from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
-    ToolDescriptor,
     resolve_worker,
 )
 from legion.core._skill_limits import load_limits
@@ -126,7 +125,7 @@ FORMATS = json.loads((FIXTURES / "legion-fixture/formats.json").read_bytes())
 def write_settings(home: Path, agent: Agent) -> None:
     path = settings_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent], "channels": []})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent]})
     path.write_text(settings.model_dump_json(by_alias=True, exclude_none=True), encoding="utf-8")
 
 
@@ -405,7 +404,7 @@ def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(packa
     test_tools_index.edit_json(descriptor, "member.capabilities", ["container", "ssh-windows"])
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
-    settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}], "channels": []}
+    settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}]}
     path.write_text(json.dumps(settings), encoding="utf-8")
 
     assert _account_add.add_account(tmp_path, "claude", PLACEMENT_ACCOUNT_ID, "build-box", yes=False, source=None) == 1
@@ -423,7 +422,6 @@ def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent,
         "schemaVersion": 1,
         "agents": [{"id": sample.id, "tool": tool, "worker": "build-box"}],
         "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}],
-        "channels": [],
     }
     issues = [_validate.problem_line(problem) for problem in _validate.check_text(PersonalisationSettings, json.dumps(settings))[1]]
     assert (len(issues) == 1 and reason in issues[0]) if reason else issues == []
@@ -492,7 +490,7 @@ def test_container_mount_checks_every_skills_protected_directory(packaged_fixtur
     test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/profiles/fixture")
     folder = tmp_path / relative
     account = Agent.model_validate({"id": "fixture-account", "tool": "codex", "worker": "container", "configDir": str(folder)})
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account], "channels": []})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account]})
     if relative == "unrelated":
         assert container_folder(tmp_path, account, settings) == folder
     else:
@@ -637,7 +635,7 @@ def test_container_signin_uses_terminal_policy(
 def test_identity_pin_gates_quota(sample: Agent, tmp_path: Path, login: str) -> None:
     sample = sample.model_copy(update={"id": PLACEMENT_ACCOUNT_ID, "worker": "container", "config_dir": str(tmp_path / ".legion/agents" / PLACEMENT_ACCOUNT_ID)})
     write_settings(tmp_path, sample)
-    worker = resolve_worker(PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [sample], "channels": []}), sample.worker)
+    worker = resolve_worker(PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [sample]}), sample.worker)
     assert enroll_identity(tmp_path, sample, worker, ("issuer", "subject"))
     if login == "removed":
         assert remove(tmp_path, sample.id)[0].startswith("Config folder kept")
@@ -866,7 +864,7 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
         return 0
 
     monkeypatch.setattr(_start, "run_account", account)
-    assert run(["--home", str(home), "--session", stored.id, "--no-channel"]) == 0
+    assert run(["--home", str(home), "--session", stored.id]) == 0
     assert commands == [["reopen", session, "studio", "start overseer"]]
 
 
@@ -1150,7 +1148,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
         return 0
 
     monkeypatch.setattr(_start, "run_account", account)
-    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 0
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id]) == 0
     command.assert_called_once()
 
     class ReachedChildError(Exception):
@@ -1177,7 +1175,7 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 1
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id]) == 1
     assert "cannot oversee" in capsys.readouterr().err
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, page_tool)
@@ -1231,7 +1229,7 @@ def test_fixture_plans_use_saved_role_options(
     if keys:
         with terminal(monkeypatch, keys, rows=40):
             letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
-            OptionsPage(tmp_path, _validate.load_descriptors(ToolDescriptor, "tool.json"), letters, color=False).show()
+            OptionsPage(tmp_path, _validate.load_descriptors(), letters, color=False).show()
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, sample)
@@ -1250,5 +1248,5 @@ def test_fixture_plans_use_saved_role_options(
         return 0
 
     monkeypatch.setattr(_start, "run_account", account)
-    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", sample.id, "--no-channel"]) == 0
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", sample.id]) == 0
     assert captured == [["studio", *overseer_args, "start overseer"]]

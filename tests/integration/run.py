@@ -975,7 +975,6 @@ asyncio.run(main())
             "account",
             "remote",
             "container",
-            "channel",
             "mcp",
         ]
         require(verbs == expected, f"Unexpected owner commands in help: {verbs}")
@@ -1059,39 +1058,6 @@ asyncio.run(main())
             if repeat:
                 contains(output, "skip:")
         return output
-
-    def channel_account(self) -> str | None:
-        for agent in self.settings()["agents"]:
-            if agent["id"] in (SETUP_ACCOUNTS["claude"], SETUP_ACCOUNTS["codex"]):
-                return agent["id"]
-        require("claude" in self.not_tested and "codex" in self.not_tested, "no Claude or Codex setup account")
-        return None
-
-    def create_channel_guardian(self) -> None:
-        profile = self.home / ".legion/guardians/ci-guardian/profile.md"
-        profile.parent.mkdir(parents=True, exist_ok=True)
-        if not profile.exists():
-            profile.write_text("# CI Guardian\n", encoding="utf-8")
-
-    def channel(self, repeat: bool) -> str:
-        account = self.channel_account()
-        if account is None:
-            return "not tested: no Claude or Codex setup account"
-        self.create_channel_guardian()
-        add = ("channel", "add", "--id", "ci-bot", "--kind", "telegram", "--target", "1", "--guardian", "ci-guardian")
-        lines = [self.legion(*add, owner=True), self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True)]
-        if repeat:
-            again = self.legion(*add, owner=True)
-            contains(again, "skip:")
-            lines.append(again)
-        require("ci-bot" in [channel["id"] for channel in self.settings().get("channels", [])], "ci-bot binding missing")
-        lines.append(self.legion("channel", "remove", "--id", "ci-bot", owner=True))
-        if repeat:
-            removed = self.legion("channel", "remove", "--id", "ci-bot", owner=True)
-            contains(removed, "skip:")
-            lines.append(removed)
-        require("ci-bot" not in [channel["id"] for channel in self.settings().get("channels", [])], "ci-bot binding remains")
-        return "\n".join(lines)
 
     @contextmanager
     def fake_az(self):
@@ -1180,16 +1146,6 @@ asyncio.run(main())
             lines = [self.legion("repository", "setup", "--repo", str(repo), "--gate", "git status --porcelain", owner=True)]
             if repeat:
                 contains(lines[0], "skip:")
-            account = self.channel_account()
-            if account:
-                self.create_channel_guardian()
-                add = ("channel", "add", "--id", "ci-no-pwsh", "--kind", "telegram", "--target", "1", "--guardian", "ci-guardian")
-                lines.append(self.legion(*add, owner=True))
-                if repeat:
-                    again = self.legion(*add, owner=True)
-                    contains(again, "skip:")
-                    lines.append(again)
-                lines += [self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True), self.legion("channel", "remove", "--id", "ci-no-pwsh", owner=True)]
             tool = self.active()[0]
             add_account = ("account", "add", tool, "ci-no-pwsh", "--source", self.targets[tool][0], "--yes")
             lines.append(self.legion(*add_account, owner=True))
@@ -1451,7 +1407,6 @@ asyncio.run(main())
             ("remove", self.remove),
             ("repo-private", lambda repeat: self.repository("private", repeat)),
             ("repo-shared", lambda repeat: self.repository("shared", repeat)),
-            ("channel", self.channel),
             ("foundry-launch", self.foundry),
             ("copilot-image", self.copilot_image),
             ("no-pwsh", self.no_pwsh),

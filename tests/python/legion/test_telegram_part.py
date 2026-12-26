@@ -296,6 +296,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
         open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False, lambda _: True)) as app,
     ):
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+            [kind] = client.get("/post/owner/channels/kinds").json()
+            assert kind["id"] == "telegram"
+            assert kind["name"] == "Telegram"
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
             assert poll(client, session, "ask")["secret"]
             client.post(PAIR, json={"action": "answer", "session": session, "answer": bot.key})

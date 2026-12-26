@@ -1,11 +1,9 @@
 import json
 import re
-from contextlib import suppress
 from pathlib import Path
 from typing import TypedDict
 
 from pydantic import (
-    BaseModel,
     ValidationError,
 )
 from pydantic_core import ErrorDetails
@@ -18,12 +16,9 @@ from legion.core._plugin import (
     UPDATE_PLUGIN,
     PackagedToolsError,
     packaged_skills,
-    read_channel_tool,
     skill_file,
 )
 from legion.core._settings_models import (
-    ChannelDescriptor,
-    ChannelTool,
     Foundry,
     PersonalisationSettings,
     Placement,
@@ -48,7 +43,7 @@ def finding(message: str, fix: str) -> Problem:
 
 
 DESCRIPTOR_PROBLEM = finding(
-    "Legion could not load its tool or channel descriptors",
+    "Legion could not load its tool descriptors",
     "Replace this Legion installation with a clean copy from a trusted release and restart the session",
 )
 
@@ -81,7 +76,7 @@ def _row_label(data: object, location: tuple[str | int, ...]) -> str:
     group, index = location[0], location[1]
     if not isinstance(group, str) or not isinstance(index, int):
         return ""
-    kind = {"agents": "account", "workers": "worker", "channels": "channel"}.get(group)
+    kind = {"agents": "account", "workers": "worker"}.get(group)
     rows = data.get(group)
     if not kind or not isinstance(rows, list) or not 0 <= index < len(rows) or not isinstance(rows[index], dict):
         return ""
@@ -124,29 +119,14 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
     return finding(f"{file} {where}: {message}" if where else f"{file}: {message}", fix)
 
 
-def read_channel(path: Path) -> ChannelDescriptor | None:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "program" in data:
-        # A Post channel has no session binding in settings.
-        return None
-    channel = ChannelDescriptor.model_validate(data)
-    for file in sorted((path.parent / "references/tools").glob("*.md")):
-        ref = ChannelTool.model_validate_json(read_channel_tool(file))
-        if ref.pairing and (channel.pairing_tool or not (ref.state or channel.state)):
-            raise ValueError("pairing requires one tool with channel state")
-        if ref.listener and channel.id != "telegram":
-            raise ValueError("listener is only supported for Telegram")
-        if ref.listener and not ref.receiver_pid_file:
-            raise ValueError("a listener requires a receiver PID file")
-        channel.tools[file.stem] = ref
-    return channel
-
-
-def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: str) -> list[Descriptor]:
-    if file_name == "tool.json":
-        return [model.model_validate(load_tool_descriptor(tool_id)) for tool_id in packaged_skills(PLUGIN_ROOT)]
-    paths = sorted((PLUGIN_ROOT / "skills").glob(f"legion-*/{file_name}"))
-    return [model.model_validate(channel) for path in paths if (channel := read_channel(path)) is not None]
+def load_descriptors() -> list[ToolDescriptor]:
+    tools = []
+    for tool_id in packaged_skills(PLUGIN_ROOT):
+        tool = load_tool_descriptor(tool_id)
+        if tool is None:
+            raise PackagedToolsError(UPDATE_PLUGIN)
+        tools.append(tool)
+    return tools
 
 
 def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
@@ -167,7 +147,7 @@ def tool_title(tool_id: str) -> str:
 def identity_controls(*, grants: bool = False, account_probe: bool = False) -> tuple[set[str], tuple[str, ...]]:
     names: set[str] = set()
     prefixes: list[str] = []
-    for tool in load_descriptors(ToolDescriptor, "tool.json"):
+    for tool in load_descriptors():
         names.add(tool.config_env)
         if account_probe:
             prefixes.extend(getattr(load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
@@ -240,33 +220,6 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
     return problems
 
 
-def _channel_problems(settings: PersonalisationSettings, channel_kinds: list[ChannelDescriptor] | None) -> list[Problem]:
-    problems: list[Problem] = []
-    ids: dict[str, int] = {}
-    owners: dict[tuple[str, str], int] = {}
-    kinds = {kind.id for kind in channel_kinds or []}
-    for index, channel in enumerate(settings.channels):
-        label = f"Channel {channel.id} (channels[{index}])"
-        if (first := _first_use(ids, channel.id, index)) is not None:
-            problems.append(finding(f"{label} duplicates channel {channel.id} (channels[{first}])", "Remove the duplicate channel row or give it a unique ID"))
-        if channel_kinds is not None and channel.kind not in kinds:
-            problems.append(
-                finding(
-                    f"{label} uses an unknown channel kind",
-                    "Set kind to a supported channel kind and use a verified target for that kind, or remove this channel row",
-                )
-            )
-        first = _first_use(owners, (channel.guardian, channel.kind), index)
-        if first is not None and (other := settings.channels[first]).id != channel.id:
-            problems.append(
-                finding(
-                    f"{label} conflicts with channel {other.id} (channels[{first}]). Guardian {channel.guardian} already owns a channel of this kind",
-                    "Choose a Guardian with a usable profile who has no channel of this kind, or remove this channel row",
-                )
-            )
-    return problems
-
-
 def _deployment_problems(prefix: str, provider: Provider, foundry: Foundry | None) -> list[Problem]:
     problems: list[Problem] = []
     names: dict[str, int] = {}
@@ -321,29 +274,25 @@ def _provider_problems(settings: PersonalisationSettings, tools: dict[str, ToolD
     return problems
 
 
-def validation_descriptors() -> tuple[list[ToolDescriptor] | None, list[ChannelDescriptor] | None]:
-    tools = None
-    channels = None
-    with suppress(OSError, ValueError):
-        tools = load_descriptors(ToolDescriptor, "tool.json")
-    with suppress(OSError, ValueError):
-        channels = load_descriptors(ChannelDescriptor, "channel.json")
-    return tools, channels
+def validation_descriptors() -> list[ToolDescriptor] | None:
+    try:
+        return load_descriptors()
+    except (OSError, ValueError):
+        return None
 
 
-def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, channels: list[ChannelDescriptor] | None) -> list[Problem]:
+def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None) -> list[Problem]:
     descriptors = {tool.id: tool for tool in tools} if tools is not None else None
-    return _account_problems(settings, descriptors) + _channel_problems(settings, channels) + _provider_problems(settings, descriptors)
+    return _account_problems(settings, descriptors) + _provider_problems(settings, descriptors)
 
 
 def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
-    tools, channels = validation_descriptors()
-    if tools is None or channels is None:
+    tools = validation_descriptors()
+    if tools is None:
         return [DESCRIPTOR_PROBLEM]
-    return settings_reference_problems(settings, tools, channels)
+    return settings_reference_problems(settings, tools)
 
 
-# Shape problems stop the reference and provider checks, which need a well-formed file.
 def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:

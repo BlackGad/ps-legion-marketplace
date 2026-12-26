@@ -64,7 +64,7 @@ def _owner_homes(home: Path) -> list[Path]:
 
 
 def _refuse_owner_data(folder: Path, home: Path) -> None:
-    tool_folders = [tool.plugin.default_config_dir for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if tool.plugin.default_config_dir]
+    tool_folders = [tool.plugin.default_config_dir for tool in _validate.load_descriptors() if tool.plugin.default_config_dir]
     for owner in _owner_homes(home):
         if _home.same_path(folder, owner) or _home.is_under(owner, folder):
             raise SecurityError(f"{folder} holds the owner's home; use a folder made for the container")

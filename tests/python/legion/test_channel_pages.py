@@ -1,5 +1,4 @@
 import io
-import json
 import logging
 import re
 import shutil
@@ -12,7 +11,7 @@ from typing import cast
 
 import pytest
 import test_post_door
-from cli_runner import run, terminal
+from cli_runner import terminal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._page_builders import open_channels, start_page
@@ -138,7 +137,7 @@ def play(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, columns: int
 
 def show(home: Path, screen: io.StringIO) -> None:
     try:
-        open_channels(Stores(home), "legion", color=False)
+        open_channels(Stores(home), color=False)
     except KeyboardInterrupt:
         # The keys ran out before the owner left: fail this test, not the whole run.
         raise AssertionError("Still on a page:\n" + hidden(screen.getvalue()[-2500:])) from None
@@ -175,7 +174,6 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
     client: TestClient,
     channels: ChannelClient,
     caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     caplog.set_level(logging.DEBUG)
     keys: list[str] = []
@@ -201,7 +199,7 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
     [topic] = found(channels).topics
     assert (topic.purpose, topic.guardians) == ("talk", frozenset({"stone"}))
 
-    # Later pages, the command, the files and the log never show it.
+    # Later pages, files and logs never show it.
     [key] = keys
 
     def look(screen: Screen) -> None:
@@ -212,12 +210,8 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
 
     if key in drive(monkeypatch, tmp_path, look):
         pytest.fail("a later page showed the key")
-    assert run(["--home", str(tmp_path), "channel", "list"]) == 0
-    assert run(["--home", str(tmp_path), "channel", "list", "--json"]) == 0
-    printed = capsys.readouterr()
-    assert "fern" in printed.out
-    if key in printed.out + printed.err + caplog.text:
-        pytest.fail("the command or the log showed the key")
+    if key in caplog.text:
+        pytest.fail("the log showed the key")
     for path in tmp_path.rglob("*"):
         if path.is_file() and path.name != "service.lock":
             assert key.encode() not in path.read_bytes(), path
@@ -405,7 +399,7 @@ def test_a_channel_deleted_in_another_window_says_so(monkeypatch: pytest.MonkeyP
         screen.press(ESC)
 
     output = drive(monkeypatch, tmp_path, delete_elsewhere)
-    assert "No own programs are connected yet." in output
+    assert "No channels are connected yet." in output
 
 
 def test_owner_deletes_a_channel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -424,20 +418,13 @@ def test_a_stopped_service_is_one_line(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert not (tmp_path / ".legion/service").exists()
 
 
-def test_a_hostile_name_in_a_narrow_window_is_plain_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_hostile_name_in_a_narrow_window_is_plain_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     add(channels, client, name="Bad\x1b]52;c;aGk=\x07\nname")
     output = play(monkeypatch, tmp_path, ENTER + UP * 2 + ENTER + ESC + ESC + ESC, columns=40)
     assert "Delete this channel?" in output
     assert "\x1b]52" not in output
     assert "\x07" not in output
     assert "]52;c;aGk=" in output
-    assert run(["--home", str(tmp_path), "channel", "list", "--width", "30"]) == 0
-    printed = capsys.readouterr().out
-    assert "\x1b" not in printed
-    assert all(len(line) <= 30 for line in printed.splitlines())
-    assert run(["--home", str(tmp_path), "channel", "list", "--json"]) == 0
-    [row] = json.loads(capsys.readouterr().out)["data"]
-    assert (row["id"], row["kind"], row["state"]) == ("fern", "own-program", "connected")
 
 
 def test_start_page_counts_the_channels(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:

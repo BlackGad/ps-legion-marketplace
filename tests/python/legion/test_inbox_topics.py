@@ -116,7 +116,7 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
             assert post.inbox.change(InboxSelection(letter_id=letter_id, revision=returned.revision), "delete")
         else:
             settings_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
-            settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[],"channels":[],"finished_letter_days":1}', encoding="utf-8")
+            settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[],"finished_letter_days":1}', encoding="utf-8")
             post.letters.finish(river, letter_id)
             clock.now += 2 * 86400
         post.maintain()

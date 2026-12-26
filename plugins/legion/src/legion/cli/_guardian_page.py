@@ -18,7 +18,7 @@ from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.core._atomic_write import FileChangedError
 from legion.services.guardians._guardian import validate_name
-from legion.services.guardians._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_store import GuardianDetails
 from legion.services.guardians._guardian_text import GuardianTextField
 from legion.services.stores import Stores
@@ -119,14 +119,11 @@ class GuardianPage:
             self.stores.guardians.edit_guardian(guardian, lambda record: replace(record, name=name))
 
     def delete(self, identifier: str, name: str) -> bool:
-        links = guardian_channel_links(self.stores.home, identifier)
         box = DangerBox(
             "Delete this Guardian?",
             {"Guardian": Cell(name, role="guardian")},
             "This cannot be undone.",
             "delete",
-            more_label="Will also be deleted",
-            more_facts={"Links": Cell(links[0], role="channel", below=[Cell(link, role="channel") for link in links[1:]])} if links else None,
         )
         if not confirm_danger(box, color=self.color):
             return False

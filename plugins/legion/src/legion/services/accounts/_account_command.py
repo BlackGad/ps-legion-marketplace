@@ -6,16 +6,13 @@ from pathlib import Path
 from typing import Optional
 
 from legion.core._home import (
-    channel_folder,
     full_path,
     home_path,
     link_refusal,
     owner_path_safe,
 )
-from legion.core._launch_record import PAIRING, PAIRING_KIND
 from legion.core._run import launch_environment, tool_environment
-from legion.core._settings_models import Agent, ChannelDescriptor, ToolDescriptor
-from legion.core._validate import load_descriptors
+from legion.core._settings_models import Agent, ToolDescriptor
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError, command_prefix, target
 from legion.services.foundry import ProviderFile, launch
@@ -62,27 +59,12 @@ class AccountCommand:
 
 
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
-def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | None = None, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
+def account_command(agent: Agent, home: Path, *, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
     tool = get_tool(agent.tool)
     program, prefix = command_prefix(target(agent, tool, home))
     environment = {"LEGION_HOME": str(full_path(home))}
-    clear = [PAIRING, PAIRING_KIND]
-    for descriptor in load_descriptors(ChannelDescriptor, "channel.json"):
-        states = descriptor.states
-        for state in states.values():
-            clear.extend((state.variable, *state.remove))
-        state = states.get(agent.tool)
-        if state is None:
-            continue
-        selected = channels.get(descriptor.id) if channels else None
-        folder = selected if selected is not None else channel_folder(state.folder, ".none", home)
-        if selected is None:
-            _empty_directory(folder, home)
-        elif not owner_path_safe(path := folder / state.token_file, home):
-            raise LauncherError(link_refusal(path))
-        environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))
-        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, tool, clear, home=home)
+        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, tool, home=home)
     variables, removed, file, notice = launch(agent, home, tool, token_check)
-    return AccountCommand(program, prefix, variables | environment, tool, [*clear, *removed], file, notice, home)
+    return AccountCommand(program, prefix, variables | environment, tool, removed, file, notice, home)

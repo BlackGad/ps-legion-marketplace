@@ -173,8 +173,8 @@ def test_every_descriptor_installs_with_a_noninteractive_winget_command() -> Non
 # --- consent: preview executes nothing; yes installs once; a repeat skips ---
 
 
-@pytest.mark.parametrize("tool", ["bun", "uv"])
-def test_preview_then_yes_then_repeat(bench: Bench, tool: str) -> None:
+def test_preview_then_yes_then_repeat(bench: Bench) -> None:
+    tool = "uv"
     bench.available = {"curl", "bash", "sh", "brew"}
     bench.on_execute = lambda _command: bench.installed.add(tool)
     assert bench.run(tool, "linux") == 0

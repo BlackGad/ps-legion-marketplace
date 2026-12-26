@@ -68,9 +68,6 @@ class World:
     def agents(self) -> list[dict[str, Any]]:
         return json.loads(settings_path(self.home).read_text(encoding="utf-8"))["agents"]
 
-    def channels(self) -> list[dict[str, Any]]:
-        return json.loads(settings_path(self.home).read_text(encoding="utf-8"))["channels"]
-
     def folder(self, account: str) -> Path:
         return self.home / ".legion" / "agents" / account
 
@@ -123,7 +120,6 @@ def test_subscription_creation_writes_the_settings_and_the_folder(world: World) 
     before = world.settings_bytes()
     settings = json.loads(before)
     assert settings["schemaVersion"] == 1
-    assert settings["channels"] == []
     with pytest.raises(_accounts.AccountError, match="already exists"):
         _accounts.add_subscription(world.home, "codex-a", "codex")
     assert world.settings_bytes() == before
@@ -264,9 +260,7 @@ def test_repeat_recovers_after_config_folder_creation_failed(world: World, monke
 def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str) -> None:
     assert add(world) == 0
     assert add(world, "codex-b") == 0
-    bind(world)
     before = world.settings_bytes()
-    channels = world.channels()
     words = [verb, "codex-a", *(["codex-new"] if verb == "rename" else [])]
     capsys.readouterr()
 
@@ -280,40 +274,18 @@ def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.
     assert world.settings_bytes() == before
     assert account(world, *words) == 0
     assert says(capsys)[1] == ""
-    assert world.channels() == channels
 
 
 def test_remove_validates_remaining_settings(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     assert add(world) == 0
-    bind(world)
     data = json.loads(world.settings_bytes())
-    data["channels"][0]["kind"] = "unknown-kind"
+    data["unexpected"] = True
     write_settings(world.home, data)
     before = world.settings_bytes()
     capsys.readouterr()
     assert account(world, "remove", "codex-a") == 1
-    assert "Channel main (channels[0]) uses an unknown channel kind." in says(capsys)[1]
+    assert "unexpected setting" in says(capsys)[1]
     assert world.settings_bytes() == before
-
-
-def bind(world: World) -> None:
-    profile = world.home / ".legion/guardians/keeper/profile.md"
-    profile.parent.mkdir(parents=True)
-    profile.write_text("# Keeper", encoding="utf-8")
-    assert run(["--home", str(world.home), "channel", "add", "--id", "main", "--kind", "telegram", "--target", "123", "--guardian", "keeper"]) == 0
-
-
-def test_rename_and_remove_leave_channel_rows_intact(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a") == 0
-    bind(world)
-    channels = world.channels()
-    capsys.readouterr()
-    assert account(world, "rename", "codex-a", "codex-new") == 0
-    assert says(capsys) == (f"Config folder kept at {world.folder('codex-a')}; rename it yourself only if you want to.\n", "")
-    assert world.channels() == channels
-    assert account(world, "remove", "codex-new") == 0
-    assert world.agents() == []
-    assert world.channels() == channels
 
 
 def test_a_repeated_rename_skips(world: World, capsys: pytest.CaptureFixture[str]) -> None:

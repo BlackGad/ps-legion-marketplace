@@ -10,7 +10,6 @@ import click
 
 from legion.cli._account_commands import account
 from legion.cli._backlog_commands import backlog
-from legion.cli._channel_commands import channel
 from legion.cli._container_commands import container
 from legion.cli._dispatch_commands import dispatch_runner, forget_container_command, wait_command
 from legion.cli._goals_commands import goals
@@ -51,12 +50,11 @@ _OWNER_COMMAND_GROUPS = (
     ("See how things are", ("status", "limits", "inbox", "guardian", "session", "goals", "backlog")),
     ("Keep Legion installed", ("install", "update", "uninstall", "service")),
     ("Accounts and machines", ("account", "remote", "container")),
-    ("Talking to the overseer", ("channel",)),
     ("Tools from a shell", ("mcp",)),
 )
 
 
-# Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.
+# Flags before any verb belong to the Python overseer launch.
 class _LegionGroup(click.Group):
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         was_retired = _self_replacement.tool_environment_retired
@@ -130,7 +128,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         _refuse_member(context)
     context.meta["explicit_home"] = home
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "update", "container", "channel", "account", "service"}:
+    if command in {"mcp", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "update", "container", "account", "service"}:
         return
     select_home(context)
     if command is None:
@@ -151,7 +149,6 @@ def _refuse_member(context: click.Context) -> None:
 for command in (
     account,
     backlog,
-    channel,
     container,
     dispatch_runner,
     forget_container_command,

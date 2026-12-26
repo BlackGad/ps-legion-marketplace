@@ -23,7 +23,7 @@ from settings_fakes import save_settings, settings_for
 
 
 def launch(home: Path) -> GuardianLaunch:
-    return GuardianLaunch("codex", "codex-a", "a" * 32, "keeper", home, "", session_id="2000", thread="fixture-thread")
+    return GuardianLaunch("codex", "codex-a", "a" * 32, "keeper", home, session_id="2000", thread="fixture-thread")
 
 
 def test_wake_uses_the_registered_command_and_clean_account_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -31,7 +31,7 @@ def test_wake_uses_the_registered_command_and_clean_account_environment(tmp_path
     profile = tmp_path / "profile"
     save_settings(tmp_path, settings_for(agent("codex-a", profile, command=str(program))))
     monkeypatch.setenv("PATH", str(tmp_path))
-    for name in ("TELEGRAM_BOT_TOKEN", "__PYVENV_LAUNCHER__", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
+    for name in ("__PYVENV_LAUNCHER__", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
         monkeypatch.setenv(name, "fixture")
     command = Mock(return_value=RunResult(exit_code=0, output="", error="", timed_out=False))
     monkeypatch.setattr(_wake, "run_command", command)
@@ -43,7 +43,7 @@ def test_wake_uses_the_registered_command_and_clean_account_environment(tmp_path
     env = command.call_args.kwargs["env"]
     assert env["CODEX_HOME"] == str(profile)
     assert env["LEGION_HOME"] == str(tmp_path)
-    assert not {"TELEGRAM_BOT_TOKEN", "__PYVENV_LAUNCHER__", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"} & env.keys()
+    assert not {"__PYVENV_LAUNCHER__", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"} & env.keys()
     assert not warnings
 
     command.reset_mock()
@@ -96,7 +96,7 @@ def test_claude_wake_hook_follows_clear_and_consumes_a_signal_once(tmp_path: Pat
     profile = tmp_path / "profile"
     profile.mkdir()
     launch_id = "a" * 32
-    for name in ("LEGION_ROLE", "LEGION_TASK", "LEGION_PAIRING"):
+    for name in ("LEGION_ROLE", "LEGION_TASK"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
     monkeypatch.delenv("LEGION_LAUNCH_ID", raising=False)
@@ -111,7 +111,7 @@ def test_claude_wake_hook_follows_clear_and_consumes_a_signal_once(tmp_path: Pat
     assert not _wake.wake(current, "Read Inbox.", tmp_path, warnings.append)
     assert hook("SessionStart", current.thread).stdout == ""
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    for key in ("LEGION_PAIRING", "LEGION_TASK", "LEGION_ROLE"):
+    for key in ("LEGION_TASK", "LEGION_ROLE"):
         with monkeypatch.context() as patch:
             patch.setenv(key, "member")
             assert hook("SessionStart", current.thread).stdout == ""

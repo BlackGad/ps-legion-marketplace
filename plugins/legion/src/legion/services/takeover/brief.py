@@ -14,7 +14,6 @@ from legion.core._home import (
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._place import find_place
 from legion.core._settings_models import placement, resolve_worker
-from legion.services.channels import _channel, _queue
 from legion.services.limits._summary import limit_summary
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -57,7 +56,6 @@ class BriefLaunch(BaseModel):
     guardian: str
     account: str
     tool: str
-    channel: str
     session: str | None
 
 
@@ -92,7 +90,6 @@ class TakeoverBrief(BaseModel):
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
     recent_dispatches: list[RecentDispatchStatus]
-    channel_pending: bool
     warnings: list[str]
 
 
@@ -142,8 +139,7 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
     repo = place.main
     reading = read_settings_state(home)
     settings = reading.settings
-    channel = receipt.channel if _channel.launch_binding(settings, receipt) is not None else ""
-    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=channel, session=receipt.session_id or None)
+    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, session=receipt.session_id or None)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
     limits: list[str] = []
     local_accounts = [(agent, resolve_worker(settings, agent.worker)) for agent in settings.agents if placement(agent) == "local"] if settings else []
@@ -190,6 +186,5 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
         strategy=_strategy(repo, full=full),
         dispatches=_collection(dispatches, FULL_TAKEOVER, full=full, read_failed=dispatch_read_failed),
         recent_dispatches=recent,
-        channel_pending=_queue.has_pending(home, receipt.guardian, channel),
         warnings=dispatch_warnings + handoff_warning + repository_warnings,
     )

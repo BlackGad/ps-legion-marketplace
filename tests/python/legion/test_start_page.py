@@ -142,7 +142,6 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
             launch_id,
             guardian=session.guardian,
             repo=tmp_path,
-            channel="",
             session_id=session.id,
             conversation_id=session.conversations[0].id,
         ),
@@ -161,7 +160,7 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
     account = {"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")}
     settings = settings_path(tmp_path)
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account]}), encoding="utf-8")
     monkeypatch.setattr(limits, "limits", lambda *_args, **_kwargs: [])
 
     def launch(session_id: str | None, selected: Agent | None) -> int:
@@ -267,9 +266,7 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     launch_id = "1" * 32
     publish_launch(
         tmp_path,
-        GuardianLaunch(
-            entry.conversations[0].tool, entry.conversations[0].account, launch_id, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id, conversation_id=entry.conversations[0].id
-        ),
+        GuardianLaunch(entry.conversations[0].tool, entry.conversations[0].account, launch_id, guardian=entry.guardian, repo=tmp_path, session_id=entry.id, conversation_id=entry.conversations[0].id),
     )
     environment = {LAUNCH_ID: launch_id}
     assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None
