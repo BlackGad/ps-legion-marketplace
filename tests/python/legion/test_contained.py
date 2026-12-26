@@ -568,6 +568,14 @@ def build_fake_descendant(engine: BaseEngine, tmp_path: Path, parent: str, *, ta
     return iidfile.read_text(encoding="ascii")
 
 
+def test_failed_image_list_says_what_docker_answered(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    _contained.preflight(home=home, tool="codex")
+    (containers.state / "images" / "broken").write_text("not an image", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"Docker could not list Legion images \(exit code 1\)\. .*JSONDecodeError"):
+        _contained.preflight(home=home, tool="codex")
+
+
 @pytest.mark.parametrize("warm", [True, False], ids=["warm-lookup", "collection"])
 def test_unbound_descendants_of_managed_final_are_ignored(tmp_path: Path, containers: Containers, warm: bool) -> None:
     home = tmp_path / "home"
@@ -2281,6 +2289,8 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
         _uv_tool.stop_running(dispatch.home, updating=True)
         assert not _journal.pending_containers(dispatch.home)
         assert list(containers.state.glob("*.container")) == [sibling]
+        # A real update lifts its stop when done; a server started under it exits within a second, answered or not.
+        _stop_event.clear_stop(dispatch.home)
         assert not dispatch.close_dispatch("boxed")["isError"]
     finally:
         _stop_event.clear_stop(dispatch.home)

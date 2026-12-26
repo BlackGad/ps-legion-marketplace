@@ -7,9 +7,10 @@ from types import SimpleNamespace
 
 import psutil
 import pytest
+from waiting import eventually
 
 from legion.core._settings_models import Channel
-from legion.services.channels import _receivers, _telegram
+from legion.services.channels import _channel, _receivers, _telegram
 from legion.services.channels._receivers import supervise_listener, watch_receiver
 
 
@@ -178,6 +179,8 @@ def test_claude_receiver_end_or_pid_reuse_warns_once_and_sends_nothing(tmp_path:
             else:
                 receiver.kill()
                 receiver.wait(timeout=5)
+                # The system can report an ended process a moment longer; one more poll would move the fake clock.
+                eventually(lambda: _channel.receiver_identity(receiver.pid) is None, "the ended receiver to leave the process list")
         return clock.wait(seconds)
 
     assert watch_receiver(pid_file, Event().is_set, wait=wait, clock=clock.time, home=tmp_path)

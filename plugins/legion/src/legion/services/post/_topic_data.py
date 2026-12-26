@@ -192,8 +192,8 @@ class FailedMessage(PostData):
 
 class Filters(PostData):
     texts: list[FilterText]
-    failed: int = 0
-    unconfirmed: int = 0
+    earlier_failed: int = 0
+    earlier_unconfirmed: int = 0
     failures: list[FailedMessage] | None = Field(default=None, exclude_if=lambda value: value is None)
     # Last, so a list read in pages gives its version at the end.
     version: str
@@ -219,8 +219,8 @@ class ReceiptFields(PostData):
     topics: list[TopicRef] = Field(default_factory=list)
     skipped: list[SkippedTopic] = Field(default_factory=list)
     answer: str | None = None
-    failed: int = 0
-    unconfirmed: int = 0
+    earlier_failed: int = 0
+    earlier_unconfirmed: int = 0
 
 
 class SendReceipt(ReceiptFields):
