@@ -6,6 +6,8 @@ const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, data, work, known, display, previous;
 const limitsInterval = 300000;
+const resetCountdown = "{resetCountdown}";
+const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function element(tag, parent, text, style) {
@@ -424,6 +426,13 @@ function quotaStatus() {
   return [age, quotaFailed && "Limits read failed."].filter(Boolean).join(" · ") || "Loading…";
 }
 
+function quotaCountdown(resetAt, now) {
+  const seconds = Math.max(0, (resetAt - now) / 1000);
+  const [size, singular, plural] = resetUnits.find(([size]) => seconds >= size) ?? resetUnits.at(-1);
+  const count = Math.ceil(seconds / size);
+  return resetCountdown.replace("{count}", count).replace("{unit}", count === 1 ? singular : plural);
+}
+
 function quotaBlock(parent, subscription, expanded) {
   const name = element("b", parent, "● " + subscription.name);
   if (subscription.color) name.style.color = subscription.color;
@@ -437,9 +446,14 @@ function quotaBlock(parent, subscription, expanded) {
     element("span", line, fact.label);
     if (fact.percent !== null) progress(line, fact.percent, 100, fact.role);
     element(fact.percent === null ? "span" : "b", line, fact.text, "quota-value " + fact.role);
-    if (expanded && fact.countdown) {
-      const when = element("div", parent, fact.countdown, "quota-when");
-      if (fact.reset) element("span", when, " · " + fact.reset, "muted");
+    if (fact.reset_at) {
+      const when = element("div", line, null, "quota-when");
+      const resetAt = Date.parse(fact.reset_at);
+      const countdown = element("span", when, quotaCountdown(resetAt, Date.now()), "quota-countdown");
+      countdown.dataset.resetAt = resetAt;
+      when.append(" · " + fact.reset);
+    } else if (fact.reset_note) {
+      element("div", line, fact.reset_note, "quota-when");
     }
   }
 }
@@ -592,8 +606,11 @@ function request(path, bearer) {
 
 async function readLimits() {
   clearTimeout(quotaTimer);
-  if (!key || document.hidden || quotaReading) return;
+  if (!key || document.hidden) return;
   for (const node of document.querySelectorAll(".quota-status")) node.textContent = quotaStatus();
+  const now = Date.now();
+  for (const node of document.querySelectorAll(".quota-countdown")) node.textContent = quotaCountdown(Number(node.dataset.resetAt), now);
+  if (quotaReading) return;
   let delay = quotaDue - performance.now();
   if (delay > 0) {
     quotaTimer = setTimeout(readLimits, Math.min(delay, 30000));

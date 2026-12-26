@@ -303,6 +303,8 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
     clock = Mock(return_value=10.0)
     calls = 0
 
+    reset_at = datetime(2030, 1, 1, tzinfo=UTC)
+
     def probe(*_args: object, **_options: object) -> Measurement:
         nonlocal calls
         calls += 1
@@ -311,7 +313,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
             assert release.wait(5)
         if calls == 4:
             raise ProbeError("unreadable reply")
-        rows = [LimitRow(window="7d", used="82%", reset_at=datetime(2030, 1, 1, tzinfo=UTC))]
+        rows = [LimitRow(window="7d", used="82%", reset_at=reset_at if calls < 3 else None)]
         rows.append(LimitRow(window="paid", used="11%") if calls < 3 else LimitRow(window="paid", status="paid usage off"))
         return Measurement(rows, time(), {}, identity=["fixture-shared"] if calls < 3 else None)
 
@@ -345,9 +347,15 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         assert shared["mates"] == ["codex-b"]
         (week,) = shared["windows"]
         assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
-        assert week["countdown"]
+        assert datetime.fromisoformat(week["reset_at"]) == reset_at
         assert week["reset"]
+        assert week["reset_note"] is None
+        (without_reset,) = separate["windows"]
+        assert without_reset["reset_at"] is None
+        assert without_reset["reset_note"] == "not started"
         assert shared["paid"]["percent"] == 89
+        assert shared["paid"]["reset_at"] is None
+        assert shared["paid"]["reset_note"] is None
         assert separate["paid"] is None
         assert (unknown["name"], unknown["status"], unknown["reason"]) == ("codex-d", "unknown", "unreadable reply")
         clock.return_value = 309.0

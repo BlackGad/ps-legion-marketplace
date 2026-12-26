@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import Callable
 from concurrent.futures import Executor
 from datetime import UTC, datetime
@@ -13,7 +14,12 @@ from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_work import browser_work
 from legion.reports._limits import LimitsReport
-from legion.reports._limits_view import BrowserSubscription, browser_limits
+from legion.reports._limits_view import (
+    RESET_COUNTDOWN,
+    RESET_UNITS,
+    BrowserSubscription,
+    browser_limits,
+)
 from legion.reports._report import ReportError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -26,6 +32,8 @@ PAGE = (
     .replace("{style}", ASSETS.joinpath("dashboard.css").read_text("utf-8"))
     .replace("{palette}", PALETTE)
     .replace("{script}", ASSETS.joinpath("dashboard.js").read_text("utf-8"))
+    .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
+    .replace('["{resetUnits}"]', json.dumps(RESET_UNITS))
 )
 
 NO_STORE = {"Cache-Control": "no-store"}

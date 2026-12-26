@@ -25,28 +25,26 @@ from legion.services.limits._models import LimitRow, LimitSnapshot
 
 _HEADERS = ["Account", "5 hours", "Week", "Month", "Paid"]
 _LOW = 25
+_NOT_STARTED = "not started"
+RESET_COUNTDOWN = "in {count} {unit}"
+RESET_UNITS = ((86400, "day", "days"), (3600, "hr", "hrs"), (60, "min", "min"))
 
 
-def _reset_words(at: datetime, now: datetime, *, clock_only: bool) -> tuple[int, str, str]:
-    seconds = max(0, (at - now).total_seconds())
-    if seconds < 3600:
-        count, unit = ceil(seconds / 60), "min"
-    elif seconds < 86400:
-        count = ceil(seconds / 3600)
-        unit = "hr" if count == 1 else "hrs"
-    else:
-        count = ceil(seconds / 86400)
-        unit = "day" if count == 1 else "days"
+def _reset_clock(at: datetime, now: datetime, *, clock_only: bool) -> str:
     local = at.astimezone()
     when = f"{local:%H:%M}"
     if not clock_only:
-        when = f"{local:%a} {local.day} {local:%b}" if seconds > 7 * 86400 else f"{local:%a} {when}"
-    return count, unit, when
+        when = f"{local:%a} {local.day} {local:%b}" if at - now > timedelta(days=7) else f"{local:%a} {when}"
+    return when
 
 
 def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False) -> Cell:
-    count, unit, when = _reset_words(at, now, clock_only=clock_only)
-    countdown = Cell(f"in {count:>2} {unit:<4}")
+    seconds = max(0, (at - now).total_seconds())
+    size, singular, plural = next((unit for unit in RESET_UNITS if seconds >= unit[0]), RESET_UNITS[-1])
+    count = ceil(seconds / size)
+    unit = singular if count == 1 else plural
+    countdown = Cell(RESET_COUNTDOWN.format(count=f"{count:>2}", unit=f"{unit:<4}"))
+    when = _reset_clock(at, now, clock_only=clock_only)
     if blocked:
         return Cell(
             parts=[Cell("out", role="empty"), Cell(f" until {when}{SEPARATOR.rstrip()}", role="muted", hide_when_tight=True), Cell(" "), countdown],
@@ -84,7 +82,7 @@ def _window(row: LimitRow | None, now: datetime, *, clock_only: bool) -> Cell:
         return Cell(mark="missing", role="muted")
     resets = [_reset(row.reset_at, now, clock_only=clock_only)] if row.reset_at is not None else []
     if row.left.endswith("%"):
-        return _percentage(row.left, bar=True, below=resets or [Cell("not started", role="muted")])
+        return _percentage(row.left, bar=True, below=resets or [Cell(_NOT_STARTED, role="muted")])
     label = _window_label(row)
     return Cell(label, below=resets if label == "unknown" else [])
 
@@ -188,8 +186,9 @@ class BrowserLimitLine(BaseModel):
     text: str
     percent: int | None = None
     role: CellRole = "muted"
-    countdown: str | None = None
+    reset_at: datetime | None = None
     reset: str | None = None
+    reset_note: str | None = None
 
 
 class BrowserSubscription(BaseModel):
@@ -208,10 +207,10 @@ def _browser_line(label: str, row: LimitRow, now: datetime, *, clock_only: bool 
     if percent is not None:
         line.role = _percent_role(percent)
     if not paid and row.reset_at is not None:
-        count, unit, line.reset = _reset_words(row.reset_at, now, clock_only=clock_only)
-        line.countdown = f"in {count} {unit}"
+        line.reset_at = row.reset_at
+        line.reset = _reset_clock(row.reset_at, now, clock_only=clock_only)
     elif not paid and percent is not None:
-        line.countdown = "not started"
+        line.reset_note = _NOT_STARTED
     return line
 
 
