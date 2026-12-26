@@ -4,7 +4,6 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -57,14 +56,12 @@ def test_wake_uses_the_registered_command_and_clean_account_environment(tmp_path
     command.assert_not_called()
 
 
-def test_foundry_wake_shares_one_deadline_and_never_logs_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_foundry_wake_allows_fifteen_seconds_per_step_and_never_logs_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     program = fake_cli(tmp_path / "bin", "codex")
     only_on_path(monkeypatch, program.parent)
     data = agent("codex-a", tmp_path / "profile").model_dump(by_alias=True, exclude_none=True)
     data["provider"] = {"kind": "foundry", "endpoint": "https://fixture.cognitiveservices.azure.com", "default": "gpt-test", "deployments": [{"name": "gpt-test"}]}
     save_settings(tmp_path, settings_for(Agent.model_validate(data)))
-    clock = iter([100.0, 100.5, 104.0])
-    monkeypatch.setattr(_wake, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     token = Mock(return_value=AzAccessToken.model_validate({"accessToken": "fixture"}))
     monkeypatch.setattr(_wake, "check_token", token)
     command = Mock(return_value=RunResult(exit_code=1, output="", error="fixture private output", timed_out=True))
@@ -72,8 +69,8 @@ def test_foundry_wake_shares_one_deadline_and_never_logs_in(tmp_path: Path, monk
     warnings: list[str] = []
 
     assert not _wake.wake(launch(tmp_path), "Read Post.", tmp_path, warnings.append)
-    token.assert_called_once_with(login=False, timeout=14.5)
-    assert command.call_args.kwargs["timeout"] == 11
+    token.assert_called_once_with(login=False, timeout=15)
+    assert command.call_args.kwargs["timeout"] == 15
     assert warnings == ["message saved; Codex wake failed."]
 
 
@@ -99,10 +96,10 @@ def test_claude_wake_hook_follows_clear_and_consumes_a_signal_once(tmp_path: Pat
     profile = tmp_path / "profile"
     profile.mkdir()
     launch_id = "a" * 32
-    for name in ("LEGION_ROLE", "LEGION_TASK", "LEGION_PAIRING", "LEGION_OVERSEER_WINDOW"):
+    for name in ("LEGION_ROLE", "LEGION_TASK", "LEGION_PAIRING"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+    monkeypatch.delenv("LEGION_LAUNCH_ID", raising=False)
 
     def hook(event: str, thread: str, path: str = "") -> subprocess.CompletedProcess[str]:
         data = {"hook_event_name": event, "session_id": thread, "file_path": path}
@@ -113,7 +110,7 @@ def test_claude_wake_hook_follows_clear_and_consumes_a_signal_once(tmp_path: Pat
     warnings: list[str] = []
     assert not _wake.wake(current, "Read Inbox.", tmp_path, warnings.append)
     assert hook("SessionStart", current.thread).stdout == ""
-    monkeypatch.setenv("LEGION_OVERSEER_WINDOW", launch_id)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     for key in ("LEGION_PAIRING", "LEGION_TASK", "LEGION_ROLE"):
         with monkeypatch.context() as patch:
             patch.setenv(key, "member")

@@ -220,7 +220,7 @@ sequenceDiagram
 ```
 
 - [Post](post.md#which-session-gets-the-notice) and the [listener of a channel](channels.md#queue-and-wake) call the same `wake`. They choose the window and the message, which only says where to read. They know no file, command or hook of a tool.
-- Legion asks for one window of a session at a time, in the order of its conversations, and stops at the first signal. It does not ask for a window whose chat ID it does not know yet.
+- Legion asks for one registered window of a session at a time, in the order of its conversations, and stops at the first signal. It does not ask for a window whose chat ID it does not know yet.
 - The letter is saved before the call. A failed wake is logged. Legion proceeds to the next eligible window and never retries a signal to the same window for that letter.
 - The tool decides when a busy window reads the message: after the present step or at the end of the turn.
 

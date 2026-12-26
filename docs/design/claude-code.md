@@ -33,7 +33,7 @@ The start script puts the chat and name first, then the owner's arguments and ch
 
 ## Waking
 
-**Built.** The skill's start hook makes and registers a watched file for each Guardian window. Claude Code watches it between turns. The change hook gives the pointer to the chat with exit code 2. An idle chat starts a turn. A busy chat can read it after the present step.
+**Built.** The skill's start hook makes and registers a watched file for each Guardian window. Claude Code watches it between turns. The `FileChanged` hook uses `asyncRewake` to give the pointer to the chat with exit code 2. An idle chat starts a turn. A busy chat can read it after the present step.
 
 ```mermaid
 sequenceDiagram
@@ -55,9 +55,9 @@ sequenceDiagram
 ### The file of a window
 
 - The file lies in the account's folder. Its name has the launch ID, so two windows of one chat do not share it.
-- `wake` needs the watched file. It writes the pointer to a file beside it and signals the watch. The change hook takes that pointer in one rename, so two change events can give it to the chat only once.
-- The hook does nothing in a member, during pairing and in a window that Legion did not open.
-- When the window closes, a hook removes the file. The start hook makes a fresh watch after `/clear`. A crash can leave files for the ended window.
+- `wake` writes the pointer beside the watched file before signalling it, so the change hook can take the pointer with one rename even when a write raises two events.
+- The hook runs for a Legion launch outside member work and pairing. A direct account run can make a watch file, but Post only asks registered Guardian windows to wake.
+- When the window closes, a hook removes the file. The start hook makes a fresh watch after `/clear`, so Claude Code can wake right away. A crash can leave files for the ended window.
 - A Windows trial verified that a second start hook can register the watch, an idle chat wakes, `/clear` can register a new watch and a different chat ID is ignored. The packaged hooks need a live check on each system.
 
 ## A member

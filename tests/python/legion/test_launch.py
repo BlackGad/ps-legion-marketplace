@@ -518,7 +518,6 @@ def test_copilot_guardian_launch_enables_experimental_mode(tmp_path: Path) -> No
 
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
     started = json.loads(record.read_bytes())
-    assert started["environment"]["LEGION_OVERSEER_WINDOW"] == started["environment"]["LEGION_LAUNCH_ID"]
     thread = started["receipt"]["thread"]
     assert started["argv"] == [f"--session-id={thread}", f"--name={launch.guardian} · {tmp_path.name}", "--experimental", "-i", "start overseer"]
 

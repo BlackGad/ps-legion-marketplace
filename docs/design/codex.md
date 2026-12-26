@@ -43,7 +43,7 @@ codex queue --thread <id> --message <text>
 
 The command puts a message into the chat with this ID. When two windows show the same chat, it is not known which one gets it. An idle chat starts a turn. A busy chat reads it at the end of the turn.
 
-Legion runs the command with the account and gives it 15 seconds, including the preparation of the account. On Windows it sends nothing when a word holds `%`, `!`, `^` or `"`, because a second pass of the command shell could change it.
+Legion gives Foundry token lookup up to 15 seconds and gives the queue command its own 15 seconds. On Windows it sends nothing when a word holds `%`, `!`, `^` or `"`, because a second pass of the command shell could change it.
 
 **Built.** The skill answers `wake` with the arguments for this command.
 

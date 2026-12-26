@@ -38,7 +38,7 @@ Copilot has no command that reaches an open chat. An extension of the plugin run
 
 **Built.** The extension makes and watches a file in the account's profile for its window. The skill writes the chat ID and pointer there. The extension compares the chat ID with its current session ID and sends each matching signal once with immediate delivery. An idle chat can start a turn. A busy chat can read the pointer after the present step.
 
-Copilot can ask the owner to allow the extension to start, including after `/clear` when the owner allowed it only for that chat. Legion opens the window with experimental mode, which applies to the whole account. The extension only watches in a Guardian window opened by Legion, outside pairing. It removes the file on exit. The packaged extension needs a live check on each system.
+Copilot can ask the owner to allow the extension to start, including after `/clear` when the owner allowed it only for that chat. Legion opens the window with experimental mode, which applies to the whole account. The extension watches in a Legion launch outside member work and pairing. A few bytes stay after exit. Post only asks open Guardian windows to wake, so the old file goes unread. After `/clear`, Copilot can wake again after its next turn, when Legion learns the new chat ID.
 
 ## A member
 

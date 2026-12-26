@@ -86,7 +86,7 @@ interactive session then do not apply. See
 | A session-start hook | Both | No | An overseer can attach by calling `overseer({})`. A member follows the staged brief. |
 | A turn-end hook | Overseer | No | The overseer uses foreground waits. |
 | Reopen a saved session | Both | No | A fresh session takes over with the brief. |
-| Session name, inbox nudge, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
+| Session name, Inbox wake, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
 | Container or SSH placement | Member | No | The member runs on this machine. |
 
 A quick test: if the tool fails any "Yes" row for a role and you have no
@@ -185,7 +185,7 @@ roles.
 | Conversation ID | The receipt identifies the Guardian on its own; the chat cannot be reopened. |
 | Turn-end hook | The overseer uses foreground waits. |
 | Channels and pairing | The owner works at the console. |
-| Inbox nudge | The overseer reads stored messages directly. |
+| Inbox wake | The overseer reads stored messages directly. |
 | Reopen a saved conversation | A fresh session takes over with the brief. |
 | Session naming | The session has no name. |
 
@@ -822,7 +822,7 @@ lets dispatch go ahead.
 
 Hooks live in the skill's `hooks/<name>.json`, in the tool's own format;
 the generator publishes them in the [plugin's hooks](../../plugins/legion/hooks)
-and checks `plugin.rootEnv`. It copies hook scripts beside their manifests and extensions to the plugin's `extensions/` folder. A launched Guardian window gets `LEGION_OVERSEER_WINDOW` set to its launch ID. Wake hooks can use it to skip direct runs and pairing.
+and checks `plugin.rootEnv`. It copies hook scripts beside their manifests and extensions to the plugin's `extensions/` folder.
 
 **Startup.** The command runs `session_start.py --format text` or
 `--format context-json` from the plugin root, offline:

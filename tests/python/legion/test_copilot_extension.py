@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,7 @@ from conftest import REPO
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("mode", ["guardian", "unlaunched", "member", "task", "pairing", "direct"])
+@pytest.mark.parametrize("mode", ["guardian", "unlaunched", "member", "task", "pairing"])
 def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     node = shutil.which("node")
     if not node:
@@ -24,12 +25,10 @@ def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     shutil.copyfile(REPO / "tests/fixtures/copilot-letters.mjs", driver)
     monkeypatch.delenv("NODE_OPTIONS", raising=False)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    for name in ("LEGION_LAUNCH_ID", "LEGION_OVERSEER_WINDOW", "LEGION_ROLE", "LEGION_TASK", "LEGION_PAIRING"):
+    for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK", "LEGION_PAIRING"):
         monkeypatch.delenv(name, raising=False)
     if mode != "unlaunched":
         monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
-    if mode not in {"unlaunched", "direct"}:
-        monkeypatch.setenv("LEGION_OVERSEER_WINDOW", "a" * 32)
     if mode == "pairing":
         monkeypatch.setenv("LEGION_PAIRING", "fixture")
     if mode == "member":
@@ -37,7 +36,8 @@ def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     if mode == "task":
         monkeypatch.setenv("LEGION_TASK", "fixture")
 
-    result = subprocess.run([node, str(driver), mode], cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False)
+    overseer = REPO / "plugins/legion/skills/legion-copilot/overseer.py"
+    result = subprocess.run([node, str(driver), mode, sys.executable, str(overseer)], cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False)
     assert result.returncode == 0, result.stderr
     assert (result.stdout, result.stderr) == ("", "")
-    assert not list(tmp_path.glob(".legion-wake-*"))
+    assert bool(list(tmp_path.glob(".legion-wake-*"))) == (mode == "guardian")

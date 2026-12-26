@@ -3,7 +3,6 @@ import re
 import sys
 from contextlib import suppress
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
@@ -55,16 +54,11 @@ def wake(request: dict) -> dict:
     with suppress(OSError):
         if path.is_file() and not path.is_symlink():
             with path.open("r+b") as signal:
-                # Keep the watched file in place. The hook takes the payload by rename,
-                # so even overlapping FileChanged callbacks can take it only once.
-                with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
-                    staged = Path(temporary.name)
-                try:
-                    staged.write_text(json.dumps({"thread": request["thread"], "message": request["message"]}), encoding="ascii")
-                    staged.replace(path.with_suffix(".pending"))
-                    signal.write(b"1")
-                finally:
-                    staged.unlink(missing_ok=True)
+                pending = path.with_suffix(".pending")
+                if pending.is_symlink():
+                    return {"woken": False}
+                pending.write_text(json.dumps({"thread": request["thread"], "message": request["message"]}), encoding="ascii")
+                signal.write(b"1")
             return {"woken": True}
     return {"woken": False}
 

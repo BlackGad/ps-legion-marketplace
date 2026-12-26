@@ -15,7 +15,6 @@
           {
             "type": "command",
             "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py\"",
-            "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\claude-wake.py\"",
             "timeout": 5
           }
         ]
@@ -39,8 +38,8 @@
           {
             "type": "command",
             "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py\"",
-            "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\claude-wake.py\"",
-            "timeout": 5
+            "timeout": 5,
+            "asyncRewake": true
           }
         ]
       }
@@ -51,7 +50,6 @@
           {
             "type": "command",
             "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py\"",
-            "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\claude-wake.py\"",
             "timeout": 5
           }
         ]

@@ -11,7 +11,6 @@ def main() -> int:
     profile = Path(os.environ.get("CLAUDE_CONFIG_DIR", ""))
     if (
         not re.fullmatch(r"[0-9a-f]{32}", launch)
-        or os.environ.get("LEGION_OVERSEER_WINDOW") != launch
         or os.environ.get("LEGION_ROLE", "").lower() == "member"
         or os.environ.get("LEGION_TASK")
         or os.environ.get("LEGION_PAIRING")

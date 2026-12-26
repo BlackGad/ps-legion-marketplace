@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
+from legion.core._stop_event import registered_launcher
 from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._post_notices import PostNotices
@@ -645,6 +646,15 @@ def test_context_summary_previews_and_tracks_the_holder(tmp_path: Path, client: 
     row = client.get(LETTERS, headers=headers).json()[0]
     assert row["first_line"] == "fixture private letter cid:note"
     assert client.get(f"{LETTERS}/{identifier}", headers=headers).status_code == 503
+
+
+def test_post_does_not_wake_a_window_with_only_a_launch_note(tmp_path: Path) -> None:
+    window = caller(tmp_path, mailbox(tmp_path, "target"))
+    wake = Mock(return_value=True)
+    notices = PostNotices(SessionStore(tmp_path), wake, lambda launch: registered_launcher(tmp_path, launch) is not None)
+
+    assert not notices.start(Mailbox(guardian=window.guardian), "sender", None)
+    wake.assert_not_called()
 
 
 def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state: ServiceState, caplog: pytest.LogCaptureFixture) -> None:

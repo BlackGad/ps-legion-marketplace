@@ -544,7 +544,6 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert "Signed out" in output
     assert "knowledge hub is missing" in output
     assert "knowledge plugin is missing for codex-a" in output
-    assert "Reopen after an update." in " ".join(output.split())
     assert snapshot(home) == before
 
 

@@ -70,7 +70,10 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     assert len(claude["Stop"]) == 1
     [wake] = claude["SessionStart"][1]["hooks"]
     assert wake["command"].endswith('"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py"')
-    assert claude["FileChanged"] == claude["SessionEnd"] == [{"hooks": [wake]}]
+    assert "asyncRewake" not in wake
+    assert "commandWindows" not in wake
+    assert claude["SessionEnd"] == [{"hooks": [wake]}]
+    assert claude["FileChanged"] == [{"hooks": [wake | {"asyncRewake": True}]}]
     assert (PLUGIN / "hooks/claude-wake.py").read_bytes() == (SKILLS / "legion-claude/hooks/claude-wake.py").read_bytes()
     [start] = codex["SessionStart"][0]["hooks"]
     assert codex["Stop"][0]["hooks"] == [{"type": "command", "command": "legion _turn-end || echo '{}'", "commandWindows": "legion _turn-end; if (-not $?) { '{}' }", "timeout": 5}]

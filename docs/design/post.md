@@ -269,7 +269,7 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
-If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, it tries registered windows in conversation order, skips windows whose chat ID it does not know and stops at the first signal. A failed wake goes in the service log. Letters stay available in Inbox and context when the window misses a signal.
+If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, Legion follows the [window wake rules](tool-roles.md#something-arrived). Letters stay available in Inbox and context when the window misses a signal.
 
 A message from outside for a named Guardian without an open session is saved, and its receipt says “River is not open. Your message waits.” The channel shows that line to the writer.
 
