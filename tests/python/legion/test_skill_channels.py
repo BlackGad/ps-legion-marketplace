@@ -1259,7 +1259,7 @@ def test_refuses_unsafe_download_path(client: TestClient, lantern: Lantern, app:
         try:
             stream.write_bytes(b"a")
         except OSError as error:
-            if error.winerror in {1, 50, 123}:
+            if getattr(error, "winerror", None) in {1, 50, 123}:
                 pytest.skip("the test volume cannot make an alternate stream")
             raise
     path = {
