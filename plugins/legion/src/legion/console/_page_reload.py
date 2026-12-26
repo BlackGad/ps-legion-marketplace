@@ -44,10 +44,7 @@ class PageReload[T]:
 
     def watch[R](self, app: Application[R]) -> None:
         app.before_render += self._finish
-        if self.interval is not None and self.attempted:
-            app.create_background_task(self._after_pause(self.interval))
-        else:
-            self.request()
+        self.request()
 
     def _finish[R](self, app: Application[R]) -> None:
         if app.is_done or self.pending is None or not self.pending.done():

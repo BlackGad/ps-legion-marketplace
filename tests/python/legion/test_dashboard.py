@@ -181,7 +181,36 @@ def test_live_dashboard_switches_views_and_returns_to_the_chosen_row(place: Dash
                 pipe.send_text("\x1b")
                 see(r"^❯ blog +Quiet")
                 see(r"\[V\] By Guardian")
-                assert len(calls) == 3
+                eventually(lambda: len(calls) == 5, "a reading at each return", timeout=5)
+            except BaseException:
+                pipe.send_text("\x03")
+                raise
+            pipe.send_text("\x1b")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_shows_the_newest_work_when_work_starts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    page = DashboardPage(DashboardReport(place.stores, place.inbox), color=False, interval=0.05)
+    with terminal(monkeypatch, None, columns=90, rows=16) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(pattern: str) -> None:
+            eventually(lambda: re.search(pattern, "\n".join(shown(screen.getvalue(), 90, 16)), re.MULTILINE), pattern, timeout=5)
+
+        def visit() -> None:
+            try:
+                see(r"^Nothing is running")
+                see(r"^❯ Back")
+                for number in range(9):
+                    place.run(f"run-{number}", "river", shop, f"Task {number}")
+                see(r"^❯ shop +.*Task")
+                see(r"^River ─")
             except BaseException:
                 pipe.send_text("\x03")
                 raise

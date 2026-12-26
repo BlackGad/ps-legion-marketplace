@@ -146,7 +146,7 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-**Built.** Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+**Built.** Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended, and at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR

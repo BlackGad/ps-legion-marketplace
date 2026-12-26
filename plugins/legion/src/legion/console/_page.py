@@ -202,7 +202,8 @@ class Page[T]:
     def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, *, timed: bool = False) -> str:
         # Refresh has its own place, outside the ordered issue choices.
         choices = (new_order[:-1] or [""]) if timed else [*new_order[:-2], ""]
-        if first_read and at == "":
+        # Nobody chose Back while it was the only row.
+        if at == "" and (first_read or (timed and len(order) == 1)):
             return choices[0]
         return at if at in new_order else choices[min(order.index(at), len(choices) - 1)]
 
