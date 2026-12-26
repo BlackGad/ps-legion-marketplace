@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
-from time import perf_counter, time
+from time import monotonic, perf_counter, time
 from typing import Any
 from unittest.mock import Mock
 
@@ -265,7 +265,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
     view_key = browser_view_key(client)
     view = {"Authorization": f"Bearer {view_key}"}
     with ThreadPoolExecutor(max_workers=3) as requests:
-        started = perf_counter()
+        started = monotonic()
         reading = requests.submit(client.get, "/dashboard/view", headers=view)
         try:
             assert entered.wait(5)
@@ -281,7 +281,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
             release.set()
         response = reading.result(timeout=5)
         assert response.status_code == 200
-        assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (perf_counter() - started) + 1
+        assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
 
 
 @pytest.mark.parametrize(
