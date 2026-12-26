@@ -5,7 +5,14 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from legion.core._home import owner_path_safe
 from legion.host._program_data import SkillMessage
-from legion.services.post.channels import Channel, ChannelMailbox, OutsideMessage, OutsideReceipt, SkillSource, hide_secrets
+from legion.services.post.channels import (
+    Channel,
+    ChannelMailbox,
+    OutsideMessage,
+    OutsideReceipt,
+    SkillSource,
+    hide_secrets,
+)
 from legion.services.post.letters import BLOCK_BYTES, METADATA_LIMIT, PostError
 
 

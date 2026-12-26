@@ -4,8 +4,25 @@ from collections.abc import Callable
 from uuid import uuid4
 
 from legion.host._channel_pipe import ChannelPipe
-from legion.services.post.channels import LOCKED, Binding, Channel, Kind, PairPage, PairRequest, Safe, SafeLockedError, SkillLibrary, plain, problem
-from legion.services.post.letters import PostData, PostError, one_line, short_name
+from legion.services.post.channels import (
+    LOCKED,
+    Binding,
+    Channel,
+    Kind,
+    PairPage,
+    PairRequest,
+    Safe,
+    SafeLockedError,
+    SkillLibrary,
+    plain,
+    problem,
+)
+from legion.services.post.letters import (
+    PostData,
+    PostError,
+    one_line,
+    short_name,
+)
 
 
 class Proof(PostData):

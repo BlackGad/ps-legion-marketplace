@@ -8,7 +8,21 @@ from functools import partial
 from legion.host._channel_pipe import ChannelPipe, reported_error
 from legion.host._program_data import channel_view, entry_view
 from legion.host._skill_inbox import SkillInbox
-from legion.services.post.channels import Channel, ChannelMailbox, Channels, Delivery, Entry, KeyRefusedError, Kind, Queue, ReportAction, Result, SkillLibrary, SkillStorage, problem
+from legion.services.post.channels import (
+    Channel,
+    ChannelMailbox,
+    Channels,
+    Delivery,
+    Entry,
+    KeyRefusedError,
+    Kind,
+    Queue,
+    ReportAction,
+    Result,
+    SkillLibrary,
+    SkillStorage,
+    problem,
+)
 from legion.services.post.letters import BLOCK_BYTES, PostError, Work
 
 

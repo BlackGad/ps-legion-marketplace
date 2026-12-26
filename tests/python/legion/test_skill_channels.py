@@ -1,11 +1,18 @@
 import asyncio
 import hashlib
+import io
 import json
 import re
 import secrets
 import shutil
 import sqlite3
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+)
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
@@ -367,7 +374,10 @@ class LampProgram(MemoryProgram):
         raw.pop("files", None)
         raw.setdefault("topic", None)
         with ExitStack() as opened:
-            files: dict[str, BinaryIO] = {item["id"]: opened.enter_context(Path(item["path"]).open("rb")) for item in paths}  # noqa: ASYNC230 - test fixture files
+            files: dict[str, BinaryIO] = {}
+            for item in paths:
+                content = await asyncio.to_thread(Path(item["path"]).read_bytes)
+                files[item["id"]] = opened.enter_context(io.BytesIO(content))
             result = await self.lamp.send(Delivery(Entry.model_validate(raw), Manifest(text=text) if text is not None else None, files))
             return result.model_dump(mode="json")
 

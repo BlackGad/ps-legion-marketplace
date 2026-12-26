@@ -11,7 +11,14 @@ from legion.services.post._pair_data import PairPage, PairRequest
 from legion.services.post._program_keys import IssuedKey, ProgramGrant, ProgramKeys
 from legion.services.post._queue import Queue
 from legion.services.post._safe import Safe, SafeLockedError, SafeMissingError
-from legion.services.post._skill_calls import LOCKED, ChannelError, KeyRefusedError, hide_secrets, plain, problem
+from legion.services.post._skill_calls import (
+    LOCKED,
+    ChannelError,
+    KeyRefusedError,
+    hide_secrets,
+    plain,
+    problem,
+)
 from legion.services.post._skill_library import Kind, SkillLibrary
 from legion.services.post._skill_storage import CLEANUP_WARNING, SkillStorage
 from legion.services.post._topic_change import Pick, TopicChange

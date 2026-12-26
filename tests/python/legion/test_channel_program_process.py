@@ -9,15 +9,32 @@ from pathlib import Path
 from textwrap import dedent
 
 import pytest
+import test_skill_channels
 from conftest import REPO
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._run import hidden_creation_flags
 from legion.host._channel_pipe import ChannelPipe
 from legion.services.post.channels import Message
-from legion.services.post.letters import Manifest, Part, PostServices, Reader
-from test_skill_channels import BASE, PAIR, Lantern, poll, talk
+from legion.services.post.letters import (
+    Manifest,
+    Part,
+    PostServices,
+    Reader,
+)
+from test_skill_channels import (
+    BASE,
+    PAIR,
+    Lantern,
+    poll,
+    talk,
+)
 from waiting import eventually
+
+app = test_skill_channels.app
+client = test_skill_channels.client
+events = test_skill_channels.events
+state = test_skill_channels.state
 
 pytestmark = pytest.mark.integration
 PROGRAM = REPO / "tests/fixtures/post-channel"
