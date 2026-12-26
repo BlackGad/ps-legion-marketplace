@@ -43,10 +43,10 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
     containers = None
     if settings and any(placement(agent) == "container" for agent in settings.agents):
         try:
-            BaseEngine(timeout=1)
-        except SecurityError:
+            BaseEngine(timeout=5)
+        except SecurityError as error:
             containers = ContainerStatus(state="not running")
-            checks.manual(IssueCode.CONTAINER_ENGINE_UNAVAILABLE, "Engine", "The container engine is unavailable", "Start the container engine and check that this login can access it")
+            checks.manual(IssueCode.CONTAINER_ENGINE_UNAVAILABLE, "Engine", f"{str(error)[:1].upper()}{str(error)[1:]}", "Start the container engine and check that this login can access it")
         else:
             containers = ContainerStatus(state="running")
     workers = worker_status(settings, legion.version, checks) if settings else []
