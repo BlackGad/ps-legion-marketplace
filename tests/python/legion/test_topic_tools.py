@@ -5,7 +5,6 @@ from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from threading import Event
-from time import sleep
 from typing import Any
 
 import pytest
@@ -352,9 +351,12 @@ def test_a_slow_check_of_the_caller_leaves_the_topics_their_time(post: PostServi
     add_channel(post, "example")
     add_topics(post, ("example", "broken", BROKEN))
     read = SessionStore.read
+    # The test holds the clock of the time limit: only the check of the caller moves it, so a slow machine spends none of it.
+    now = [0.0]
+    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda _: now[0])
 
     def late(*arguments: Any) -> Any:
-        sleep(0.4)  # wait-ok: longer than the topics may take
+        now[0] += 60  # longer than the topics may take
         return read(*arguments)
 
     monkeypatch.setattr(SessionStore, "read", late)

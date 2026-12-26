@@ -2281,6 +2281,8 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
         _uv_tool.stop_running(dispatch.home, updating=True)
         assert not _journal.pending_containers(dispatch.home)
         assert list(containers.state.glob("*.container")) == [sibling]
+        # A real update lifts its stop when done; a server started under it exits within a second, answered or not.
+        _stop_event.clear_stop(dispatch.home)
         assert not dispatch.close_dispatch("boxed")["isError"]
     finally:
         _stop_event.clear_stop(dispatch.home)
