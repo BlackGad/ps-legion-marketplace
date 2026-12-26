@@ -50,6 +50,7 @@ Sessions of one Guardian can work at the same time. Two windows can open separat
 | Guardian: name, character, notes, duties | `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
 | Session: its record and handoff part | `sessions/<short id>/` in the Legion home holds `session.json` and one JSON file per conversation in `conversations/`. The session's handoff is `handoff.md`. Completed context reads belong to each live launch. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
+| **Not built.** [List of projects](dashboard.md#the-list-of-projects) | One small file per sealed repository, in the folder for the personal notes on it | Legion, when a Guardian has read the context of the place |
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
 | Channel, topic, purpose, text, right, fingerprint of a key | Post's database | The service |
 | Letter, outgoing entry | Post's database, with the pack on disk | The service |

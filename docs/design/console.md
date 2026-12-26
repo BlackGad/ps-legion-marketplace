@@ -19,7 +19,7 @@ flowchart LR
     T --> C["Command text"]
     T --> P["Interactive page"]
     V -.-> H["HTML renderer · Not built"]
-    U["Data changes · Not built"] -.-> R
+    U["Timer, F5 or a fix · Not built"] -.-> R
 ```
 
 | Form | Who reads it | How to get it |
@@ -28,7 +28,7 @@ flowchart LR
 | Text with colour | A person who wants one answer | A command in a terminal, such as `legion limits` |
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
-| HTML | A person in a browser | **Not built.** The dashboard uses the same view |
+| HTML | A person in a browser | **Not built.** `--html` or a browser, for the [dashboard](dashboard.md#forms) |
 
 The first three share one view. An interactive page adds a pointer, keys and actions. A tool label identifies its account when the terminal uses no colour or the tool has no usable colour for it. In a table with a Tool column, that column identifies the account.
 
@@ -43,7 +43,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
-**Not built.** When data changes under an open dashboard, it reads the report again, makes a new view and draws the whole view again. The console and HTML renderers each draw that view from scratch.
+**Not built.** One part of the engine [reads a report again, compares and draws](dashboard.md#staying-fresh). When a shown value changed, it draws the whole view again and keeps the pointer on its row. A page only chooses the trigger: a timer on the dashboard, and `F5`, Refresh or a finished fix on Status. The console and HTML renderers each draw the view from scratch.
 
 ## The pieces
 
@@ -141,6 +141,7 @@ Each interactive page that shows something has a command with the same view:
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
+| Dashboard | `legion dashboard` | **Not built.** [Its forms](dashboard.md#forms) |
 
 The session list includes conversations started in open chats. Their account is blank. Select the session in bare `legion` to continue it on a chosen account.
 
@@ -184,7 +185,8 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
+| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes), and the page reads again. **Not built.** `F5` or Refresh [reads it again](#how-a-view-becomes-output) |
+| Dashboard | **Not built.** [What is being worked on](dashboard.md), by Guardian or by project | `V` switches the view. Enter goes to the project |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
@@ -194,7 +196,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Options | **Built.** The [options of each tool](tool-roles.md#options), grouped by role, and [how long finished letters are kept](post.md#looking-back), each with its present value. The current choice says what it does. [The page](visual-identity.md#options) | Enter changes the value. Esc goes back |
 
 - **Built.** Start shows up to five sessions, pinned ones first. Earlier accounts appear under the session row. Show all opens the full list. A narrow terminal shortens the title.
-- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
+- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. The page offers no repositories to choose from. **Not built.** Legion keeps a [list of the projects](dashboard.md#the-list-of-projects) that Guardians have read, for the dashboard. It does not search the disk.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 
 ```mermaid
