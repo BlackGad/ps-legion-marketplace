@@ -5,8 +5,7 @@ from math import ceil
 from typing import Literal, TextIO
 from unicodedata import category
 
-from prompt_toolkit.utils import get_cwidth
-from rich.cells import cell_len, chop_cells, set_cell_size
+from rich.cells import cell_len, set_cell_size
 from rich.color import Color, ColorSystem
 from rich.console import Console
 from rich.style import Style
@@ -43,21 +42,6 @@ _PALETTE_THEME = Theme(
 )
 _WORD = re.compile(r"\S+")
 ScreenColors = Literal["truecolor", "256", "standard"]
-
-
-def _screen_line(line: Text) -> Text:
-    # Prompt Toolkit counts code points. A joined emoji can occupy fewer cells on the terminal.
-    text = line.plain
-    start = index = 0
-    result = Text()
-    for glyph in chop_cells(text, 1):
-        end = index + len(glyph)
-        width = cell_len(glyph)
-        if get_cwidth(glyph) != width:
-            result.append(line[start:index]).append("?" * width)
-            start = end
-        index = end
-    return result.append(line[start:]) if start else line
 
 
 def _separate(piece: object, previous: object) -> bool:
@@ -253,7 +237,7 @@ class Renderer:
 
     def screen_text(self, lines: list[Text]) -> str:
         output = StringIO()
-        self._console(output, screen=True).print(Text("\n").join(_screen_line(line) for line in lines), soft_wrap=True)
+        self._console(output, screen=True).print(Text("\n").join(lines), soft_wrap=True)
         return output.getvalue()
 
     def rule(self) -> str:

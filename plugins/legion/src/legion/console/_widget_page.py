@@ -11,6 +11,8 @@ from prompt_toolkit.layout import (
     Layout,
     Window,
 )
+from prompt_toolkit.utils import get_cwidth
+from rich.cells import cell_len, chop_cells
 from rich.text import Text
 
 from legion.console import _style
@@ -46,6 +48,21 @@ def _behind_panel(line: Text) -> Text:
         line = line[: marker.start].append(" " * (marker.end - marker.start)).append(line[marker.end :])
     line.stylize("dim")
     return line
+
+
+def _screen_line(line: Text) -> Text:
+    # Prompt Toolkit counts code points. A joined emoji can occupy fewer cells on the terminal.
+    text = line.plain
+    start = index = 0
+    result = Text()
+    for glyph in chop_cells(text, 1):
+        end = index + len(glyph)
+        width = cell_len(glyph)
+        if get_cwidth(glyph) != width:
+            result.append(line[start:index]).append("?" * width)
+            start = end
+        index = end
+    return result.append(line[start:]) if start else line
 
 
 class WidgetPage:
@@ -306,7 +323,7 @@ class WidgetPage:
             if not panel:
                 main = panel_lines
         if not wide:
-            return ANSI(renderer.screen_text([*sidebar, *fixed, *main]))
+            return ANSI(renderer.screen_text([_screen_line(line) for line in [*sidebar, *fixed, *main]]))
         lines = []
         for index in range(height + len(fixed)):
             nav = sidebar[index] if index < len(sidebar) else Text()
@@ -324,4 +341,4 @@ class WidgetPage:
             else:
                 line.append(padded(board_line, content))
             lines.append(line)
-        return ANSI(renderer.screen_text(lines))
+        return ANSI(renderer.screen_text([_screen_line(line) for line in lines]))
