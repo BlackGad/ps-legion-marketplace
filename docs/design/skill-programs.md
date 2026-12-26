@@ -67,7 +67,7 @@ The environment of a tool also gets pydantic, which every role script may use.
 
 ## The contract through the pipe
 
-Each side writes one JSON object on one line, in UTF-8. A call has a number and a name. The answer has the same number with `result` or `error`. Both sides can ask, and answers can come in any order.
+Each side writes one JSON object on one line, in UTF-8. A call has a number, a name and its `data`. The answer has the same number with `result` or `error`. The JSON inside `data` and `result` is the one of the contract, unchanged. Both sides can ask, and answers can come in any order.
 
 | Call | From | Same as for an own program |
 | --- | --- | --- |
@@ -93,18 +93,19 @@ sequenceDiagram
     participant S as Service
     participant C as Channel program
     participant V as Provider
-    S->>C: {"id": 1, "call": "open", "secrets": …, "folder": …}
+    S->>C: {"id": 1, "call": "open", "data": {"secrets": …, "folder": …}}
     C->>V: connect
     C-->>S: {"id": 1, "result": null}
     V->>C: "hi"
-    C->>S: {"id": 1, "call": "letter", "message": "m81", "text": "hi"}
+    C->>S: {"id": 1, "call": "letter", "data": {"id": "m81", "manifest": {"text": "hi"}}}
     S-->>C: {"id": 1, "result": {"status": "accepted"}}
-    S->>C: {"id": 2, "call": "entry", "entry": "e43", "text": "hello"}
+    S->>C: {"id": 2, "call": "entry", "data": {"id": "e43", "text": "hello"}}
+    C-->>S: {"id": 2, "result": null}
     C->>V: "hello"
-    C->>S: {"id": 2, "call": "result", "entry": "e43", "status": "arrived"}
+    C->>S: {"id": 2, "call": "result", "data": {"entry": "e43", "status": "arrived"}}
 ```
 
-The lines in the drawing are shortened.
+The lines in the drawing are shortened. Each side counts its own calls.
 
 **Files.** The size of a file has no limit here either, because only its path goes through the pipe. For a file to Legion, the program saves it in its private folder and names the path in `letter`. After the answer it deletes the file, so for a moment the file needs its size twice. The program downloads files only for the writer and place that `open` named. A file from Legion can be read until the program reports the result.
 
