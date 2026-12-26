@@ -1,29 +1,45 @@
 import asyncio
 import hashlib
+import io
 import json
 import re
 import secrets
 import shutil
 import sqlite3
-from collections.abc import AsyncGenerator, Iterator, Mapping
+import sys
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+)
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_hex
+from tempfile import TemporaryDirectory
+from typing import BinaryIO, ClassVar
 from threading import Event
 from time import time
 
 import pytest
 import test_channel_pages as pages
 import test_post_door
+from app_fakes import make_link
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from legion.host import _skill_runner
 from legion.host._channel_client import ChannelClient
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
+from legion.host._skill_inbox import SkillInbox
 from legion.services.post.channels import (
+    ChannelError,
+    Entry,
+    KeyRefusedError,
     Message,
     OutsideMessage,
     OutsideReceipt,
@@ -39,17 +55,6 @@ from legion.services.post.letters import (
     PostServices,
     Reader,
 )
-from legion.services.post.skill import (
-    ChannelError,
-    Delivery,
-    FileUnavailableError,
-    Identity,
-    Incoming,
-    IncomingFile,
-    KeyRefusedError,
-    Refusal,
-    Steps,
-)
 from legion.services.stores import Stores
 from missing_safe import MissingSafe
 from post_fixtures import (
@@ -59,6 +64,7 @@ from post_fixtures import (
     set_test_topic,
 )
 from waiting import eventually
+from channel_program_fixture import MemoryProgram, memory_program
 
 state = test_post_door.state
 client = test_post_door.client
@@ -69,6 +75,52 @@ BASE = "/post/owner/channels"
 PAIR = BASE + "/pairing"
 API_KEY = "api"
 SIGNING_KEY = "signing"
+
+
+class FileUnavailableError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Identity:
+    account: str
+    address: str
+    writer: str
+    person: str
+    place: str
+    code: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class IncomingFile:
+    file_id: str
+    display_name: str
+    download: Callable[[int], AsyncGenerator[bytes]] = field(repr=False)
+    type: str = "application/octet-stream"
+    voice: bool = False
+
+
+@dataclass(frozen=True)
+class Incoming:
+    message: OutsideMessage
+    text: str
+    files: list[IncomingFile] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Refusal:
+    id: str
+    writer: str
+    place: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Delivery:
+    block_bytes: ClassVar[int] = 128 * 1024
+    entry: Entry
+    manifest: Manifest | None = None
+    files: dict[str, BinaryIO] = field(default_factory=dict, repr=False)
 
 
 class MemorySafe:
@@ -142,11 +194,12 @@ class Lamp:
     def __init__(self, server: Lantern) -> None:
         self.server = server
 
-    async def pair(self, steps: Steps) -> Identity:
-        key = await steps.ask("Lantern key", "Paste the key", secret_name=API_KEY)
+    async def pair(self, call: Callable[..., Awaitable[object]]) -> Identity:
+        key = await call("ask", {"label": "Lantern key", "help_text": "Paste the key", "secret_name": API_KEY})
+        assert isinstance(key, str)
         second = ""
         if self.server.second:
-            second = await steps.ask("Lantern signing key", "Paste the signing key", secret_name=SIGNING_KEY)
+            second = await call("ask", {"label": "Lantern signing key", "help_text": "Paste the signing key", "secret_name": SIGNING_KEY})
             if second != self.server.second:
                 raise KeyRefusedError
         if self.server.fault == "pair":
@@ -155,14 +208,15 @@ class Lamp:
             raise KeyRefusedError
         if self.server.fault == "busy":
             raise ChannelError("Another  program reads this bot. " + key)
-        steps.show(f"Lamp\x1b[1m {key} {second}")
-        expected = steps.code("Send this code")
-        steps.wait("Waiting for the code")
+        await call("show", {"text": f"Lamp\x1b[1m {key} {second}"})
+        expected = await call("code", {"instructions": "Send this code"})
+        self.server.code = asyncio.get_running_loop().create_future()
+        await call("wait", {"text": "Waiting for the code"})
         while True:
-            self.server.code = asyncio.get_running_loop().create_future()
             received = await self.server.code
             if self.server.fault == "bad-proof" or received.replace(" ", "") == expected:
                 return Identity(self.server.account, "@lamp", "one", self.server.person, "home", received)
+            self.server.code = asyncio.get_running_loop().create_future()
 
     async def open(self, secrets: Mapping[str, str], place: str, folder: Path) -> None:
         key = secrets[API_KEY]
@@ -178,6 +232,7 @@ class Lamp:
             raise ValueError("address/" + key)
         self.server.folder = folder
         (folder / "cursor").write_text("0")
+        (folder / "downloads").mkdir(exist_ok=True)
 
     async def close(self) -> None:
         if self.server.fault == "delayed-close":
@@ -186,7 +241,9 @@ class Lamp:
 
     async def read(self) -> Incoming | Refusal | None:
         self.server.reads += 1
-        if self.server.fault == "recover" and self.server.reads != 3:
+        if self.server.fault == "recover":
+            if self.server.reads == 3:
+                await asyncio.sleep(2)  # wait-ok: this connection holds longer than the shortened steady time
             raise ValueError
         if self.server.fault in {"offline", "bad-key"} and any(d.manifest for d in self.server.sent):
             raise KeyRefusedError if self.server.fault == "bad-key" else ValueError
@@ -230,6 +287,107 @@ class Lamp:
         return Result(status="done")
 
 
+class LampProgram(MemoryProgram):
+    def __init__(self, lamp: Lamp, source: asyncio.StreamReader, write: Callable[[bytes], None]) -> None:
+        super().__init__(source, write)
+        self.lamp = lamp
+
+    async def close(self) -> None:
+        await self.lamp.close()
+
+    async def request(self, name: str, data: dict | None = None, paths: list[dict] | None = None) -> object:
+        reply = await self.call(name, data, paths)
+        assert isinstance(reply, dict)
+        if "error" in reply:
+            raise ChannelError(reply["error"]["code"])
+        return reply["result"]
+
+    @staticmethod
+    def error(error: Exception) -> dict:
+        if isinstance(error, KeyRefusedError):
+            return {"code": "key", "detail": ""}
+        if isinstance(error, ChannelError):
+            return {"code": "channel", "detail": str(error)}
+        return {"code": "connection", "detail": ""}
+
+    async def answer(self, frame: dict) -> None:
+        name, data = frame["call"], frame["data"]
+        try:
+            if name == "pair":
+                result = vars(await self.lamp.pair(self.request))
+            elif name == "open":
+                await self.lamp.open(data["secrets"], data["place"], Path(data["folder"]))
+                self.start(self.read(data))
+                result = None
+            else:
+                result = await self.entry(data, frame.get("paths", []))
+            self.send({"id": frame["id"], "result": result})
+        except Exception as error:
+            self.send({"id": frame["id"], "error": self.error(error)})
+
+    async def read(self, data: dict) -> None:
+        healthy = False
+        try:
+            while True:
+                item = await self.lamp.read()
+                if not healthy:
+                    await self.request("channel")
+                    healthy = True
+                if item is None:
+                    await asyncio.sleep(0.1)  # wait-ok: simulate provider long polling
+                    continue
+                if isinstance(item, Refusal):
+                    if item.writer == data["writer"] and item.place == data["place"]:
+                        await self.lamp.acknowledge(item, OutsideReceipt(status="dropped", answer=item.reason))
+                        continue
+                    item = Incoming(OutsideMessage(id=item.id, writer=item.writer, place=item.place, written_at=1), "")
+                with TemporaryDirectory(dir=Path(data["folder"]) / "downloads") as temp:
+                    try:
+                        result = await self.letter(item, data, Path(temp))
+                    except FileUnavailableError:
+                        result = OutsideReceipt(status="dropped", answer="This file is no longer available.")
+                await self.lamp.acknowledge(item.message, result)
+        except Exception as error:
+            await self.request("problem", self.error(error))
+
+    async def letter(self, item: Incoming, data: dict, temp: Path) -> OutsideReceipt:
+        parts, paths = [], []
+        if item.message.writer == data["writer"] and item.message.place == data["place"]:
+            for index, file in enumerate(item.files):
+                path = temp / str(index)
+                with path.open("wb") as out:
+                    async for block in file.download(Delivery.block_bytes):
+                        out.write(block)
+                payload = path.read_bytes()
+                parts.append({"part_id": file.file_id, "display_name": file.display_name, "type": file.type, "voice": file.voice, "size": len(payload), "digest": hashlib.sha256(payload).hexdigest()})
+                paths.append({"id": file.file_id, "path": str(path)})
+        wire = item.message.model_dump(mode="json", exclude_unset=True)
+        wire["manifest"] = {"text": item.text, "parts": parts}
+        while True:
+            try:
+                return OutsideReceipt.model_validate(await self.request("letter", wire, paths))
+            except ChannelError as error:
+                if str(error) != "rate":
+                    raise
+                await asyncio.sleep(0.1)  # wait-ok: retry a rate refusal
+
+    async def entry(self, data: dict, paths: list[dict]) -> dict:
+        raw = dict(data)
+        if kind := raw.pop("command", None):
+            command = {name: raw.pop(name) for name in ("mode", "name", "items") if name in raw}
+            raw["command"] = dict(command, kind=kind, topic=raw.get("topic"))
+        text = raw.pop("text", None)
+        raw.pop("files", None)
+        raw.setdefault("topic", None)
+        with ExitStack() as opened:
+            files: dict[str, BinaryIO] = {}
+            for item in paths:
+                content = await asyncio.to_thread(Path(item["path"]).read_bytes)
+                files[item["id"]] = opened.enter_context(io.BytesIO(content))
+            result = await self.lamp.send(Delivery(Entry.model_validate(raw), Manifest(text=text) if text is not None else None, files))
+            return result.model_dump(mode="json")
+
+
 @pytest.fixture
 def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
     server = Lantern()
@@ -242,16 +400,15 @@ def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
                 "id": "lantern",
                 "name": "Lantern",
                 "description": "A light",
-                "part": "lamp",
+                "program": "lamp",
                 "capabilities": {"toLegion": ["text", "files", "menu"], "fromLegion": ["text", "files", "emojis"], "modes": ["topics", "simple"]},
             }
         )
     )
     package = folder / "lamp"
     package.mkdir()
-    (package / "__init__.py").write_text("from .light import Part")
-    (package / "light.py").write_text("from test_skill_channels import Lamp, server\ndef Part(): return Lamp(server)\n")
-    monkeypatch.setitem(globals(), "server", server)
+    (package / "__main__.py").touch()
+    memory_program(monkeypatch, lambda source, write: LampProgram(Lamp(server), source, write).run())
     return server
 
 
@@ -469,7 +626,7 @@ def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pyte
     connect(client, lantern)
     eventually(lambda: lantern.opened == 3, "retry", timeout=6)
     check_hidden(lantern, caplog.text + client.get(BASE).text)
-    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 1
+    assert sum("fern" in line and "ConnectionError" in line for line in caplog.messages) == 1
     assert "address/" not in caplog.text
     lantern.account = "other"
     lantern.key = token_hex(16)
@@ -526,12 +683,12 @@ def test_letters_and_commands(client: TestClient, lantern: Lantern, app: FastAPI
     lantern.incoming.extend([Incoming(item.message.model_copy(update={key: "stranger"}), item.text, item.files) for key in ("writer", "place")] + [item, item])
     eventually(lambda: len(lantern.seen) == 4, "read", timeout=5)
     assert lantern.seen == ["dropped", "dropped", "accepted", "accepted"]
-    assert downloads == [128 * 1024]
+    assert downloads == [128 * 1024] * 2
     assert lantern.answers == [None] * 4
     lantern.incoming.append(Incoming(item.message, item.text, [IncomingFile("other-id", "note", download)]))
     eventually(lambda: len(lantern.seen) == 5, "different file refused", timeout=4)
     assert lantern.seen[-1] == "dropped"
-    assert len(downloads) == 1
+    assert len(downloads) == 3
     assert dropped_messages(mail, "fern") == 2
     reader = Reader("stone", "session", "chat")
     [letter] = mail.letters.waiting(reader)
@@ -580,7 +737,7 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
     message = OutsideMessage(id="one", writer="one", place="home", written_at=lantern.now)
     lantern.incoming.extend(
         [
-            Incoming(message.model_copy(update={"topic": "unknown", "writer": "other"}), "Hello"),
+            Incoming(message.model_copy(update={"id": "x" * 257, "writer": "other"}), "Hello"),
             Incoming(message.model_copy(update={"topic": "unknown"}), "Hello"),
             Incoming(message.model_copy(update={"sender": "x" * 257}), "Hello"),
             Incoming(message, "Hello " + lantern.key),
@@ -590,6 +747,7 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
     eventually(lambda: len(lantern.seen) == 5, "receipts", timeout=5)
     assert lantern.seen == ["dropped", "dropped", "dropped", "accepted", "dropped"]
     assert lantern.answers[0] is None
+    assert dropped_messages(mail, "fern") == 1
     assert lantern.answers[3] is None
     for index in (1, 2, 4):
         assert lantern.answers[index]
@@ -647,6 +805,12 @@ def test_orders_and_menu_on_replacement(client: TestClient, lantern: Lantern, ap
     assert mail.inbox.envelopes()[0].authority == "information"
     assert mail.topics.topic_statuses("fern")[0].orders
     assert mail.channels.configuration("fern").menu[0].command == "hello"
+    report = Incoming(OutsideMessage(id="report", writer="one", place="home", written_at=lantern.now), "/status")
+    mail.channel.messages_per_minute = 60
+    lantern.incoming.extend([report, report])
+    eventually(lambda: len(lantern.seen) == 3, "both report receipts")
+    eventually(lambda: any(item.manifest for item in lantern.sent), "one report delivered")
+    assert sum(item.manifest is not None for item in lantern.sent) == 1
 
 
 def test_idle_channel_waits_for_new_entries(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
@@ -809,14 +973,15 @@ def test_a_waiting_message_does_not_repeat_the_warning(client: TestClient, lante
         return len(lantern.results) <= 6
 
     eventually(tried_three_times, "tried", timeout=16)
-    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 1
+    assert sum("fern" in line and "ConnectionError" in line for line in caplog.messages) == 1
 
 
-def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture) -> None:
+def test_read_failure_logs_once_until_recovery(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_skill_runner, "STEADY_SECONDS", 1)
     lantern.fault = "recover"
     connect(client, lantern)
-    eventually(lambda: lantern.opened >= 4, "short retry after good read", timeout=6)
-    assert sum("fern" in line and "ValueError" in line for line in caplog.messages) == 2
+    eventually(lambda: lantern.opened >= 4, "retry after a quiet connection that held", timeout=15)
+    assert sum("fern" in line and "ConnectionError" in line for line in caplog.messages) == 2
 
 
 def test_again_rotates_session(client: TestClient, lantern: Lantern, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1063,6 +1228,61 @@ def test_own_kind_has_its_own_action(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert not channels.channels()
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "outside",
+        "parent",
+        "link",
+        "folder",
+        "missing",
+        "relative",
+        pytest.param("device", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows device name")),
+        pytest.param("stream", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows alternate stream")),
+    ],
+)
+def test_refuses_unsafe_download_path(client: TestClient, lantern: Lantern, app: FastAPI, case: str) -> None:
+    connect(client, lantern)
+    folder = eventually(lambda: lantern.folder, "channel opened", timeout=5)
+    assert folder is not None
+    downloads = folder / "downloads"
+    downloads.mkdir(exist_ok=True)
+    target = downloads / "target"
+    target.mkdir()
+    outside = folder / "file"
+    outside.write_bytes(b"a")
+    (target / "file").write_bytes(b"a")
+    if case == "link":
+        make_link(downloads / "link", target)
+    stream = target / "file:extra"
+    if case == "stream":
+        try:
+            stream.write_bytes(b"a")
+        except OSError as error:
+            if getattr(error, "winerror", None) in {1, 50, 123}:
+                pytest.skip("the test volume cannot make an alternate stream")
+            raise
+    path = {
+        "outside": outside,
+        "parent": downloads / ".." / "file",
+        "link": downloads / "link" / "file",
+        "folder": target,
+        "missing": downloads / "missing",
+        "relative": Path("downloads/target/file"),
+        "device": downloads / "NUL",
+        "stream": stream,
+    }[case]
+    mail: PostServices = app.state.mail
+    talk(mail)
+    inbox = SkillInbox(mail.channel, mail.channels.configuration("fern"), folder)
+    manifest = Manifest(text="test", parts=[Part(part_id="a", display_name="file", size=1, digest=hashlib.sha256(b"a").hexdigest())])
+    data = {"id": "one", "writer": "one", "place": "home", "written_at": lantern.now, "manifest": manifest.model_dump()}
+    receipt = inbox.bring(data, [{"id": "a", "path": str(path)}], ())
+    assert receipt.status == "dropped"
+    assert receipt.answer
+    assert not mail.inbox.envelopes()
+
+
 def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
     connect(client, lantern)
     session = begin(client, lantern, replace=True)["session"]
@@ -1077,7 +1297,7 @@ def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app:
             sending.upload.write(b"a")
             sending.upload.end()
     file = next(tmp_path.rglob("part-1"))
-    file.unlink()
+    file.write_bytes(b"b")
     client.post(PAIR, json={"action": "cancel", "session": session})
     eventually(lambda: any(item.result and item.result.status == "retry" for item in mail.queue.pending("fern")), "damaged file waits", timeout=5)
     opened = lantern.opened
@@ -1104,15 +1324,21 @@ def test_failed_change_resumes_and_absent_key_deletes(client: TestClient, lanter
     assert lantern.opened == 2
 
 
-def test_package_reloads_relative_imports(tmp_path: Path, lantern: Lantern) -> None:
-    library = SkillLibrary(tmp_path)
-    kind = library.kinds()["lantern"]
-    assert isinstance(library.load(kind), Lamp)
-    source = tmp_path / "skills/legion-lantern/lamp/light.py"
-    source.write_text(source.read_text().replace("Lamp(server)", "None"))
-    assert library.load(kind) is None
-    assert not lantern.safe.saved
-    manifest = source.parents[1] / "channel.json"
-    manifest.write_text(manifest.read_text().replace('"lamp"', '"lamp.py"'))
-    (manifest.parent / "lamp.py").write_text("raise AssertionError")
-    assert not library.kinds()
+def test_discovers_program_folder(tmp_path: Path) -> None:
+    skill = tmp_path / "skills" / "legion-lantern"
+    program = skill / "lamp"
+    program.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("Lantern")
+    (skill / "channel.json").write_text(
+        json.dumps(
+            {
+                "id": "lantern",
+                "name": "Lantern",
+                "description": "A light",
+                "program": "lamp",
+                "capabilities": {"toLegion": ["text"], "modes": ["simple"]},
+            }
+        )
+    )
+    (program / "__main__.py").touch()
+    assert list(SkillLibrary(tmp_path).kinds()) == ["lantern"]

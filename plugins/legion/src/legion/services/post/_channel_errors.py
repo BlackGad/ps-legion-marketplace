@@ -1,12 +1,17 @@
-import asyncio
 import re
-from collections.abc import Collection, Coroutine
-from contextlib import suppress
-from typing import Any
+from collections.abc import Collection
 
 from legion.services.post._clean_text import one_line
 from legion.services.post._safe import SafeLockedError, SafeMissingError
-from legion.services.post.skill import ChannelError, ChannelPart, KeyRefusedError
+
+
+class ChannelError(Exception):
+    pass
+
+
+class KeyRefusedError(ChannelError):
+    pass
+
 
 NO_SAFE = "This channel needs a safe. This computer has no safe that Legion can use."
 LOCKED = "Waiting for the safe"
@@ -36,24 +41,3 @@ def problem(error: Exception, secrets: Collection[str] = (), *, pairing: bool = 
     if isinstance(error, ChannelError):
         return plain(str(error), secrets) or FAILED
     return FAILED
-
-
-async def call_part[T](operation: Coroutine[Any, Any, T], seconds: float | None = None) -> T:
-    task = asyncio.create_task(operation)
-    try:
-        done, _ = await asyncio.wait([task], timeout=seconds)
-        if not done:
-            raise TimeoutError
-        if task.cancelled():
-            raise ConnectionError
-        return task.result()
-    finally:
-        if not task.done():
-            task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-
-
-async def close_part(part: ChannelPart) -> None:
-    # Cleanup must not replace a key refusal or undo cancellation.
-    with suppress(Exception):
-        await call_part(part.close(), 2)

@@ -24,6 +24,7 @@ from legion.host._program_door import ProgramDoor
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
+from legion.host._skill_runner import MenuAnswer, SkillRunner
 from legion.services.guardians._guardian_caller import GuardianCaller
 import legion.services.post.channels as post_channels
 import legion.services.post.letters as post_letters
@@ -35,7 +36,7 @@ async def refused(_request: Request, error: Exception) -> JSONResponse:
     return post_refusal(error)
 
 
-async def post_work[T](workers: Executor, operation: Callable[[], T]) -> T:
+async def post_work[T](workers: Executor | None, operation: Callable[[], T]) -> T:
     future = asyncio.get_running_loop().run_in_executor(workers, operation)
     try:
         return await asyncio.shield(future)
@@ -93,6 +94,7 @@ def open_app(
             services = post
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             work = partial(post_work, workers)
+            file_work = partial(post_work, None)
 
             def letters() -> post_letters.InboxListing:
                 return services.inbox.list(post_letters.InboxRequest(action="list"))
@@ -103,8 +105,8 @@ def open_app(
             programs = ProgramDoor(services.channels, services.topics, services.keys, services.channel, services.queue, services.delivery, work, events, replies)
             storage = post_channels.SkillStorage(stores.home, safe)
 
-            def start_runner(channel: str, answer: post_channels.MenuAnswer) -> post_channels.SkillRunner:
-                return post_channels.SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, events.change)
+            def start_runner(channel: str, answer: MenuAnswer) -> SkillRunner:
+                return SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, file_work, events.change)
 
             skills = SkillChannels(services.channels, work, replies, library, storage, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)

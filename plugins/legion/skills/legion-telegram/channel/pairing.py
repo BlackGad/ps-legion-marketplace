@@ -1,6 +1,6 @@
 from contextlib import suppress
 
-from legion.services.post.skill import Identity, Steps
+from collections.abc import Awaitable, Callable
 
 from .client import Client, OfflineError, RejectedError, UnknownResultError
 
@@ -10,12 +10,12 @@ def person(user: dict) -> str:
     return f"{name} @{user['username']}" if user.get("username") else name
 
 
-async def pair(client: Client, steps: Steps) -> Identity:
+async def pair(client: Client, call: Callable[[str, dict], Awaitable[object]]) -> dict:
     bot = await client.call("getMe", {})
     address = "@" + bot["username"]
-    steps.show(person(bot))
-    expected = steps.code("Send this code to the bot in a private chat. Legion does not read other messages to the bot until you finish.")
-    steps.wait("Waiting for the code…")
+    await call("show", {"text": person(bot)})
+    expected = await call("code", {"instructions": "Send this code to the bot in a private chat. Legion does not read other messages to the bot until you finish."})
+    await call("wait", {"text": "Waiting for the code…"})
     offset = 0
     while True:
         for update in await client.updates(offset):
@@ -28,7 +28,7 @@ async def pair(client: Client, steps: Steps) -> Identity:
             if code.replace(" ", "") != expected:
                 continue
             place = message["chat"]["id"]
-            await client.updates(offset, confirm=True)
+            await client.updates(offset, poll_seconds=0)
             with suppress(OfflineError, RejectedError, UnknownResultError):
                 await client.call("sendMessage", {"chat_id": place, "text": "Continue in Legion and send again anything you wrote before the code."})
-            return Identity(str(bot["id"]), address, str(user["id"]), person(user), str(place), code)
+            return {"account": str(bot["id"]), "address": address, "writer": str(user["id"]), "person": person(user), "place": str(place), "code": code}

@@ -1,7 +1,13 @@
 import re
+import ssl
+from urllib.request import getproxies, proxy_bypass
 
 import httpx
-from legion.services.post.skill import KeyRefusedError, system_certificates, system_proxy
+import truststore
+
+
+class KeyRefusedError(Exception):
+    pass
 
 
 class BotTransport(httpx.AsyncBaseTransport):
@@ -9,7 +15,13 @@ class BotTransport(httpx.AsyncBaseTransport):
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", key):
             raise KeyRefusedError
         self.key = key
-        self.transport = transport or httpx.AsyncHTTPTransport(verify=system_certificates(), proxy=system_proxy("api.telegram.org"))
+        if transport is None:
+            proxies = getproxies()
+            proxy = None if proxy_bypass("api.telegram.org") else proxies.get("https") or proxies.get("all")
+            if proxy and "://" not in proxy:
+                proxy = f"http://{proxy}"
+            transport = httpx.AsyncHTTPTransport(verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT), proxy=proxy)
+        self.transport = transport
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         # HTTPX logs the request after the transport returns. Restore even on errors.

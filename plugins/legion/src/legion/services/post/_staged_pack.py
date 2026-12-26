@@ -33,10 +33,10 @@ class StagedPack:
 
 
 @contextmanager
-def stage_pack(files: PackFiles, prepared: PackManifest, *, downloading: bool = False) -> Iterator[StagedPack]:
+def stage_pack(files: PackFiles, prepared: PackManifest) -> Iterator[StagedPack]:
     pack = uuid4().hex
     try:
-        with files.stage(pack, None if downloading else prepared.data) as folder:
+        with files.stage(pack, prepared.data) as folder:
             upload = Upload(folder, prepared.manifest)
             try:
                 yield StagedPack(pack, prepared.digest, folder, upload)

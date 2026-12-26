@@ -307,7 +307,6 @@ The rule of JSON only holds for the role scripts. These parts of a skill still r
 
 - `limits.py` and the reader of a member's output
 - `account.py` supplies profile settings, plugin checks, Foundry, the words that carry the launch ID, the lists of launch modes for `legion run` and the reader of a session ID from tool output.
-- the [part of a channel skill](post.md#a-channel-from-a-skill), which works with streams of files
 
 ## What must stay true
 

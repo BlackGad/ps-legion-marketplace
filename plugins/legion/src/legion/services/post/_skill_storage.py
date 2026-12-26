@@ -6,11 +6,11 @@ from pathlib import Path
 
 from legion.core._home import owner_path_safe
 from legion.core._service_contract import SERVICE_FOLDER
+from legion.services.post._channel_errors import KeyRefusedError
 from legion.services.post._channels import Channels
 from legion.services.post._error import PostError
 from legion.services.post._safe import Safe
 from legion.services.post._topic_data import Binding, Channel
-from legion.services.post.skill import KeyRefusedError
 
 CLEANUP_WARNING = "The key may still be in the safe, so stop it at the provider."
 

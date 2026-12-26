@@ -3,20 +3,35 @@ import secrets
 from collections.abc import Callable
 from uuid import uuid4
 
-from legion.services.post._clean_text import one_line, short_name
-from legion.services.post._error import PostError
-from legion.services.post._pair_data import PairPage, PairRequest
-from legion.services.post._safe import Safe, SafeLockedError
-from legion.services.post._skill_calls import (
+from legion.host._channel_pipe import ChannelPipe
+from legion.services.post.channels import (
     LOCKED,
-    call_part,
-    close_part,
-    problem,
+    Binding,
+    Channel,
+    Kind,
+    PairPage,
+    PairRequest,
+    Safe,
+    SafeLockedError,
+    SkillLibrary,
     plain,
+    problem,
 )
-from legion.services.post._skill_library import Kind, SkillLibrary
-from legion.services.post._topic_data import Binding, Channel
-from legion.services.post.skill import Steps
+from legion.services.post.letters import (
+    PostData,
+    PostError,
+    one_line,
+    short_name,
+)
+
+
+class Proof(PostData):
+    account: str
+    address: str
+    writer: str
+    person: str
+    place: str
+    code: str
 
 
 class Pairing:
@@ -65,6 +80,23 @@ class Pairing:
     def wait(self, text: str) -> None:
         self.page = self.page.model_copy(update={"step": "wait", "text": plain(text, self.secrets.values())})
 
+    async def step(self, name: str, data: object, paths: object) -> object:
+        if not isinstance(data, dict):
+            raise TypeError
+        if name == "ask":
+            if self.pending is not None:
+                raise ValueError
+            return await self.ask(**data)
+        if name == "code":
+            return self.code(**data)
+        if name == "show":
+            self.show(**data)
+        elif name == "wait":
+            self.wait(**data)
+        else:
+            raise ValueError
+        return None
+
     async def run(self, library: SkillLibrary, safe: Safe, failed: Callable[[str], None]) -> None:
         try:
             # Find out whether the safe is usable before asking for a key.
@@ -75,11 +107,11 @@ class Pairing:
                 except SafeLockedError:
                     self.wait(LOCKED)
                     await asyncio.sleep(2)
-            part = await asyncio.to_thread(library.load, self.kind)
+            pipe = await ChannelPipe.start(library.program(self.kind), self.step)
             try:
-                proof = await call_part(part.pair(Steps(self.ask, self.show, self.code, self.wait)))
+                proof = Proof.model_validate(await pipe.call("pair"))
             finally:
-                await close_part(part)
+                await pipe.close()
             if self.clock() >= self.expires or not self.page.code or proof.code.replace(" ", "") != self.page.code.replace(" ", ""):
                 self.page = PairPage(session=self.page.session, step="error", text="The code is wrong or has expired. Start again.")
                 return

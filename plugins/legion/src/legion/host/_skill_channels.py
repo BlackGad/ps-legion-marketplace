@@ -7,20 +7,19 @@ from functools import partial
 from fastapi import FastAPI, Request
 
 from legion.host._menu_replies import MenuQuestion, MenuReplies
+from legion.host._pairing import Pairing
+from legion.host._skill_runner import MenuAnswer, SkillRunner
 from legion.host._post_metadata import read_post_data
 from legion.services.post.channels import (
     CLEANUP_WARNING,
     Binding,
     Channels,
     Kind,
-    MenuAnswer,
-    Pairing,
     PairPage,
     PairRequest,
     ReportAction,
     SafeLockedError,
     SkillLibrary,
-    SkillRunner,
     SkillStorage,
     problem,
 )

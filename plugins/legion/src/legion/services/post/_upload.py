@@ -14,7 +14,6 @@ class Upload:
         self._remaining = {part.part_id: index for index, part in enumerate(manifest.parts)}
         self._manifest = manifest
         self._part: Part | None = None
-        self.downloaded: list[Part] = []
         self._stream: BinaryIO | None = None
         self._size = 0
         self._digest = hashlib.sha256()
@@ -27,21 +26,15 @@ class Upload:
         if index is None or self._part is not None:
             raise PostError("Unexpected or duplicate attachment")
         self._part = self._manifest.parts[index]
-        self._start(index)
-
-    def start_download(self) -> None:
-        self._start(len(self.downloaded))
-
-    def _start(self, index: int) -> None:
         self._size = 0
         self._digest = hashlib.sha256()
         if self._folder is not None:
             self._stream = (self._folder / f"part-{index}").open("xb")
 
     def write(self, data: bytes) -> None:
-        assert self._part is not None or self._stream is not None
+        assert self._part is not None
         self._size += len(data)
-        if self._part is not None and self._size > self._part.size:
+        if self._size > self._part.size:
             raise PostError("Attachment exceeds its declared size")
         self._digest.update(data)
         if self._stream is not None:
@@ -53,11 +46,6 @@ class Upload:
             raise PostError("Attachment does not match its size or digest")
         self._finish()
         self._part = None
-
-    def end_download(self, name: str, media_type: str, *, voice: bool) -> None:
-        self._finish()
-        # Pack manifests sort by ID. Keep the order of files on disk.
-        self.downloaded.append(Part(part_id=f"file-{len(self.downloaded):016d}", display_name=name, type=media_type, voice=voice, size=self._size, digest=self._digest.hexdigest()))
 
     def _finish(self) -> None:
         if self._stream is not None:

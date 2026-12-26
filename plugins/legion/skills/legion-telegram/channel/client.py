@@ -2,13 +2,20 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any
 
 import httpx
-from legion.services.post.skill import ChannelError, FileUnavailableError, KeyRefusedError
 
-from .transport import BotTransport
+from .transport import BotTransport, KeyRefusedError
 from .upload import Upload
 
 MB = 1024**2
 type Wait = Callable[[float], Awaitable[None]]
+
+
+class ChannelError(Exception):
+    pass
+
+
+class FileUnavailableError(Exception):
+    pass
 
 
 class OfflineError(Exception):
@@ -75,8 +82,8 @@ class Client:
                     check(response.status_code, "")
                 raise UnknownResultError from None
 
-    async def updates(self, offset: int, *, confirm: bool = False) -> list[dict]:
-        return await self.call("getUpdates", {"offset": offset, "timeout": 0 if confirm else 30, "allowed_updates": ["message", "edited_message"]})
+    async def updates(self, offset: int, *, poll_seconds: int = 30) -> list[dict]:
+        return await self.call("getUpdates", {"offset": offset, "timeout": poll_seconds, "allowed_updates": ["message", "edited_message"]})
 
     async def download(self, file_id: str, block_bytes: int) -> AsyncGenerator[bytes]:
         try:
@@ -96,7 +103,7 @@ class Client:
                     yield chunk
         except RejectedError:
             raise FileUnavailableError from None
-        except (ChannelError, FileUnavailableError):
+        except (ChannelError, KeyRefusedError, FileUnavailableError):
             raise
         except Exception:
             raise UnknownResultError from None
