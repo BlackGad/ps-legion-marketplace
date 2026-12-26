@@ -48,6 +48,7 @@ from legion.services.dispatch import (
     _attachments,
     _exchange,
     _journal,
+    _target_git,
     _wait,
     progress,
     start,
@@ -1940,12 +1941,35 @@ def test_projectless_build_collects_files_and_resumes_in_the_same_checkout(
     assert report.read_text(encoding="utf-8") == "member report"
     assert not git(files, "ls-tree", "HEAD~", "--name-only")
     tip = git(files, "rev-parse", "HEAD")
-    assert dispatch.start("generated", **options)["skip"]
+
+    repeated = dispatch.start("generated", **options)
+    assert repeated["skip"]
 
     (dispatch.temp / "commit").unlink()
     continued = tmp_path / "continued.md"
     resumed = {**options, "report": str(continued), "resume": "generated"}
-    assert dispatch.start("continued", **resumed)["runner_pid"] is not None
+    alias = tmp_path / "alias"
+    make_link(alias, files)
+    with dispatch.connect() as connection:
+        for invalid in (
+            {"report": str(files / "continued.md")},
+            {"report": str(files / "missing" / "continued.md")},
+            {"report": str(alias / "continued.md")},
+            {"brief": str(files / "result.txt")},
+        ):
+            misplaced: dict[str, Any] = {**resumed, **invalid}
+            refused = dispatch.call("misplaced", connection=connection, **misplaced)
+            assert refused["isError"]
+            assert "beside it" in refused["content"][0]["text"]
+        for repo in (None, str(dispatch.repo)):
+            named: dict[str, Any] = {**resumed, "repo": repo, "worktree": str(files)}
+            refused = dispatch.call("named-folder", connection=connection, **named)
+            assert refused["isError"]
+            assert "omit worktree for a folder Legion made" in refused["content"][0]["text"]
+    following = dispatch.start("continued", **resumed)
+    assert following["runner_pid"] is not None
+    for receipt in (first, repeated, following):
+        assert receipt["warning"] == f"Legion build folder: {files}"
     assert dispatch.wait("continued").returncode == 0
     assert continued.read_text(encoding="utf-8") == "member report"
     first_record, second_record = dispatch.member_records()
@@ -1955,6 +1979,36 @@ def test_projectless_build_collects_files_and_resumes_in_the_same_checkout(
     assert dispatch.start("continued", **resumed)["skip"]
     assert not dispatch.close_dispatch("continued")["isError"]
     assert (files / "result.txt").is_file()
+
+
+def test_generated_build_refuses_a_brief_inside_its_future_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
+    report = tmp_path / "report.md"
+    files = tmp_path / "report.md.files"
+    with pytest.raises(DispatchError, match="beside it"):
+        dispatch.admit("misplaced", repo=None, worktree=None, report=str(report), brief=str(files / "brief.md"))
+    assert not files.exists()
+
+
+def test_projectless_build_reports_a_missing_report_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(DispatchError, match=re.escape(f"report folder does not exist: {missing}")):
+        dispatch.admit("missing", repo=None, worktree=None, report=str(missing / "report.md"))
+
+
+def test_generated_build_reports_start_and_cleanup_errors(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failed_initialize(_folder: Path) -> None:
+        raise OSError("Git initialization failed")
+
+    def locked_folder(_folder: Path, **_options: Any) -> None:
+        raise PermissionError("folder is locked")
+
+    files = tmp_path / "report.md.files"
+    with monkeypatch.context() as patch:
+        patch.setattr(_target_git, "initialize_build", failed_initialize)
+        patch.setattr(shutil, "rmtree", locked_folder)
+        with pytest.raises(DispatchError, match=re.escape(f"Git initialization failed. Inspect the build folder: {files}")):
+            dispatch.admit("locked", repo=None, worktree=None, report=str(tmp_path / "report.md"))
+    assert files.is_dir()
 
 
 @pytest.mark.parametrize(("commit", "reason"), [("filtered", "without Git filters"), ("missing-review", "commit .* not found")])

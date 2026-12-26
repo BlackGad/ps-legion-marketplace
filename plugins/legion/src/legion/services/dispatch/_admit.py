@@ -120,7 +120,8 @@ class Request(BaseModel, extra="forbid"):
     @model_validator(mode="after")
     def check_worktree_requirement(self) -> Self:
         if self.repo is None and any(value is not None for value in (self.worktree, self.commit, self.task_key)):
-            raise ValueError("worktree, commit and task_key require repo")
+            hint = "; omit worktree for a folder Legion made" if self.resume is not None and self.worktree is not None else ""
+            raise ValueError(f"worktree, commit and task_key require repo{hint}")
         if self.commit is not None and self.worktree is None and self.resume is not None:
             raise ValueError("resuming a review requires worktree")
         return self
@@ -417,12 +418,34 @@ def _prepare_build(worktree: Path | None) -> Iterator[None]:
     try:
         _target_git.initialize_build(worktree)
         yield
-    except BaseException:
-        shutil.rmtree(worktree, onexc=partial(_home.unlink_readonly, worktree))
+    except BaseException as error:
+        try:
+            shutil.rmtree(worktree, onexc=partial(_home.unlink_readonly, worktree))
+        except OSError:
+            raise _RefusalError(f"{error}. Inspect the build folder: {worktree}") from None
         raise
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, root: Path | None, fresh: Path | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+def _check_build_path(path: Path, generated: Path | None) -> None:
+    # Python 3.12 raises RuntimeError on a link loop. The lexical link walk refuses it.
+    with suppress(RuntimeError):
+        if generated is not None and (_home.is_under(path, generated) or _home.is_under(_home.resolve_directory(path), _home.resolve_directory(generated))):
+            raise _RefusalError(f"{path} is inside the Legion build folder {generated}; put the brief and outputs beside it")
+
+
+def _build_folder(request: Request, previous: dict | None) -> Path | None:
+    generated = None
+    if previous is not None and "generated" in previous:
+        generated = Path(previous["worktree"])
+    elif request.worktree is None and request.commit is None:
+        generated = request.report.with_name(request.report.name + ".files")
+    if request.repo is None and not request.report.parent.is_dir():
+        _check_build_path(request.report, generated)
+        raise _RefusalError(f"report folder does not exist: {request.report.parent}")
+    return generated
+
+
+def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, root: Path | None, generated: Path | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     temp = root / ".legion" / "temp" if root is not None else None
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
@@ -434,15 +457,14 @@ def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, 
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     if request.mode == "build":
         outputs += (_journal.unimported_bundle(report, request.id),)
-    if fresh is not None:
-        outputs += (fresh,)
+    if generated is not None and request.resume is None:
+        outputs += (generated,)
     for path in dict.fromkeys((request.brief, *outputs)):
+        _check_build_path(path, generated)
         if temp is not None and not _home.is_under(path, temp):
             raise _RefusalError(f"{path} must be inside {temp}")
         if not _home.owner_path_safe(path, root or Path(path.anchor)):
             raise _RefusalError(_home.link_refusal(path))
-    if root is None and not report.parent.is_dir():
-        raise _RefusalError(f"report folder does not exist: {report.parent}")
     if not request.brief.is_file():
         raise _RefusalError(f"brief is not a file: {request.brief}")
     reserved = _journal.reserved_outputs(home)
@@ -462,6 +484,11 @@ def matches_launch_account(launch: Mapping[str, object], worker: ResolvedWorker,
     return launch.get("worker") == worker.selector
 
 
+def _receipt_warning(launch: Mapping[str, object], worktree: str) -> str | None:
+    folder = f"Legion build folder: {worktree}" if "generated" in launch else None
+    return "\n".join(part for part in (folder, launch.get("attachment_warning")) if isinstance(part, str)) or None
+
+
 def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     previous = json.loads(row["request"])
     launch = json.loads(row["launch"])
@@ -470,6 +497,7 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
+    warning = _receipt_warning(launch, previous["worktree"])
     if "review_git_dir" in launch or "generated" in launch:
         previous["worktree"] = None
     inputs = request.model_dump(exclude={"id", "attachments"})
@@ -490,7 +518,7 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
             "runner_pid": row["runner_pid"],
             "guest_check_pending": launch.get("guest_check_pending", False),
             "skip": True,
-            "warning": launch.get("attachment_warning"),
+            "warning": warning,
         }
     )
 
@@ -568,8 +596,8 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
                 raise _RefusalError(f"resume cannot add task key {request.task_key}; start a fresh dispatch")
             elif request.task_key != prior_key:
                 raise _RefusalError(f"resume keeps task key {prior_key}")
-            return request, session, previous
-    raise _RefusalError(f"cannot resume {request.resume}; use a settled dispatch with a session on the same account, worker and worktree")
+            return request, session, previous | {"worktree": original["worktree"]}
+    raise _RefusalError(f"cannot resume {request.resume}; use a settled dispatch with a session on the same account, worker and worktree; omit worktree for a folder Legion made")
 
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
@@ -607,11 +635,10 @@ def _reserve_and_spawn(
             raise _RefusalError(_home.link_refusal(directory))
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
-    fresh = generated if request.resume is None else None
-    report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root, fresh)
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root, generated)
     if generated is not None and not _home.owner_path_safe(generated / ".git", root or Path(generated.anchor)):
         raise _RefusalError(_home.link_refusal(generated / ".git"))
-    preparing.enter_context(_prepare_build(fresh))
+    preparing.enter_context(_prepare_build(generated if request.resume is None else None))
     if generated is not None and not (generated / ".git").is_dir():
         raise _RefusalError(f"Git build folder is missing or changed: {generated}")
     placement_repo = request.repo or worktree
@@ -653,7 +680,7 @@ def _reserve_and_spawn(
     if review_git_dir is not None:
         launch["review_git_dir"] = review_git_dir
     if generated is not None:
-        launch["generated"] = str(generated)
+        launch["generated"] = True
     launch.update(snapshot.metadata)
     # Bind the final decision and reservation against concurrent settings writes.
     with _settings_io.writer(home):
@@ -701,7 +728,7 @@ def _reserve_and_spawn(
         log=str(log),
         guest_check_pending=True,
         skip=False,
-        warning=snapshot.metadata.get("attachment_warning"),
+        warning=_receipt_warning(launch, str(worktree)),
     )
 
 
@@ -901,9 +928,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 request, session, previous = _resume_record(home, request, worker, bound_account)
-                generated = (
-                    (Path(previous["generated"]) if previous is not None else request.report.with_name(request.report.name + ".files")) if request.worktree is None and request.commit is None else None
-                )
+                generated = _build_folder(request, previous)
                 token = _exchange.run_token(os.path.normcase(str(review_tree or generated or request._checkout)))
                 if destination == "container":
                     layout = guest_layout(token)

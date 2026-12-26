@@ -66,12 +66,14 @@ apply. Include the relevant project rules in the brief or attachments when
 starting from the empty commit. Put the brief and report under the supplied worktree’s `.legion/temp/`
 or under the project’s `.legion/temp/` when the request omits a worktree.
 Without a project, the Guardian needs its base context. Use an existing
-brief and an unused report path in an existing directory.
+brief and an unused report path in existing directories reached without links.
+Keep the brief, report and other outputs beside the generated build folder.
 
 The new folder must be unused. Legion sets its Git author locally and
 runs the usual build and collection. If admission fails, Legion removes
-the folder it created for that attempt. It keeps a collected folder with
-the report. An exact retry returns the existing receipt.
+the folder it created for that attempt, or reports its location if removal
+fails. The receipt names the build folder. Legion keeps a collected folder
+with the report. An exact retry returns the existing receipt.
 
 To resume a generated build, give the settled run’s ID, a new brief and
 report, and the same account, placement and project if any. Omit the
@@ -80,9 +82,9 @@ and keeps the roadmap task if present. A review checkout Legion created
 cannot be resumed.
 
 A projectless run has no project in the journal and uses no repository
-guard or activity log. It appears in the whole list and its Guardian’s
-reminders. Project lists leave it out. Its receipt shows that Guardian’s
-runs. Collecting and closing still require a Guardian.
+guard or activity log. It appears in the Guardian’s reminders and receipt
+attention. The home journal includes it when read without a project filter.
+Collecting and closing still require a Guardian.
 
 ## How it is enforced
 
