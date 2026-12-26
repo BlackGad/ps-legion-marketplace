@@ -107,6 +107,7 @@ class Launch(TypedDict):
     session: NotRequired[str]
     attachment_directory: NotRequired[str]
     review_git_dir: NotRequired[str]
+    generated: NotRequired[str]
 
 
 def local_run_base(home: Path) -> Path:
@@ -116,6 +117,12 @@ def local_run_base(home: Path) -> Path:
 # One logical worktree has one run at a time. A stable folder lets tools reopen sessions by path.
 def run_token(worktree_key: str) -> str:
     return hashlib.sha256(worktree_key.encode()).hexdigest()[:32]
+
+
+def _file_root(repo: str | None, worktree: Path, launch: Mapping[str, object], path: Path) -> Path:
+    if repo is None:
+        return Path(path.anchor)
+    return Path(repo) if "review_git_dir" in launch or "generated" in launch else worktree
 
 
 def stream_destinations(log: str, *, stdout_fallback: str | None = None) -> dict[str, str]:
@@ -171,7 +178,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         raise DispatchError(_home.link_refusal(root))
     target = _target_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
     brief = Path(request["brief"])
-    file_root = Path(request["repo"]) if "review_git_dir" in launch else target.worktree
+    file_root = _file_root(request["repo"], target.worktree, launch, brief)
     if not _home.owner_path_safe(brief, file_root):
         raise DispatchError(_home.link_refusal(brief))
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
@@ -557,7 +564,7 @@ def settle(
                 # Archive extraction and cleanup stay outside the repository guard.
                 with importing as note:
                     worktree = Path(request["worktree"])
-                    file_root = Path(request["repo"]) if "review_git_dir" in launch else worktree
+                    file_root = _file_root(request["repo"], worktree, launch, Path(request["report"]))
                     result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
                     stopped = row["state"] == "stopped" or stop_requested()
                     bundle = result.folder / RESULT_BUNDLE
@@ -566,7 +573,7 @@ def settle(
                             tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
                             stopped = tip is None
                         if stopped or not outcome.succeeded:
-                            publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
+                            publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=file_root, id=id)
                     if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
                         outcome = replace(outcome, session=None)
                     if outcome.exit_code and not (stopped or outcome.stopped):

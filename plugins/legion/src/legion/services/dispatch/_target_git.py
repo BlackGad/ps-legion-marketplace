@@ -99,6 +99,14 @@ def commit_paths(target: Target) -> set[Path]:
     return {Path(name) for name in entries.split("\0") if name}
 
 
+def initialize_build(worktree: Path) -> None:
+    failure = "Git could not initialize the build folder"
+    _checked(worktree, "init", "--quiet", "--template=", failure=failure, isolated=True)
+    for key, value in (("user.name", "Legion Member"), ("user.email", "member@example.invalid"), ("commit.gpgSign", "false")):
+        _checked(worktree, "config", "--local", key, value, failure=failure, isolated=True)
+    _checked(worktree, "commit", "--allow-empty", "-qm", "Initial Legion build", failure=failure, isolated=True)
+
+
 def check_review_index(repo: Path, commit: str, scratch: Path) -> None:
     # Check the pinned tree without touching the repository index or registering a worktree.
     with tempfile.TemporaryDirectory(dir=scratch, prefix="review-index-") as directory:

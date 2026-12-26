@@ -9,7 +9,12 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import (
+    ExitStack,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from dataclasses import dataclass
 from functools import partial
 from pathlib import (
@@ -96,17 +101,16 @@ Intent = Annotated[
 REMOTE_ADMISSION_SECONDS = 30
 
 
-class Request(BaseModel):
+class Request(BaseModel, extra="forbid"):
     id: DispatchId
     account: AccountName
-    mode: Literal["build", "review"]
     brief: Path
     report: Path
-    repo: Path
+    repo: Path | None = Field(default=None, description="Project repository. Required with worktree, commit, task_key or a named container.")
     worktree: Path | None = None
     intent: Intent
     model: str | None = None
-    commit: str | None = None
+    commit: Annotated[str, Field(min_length=1, description="Commit to review. Omit for a build.")] | None = None
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
     task: TaskTitle | None = None
@@ -115,19 +119,20 @@ class Request(BaseModel):
 
     @model_validator(mode="after")
     def check_worktree_requirement(self) -> Self:
-        if self.worktree is None:
-            if self.mode == "build":
-                raise ValueError("build dispatches require worktree")
-            if self.resume is not None:
-                raise ValueError("resuming a review requires worktree")
-            if not self.commit:
-                raise ValueError("review dispatches require commit")
+        if self.repo is None and any(value is not None for value in (self.worktree, self.commit, self.task_key)):
+            raise ValueError("worktree, commit and task_key require repo")
+        if self.commit is not None and self.worktree is None and self.resume is not None:
+            raise ValueError("resuming a review requires worktree")
         return self
 
     @property
+    def mode(self) -> Literal["build", "review"]:
+        return "review" if self.commit is not None else "build"
+
+    @property
     def _checkout(self) -> Path:
-        # Automatic reviews prepare the plan against the repository before creating the checkout.
-        return self.worktree or self.repo
+        # Plan from an existing folder when Legion still has to prepare the checkout.
+        return self.worktree or self.repo or self.report.parent
 
 
 class _AttentionPayload(TypedDict):
@@ -226,7 +231,9 @@ def member_environment(brief: Path, inbox: Path | None = None) -> dict[str, str]
 
 
 def _normalize(request: Request) -> Request:
-    lexical_root = _home.full_path(request._checkout)
+    if request.repo is None:
+        return request.model_copy(update={"brief": _home.full_path(request.brief), "report": _home.full_path(request.report)})
+    lexical_root = _home.full_path(request.worktree or request.repo)
     root = _home.resolve_directory(lexical_root)
     paths = {"repo": _home.resolve_directory(request.repo), "worktree": root if request.worktree is not None else None}
     for name, path in (("brief", request.brief), ("report", request.report)):
@@ -310,33 +317,34 @@ def review_unchanged(worktree: Path, commit: str, *, include_ignored: bool = Fal
 
 
 def _check_worktree_identity(request: Request) -> None:
-    worktree = request._checkout
+    worktree, repo = request.worktree, request.repo
+    if worktree is None:
+        return
+    assert repo is not None
     top, common, git_dir = git_dirs(worktree)
     if not _home.same_path(top, worktree):
         raise _RefusalError(f"{worktree} is not the Git worktree root")
-    _, repo_common, _ = git_dirs(request.repo)
+    _, repo_common, _ = git_dirs(repo)
     if not _home.same_path(common, repo_common):
         raise _RefusalError(f"{worktree} is not a worktree of {request.repo}")
     if request.mode == "build" and _home.same_path(git_dir, common):
         raise _RefusalError("builds run in a linked worktree; create one with git worktree add")
 
 
-def _check_worktree(home: Path, request: Request, key: str, *, contained: bool, pinned_commit: str | None) -> str | None:
-    _check_worktree_identity(request)
+def _check_worktree(home: Path, request: Request, key: str, *, contained: bool, pinned_commit: str | None, generated: Path | None) -> str | None:
+    if generated is None:
+        _check_worktree_identity(request)
     _journal.reconcile(home, recover_contained=contained)
     if request.task_key is not None:
+        assert request.repo is not None
         holding = _journal.task_dispatch(home, request.repo, request.task_key, skip=request.resume)
         if holding is not None:
             raise _RefusalError(f"active dispatch for this task: {holding}")
     if conflict := _journal.worktree_conflict(home, key):
         id, _ = conflict
         raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
-    if request.mode == "build":
-        if request.commit is not None:
-            raise _RefusalError("build dispatches do not accept commit")
+    if request.commit is None:
         return None
-    if not request.commit:
-        raise _RefusalError("review dispatches require commit")
     commit = pinned_commit or _resolve_review_commit(request._checkout, request.commit)
     if not review_unchanged(request._checkout, commit):
         raise _RefusalError("reviews need a clean, detached worktree at the requested commit")
@@ -376,6 +384,7 @@ def _prepare_review(request: Request, worktree: Path | None) -> Iterator[tuple[R
         yield request, None, None
         return
     repo = request.repo
+    assert repo is not None
     if not _home.owner_path_safe(worktree, repo):
         raise _RefusalError(_home.link_refusal(worktree))
     if worktree.exists():
@@ -399,8 +408,22 @@ def _prepare_review(request: Request, worktree: Path | None) -> Iterator[tuple[R
         raise
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, root: Path) -> tuple[Path, Path, Path, Path, dict[str, str]]:
-    temp = root / ".legion" / "temp"
+@contextmanager
+def _prepare_build(worktree: Path | None) -> Iterator[None]:
+    if worktree is None:
+        yield
+        return
+    worktree.mkdir()
+    try:
+        _target_git.initialize_build(worktree)
+        yield
+    except BaseException:
+        shutil.rmtree(worktree, onexc=partial(_home.unlink_readonly, worktree))
+        raise
+
+
+def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, root: Path | None, fresh: Path | None) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+    temp = root / ".legion" / "temp" if root is not None else None
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
     if any("\0" in arg for arg in plan.args):
@@ -411,11 +434,15 @@ def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, 
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     if request.mode == "build":
         outputs += (_journal.unimported_bundle(report, request.id),)
+    if fresh is not None:
+        outputs += (fresh,)
     for path in dict.fromkeys((request.brief, *outputs)):
-        if not _home.is_under(path, temp):
+        if temp is not None and not _home.is_under(path, temp):
             raise _RefusalError(f"{path} must be inside {temp}")
-        if not _home.owner_path_safe(path, root):
+        if not _home.owner_path_safe(path, root or Path(path.anchor)):
             raise _RefusalError(_home.link_refusal(path))
+    if root is None and not report.parent.is_dir():
+        raise _RefusalError(f"report folder does not exist: {report.parent}")
     if not request.brief.is_file():
         raise _RefusalError(f"brief is not a file: {request.brief}")
     reserved = _journal.reserved_outputs(home)
@@ -443,7 +470,7 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
-    if "review_git_dir" in launch:
+    if "review_git_dir" in launch or "generated" in launch:
         previous["worktree"] = None
     inputs = request.model_dump(exclude={"id", "attachments"})
     if previous["resume"] is not None and request.task_key is None:
@@ -521,13 +548,16 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
         previous = json.loads(prior["launch"])
         session = prior["session_id"]
         original = json.loads(prior["request"])
+        repo = _journal.project(prior)
+        worktree = request.worktree
+        same_worktree = worktree is None if "generated" in previous else worktree is not None and _home.same_path(Path(original["worktree"]), worktree)
         if (
             previous.get("remote_outcome") == "collected"
             and session
             and valid_conversation_id(session)
             and "review_git_dir" not in previous
-            and _home.same_path(Path(original["repo"]), request.repo)
-            and _home.same_path(Path(original["worktree"]), request._checkout)
+            and (repo is request.repo or (repo is not None and request.repo is not None and _home.same_path(repo, request.repo)))
+            and same_worktree
             and matches_launch_account(previous, worker, bound_account)
             and original["account"] == request.account
         ):
@@ -544,7 +574,7 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
     brief = request.brief.read_text(encoding="utf-8", errors="surrogateescape")
-    if name := _brief_paths.unseen_path(brief, root, request.repo, partial(_target_git.commit_paths, target)):
+    if name := _brief_paths.unseen_path(brief, root, request.repo or root, partial(_target_git.commit_paths, target)):
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
 
@@ -563,21 +593,30 @@ def _reserve_and_spawn(
     snapshot: _attachments.Snapshot,
     pinned_commit: str | None,
     review_git_dir: str | None,
+    generated: Path | None,
+    preparing: ExitStack,
 ) -> Receipt:
     worktree = request._checkout
-    root = request.repo if review_git_dir is not None else worktree
+    root = request.repo if review_git_dir is not None or generated is not None else worktree
     key = os.path.normcase(str(worktree))
-    commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit)
+    commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit, generated=generated)
     destination = worker.kind
-    folder = guest_account(home, agent, request.repo, worktree) if container is not None else None
     if destination == "local":
         directory = Path(layout.directory)
         if not _home.owner_path_safe(directory, home):
             raise _RefusalError(_home.link_refusal(directory))
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
-    report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root)
-    captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request, root=root))
+    fresh = generated if request.resume is None else None
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root, fresh)
+    if generated is not None and not _home.owner_path_safe(generated / ".git", root or Path(generated.anchor)):
+        raise _RefusalError(_home.link_refusal(generated / ".git"))
+    preparing.enter_context(_prepare_build(fresh))
+    if generated is not None and not (generated / ".git").is_dir():
+        raise _RefusalError(f"Git build folder is missing or changed: {generated}")
+    placement_repo = request.repo or worktree
+    folder = guest_account(home, agent, placement_repo, worktree) if container is not None else None
+    captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request, root=root or worktree))
     commit = captured.commit
     launch = {
         "args": plan.args,
@@ -594,7 +633,7 @@ def _reserve_and_spawn(
     }
     if container is not None:
         assert folder is not None
-        directories = placement_directories(request.repo, folder)
+        directories = placement_directories(placement_repo, folder)
         if previous is not None and (previous.get("engine") != container.engine or previous.get("endpoint") != container.endpoint or previous.get("placement_directories") != directories):
             raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
@@ -613,17 +652,19 @@ def _reserve_and_spawn(
         launch["requested_commit"] = request.commit
     if review_git_dir is not None:
         launch["review_git_dir"] = review_git_dir
+    if generated is not None:
+        launch["generated"] = str(generated)
     launch.update(snapshot.metadata)
     # Bind the final decision and reservation against concurrent settings writes.
     with _settings_io.writer(home):
         if account_and_worker(home, request.account) != (agent, worker) or fingerprint(home, agent, worker) != bound_account:
             raise _RefusalError("the account changed during admission; dispatch again")
-        if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, request.repo, worktree), folder)):
+        if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, placement_repo, worktree), folder)):
             raise _RefusalError("the account folder changed during admission; dispatch again")
         _journal.reserve(
             home,
             request.id,
-            repo=str(request.repo),
+            repo=str(request.repo) if request.repo is not None else None,
             worktree=str(worktree),
             worktree_key=key,
             brief=str(request.brief),
@@ -635,7 +676,7 @@ def _reserve_and_spawn(
             log=str(log),
             fallback=str(fallback),
             streams=streams,
-            temp=str(root / ".legion" / "temp"),
+            temp=str(root / ".legion" / "temp" if root is not None else report.parent),
             account=request.account,
             tool=agent.tool,
             model=request.model,
@@ -646,7 +687,7 @@ def _reserve_and_spawn(
             launch=launch,
         )
         snapshot.reserved = True
-    pid = _spawn(home, request, stdout=None if str(stdout) in streams else stdout, log=log, cwd=root)
+    pid = _spawn(home, request, stdout=None if str(stdout) in streams else stdout, log=log, cwd=root or report.parent)
     return Receipt(
         id=request.id,
         state="starting",
@@ -669,12 +710,14 @@ def _require_no_update(home: Path) -> None:
         raise _RefusalError("an update is running; try again after it")
 
 
-def _require_repository(repo: Path) -> None:
-    if not (repo / ".git").exists():
+def _require_repository(repo: Path | None) -> None:
+    if repo is not None and not (repo / ".git").exists():
         raise _RefusalError(f"{repo} is not a Git repository")
 
 
-def _require_orchestrated(repo: Path, *, check_tracked: bool = True) -> None:
+def _require_orchestrated(repo: Path | None, *, check_tracked: bool = True) -> None:
+    if repo is None:
+        return
     # Check for dismissal before asking for current reads. Verify the tracked scaffold under the guard.
     missing = _repository.repository_mode(repo) == "none" if check_tracked else repo.is_dir() and not os.path.lexists(repo / ".legion")
     if missing:
@@ -697,11 +740,11 @@ def close_dispatch(
         raise DispatchError(f"unknown dispatch {id}")
     request = json.loads(row["request"])
     launch = json.loads(row["launch"])
-    repo = _home.resolve_directory(Path(request["repo"]))
-    with _guard.guard(repo) as guard:
+    repo = _journal.project(row)
+    with _guard.guard(repo) if repo is not None else nullcontext() as guard:
         guardian = _repository.require_guardian(repo, stores, caller)
         result = _journal.close_dispatch(home, id)
-        if result.startswith("closed:"):
+        if result.startswith("closed:") and repo is not None and guard is not None:
             if git_dir := launch.get("review_git_dir"):
                 # Settle ownership once. A repeated close must not remove a later checkout at this path.
                 warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
@@ -726,8 +769,11 @@ def close_dispatch(
 
 
 def _preflight_contained(home: Path, request: Request, agent: Agent, selector: str, previous: Mapping[str, object] | None) -> _contained.Container:
-    guest_account(home, agent, request.repo, request._checkout)
     name = container_name(selector)
+    if name is not None and request.repo is None:
+        raise _RefusalError("a named container requires repo")
+    if request.repo is not None:
+        guest_account(home, agent, request.repo, request._checkout)
 
     def open_engine(record: container_environments.LockRecord | None) -> BaseEngine:
         if record is not None:
@@ -802,12 +848,26 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
 
 def start(stores: Stores, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None = None) -> Receipt:
     request, receipt = _admit(stores, request, caller, copy_progress=copy_progress)
-    found = attention(stores.home, request.repo)
+    found = attention(stores.home, request.repo, guardian=(caller.guardian if caller is not None else "") if request.repo is None else "")
     payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
     if found.error is not None:
         payload["error"] = found.error
     receipt.attention = payload
     return receipt
+
+
+@contextmanager
+def _admission_guard(stores: Stores, request: Request, guardian: GuardianLaunch) -> Iterator[None]:
+    repo = request.repo
+    _require_repository(repo)
+    with _guard.guard(repo) if repo is not None else nullcontext() as guard:
+        _require_orchestrated(repo)
+        _repository.require_guardian(repo, stores, guardian)
+        _require_no_update(stores.home)
+        yield
+        if repo is not None and guard is not None:
+            suffix = f" for {request.task_key}" if request.task_key is not None else ""
+            _activity.note(repo, guard, f"dispatch: started {request.id}{suffix}", guardian.guardian)
 
 
 def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None) -> tuple[Request, Receipt]:
@@ -823,8 +883,8 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
         _security.project_settings(request.repo)
         if row := _journal.get(home, request.id):
             return request, _repeat(home, request, row)
-        review_tree = request.repo / ".legion" / "temp" / f"review-{uuid4().hex}" if request.worktree is None else None
-        token = _exchange.run_token(os.path.normcase(str(review_tree or request._checkout)))
+        repo = request.repo
+        review_tree = repo / ".legion" / "temp" / f"review-{uuid4().hex}" if repo is not None and request.commit is not None and request.worktree is None else None
         layout: RunLayout | None = None
         remote = None
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
@@ -841,6 +901,10 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 request, session, previous = _resume_record(home, request, worker, bound_account)
+                generated = (
+                    (Path(previous["generated"]) if previous is not None else request.report.with_name(request.report.name + ".files")) if request.worktree is None and request.commit is None else None
+                )
+                token = _exchange.run_token(os.path.normcase(str(review_tree or generated or request._checkout)))
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
@@ -865,7 +929,8 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector
                     container = _preflight_contained(home, request, agent, selector, previous)
-                snapshot = staged.enter_context(_attachments.stage(home, request.repo, request._checkout, request.attachments, progress=copy_progress))
+                checkout = generated or request._checkout
+                snapshot = staged.enter_context(_attachments.stage(home, repo or checkout, checkout, request.attachments, progress=copy_progress))
             except (
                 DispatchError,
                 _attachments.AttachmentError,
@@ -885,14 +950,11 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 if row := _journal.get(home, request.id):
                     return request, _repeat(home, request, row)
                 assert layout is not None
-                _require_repository(request.repo)
-                with _guard.guard(request.repo) as guard, ExitStack() as preparing:
-                    _require_orchestrated(request.repo)
-                    _repository.require_guardian(request.repo, stores, guardian)
-                    _require_no_update(home)
+                with _admission_guard(stores, request, guardian), ExitStack() as preparing:
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
                     prepared, commit, git_dir = preparing.enter_context(_prepare_review(request, review_tree))
+                    prepared = prepared.model_copy(update={"worktree": generated or prepared.worktree})
                     receipt = _reserve_and_spawn(
                         home,
                         prepared,
@@ -908,9 +970,9 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         snapshot,
                         commit,
                         git_dir,
+                        generated,
+                        preparing,
                     )
-                    suffix = f" for {request.task_key}" if request.task_key is not None else ""
-                    _activity.note(request.repo, guard, f"dispatch: started {request.id}{suffix}", guardian.guardian)
                     return request, receipt
     except (
         _RefusalError,

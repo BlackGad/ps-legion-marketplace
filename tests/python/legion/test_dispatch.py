@@ -21,7 +21,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from app_fakes import make_link
-from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
+from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch, reserve
 from fake_cli import write_shim
 from filelock import FileLock
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
@@ -126,14 +126,14 @@ class DispatchBench:
         # The member's private folder: its checkout is private/repo and its brief private/brief.md.
         return _home.run_folder(self.home) / "local" / _exchange.run_token(os.path.normcase(str(self.worktree)))
 
-    def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
-        root = self.worktree if worktree is None else worktree
+    def arguments(self, id: str, *, tool: str = "claude", **options: Any) -> dict[str, Any]:
+        worktree = options.pop("worktree", self.worktree)
+        root = Path(worktree) if worktree is not None else self.worktree
         return {
             "id": id,
             "repo": str(self.repo),
-            "worktree": str(root),
+            "worktree": str(root) if worktree is not None else None,
             "account": f"{tool}-a",
-            "mode": "build",
             "brief": str(root / ".legion/temp/brief-é.md"),
             "report": str(root / f".legion/temp/{id}.md"),
             "task": TASK,
@@ -496,7 +496,8 @@ def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench, argument
 
 @pytest.mark.parametrize("mode", ["build", "review"])
 def test_mcp_dispatch_requires_a_short_single_line_intent(dispatch: DispatchBench, mode: str) -> None:
-    arguments = dispatch.arguments("invalid", mode=mode)
+    commit = "HEAD" if mode == "review" else None
+    arguments = dispatch.arguments("invalid", commit=commit)
     del arguments["intent"]
     with dispatch.connect() as connection:
         send_dispatch(connection, arguments, 3)
@@ -504,7 +505,7 @@ def test_mcp_dispatch_requires_a_short_single_line_intent(dispatch: DispatchBenc
         assert result["isError"]
         assert "intent" in result["content"][0]["text"]
         for invalid in ["", "x" * 201, "First line.\nSecond line.", "First line.\rSecond line."]:
-            dispatch.refuse("invalid", "Input validation error", mode=mode, intent=invalid, connection=connection)
+            dispatch.refuse("invalid", "Input validation error", commit=commit, intent=invalid, connection=connection)
     assert not _home.dispatch_journal(dispatch.home).exists()
 
 
@@ -998,7 +999,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     if mode == "review":
         commit = git(dispatch.worktree, "rev-parse", "HEAD")
         git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
-    receipt = dispatch.admit("first", tool=tool, mode=mode, commit=commit, attachments=[binary, spaced])
+    receipt = dispatch.admit("first", tool=tool, commit=commit, attachments=[binary, spaced])
     binary.write_bytes(b"changed")
     spaced.unlink()
     assert dispatch.wait("first").returncode == 0
@@ -1059,7 +1060,7 @@ def test_claude_review_finds_its_attached_diff_from_the_staged_brief(dispatch: D
     hold.touch()
     (dispatch.temp / "read-attachment").touch()
     try:
-        dispatch.admit("first", mode="review", commit=tip, attachments=[attachment])
+        dispatch.admit("first", commit=tip, attachments=[attachment])
         dispatch.wait_for_start()
         (record,) = dispatch.member_records()
         member = Path(record["cwd"])
@@ -1328,16 +1329,32 @@ def test_attachment_home_must_be_outside_both_checkouts(dispatch: DispatchBench,
     assert _journal.get(dispatch.home, "internal") is None
 
 
-def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBench, tmp_path: Path) -> None:
+@pytest.mark.parametrize("target", ["worktree", "project", "no project"])
+def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBench, tmp_path: Path, target: str) -> None:
     source = tmp_path / "input.txt"
     source.touch()
+    folder = dispatch.repo / ".legion/temp" if target == "project" else tmp_path
+    folder.mkdir(exist_ok=True)
+    brief = folder / "brief.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    report = folder / "failed.md"
+    files = report.with_name(report.name + ".files")
+    options = {}
+    if target != "worktree":
+        options = {"repo": str(dispatch.repo) if target == "project" else None, "worktree": None, "brief": str(brief), "report": str(report)}
+        files.mkdir()
+        with pytest.raises(DispatchError, match="output exists"):
+            dispatch.admit("failed", **options, attachments=[source])
+        assert files.is_dir()
+        files.rmdir()
     with external_dispatch("spawner", "failed fake spawn failure"), pytest.raises(DispatchError, match="runner did not start: fake spawn failure"):
-        dispatch.admit("failed", attachments=[source])
+        dispatch.admit("failed", **options, attachments=[source])
     assert dispatch.wait("failed").returncode == 1
     assert not (dispatch.temp / "starts").exists()
     (snapshot,) = dispatch.snapshots()
     assert (snapshot / "inbox/input.txt").is_file()
-    assert dispatch.admit("failed", attachments=[source]).skip
+    assert dispatch.admit("failed", **options, attachments=[source]).skip
+    assert not files.exists()
     assert close_run(Stores(dispatch.home), "failed", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch failed"
     assert not snapshot.exists()
 
@@ -1601,10 +1618,18 @@ def finish_for_resume(dispatch: DispatchBench, *, cleanup: bool, key: str | None
         assert _journal.clear_cleanup(dispatch.home, "run-1")
 
 
-def test_dispatch_refuses_task_key_held_by_active_dispatch(dispatch: DispatchBench) -> None:
+@pytest.mark.parametrize("generated", [False, True])
+def test_dispatch_refuses_task_key_held_by_active_dispatch(dispatch: DispatchBench, generated: bool) -> None:
     admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    options = {}
+    if generated:
+        temp = dispatch.repo / ".legion/temp"
+        temp.mkdir(exist_ok=True)
+        brief = temp / "brief.md"
+        brief.write_text(BRIEF_TEXT, encoding="utf-8")
+        options = {"worktree": None, "brief": str(brief), "report": str(temp / "run-2.md")}
     with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
-        dispatch.admit("run-2", task_key=TASK_KEY)
+        dispatch.admit("run-2", task_key=TASK_KEY, **options)
     assert _journal.get(dispatch.home, "run-2") is None
 
 
@@ -1797,17 +1822,17 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     short_commit = commit[:12]
     with dispatch.connect() as connection:
-        dispatch.refuse("attached", "clean, detached", commit=commit, mode="review", connection=connection)
+        dispatch.refuse("attached", "clean, detached", commit=commit, connection=connection)
         git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
         (dispatch.temp / "hold").touch()
-        dispatch.start("first", commit=short_commit, mode="review", connection=connection)
-        assert dispatch.start("first", commit=short_commit, mode="review", connection=connection)["skip"]
+        dispatch.start("first", commit=short_commit, connection=connection)
+        assert dispatch.start("first", commit=short_commit, connection=connection)["skip"]
         with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
             (launch,) = db.execute("SELECT launch FROM dispatches WHERE id = 'first'").fetchone()
         assert json.loads(launch)["commit"] == commit
         # One target has one run until it settles, so a second review waits for the first.
-        dispatch.refuse("collision", "unsettled dispatch first", commit=commit, report=str(dispatch.temp / "first.md"), mode="review", connection=connection)
-        dispatch.refuse("second", "unsettled dispatch first", commit=commit, mode="review", connection=connection)
+        dispatch.refuse("collision", "unsettled dispatch first", commit=commit, report=str(dispatch.temp / "first.md"), connection=connection)
+        dispatch.refuse("second", "unsettled dispatch first", commit=commit, connection=connection)
         dispatch.wait_for_start()
         (dispatch.worktree / "edited-while-reviewing").touch()
     (dispatch.temp / "hold").unlink()
@@ -1815,7 +1840,7 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     assert result.returncode == 0
     assert "checkout: changed" in result.stdout
     (dispatch.worktree / "edited-while-reviewing").unlink()
-    dispatch.start("second", commit=commit, mode="review")
+    dispatch.start("second", commit=commit)
     result = dispatch.wait("second")
     assert result.returncode == 0
     assert "checkout: unchanged" in result.stdout
@@ -1834,7 +1859,7 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
     report = temp / "result.md"
     (dispatch.temp / "report").touch()
-    inputs = dispatch.arguments("automatic", mode="review", commit=old_commit[:12], brief=str(brief), report=str(report))
+    inputs = dispatch.arguments("automatic", commit=old_commit[:12], brief=str(brief), report=str(report))
     del inputs["worktree"]
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
@@ -1883,6 +1908,55 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
     assert brief.read_text(encoding="utf-8") == BRIEF_TEXT
 
 
+def test_projectless_build_collects_files_and_resumes_in_the_same_checkout(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    (dispatch.temp / "commit").touch()
+    (dispatch.temp / "report").touch()
+    brief = dispatch.temp / "brief-é.md"
+    report = tmp_path / "result.md"
+    files = tmp_path / "result.md.files"
+    assert reserve(dispatch.home, "project-run", repo=dispatch.repo)
+    authorize(dispatch.repo, monkeypatch, letter="b", home=dispatch.home)
+    options = {"repo": None, "worktree": None, "brief": str(brief), "report": str(report)}
+
+    first = dispatch.start("generated", **options)
+    assert "project-run" not in first["attention"]["wait"]
+    row = _journal.get(dispatch.home, "generated")
+    assert row is not None
+    assert row["mode"] == "build"
+    request = json.loads(row["request"])
+    assert request["repo"] is None
+    assert Path(request["worktree"]) == files
+    assert [row.id for row in _journal.read_dispatches(dispatch.home, repo=dispatch.repo)] == ["project-run"]
+    assert {row.id for row in _journal.read_dispatches(dispatch.home, include_finished=True)} == {"project-run", "generated"}
+    assert first["runner_pid"] is not None
+    assert dispatch.wait("generated").returncode == 0
+    assert (files / "result.txt").read_text(encoding="utf-8") == "member result"
+    assert report.read_text(encoding="utf-8") == "member report"
+    assert not git(files, "ls-tree", "HEAD~", "--name-only")
+    tip = git(files, "rev-parse", "HEAD")
+    assert dispatch.start("generated", **options)["skip"]
+
+    (dispatch.temp / "commit").unlink()
+    continued = tmp_path / "continued.md"
+    resumed = {**options, "report": str(continued), "resume": "generated"}
+    assert dispatch.start("continued", **resumed)["runner_pid"] is not None
+    assert dispatch.wait("continued").returncode == 0
+    assert continued.read_text(encoding="utf-8") == "member report"
+    first_record, second_record = dispatch.member_records()
+    assert first_record["cwd"] == second_record["cwd"]
+    assert git(files, "rev-parse", "HEAD") == tip
+    assert not Path(str(continued) + ".files").exists()
+    assert dispatch.start("continued", **resumed)["skip"]
+    assert not dispatch.close_dispatch("continued")["isError"]
+    assert (files / "result.txt").is_file()
+
+
 @pytest.mark.parametrize(("commit", "reason"), [("filtered", "without Git filters"), ("missing-review", "commit .* not found")])
 def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispatch: DispatchBench, commit: str, reason: str) -> None:
     repo = dispatch.repo
@@ -1898,7 +1972,7 @@ def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispat
     temp.mkdir(parents=True, exist_ok=True)
     brief = temp / "review.md"
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
-    inputs = dispatch.arguments("automatic", mode="review", commit=filtered if commit == "filtered" else commit, brief=str(brief), report=str(temp / "result.md"))
+    inputs = dispatch.arguments("automatic", commit=filtered if commit == "filtered" else commit, brief=str(brief), report=str(temp / "result.md"))
     del inputs["worktree"]
     before = git(repo, "worktree", "list", "--porcelain")
     with pytest.raises(DispatchError, match=reason):
@@ -1915,7 +1989,7 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     temp.mkdir(parents=True, exist_ok=True)
     brief = temp / "review.md"
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
-    inputs = dispatch.arguments("automatic", mode="review", commit=commit, brief=str(brief), report=str(temp / "result.md"))
+    inputs = dispatch.arguments("automatic", commit=commit, brief=str(brief), report=str(temp / "result.md"))
     del inputs["worktree"]
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
@@ -1931,7 +2005,7 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
     (dispatch.temp / "hold").touch()
-    dispatch.start("reattached", mode="review", commit=commit)
+    dispatch.start("reattached", commit=commit)
     dispatch.wait_for_start()
     git(dispatch.worktree, "switch", "--quiet", "fixture")
     (dispatch.temp / "hold").unlink()

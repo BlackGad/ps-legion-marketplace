@@ -31,7 +31,6 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     request = {
         "id": "fixture",
         "account": "claude-a",
-        "mode": "build",
         "brief": str(tmp_path / "brief.md"),
         "report": str(tmp_path / "report.md"),
         "repo": str(tmp_path),
@@ -158,7 +157,6 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
     arguments = {
         "id": "fixture",
         "account": "claude-a",
-        "mode": "build",
         "brief": str(tmp_path / "brief.md"),
         "report": str(tmp_path / "report.md"),
         "repo": str(tmp_path),
