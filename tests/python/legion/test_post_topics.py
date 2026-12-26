@@ -236,7 +236,7 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         assert reaction.id not in history
         assert answer.result is None
         filters = post.topic_post.filters(_RIVER, None)
-        assert filters.failed == filters.unconfirmed == 1
+        assert filters.earlier_failed == filters.earlier_unconfirmed == 1
         with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
             saved = {entry: (kind, outcome, superseded) for entry, kind, outcome, superseded in db.execute("SELECT id, kind, outcome, superseded FROM entries")}
         assert saved[command.id] == ("command", "done", None)
@@ -323,7 +323,7 @@ def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_
             assert stream.read() == payload
         post.delivery.record(channel.id, fast.id, Result(status="unconfirmed", message_ids=["maybe"]))
         assert post.queue.ready(channel.id) == []
-        assert post.topic_post.filters(_RIVER, None).unconfirmed == 1
+        assert post.topic_post.filters(_RIVER, None).earlier_unconfirmed == 1
         post.delivery.record(channel.id, fast.id, Result(status="arrived", message_ids=["maybe"]))
         post.delivery.record(channel.id, fast.id, Result(status="failed"))
         assert next(e.result for e in post.history.settled(channel.id) if e.id == fast.id) == Result(status="arrived", message_ids=["maybe"])
@@ -398,7 +398,7 @@ def test_empty_selections_and_lost_capability_stop_topics(tmp_path: Path) -> Non
         assert [t.id for t in submit(post, _RIVER, "next").topics] == ["any"]
         post.channels.update_capabilities(config.id, Capabilities(incoming=frozenset({"text"}), modes=frozenset({"topics"})))
         assert post.queue.ready("example") == []
-        assert post.topic_post.filters(_RIVER, None).failed == 3
+        assert post.topic_post.filters(_RIVER, None).earlier_failed == 3
 
 
 def test_concurrent_repeats_save_one_receipt_and_all_destinations(tmp_path: Path) -> None:
@@ -505,7 +505,7 @@ def test_delivery_results_after_edits_and_reused_ids_keep_the_latest_question(tm
         set_test_topic(post, "example", follow.model_copy(update={"what_to_send": "Other work"}))
         post.maintain()
         post.delivery.record("example", old["follow"].id, Result(status="unconfirmed"))
-        assert post.topic_post.filters(_RIVER, None).unconfirmed == 1
+        assert post.topic_post.filters(_RIVER, None).earlier_unconfirmed == 1
         post.delivery.record("example", old["talk"].id, Result(status="arrived", message_ids=["same"]))
         submit(post, _RIVER, "second")
         new = post.queue.ready("example")[0]
@@ -743,7 +743,7 @@ def test_only_a_message_that_the_program_never_took_fails_without_an_answer(tmp_
         history = {entry.topic: entry for entry in post.history.settled("example")}
         assert history["taken"].result == Result(status="unconfirmed")
         assert history["left"].result == Result(status="failed")
-        assert (post.topic_post.filters(_RIVER, None).failed, post.topic_post.filters(_RIVER, None).unconfirmed) == (1, 1)
+        assert (post.topic_post.filters(_RIVER, None).earlier_failed, post.topic_post.filters(_RIVER, None).earlier_unconfirmed) == (1, 1)
         with pytest.raises(PostError, match="Only a failed"):
             post.history.resend("example", entries["taken"].id)
 

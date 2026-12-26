@@ -24,8 +24,8 @@ from legion.services.post._topics import Topics
 
 
 class ReceiptCounts(TypedDict):
-    failed: int
-    unconfirmed: int
+    earlier_failed: int
+    earlier_unconfirmed: int
 
 
 class History:
@@ -58,7 +58,7 @@ class History:
                FROM entries WHERE guardian = ? AND settled IS NOT NULL AND superseded IS NULL""",
             [guardian],
         ).fetchone()
-        return {"failed": row["failed"], "unconfirmed": row["unconfirmed"]}
+        return {"earlier_failed": row["failed"], "earlier_unconfirmed": row["unconfirmed"]}
 
     @staticmethod
     def recent(db: sqlite3.Connection, guardian: str) -> list[sqlite3.Row]:
