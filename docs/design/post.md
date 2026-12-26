@@ -254,6 +254,8 @@ A channel from a skill gives the provider’s time. If it is ahead of Post, Post
 
 ### Which session gets the notice
 
+**Not built.** How a tool is woken lives in its skill, and Post only asks for it. See [Something arrived](tool-roles.md#something-arrived).
+
 Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name. Telegram notices use the launch that received the channel message.
 
 **Built.** Post records the sending session with each Guardian letter.

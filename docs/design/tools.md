@@ -2,7 +2,13 @@
 
 This spec says what any agent tool must be and do for Legion, how to tell
 whether a tool fits, and how to add one. What one tool supports is
-declared in its own skill.
+declared in its own skill, and the design of each tool says how it does it:
+[Claude Code](claude-code.md), [Codex](codex.md) and
+[Copilot CLI](copilot-cli.md).
+
+**Not built.** The manifest gets one section for each role, each role gets
+one script, and the owner chooses options for each tool and role. The
+approved design is in [Tool roles, scripts and options](tool-roles.md).
 
 ## What a tool is to Legion
 
@@ -49,6 +55,11 @@ another way to meet the same need first; otherwise the tool cannot take
 that role today. See
 [If it does not fit](#if-it-does-not-fit). The same rules hold for every
 form of tool, including a desktop app.
+
+**Not built.** A tool whose chats the owner opens has the overseer role
+without the capability `start`. The rows about starting a process and an
+interactive session then do not apply. See
+[desktop apps](tool-roles.md#desktop-apps).
 
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
@@ -167,8 +178,8 @@ roles.
 | Optional | Without it |
 | --- | --- |
 | Legion's MCP server in the tool | The agent runs `legion mcp <tool>` in its shell: the same tools, checks and answers. The tool's permission settings then see shell commands instead of separate read and write tools. |
-| Session-start hook | The start prompt asks the model to call `overseer({})` using the launch environment. |
-| Conversation ID | The receipt identifies the Guardian on its own; the session cannot be reopened. |
+| Session-start hook | The `start overseer` prompt asks the model to call `overseer`; the launch identifies the session. |
+| Conversation ID | The receipt identifies the Guardian on its own; the chat cannot be reopened. |
 | Turn-end hook | The overseer uses foreground waits. |
 | Channels and pairing | The owner works at the console. |
 | Inbox nudge | The overseer reads stored messages directly. |
@@ -215,8 +226,8 @@ arguments. On a fresh start, Legion records an ID the plan chooses before
 starting the tool. `hooks.threadEvidence` lets matching hook events record
 the current ID, which comes back as `saved` on the next launch. A
 `startup` event or an event without a source only fills an empty record.
-If a session has no recorded ID and the plan chooses no ID for a fresh start,
-Legion starts fresh on that account and shows `hooks.hint` if supplied.
+A continued session that has to open a new chat shows `hooks.hint` if
+supplied.
 
 ### Member
 
@@ -279,7 +290,7 @@ back to a fresh run silently.
 | Hooks are approved automatically, or by a one-time owner step | Legion shows `hooks.hint` during setup. |
 | Limits come from a usage request, a server mode or a headless session | Legion runs the skill's reader under its own deadline. |
 | A limit hit shows on standard output or on error output | `OUTPUT_STREAM` or `stderr_hit` recognizes it. |
-| A sign-in is proven by a login file or by a live identity check | For a container or worker account, Legion checks the file, or pins the identity at sign-in and compares it before each run. |
+| A sign-in is proven by a login file or by a live identity check | A container account needs the declared login file. A tool with a live check is pinned at container or worker sign-in and compared before each run. |
 | The tool reads one rules file and imports another | Repository setup picks the authoritative file from the descriptors. |
 
 ## Accounts
@@ -324,8 +335,8 @@ across the pool. A spent window on one account blocks a pool mate only
 when the mate's own reading shows it too.
 
 **Choosing an account.** The launcher offers local accounts whose tool can
-oversee, and reuses the one saved for this repository and Guardian
-unless the owner picks another. For a
+oversee and marks the one this Guardian used last in the folder.
+Continuing a session keeps its latest account unless the owner picks another. For a
 member, the overseer follows the owner's notes first, then current limits,
 the member role and the account's place. Legion refuses an account that
 cannot take the role or run in its place, and stops a run on an account
@@ -465,7 +476,7 @@ process.
 
 `SKILL.md`, front matter `name: legion-quill` and a description starting
 with `Use when`, linking `references/install.md`, `accounts.md`,
-`limits.md`, `run.md` and `plugins.md`. Keep commands, paths and flags in
+`limits.md`, `run.md` and, unless `install.md` covers the plugin, `plugins.md`. Keep commands, paths and flags in
 the references.
 
 Shared checklist:
@@ -499,7 +510,7 @@ Shared checklist:
 - [ ] **Launch modes.** Export `INTERACTIVE_MODES` and
   `NONINTERACTIVE_MODES` from `plan.py`; both may be empty.
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
-  `{}` when no file proves a sign-in. Not built: a sign-in check on this
+  `{}` when no file proves a sign-in. Not built: a live sign-in check on this
   machine other than the quota check.
 - [ ] **Quota** *(optional)*. Read the real reply in `read_pipe`; raise
   `ProbeError("not signed in")` when it shows a signed-out account. The
@@ -666,7 +677,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
 | `roles` | Required | O, M | Nonempty list of distinct roles. |
 | `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
-| `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before reopening a run. |
+| `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `overseerArgs` | Required for `overseer` | O | Arguments that open the interactive session; `[]` for the default. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
@@ -682,7 +693,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks.approve` | The owner must approve the hooks | O | The words after "approve them" in the warning that the hooks did not run. |
 | `hooks.approvalManifest` | Hook approval | O | The plugin manifest that names the hook file to check for approval after an update. Defaults to `plugin.manifestPath`. |
 | `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. Repository setup uses the prefix to detect references between rules files. |
-| `hooks.expandsRuleImports` | Tool expands rules imports | O | Defaults to false. Claude Code and Copilot CLI declare true. Codex gets the full text of imported rules in place context. |
+| `hooks.expandsRuleImports` | Tool expands rules imports | O | Defaults to false. Claude Code and Copilot CLI declare true. Without it, a rules file reached only by an import comes in full in place context. |
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
 | `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
@@ -811,8 +822,8 @@ uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" "$
 ```
 
 Standard input is an optional JSON event.
-`context-json` prints `{"additionalContext": text}` or `{}`. With a Guardian
-receipt it prints the `overseer` call ID and records `threadEvidence`.
+`context-json` prints `{"additionalContext": text}` or `{}`. For a Guardian
+launch other than pairing it prints the `overseer` call ID and records `threadEvidence`.
 Resume, clear, fork, new and compact events clear that session's context reads. A member receives the member text.
 
 Claude Code and Codex send a start event after shortening a conversation when their hooks are enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. Every Guardian is instructed to reread the base and current place after compaction.
@@ -858,6 +869,7 @@ shipped catalog and wheel.
 
 | File | Where |
 | --- | --- |
+| `docs/design/<tool>.md` | How the tool does each thing that Legion needs, in the order of [Claude Code](claude-code.md) |
 | [docs/reference.md](../reference.md) | Install, account and plugin links under [Prerequisites and CLI guides](../reference.md#prerequisites-and-cli-guides), a [Skills](../reference.md#skills) row, and the sentences with `can take over later` (O), `lists the supported coding CLIs` and `Outstanding waits or results` (O, with turn end). |
 | [AI.md](../../AI.md) | The `Register accounts for` bullet; the turn-end hook list (O, with turn end). |
 | [DESIGN.md](../../DESIGN.md) | The tool list under [The idea](../../DESIGN.md#the-idea); [Session-start hook](../../DESIGN.md#session-start-hook) (with a hook) and [Turn-end hook](../../DESIGN.md#turn-end-hook) (with turn end). |
@@ -865,6 +877,10 @@ shipped catalog and wheel.
 
 ## Related designs
 
+- [Tool roles, scripts and options](tool-roles.md) for the approved role
+  sections, script calls and options.
+- How each supported tool does it: [Claude Code](claude-code.md),
+  [Codex](codex.md) and [Copilot CLI](copilot-cli.md).
 - [The member boundary](members.md) for what a member may reach.
 - [Channels and Guardian messages](channels.md) for channel references per
   tool.

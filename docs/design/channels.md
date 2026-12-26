@@ -140,6 +140,8 @@ own reply tools stay unused, as the reference file says.
 
 ### Queue and wake
 
+**Not built.** The capability `wake` in the [role section](tool-roles.md#the-manifest) replaces `inboxQueueArgs` here and in the tables above.
+
 ```mermaid
 sequenceDiagram
     participant O as Owner
@@ -178,11 +180,14 @@ The listener:
    channel `<id>`; read it with the channel tool." The service learns that
    the batch arrived from the next fetch, after the wake.
 
+**Not built.** The tool's own script does the waking, with the same call as
+for letters. See [Something arrived](tool-roles.md#something-arrived).
+
 The wake runs the tool's command with `inboxQueueArgs`, replacing the
 whole arguments `{session}` and `{pointer}`, under the account's profile
 and a 15 second budget. It goes to the launch that received the message, and only
-when the tool's startup hook recorded that launch's conversation ID
-through `hooks.threadEvidence`. On Windows no wake is sent when any final
+when Legion knows that launch's conversation ID, which the tool's
+startup hook records through `hooks.threadEvidence`. On Windows no wake is sent when any final
 argument holds `%`, `!`, `^` or `"`, which a second command-shell pass
 could change. A failed or skipped wake changes nothing saved; the session
 finds the message at its next read.
@@ -306,7 +311,7 @@ its `from` field.
   program starts with the state variable and `remove` names of every kind
   cleared from its inherited environment. For each kind with `state` for
   its tool, a connected launch or a pairing launch gets its channel
-  folder; console-only sessions, direct runs, members, probes and wakes
+  folder; console-only sessions, direct runs, local members, probes and wakes
   get an empty `.none` folder. Queues and saved files live outside the
   channel folders.
 - **Stray credentials.** `legion channel list` warns about a credential file at

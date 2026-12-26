@@ -1,9 +1,9 @@
 # SSH workers
 
-**Status: partly built.** The REMOTE setup scripts (`remote.ps1`, `remote.sh`),
+**Status: built.** The REMOTE setup scripts (`remote.ps1`, `remote.sh`),
 `legion remote deploy`, `legion remote remove` and `legion account add --remote`
-are built. The HOST command `legion remote setup` and the enrollment hint are
-built. The REMOTE scripts' public-key parameters are marked **Not built** below.
+are built. So are the HOST command `legion remote setup`, the enrollment hint
+and the REMOTE scripts' public-key parameters.
 
 **HOST** is the machine that runs Legion and the overseer. **REMOTE** is the
 Windows, Linux or macOS machine that runs members for it under a dedicated
@@ -177,7 +177,7 @@ approves its plan there.
 
 ### REMOTE scripts
 
-**Not built:** `remote.ps1` takes `-PublicKey '<line>'` and `remote.sh`
+`remote.ps1` takes `-PublicKey '<line>'` and `remote.sh`
 takes `--key '<line>'`. With it, the script checks the line with the same
 rules it uses for a pasted key and skips the paste prompt; a bad line stops
 with the same message. Every other question and approval stays. Its closing

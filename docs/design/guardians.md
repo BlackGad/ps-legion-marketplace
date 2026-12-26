@@ -176,7 +176,7 @@ A new session has no title and shows as "no work yet". The owner can use a full 
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
 - Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. Its unfinished letters [become new again](post.md#finishing-it).
 
-The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
+The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the Guardian and the folder.
 
 ### Desktop apps
 
@@ -283,7 +283,7 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 | Notes, character, duties or rules | The old reading no longer counts, so Legion refuses such writes and starts. The Guardian reads that answer again before the next one, and at the latest before it ends its turn. A note saved by the session keeps its affected read current if nothing else in that answer changed |
 | Topics, letters, other Guardians, the handoff or the knowledge hub | No reread. Post [refuses a message](post.md#the-rule) that was judged by an old topic list. The other lists are read when they are needed |
 | New launch | It starts with no reads. A nested tool's `startup` event leaves its parent's reads alone |
-| Resume, clear, fork, new conversation or reported compaction | The start hook clears the session's reads in any folder. The Guardian reads the base and the place it works in |
+| Resume, clear, fork, new conversation or reported compaction | The start hook clears the session's reads in any folder. The Guardian reads the base and the place it works in. In Codex `/new` looks like a second Codex and leaves the reads alone |
 | Compaction without a start event | The Guardian rereads the base and its current place on its own |
 | Reread interval elapsed | The turn-end hook names each answer whose read is due |
 
