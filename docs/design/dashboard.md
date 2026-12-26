@@ -14,7 +14,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 
 ## The page in the terminal
 
-**Not built.** The page has the same widgets as [the browser](#in-a-browser). A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
+**Built.** The page has the same widgets as [the browser](#in-a-browser). A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
 
 | Entry in the list | Its widgets |
 | --- | --- |
@@ -113,16 +113,16 @@ Every widget opens its details in the same place. They hold what [the browser](#
 
 | Key | What it does |
 | --- | --- |
-| Arrows | Move through the list, to a widget and through its rows |
-| Enter | On an entry in the list, show it. On a card in All work, show that project. On a widget or a row, open its details |
+| Arrows | Up and Down move through the current list, widgets or rows. Right moves into the widgets or rows. Left moves back |
+| Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details |
 | Esc | Close the details, then go back to All work, then leave the page |
 | Page Up, Page Down | Scroll what is longer than the window |
 
-The chosen widget has a bright border. A new reading keeps the entry, the chosen widget, the open details and the scroll position.
+The chosen widget has a bright border and a pointer. A new reading keeps the entry, widget, open details and scroll position. If an entry or row is gone, the page says so and closes its details.
 
 ### Width
 
-From 100 columns the page looks like the drawings. In a narrower window the widgets stand below each other, and the details cover them. Below 80 columns the list stands above the widgets, with only the entries that have work.
+From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. The four overview counts share a row where they fit. Below 80 columns a scrollable list stands above the widgets. It includes entries with work, the current entry and any entries whose work is unknown.
 
 ### Rules of the content
 
@@ -192,7 +192,7 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. It reads at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. Changing project or opening a run linked to a roadmap task requests that project's details. Returning to All work requests its overview. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
@@ -206,7 +206,7 @@ flowchart LR
 ```
 
 - The report reads in the background, so keys work during a read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running. Only the opening read may show `Loading…`.
-- The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same row ID and the page scrolls as needed to keep it in view. When the row is gone, the pointer moves to a neighbour.
+- The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. When the selected row is gone, the pointer returns to its widget.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
 - These reads take no lock of Legion. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions. This applies to the browser too.
 - If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
@@ -216,7 +216,7 @@ flowchart LR
 | Form | How to get it |
 | --- | --- |
 | Live page | Dashboard in `legion`, next to Status among the Legion views |
-| Text, once | `legion dashboard`, with `--by project` for the second view or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
+| Text, once | `legion dashboard`, with `--by guardian` for Guardian cards or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
 | JSON, once | The same command with `--json` |
 | One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
 | Live in a browser | `legion dashboard --browser`. Add `--by guardian` or `--project <folder>` to choose the opening view. Use `--json` and `--html` separately |
@@ -272,7 +272,7 @@ sequenceDiagram
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
 - The service checks `Host` and `Origin` on all four routes. Only the empty page needs no key or code.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
-- The service returns the command's JSON answer without `project.letters`. Only the top-level `letters` summaries carry letter details. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
+- The browser receives the command's dashboard data without `project.letters`. It also receives the report's display words and colours for work. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
 - The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
 - Choose a project for Now, Inbox, current tasks, next milestones and backlog. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus. Esc again goes back to All work.
@@ -286,14 +286,14 @@ sequenceDiagram
 
 | Case | What the page does |
 | --- | --- |
-| No runs and no open conversation | "Nothing is running." The projects stay in the second view |
+| No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
-| The service is stopped | The console page works. The Inbox of a project, and one line below the projects, say "Not available, the Legion service is stopped". `--browser` says how to start the service. An open browser tab keeps the last view and marks it out of date |
+| The service is stopped | The console page works. Inbox shows "Not known" and the page says "Not available, the Legion service is stopped". `--browser` says how to start the service. An open browser tab keeps the last view and marks it out of date |
 | The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
-| The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Back stay |
+| The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Esc stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | One roadmap is damaged | The problem stands at that project. The rest is shown |
-| A record of a session that could be open, or what an open conversation has read, is damaged | The problem stands at its Guardian, and on top in the view by project. A session record that does not tell its Guardian has its problem on top in both. Nothing is called Quiet |
+| A record of a session that could be open, or what an open conversation has read, is damaged | The overview names the Guardian when known. The relevant project and Guardian pages show the problem too. Nothing is called Quiet |
 | The Guardian of a run is deleted | Its ID stands in place of the name |
 
 ## What stays out

@@ -39,13 +39,13 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 ## How a view becomes output
 
 - A report in `reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
-- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits, Dashboard and Guardians use the same reports from Start. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
+- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Start uses the same reports for Status, Limits, Dashboard and Guardians. Dashboard shares its widgets across the live page, printed text and saved HTML. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
-- A cell can carry parts with their own roles and lines below its first line. A wide line runs over the empty columns after it, such as the intention of a run. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
+- A cell can carry parts with their own roles and lines below its first line. Widget notes, such as a run's intention, wrap across the box. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen item by its ID and adds details as its background reads finish.
 
 **Built.** The saved HTML page is the drawing of the terminal with its colours. It is 100 columns wide unless `--width` is given, and `--no-color` takes the colours away.
 
-**Built.** The live browser dashboard draws widgets from the JSON report. Only the single HTML file uses the terminal drawing.
+**Built.** The live browser dashboard draws its own layout using the report's data and work labels. Saved HTML uses the terminal drawing.
 
 ### When data changes
 
@@ -65,6 +65,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | List | Things to look through or pick from | Aligned columns without borders | **Built** |
 | Lines | Text such as guidance or the roadmap | Plain lines that can wrap | **Built** |
 | Table | Numbers to compare | Borders around each block, as in `legion limits`. Rows that belong together, such as accounts of one subscription, share a block and start with `↳` | **Built** |
+| Box | A widget with rows and an optional count | Rounded border with a title and a mark on the right | **Built** |
 | Facts | A few names with one value each | `Repository   Shared` | **Built** |
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
@@ -198,7 +199,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
-| Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | `V` switches the view. Enter opens the project. Esc returns to the chosen row |
+| Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Enter opens an entry or its details. Esc closes details, returns to All work or goes back |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
