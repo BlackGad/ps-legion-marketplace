@@ -12,84 +12,130 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 | Run | One task that a Guardian gave to a member. A roadmap task can have several runs |
 | Intention | One or two sentences on why the run is needed. Every run has one |
 
-## Two views of the same facts
+## The page in the terminal
 
-Both show every run that is not closed. The drawings show the page inside `legion`, with its pointer `❯`, Back and keys. `V` switches the view using the current reading and moves the pointer to the first row. The command prints the same rows without the controls, and its columns are as wide as their values.
+**Not built.** The page has the same widgets as [the browser](#in-a-browser). A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
 
-### By Guardian
+| Entry in the list | Its widgets |
+| --- | --- |
+| All work | Four counts: needs you, running, to close, open chats. Then one card for each project with work, and one for work without a project |
+| A project | Now, Inbox, the current milestone with its tasks, next milestones, backlog |
+| A Guardian | Its work by project, Inbox, its accounts |
 
-What is each Guardian doing? This view comes first.
-
-```text
-Dashboard / by Guardian ────────────────────────────────────────────────
-
-River ──────────────────────────────────────────────────────────────────
-  Project     Work                       Account     State
-❯ shop        Payment page               ● claude-a  active just now
-  shop        ■ Build the card form      ● codex-a   Running 12 min
-              Customers cannot pay by card. This adds the form.
-  shop        ⬡ Check the login fix      ● claude-a  In progress 4 min
-              Confirms that the login fix can be merged.
-  No project  ■ Compare three hosts      ● codex-a   Done, not closed
-              The owner chooses a host this week. This finds the facts.
-
-Stone ──────────────────────────────────────────────────────────────────
-  Project     Work                       Account     State
-  blog        Write the release notes    ● claude-a  active 9 min ago
-
-Quiet: Fern, Moss
-────────────────────────────────────────────────────────────────────────
-  Back
-────────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Show project · [V] By project · [Esc] Back
-```
-
-- A row without a mark is an open conversation: the title of its session and its last activity. It has one row for each project it has read, or one row with No project. A Guardian that works alone has only such rows and does nothing extra for them.
-- `■` is a run. `⬡` is a run that only reads a commit, which is a review. The intention stands below each run. A run without a title shows its ID.
-- A conversation without a title is called "Untitled conversation".
-- Guardians with the newest activity stand first. The others from the list of Guardians share the line Quiet, or [Not known](#quiet-or-not-known). A Guardian with a damaged record keeps its own section.
-
-### By project
-
-Which projects are under work, and what is active in each?
+### All work
 
 ```text
-Dashboard / by project ─────────────────────────────────────────────────
-
-Projects ───────────────────────────────────────────────────────────────
-❯ shop        ■ Under work    River               1 letter needs you
-              Open the spring shop › Payment
-              ■ Build the card form                     Running 12 min
-              Customers cannot pay by card. This adds the form.
-              ⬡ Check the login fix                  In progress 4 min
-              Confirms that the login fix can be merged.
-  blog        ■ Under work    Stone
-              Release 2 › Notes
-  garden      Quiet
-              Water plan › Sensors
-
-No project ─────────────────────────────────────────────────────────────
-  ■ Compare three hosts       River                   Done, not closed
-    The owner chooses a host this week. This finds the facts.
-────────────────────────────────────────────────────────────────────────
-  Back
-────────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [V] By Guardian · [Esc] Back
+ Legion            │ ╭──────────────────╮ ╭──────────────────╮ ╭──────────────────╮ ╭──────────────────╮
+                   │ │ 1                │ │ 2                │ │ 1                │ │ 2                │
+ All work        5 │ │ needs you        │ │ running          │ │ to close         │ │ open chats       │
+                   │ ╰──────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰──────────────────╯
+ Projects          │
+ shop            3 │ ╭─ shop ───────────────────── 1 letter ─╮ ╭─ blog ────────────────────────────────╮
+ blog            1 │ │ Open the spring shop › Payment        │ │ Release 2 › Notes                     │
+ garden            │ │                                       │ │                                       │
+                   │ │ ■ Build the card form          12 min │ │ • Write the release notes   9 min ago │
+ Guardians         │ │   Customers cannot pay by card.       │ │   Stone · claude-a                    │
+ River           4 │ │   River · codex-a                     │ ╰───────────────────────────────────────╯
+ Stone           1 │ │                                       │
+ Fern              │ │ ⬡ Check the login fix           4 min │ ╭─ No project ──────────────────────────╮
+ Moss              │ │   River · claude-a                    │ │ ■ Compare three hosts      not closed │
+                   │ │                                       │ │   The owner chooses a host this week. │
+                   │ │ • Payment page               just now │ │   River · codex-a                     │
+                   │ │   River · claude-a                    │ │                                       │
+                   │ ╰───────────────────────────────────────╯ ╰───────────────────────────────────────╯
+                   │
+                   │ Quiet  garden · Fern · Moss
+────────────────────────────────────────────────────────────────────────────────────────────────────────
+ [↑↓←→] Move   [Enter] Open   [Esc] Back
 ```
-
-- Projects under work stand first, the one with the newest activity on top. Then come the others by name. The second line is the current goal and milestone: the first active one, or else the first waiting one. The takeover brief takes the first that is either, so the two can differ.
-- A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 
 ### One project
 
-Enter on a row with a project opens its live page. A row without a project has no Enter action. Page Up and Page Down scroll through a long project page. Esc returns to the same view and row. `legion dashboard --project <folder>` prints the project once. Its row from the view by project stands on top. The parts stand in this order, and an empty part is left out.
+```text
+ Legion            │ shop                                                            1 letter needs you
+                   │ Open the spring shop › Payment
+ All work        5 │
+                   │ ╭─ Now ──────────────────────────────────── 3 ─╮ ╭─ Payment ───────────── 1 of 3 ─╮
+ Projects          │ │                                              │ │                                │
+ shop            3 │ │ ■ Build the card form         Running 12 min │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+ blog            1 │ │   Customers cannot pay by card.              │ │                                │
+ garden            │ │   River · codex-a                            │ │ 1 Prices                  done │
+                   │ │                                              │ │ 2 Card form             active │
+ Guardians         │ │ ⬡ Check the login fix      In progress 4 min │ │ 3 Receipts             planned │
+ River           4 │ │   Confirms that the fix can be merged.       │ ╰────────────────────────────────╯
+ Stone           1 │ │   River · claude-a                           │
+ Fern              │ │                                              │ ╭─ Next milestones ────────── 2 ─╮
+ Moss              │ │ • Payment page               active just now │ │ Shipping               planned │
+                   │ │   River · claude-a                           │ │ Spring look            planned │
+                   │ ╰──────────────────────────────────────────────╯ ╰────────────────────────────────╯
+                   │
+                   │ ╭─ Inbox ────────────────────────────────── 1 ─╮ ╭─ Backlog ────────────────── 2 ─╮
+                   │ │                                              │ │ Gift cards                     │
+                   │ │ • Letter in shop                   needs you │ │ Second language                │
+                   │ │                                              │ │                                │
+                   │ ╰──────────────────────────────────────────────╯ ╰────────────────────────────────╯
+────────────────────────────────────────────────────────────────────────────────────────────────────────
+ [↑↓←→] Move   [Enter] Details   [Esc] Back
+```
 
-| Part | Shows |
+### The details of a widget
+
+```text
+ Legion            │ shop                                     ┃
+                   │ Open the spring shop › Payment           ┃  Goal           1 of 4 milestones done
+ All work        5 │                                          ┃  Open the spring shop
+                   │ ╭─ Now ──────────────────────────────────┃
+ Projects          │ │                                        ┃  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ shop            3 │ │ ■ Build the card form         Running 1┃
+ blog            1 │ │   Customers cannot pay by card.        ┃  ●  Catalogue                     done
+ garden            │ │   River · codex-a                      ┃  │
+                   │ │                                        ┃  ◉  Payment                     1 of 3
+ Guardians         │ │ ⬡ Check the login fix      In progress ┃  │  1 Prices                      done
+ River           4 │ │   Confirms that the fix can be merged. ┃  │  2 Card form                 active
+ Stone           1 │ │   River · claude-a                     ┃  │  3 Receipts                 planned
+ Fern              │ │                                        ┃  │
+ Moss              │ │ • Payment page               active jus┃  ○  Shipping                      next
+                   │ │   River · claude-a                     ┃  │
+                   │ ╰────────────────────────────────────────┃  ○  Spring look                  later
+                   │                                          ┃
+                   │ ╭─ Inbox ────────────────────────────────┃
+                   │ │                                        ┃
+                   │ │ • Letter in shop                   need┃
+                   │ │                                        ┃
+                   │ ╰────────────────────────────────────────┃
+────────────────────────────────────────────────────────────────────────────────────────────────────────
+ [↑↓] Move   [Esc] Close
+```
+
+Every widget opens its details in the same place. They hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
+
+### Keys
+
+| Key | What it does |
 | --- | --- |
-| Now | Its runs with their intentions, and its conversations |
-| Roadmap | Open goals, milestones and tasks with their status. A run that names its roadmap task stands below that task |
-| Inbox | Letters for this project that need the owner, each with its reason |
-| Backlog | The number of open items |
+| Arrows | Move through the list, to a widget and through its rows |
+| Enter | On an entry in the list, show it. On a card in All work, show that project. On a widget or a row, open its details |
+| Esc | Close the details, then go back to All work, then leave the page |
+| Page Up, Page Down | Scroll what is longer than the window |
+
+The chosen widget has a bright border. A new reading keeps the entry, the chosen widget, the open details and the scroll position.
+
+### Width
+
+From 100 columns the page looks like the drawings. In a narrower window the widgets stand below each other, and the details cover them. Below 80 columns the list stands above the widgets, with only the entries that have work.
+
+### Rules of the content
+
+- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. The intention stands below its run. A run without a title shows its ID.
+- A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
+- In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet ones are grey.
+- A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
+- The current goal and milestone are the first active one, or else the first waiting one. The takeover brief takes the first that is either, so the two can differ.
+- The backlog follows the owner's order, then come the other items by ID.
+
+### Printed once
+
+`legion dashboard` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the widgets of one project, each with all its rows.
 
 ## Under work
 
