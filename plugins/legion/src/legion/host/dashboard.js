@@ -49,7 +49,7 @@ function date(time) {
 }
 
 function minutes(from, to = data.read_at) {
-  return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60000));
+  return Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60000));
 }
 
 function guardian(id) {
@@ -66,6 +66,22 @@ function heading(p) {
 
 function active(item) {
   return ["starting", "running", "overdue"].includes(item.state);
+}
+
+function recent(chat) {
+  return minutes(chat.last_activity) < 60;
+}
+
+function underWork(group, items) {
+  return group?.path ? group.under_work : items.some(item => item.session ? recent(item) : active(item));
+}
+
+function activity(chat) {
+  const age = minutes(chat.last_activity), hours = Math.floor(age / 60), days = Math.floor(hours / 24);
+  if (!age) return "active just now";
+  if (age < 60) return "active " + age + " min ago";
+  if (hours < 24) return "active " + count(hours, "hour") + " ago";
+  return days === 1 ? "active yesterday" : "active " + days + " days ago";
 }
 
 const toClose = item => !item.session && !active(item);
@@ -103,13 +119,13 @@ function choose(id) {
 }
 
 function navigation(group) {
-  const id = groupId(group), n = workFor(group).length, letters = lettersFor(group);
+  const id = groupId(group), items = workFor(group), n = items.length, letters = lettersFor(group);
   const node = button(nav, id, group?.name || "All work", () => choose(id), "split");
   if (id === selection) node.setAttribute("aria-current", "page");
   const amount = known || n ? String(n) : "Not known";
   if (letters?.length) element("small", node, amount + " · " + count(letters.length, "letter"), "owner");
   else if (!letters) element("small", node, amount + " · Inbox unknown", "low");
-  else if (n || !known) element("small", node, amount, "running");
+  else if (n || !known) element("small", node, amount, underWork(group, items) ? "running" : "muted");
   else node.classList.add("quiet");
 }
 
@@ -177,17 +193,16 @@ function runState(item) {
 function workCard(parent, item, hideGuardian = false) {
   let state, color;
   if (item.session) {
-    const age = minutes(item.last_activity);
-    state = age ? "active " + age + " min ago" : "active just now";
-    color = "done";
+    state = activity(item);
+    color = recent(item) ? "done" : "muted";
   } else if (active(item)) {
     state = runState(item) + " " + minutes(item.started || item.requested) + " min";
     color = item.state === "overdue" ? "low" : item.review ? "review" : "running";
   } else {
     state = runState(item);
-    color = "low";
+    color = ["failed", "lost"].includes(item.state) ? "danger" : "low";
   }
-  split(parent, item.title || "Conversation", state, color, true);
+  split(parent, item.title || "Untitled conversation", state, color, true);
   if (item.intent) element("span", parent, item.intent, "reason");
   const meta = element("span", parent, null, "meta");
   if (!hideGuardian) element("i", meta, guardian(item.guardian) + " · ", "guardian");
@@ -214,7 +229,7 @@ function timeline(parent, label, value, stage) {
 }
 
 function workPanel(item) {
-  title(item.session ? "Conversation" : "Work", item.title || "Conversation");
+  title(item.session ? "Conversation" : "Work", item.title || "Untitled conversation");
   if (item.intent) element("div", details, item.intent, "reason");
   if (!item.session) {
     const began = item.started || item.requested;
@@ -361,7 +376,7 @@ function milestoneWidgets(parent, roadmap) {
 function backlogWidget(parent, p, items) {
   const render = () => {
     title("Backlog of " + p.name, count(items.length, "item"));
-    for (const item of items.toReversed()) {
+    for (const item of items) {
       const card = element("div", details, null, "tile");
       const day = new Date(item.id.slice(0, 4), item.id.slice(4, 6) - 1, item.id.slice(6, 8)).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"});
       split(card, item.title + (item.status === "planned" ? " · planned" : ""), day, "muted", true);

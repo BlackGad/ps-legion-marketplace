@@ -89,7 +89,7 @@ HTML_WIDTH = 100
 _HTML_BODY = "body { background: #080D18; color: #E4EAF2; }"
 _HTML_PRE = 'pre { font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }'
 DASHBOARD_COLORS = {
-    **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low")},
+    **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low", "danger")},
     "background": "#080C16",
     "text": "#E8EEF6",
     "sidebar": "#0B1420",

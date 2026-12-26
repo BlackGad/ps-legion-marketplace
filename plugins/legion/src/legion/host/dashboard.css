@@ -25,6 +25,7 @@ h2 button { font-weight:inherit }
 .guardian { color:var(--guardian) }
 .running { color:var(--running) }
 .review { color:var(--review) }
+.danger { color:var(--danger) }
 .done { color:var(--done) }
 .owner { color:var(--owner) }
 .muted, .meta { color:var(--muted) }
