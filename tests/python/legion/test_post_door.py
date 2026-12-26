@@ -20,11 +20,13 @@ from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.core._stop_event import registered_launcher
 from legion.host._health import Health
+from legion.host._host_client import HostClient, read_service
 from legion.host._post_client import PostClient
 from legion.host._post_notices import PostNotices
 from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.host._skill_channels import SkillChannels
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import (
     Capabilities,
@@ -44,6 +46,7 @@ from legion.services.post.letters import (
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
+from legion.services.status import status
 from missing_safe import MissingSafe
 from post_fixtures import (
     CALL_HEADER,
@@ -102,6 +105,49 @@ def client(app: FastAPI, state: ServiceState) -> Iterator[TestClient]:
 
 def proof(launch: GuardianLaunch) -> dict[str, str]:
     return {CALL_HEADER: launch.call_id}
+
+
+@pytest.mark.parametrize(
+    ("detail", "label", "fault"),
+    [
+        ("", "Connected", False),
+        ("Connecting", "Connecting", False),
+        ("Installing packages…", "Installing packages…", False),
+        ("Waiting for the safe", "Waiting for the safe", True),
+        ("The key was refused. Change the key.", "The key was refused. Change the key.", True),
+        ("Install the channel skill", "Install the channel skill", True),
+        ("Choose a supported mode", "Choose a supported mode", True),
+        ("This channel needs a safe. This computer has no safe that Legion can use.", "This channel needs a safe. This computer has no safe that Legion can use.", True),
+        ("fixture private provider detail", "The channel could not connect. Try again.", True),
+    ],
+)
+def test_service_status_exposes_only_channel_connection_health(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch, detail: str, label: str, fault: bool) -> None:
+    post: PostServices = app.state.mail
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    binding = TEST_BINDING.model_copy(update={"kind": "lantern", "address": "fixture private address"})
+    set_test_channel(post, Channel(id="lantern", name="Lantern", mode="simple", capabilities=caps, binding=binding))
+    set_test_channel(post, Channel(id="quill", name="Quill", mode="simple", capabilities=caps, own_program=True))
+    monkeypatch.setattr(SkillChannels, "state", lambda _, _id: detail)
+    calls = 0
+
+    def health(_: HostClient) -> Health:
+        nonlocal calls
+        calls += 1
+        response = client.get("/status")
+        assert response.is_success
+        assert "fixture private" not in response.text
+        return Health.model_validate_json(response.content)
+
+    monkeypatch.setattr(HostClient, "health", health)
+    report = status(Stores(tmp_path), read_service)
+    assert calls == 1
+    rows = {row.id: row.model_dump() for row in report.channels}
+    assert rows == {
+        "lantern": {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": label},
+        "quill": {"id": "quill", "name": "Quill", "kind": "own-program", "state": "No key"},
+    }
+    assert [issue.item for issue in report.issues if issue.code == "channel.connection"] == (["lantern", "quill"] if fault else ["quill"])
+    assert report.channels[0].id == ("lantern" if fault else "quill")
 
 
 @pytest.mark.parametrize(

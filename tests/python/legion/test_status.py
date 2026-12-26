@@ -134,6 +134,7 @@ def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkey
 
 
 def test_container_status_uses_ready_file_without_presence_only_signin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
     plugin = tmp_path / "plugin"
     skills = REPO / "plugins/legion/skills"
     shutil.copytree(skills, plugin / "skills", ignore=shutil.ignore_patterns("__pycache__"))

@@ -31,7 +31,6 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     request = {
         "id": "fixture",
         "account": "claude-a",
-        "mode": "build",
         "brief": str(tmp_path / "brief.md"),
         "report": str(tmp_path / "report.md"),
         "repo": str(tmp_path),
@@ -158,7 +157,6 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
     arguments = {
         "id": "fixture",
         "account": "claude-a",
-        "mode": "build",
         "brief": str(tmp_path / "brief.md"),
         "report": str(tmp_path / "report.md"),
         "repo": str(tmp_path),
@@ -200,7 +198,7 @@ def test_status_views_and_takeover_receipt(parity_home: tuple[Path, Path], monke
     overview = json.loads(capsys.readouterr().out)
     assert run([*command, "-p", "view", "overview"]) == 0
     assert json.loads(capsys.readouterr().out) == overview
-    assert set(overview["data"]) == {"legion", "accounts", "workers", "issues"}
+    assert set(overview["data"]) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
 
     assert run([*command, "-p", "view", "unknown"]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"

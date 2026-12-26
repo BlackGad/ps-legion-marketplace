@@ -192,7 +192,7 @@ class Standard(Placement):
             if wanted:
                 (self.temp / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.launcher_pid = self.bench.admit(id, mode=mode, report=str(self.report), **options).runner_pid
+        self.launcher_pid = self.bench.admit(id, report=str(self.report), **options).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for_start()
@@ -216,7 +216,7 @@ class Contained(Placement):
             if wanted:
                 (self.fakes.state / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.launcher_pid = self.bench.admit(id, mode=mode, account="claude-g", report=str(self.report), **options).runner_pid
+        self.launcher_pid = self.bench.admit(id, account="claude-g", report=str(self.report), **options).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for_file(self.fakes.state / "member-entered")
@@ -247,7 +247,6 @@ class Ssh(Placement):
         request = Request(
             id=id,
             account=ACCOUNT,
-            mode=mode,
             intent="Verify dispatch through the run lifecycle.",
             commit=commit,
             brief=self.temp / "brief.md",
@@ -402,7 +401,7 @@ def test_a_build_stopped_after_its_commit_keeps_the_commit_in_a_bundle(dispatch:
     admitted = git(placement.worktree, "rev-parse", "HEAD")
     for flag in ("commit", "hold-after-commit"):
         (placement.temp / flag).touch()
-    placement.bench.admit(ID, mode="build", report=str(placement.report))
+    placement.bench.admit(ID, report=str(placement.report))
     dispatch.wait_for_file(placement.temp / "committed")
     _stop_event.raise_stop(placement.home)
     try:
@@ -426,7 +425,7 @@ def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: 
     placement = Standard(dispatch)
     for flag in ("commit", "report", "hold"):
         (placement.temp / flag).touch()
-    admit_without_running(dispatch, ID, mode="build", report=str(placement.report))
+    admit_without_running(dispatch, ID, report=str(placement.report))
     with ThreadPoolExecutor() as executor:
         runner = executor.submit(run_dispatch, SessionStore(placement.home), ID)
         try:

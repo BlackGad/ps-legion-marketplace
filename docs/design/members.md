@@ -48,87 +48,43 @@ same for every placement and is described in
 
 ## A task without a repository
 
-**Not built**, except where a line says Built.
+**Built.**
 
-A Guardian also gives out work that has no code, such as comparing three
-offers. For the member it is the same task: a folder, a brief, files, and
-a report to give back. A repository only adds what Legion does before
-(put its files into the folder) and after (bring the commits back).
+A Guardian can assign work such as comparing offers. The member still
+receives a private checkout, a brief and any attachments. It commits its
+files and writes a report as it would for any build.
 
-Today `mode` and `repo` are required, and `repo` needs a `worktree` or a
-`commit`. **Built.** The fields already say what goes in and what comes
-back, so `mode` goes away:
+| The Guardian supplies | Legion prepares | What comes back |
+| --- | --- | --- |
+| A worktree | A build from the clean branch tip | Report and commits |
+| A commit | A frozen review in the supplied detached worktree or one Legion creates | Report |
+| Neither field | A Git repository at `<report>.files/` with one empty commit | Report and commits in that folder |
 
-| The Guardian names | The member's folder starts with | What comes back | Resume |
-| --- | --- | --- | --- |
-| `worktree` | Its files at the current commit | Report and commits | Yes |
-| `worktree` and `commit`: a review | The files at that commit | Report | Yes, with both fields again |
-| `commit`: a review | The files at that commit, in a review checkout that Legion creates | Report | No |
-| Neither | Nothing | Report and the files that the member made | Yes |
+The request needs `repo` for a worktree, a commit, a roadmap task key or a
+named container. With a project, its settings, context and roadmap checks
+apply. Include the relevant project rules in the brief or attachments when
+starting from the empty commit. Put the brief and report under the supplied worktree’s `.legion/temp/`
+or under the project’s `.legion/temp/` when the request omits a worktree.
+Without a project, the Guardian needs its base context. Use an existing
+brief and an unused report path in existing directories reached without links.
+Keep the brief, report and other outputs beside the generated build folder.
 
-- **Legion decides from the request**, before it asks Git anything, and
-  records the decision with the run. The commit it notes for each checkout
-  does not change that decision.
-- **`repo` is optional.** `worktree`, `commit` and `task_key` need it. A
-  named one still needs Git and `.legion`, and a worktree keeps its checks.
-- **`repo` alone** says for which project the work is. Its settings, rules
-  and context apply, and one roadmap task still has one open run. There is
-  no checkout to check, copy or import. The receipt says that the folder
-  starts empty, so a forgotten `worktree` is noticed.
-- **Without `repo`** the Guardian needs only its base context, and may
-  work in any folder. There is no repository guard, no line in an activity
-  log and no checkout to clean up, from start to close. Only a Guardian
-  can collect, abandon or close the run, as today.
-- **Independent runs** each have their own folder and can run at once.
-- **Resume** needs a settled run with the same account, worker, project,
-  roadmap task and worktree, or again none. It takes a new ID, a new brief
-  and an unused report path. A run that started empty gets the same folder
-  path again, emptied, so the tool finds its conversation. Attach earlier
-  files again if they are needed.
-- **Retry** repeats the same ID and the same inputs and starts nothing new.
+The new folder must be unused. Legion sets its Git author locally and
+runs the usual build and collection. If admission fails, Legion removes
+the folder it created for that attempt, or reports its location if removal
+fails. The receipt names the build folder. Legion keeps a collected folder
+with the report. An exact retry returns the existing receipt.
 
-### Where the files go
+To resume a generated build, give the settled run’s ID, a new brief and
+report, and the same account, placement and project if any. Omit the
+worktree again. Legion opens the same checkout with the collected files
+and keeps the roadmap task if present. A review checkout Legion created
+cannot be resumed.
 
-`brief` and `report` are file paths. The report must not exist yet.
-
-| Named | Place for both |
-| --- | --- |
-| `worktree` | `.legion/temp/` of the worktree, as today |
-| `repo` without `worktree` | `.legion/temp/` of the project, as today for a review |
-| No `repo` | Any existing brief, and a report in any existing folder |
-
-Links in these paths are refused. What the member leaves in an empty start
-comes back in `<report>.files/`. The start reserves that name with the
-other outputs and refuses it if it exists. Legion checks all files first and
-then puts the folder in place whole. It merges and overwrites nothing, and
-collecting again gives the same result. The answer of a wait names it.
-
-The files travel as one archive in the place of the commits. Legion leaves
-out `.git`, links and unsafe paths and adds no size limit of its own. The
-existing transport carries 256 MiB in that place. If the files cannot be
-packed or unpacked, the report still comes back and the run fails with the
-reason. Those files are lost when the run is cleaned up. While the report's
-folder exists, a ready result has to be collected and cannot be abandoned.
-
-A run without a project is in the whole list and in the reminders of its
-Guardian, but in no list for one project. Its receipt names only runs of
-that Guardian. Such a run does not disturb a read for another project.
-
-### Workers, containers and the member
-
-The member's folder has the usual place everywhere and is an empty Git
-repository, because tools may expect one. Legion sends the brief and the
-attachments and says that the start is empty. The account is checked as for
-every run. Work on this computer that needs a folder uses the report's.
-
-- **A worker** must speak the same version of the exchange. Its Legion
-  version may differ.
-- **A container that a repository defines** needs `repo`, because the
-  definition and its approval belong there. The standard one does not.
-- **The member script** of a tool gets the run's folder, model, session and
-  options, and nothing about a repository. **Built.** So it stays the same.
-- **The brief** tells the member to leave its files in the folder and to
-  make no commits. The member cannot see this from Git.
+A projectless run has no project in the journal and uses no repository
+guard or activity log. It appears in the Guardian’s reminders and receipt
+attention. The home journal includes it when read without a project filter.
+Collecting and closing still require a Guardian.
 
 ## How it is enforced
 

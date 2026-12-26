@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from legion.core._settings_models import Placement, WorkerSystem
+from legion.services.post.channels import ChannelHealth
 
 
 class IssueCode(StrEnum):
@@ -17,6 +18,8 @@ class IssueCode(StrEnum):
     POST_UNAVAILABLE = "post.unavailable"
     KNOWLEDGE_UNAVAILABLE = "knowledge.unavailable"
     ACCOUNT_SIGNED_OUT = "account.signed_out"
+    CHANNEL_CONNECTION = "channel.connection"
+    CONTAINER_ENGINE_UNAVAILABLE = "container.engine_unavailable"
     WORKER_NEEDS_DEPLOY = "worker.needs_deploy"
 
 
@@ -65,6 +68,7 @@ class ServiceReading(BaseModel, frozen=True):
     post_available: bool | None = None
     post_error: str | None = None
     message: str = ""
+    channels: list[ChannelHealth] | None = None
 
 
 class KnowledgeStatus(BaseModel, frozen=True):
@@ -82,9 +86,15 @@ class LegionStatus(BaseModel, frozen=True):
     folder: str
 
 
+class ContainerStatus(BaseModel, frozen=True):
+    state: Literal["running", "not running", "not available"]
+
+
 class StatusReport(BaseModel, frozen=True):
     legion: LegionStatus
     accounts: list[AccountStatus]
+    channels: list[ChannelHealth] = Field(default_factory=list)
+    containers: ContainerStatus | None = None
     workers: list[WorkerStatus]
     issues: list[Issue]
     show_setup: bool = Field(default=False, exclude=True)

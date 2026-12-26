@@ -6,7 +6,7 @@ from legion.cli._command_context import command_stores, owner_hint, select_home
 from legion.cli._report_command import report_options, show_report
 
 
-@click.command("status", help="Check the health of Legion, accounts and workers")
+@click.command("status", help="Check the health of Legion, its accounts, channels and workers")
 @report_options("Print the typed status report as JSON.")
 def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.reports._status import StatusReport
@@ -14,7 +14,12 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
     select_home(context, as_json=as_json)
     stores = command_stores(context)
 
-    show_report(context, StatusReport(stores, owner_hint(context)), as_json, no_color, width)
+    progress = None if as_json else _status_progress
+    show_report(context, StatusReport(stores, owner_hint(context), progress=progress), as_json, no_color, width)
+
+
+def _status_progress(message: str) -> None:
+    click.echo(message, err=True)
 
 
 def _limit_check_progress(account: str) -> None:

@@ -911,9 +911,7 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
     session = FORMATS["event"]["room"] if reason == "opaque" else "13131313-1313-1313-1313-131313131313"
     collected = reason != "unsettled"
     assert _journal.finish(tmp_path, "first", process.pid, "done", exit_code=0, session_id=session, settlement_cleanup=collected, result_collected=collected)
-    request = Request(
-        id="second", repo=repo, worktree=worktree, account=sample.id, mode="build", brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first"
-    )
+    request = Request(id="second", repo=repo, worktree=worktree, account=sample.id, brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first")
     with pytest.raises(DispatchError, match="cannot resume first"):
         start(Stores(tmp_path), request, fixture_caller(tmp_path))
     assert _journal.get(tmp_path, "second") is None
@@ -1117,7 +1115,6 @@ def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
         repo=repo,
         worktree=worktree,
         account=agent.id,
-        mode="build",
         brief=worktree / ".legion/temp/brief.md",
         report=worktree / ".legion/temp/report.md",
         intent="Check the example.",

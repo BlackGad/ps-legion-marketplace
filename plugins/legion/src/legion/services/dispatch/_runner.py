@@ -15,7 +15,7 @@ from typing import IO, Literal, Protocol
 import psutil
 from pydantic import BaseModel
 
-from legion.core import _home, _stop_event
+from legion.core import _stop_event
 from legion.core._detach import DetachError
 from legion.core._launch_record import GuardianLaunch
 from legion.core._settings_io import SettingsError
@@ -113,7 +113,7 @@ def _review_checkout(worktree: Path, commit: str) -> str:
 
 def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, agent: Agent, stop_requested: Callable[[], bool]) -> datetime | None:
     worktree = Path(request["worktree"])
-    placement.prepare(agent, Path(request["repo"]), worktree)
+    placement.prepare(agent, Path(request["repo"]) if request["repo"] is not None else worktree, worktree)
     if agent.provider is not None:
         # A detached supervisor cannot ask the owner to sign in.
         _local_run.foundry_token()
@@ -361,16 +361,17 @@ def _settle(
         note(f"dispatch: collected {id} {state}")
         return True
 
-    importing = _collection_guard(sessions, _repo(row), caller=caller, warn=warn)
+    importing = _collection_guard(sessions, _journal.project(row), caller=caller, warn=warn)
     return _exchange.settle(home, id, directory, row, receive=placement.result, importing=importing, record=record, discard=placement.discard, stop_requested=stop_requested)
 
 
-def _repo(row: _journal.Row) -> Path:
-    return _home.resolve_directory(Path(json.loads(row["request"])["repo"]))
-
-
 @contextmanager
-def _collection_guard(sessions: SessionStore, repo: Path, *, caller: GuardianLaunch | None, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
+def _collection_guard(sessions: SessionStore, repo: Path | None, *, caller: GuardianLaunch | None, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
+    if repo is None:
+        if caller is not None:
+            _repository.recheck_launch(sessions, caller, None)
+        yield lambda _what: None
+        return
     with _guard.guard(repo, timeout=60) as guard:
         if caller is not None:
             _repository.recheck_launch(sessions, caller, repo)
@@ -404,8 +405,8 @@ def _abandon(sessions: SessionStore, id: str, placement: Placement, row: _journa
         stopped = placement.stop()
     except CollectError:
         stopped = None
-    repo = _repo(row)
-    repo_exists = repo.is_dir()
+    repo = _journal.project(row)
+    repo_exists = repo is None or repo.is_dir()
     if stopped == "sealed":
         request = json.loads(row["request"])
         target_exists = repo_exists and Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
@@ -445,9 +446,9 @@ def collect(stores: Stores, id: str, caller: GuardianLaunch | None, *, abandon: 
 def _collect(stores: Stores, id: str, caller: GuardianLaunch | None, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
     home = stores.home
     with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
-        repo = _repo(_row(home, id))
+        repo = _journal.project(_row(home, id))
         # An abandoned run can outlive its checkout.
-        guardian = _repository.require_guardian(None if abandon and not repo.is_dir() else repo, stores, caller)
+        guardian = _repository.require_guardian(None if abandon and repo is not None and not repo.is_dir() else repo, stores, caller)
         _journal.reconcile(home, recover_contained=False, dispatch_id=id)
         row = _row(home, id)
         launch = json.loads(row["launch"])

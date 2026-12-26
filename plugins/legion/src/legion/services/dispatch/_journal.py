@@ -272,6 +272,11 @@ def _check_format(connection: sqlite3.Connection, path: Path) -> None:
     connection.execute(f"PRAGMA user_version = {FORMAT_VERSION}")
 
 
+def project(row: Row) -> Path | None:
+    repo = json.loads(row["request"])["repo"]
+    return _home.resolve_directory(Path(repo)) if repo is not None else None
+
+
 def get(home: Path, id: str) -> Row | None:
     with _transaction(home, create=False) as connection:
         if connection is None:
@@ -351,7 +356,7 @@ def reserve(
     home: Path,
     id: str,
     *,
-    repo: str,
+    repo: str | None,
     worktree: str,
     worktree_key: str,
     brief: str,

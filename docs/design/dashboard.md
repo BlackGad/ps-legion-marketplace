@@ -126,7 +126,7 @@ A run counts only when its whole record makes sense. Otherwise the page names it
 | Fact | Source |
 | --- | --- |
 | Run: Guardian, title, intention, account, state, start, end | The dispatch journal in the Legion home |
-| Project and roadmap task of a run | The same record. A run without a project stands under No project. Starting one is [not built](members.md#a-task-without-a-repository) |
+| Project and roadmap task of a run | The same record. A [run without a project](members.md#a-task-without-a-repository) stands under No project |
 | Conversation: title, account, last activity, projects read | The session records, the running launches and the reads of each conversation |
 | Names of all Guardians | The list of Guardians |
 | Goals, milestones, tasks, backlog | The files in `.legion/state` of the project. The read takes no [repository guard](coordination.md#the-repository-guard), follows no links and reports problems |

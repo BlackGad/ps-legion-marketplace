@@ -12,11 +12,14 @@ import click
 import httpx
 import pytest
 from cli_runner import terminal
+from container_fakes import Containers
 from click.testing import CliRunner
 from filelock import FileLock
 from legion.cli import main
+from legion.cli._channel_page import ChannelPage
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
+from legion.core._run import RunResult
 from legion.reports._report import Reading
 from legion.reports._status import StatusReport
 from legion.host import _container
@@ -24,11 +27,14 @@ from legion.host._health import Health
 from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.services.dispatch import _contained
 from legion.services.installation import _tool_install
+from legion.services.post.channels import Capabilities, Channel
 from legion.services.status._models import StatusReport as StatusData
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
+from post_fixtures import open_test_post, set_test_channel
 from ps.di import DI, Priority
 from ps.service import Service, ServiceStatus
 from pydantic import SecretStr
@@ -40,8 +46,10 @@ def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)["data"]
-    assert set(data) == {"legion", "accounts", "workers", "issues"}
+    assert set(data) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
     assert data["accounts"] == data["workers"] == []
+    assert data["channels"] == []
+    assert data["containers"] is None
     assert not tmp_path.joinpath(".legion").exists()
 
 
@@ -50,6 +58,96 @@ def test_stopped_service_without_login_start_is_not_a_problem(tmp_path: Path) ->
     assert result.exit_code == 0, result.output
     assert "Not available here" in result.output
     assert "problem" not in result.output
+
+
+@pytest.mark.usefixtures("login_available")
+def test_status_lists_configured_channels_as_unknown_when_stopped(tmp_path: Path) -> None:
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    with open_test_post(tmp_path, session_exists=lambda _: False) as post:
+        set_test_channel(post, Channel(id="lantern", name="Lantern", mode="simple", own_program=True, capabilities=caps))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["channels"] == [{"id": "lantern", "name": "Lantern", "kind": "own-program", "state": "Unknown"}]
+    assert [issue["code"] for issue in data["issues"]] == ["service.stopped"]
+
+
+@pytest.mark.parametrize("worker", ["local", "container", "container:quill"])
+def test_status_checks_the_engine_once_only_for_container_accounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker: str) -> None:
+    engine = Containers(tmp_path / "fixture-engine")
+    engine.on_path(monkeypatch)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "engine-config"))
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    write_configuration(tmp_path, worker_os="linux")
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    data = json.loads(settings.read_bytes())
+    data["agents"][0]["worker"] = worker
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    if worker == "local":
+        assert data["containers"] is None
+        assert engine.calls() == []
+        return
+    assert data["containers"] == {"state": "running"}
+    assert result.stderr == ""
+    [call] = engine.calls()
+    assert "info" in call
+    (engine.state / "offline").touch()
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["containers"] == {"state": "not available"}
+    [issue] = [issue for issue in data["issues"] if issue["code"] == "container.engine_unavailable"]
+    assert issue["fix"] == {"command": None, "needs_person": True}
+    assert issue["message"] == "Check that Docker is running and this login can access its socket."
+    [_, call] = engine.calls()
+    assert "info" in call
+
+
+@pytest.mark.parametrize(
+    ("problem", "state", "message", "commands"),
+    [
+        ("missing", "Not available", "Contained members need docker on PATH; ask the owner to install it.", []),
+        ("context", "Not available", "The container engine did not answer in time.", ["context"]),
+        ("info", "Not available", "The container engine did not answer in time.", ["context", "info"]),
+        ("windows", "Not available", "Docker is running Windows containers; switch Docker Desktop to Linux containers.", ["context", "info"]),
+        ("uncertain", "Not available", "Check that Docker is running and this login can access its socket.", ["context", "info"]),
+        ("stopped", "Not running", "Start Docker to make the container engine available.", ["context", "info"]),
+    ],
+)
+def test_status_text_shows_one_engine_message_and_reports_progress(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str, state: str, message: str, commands: list[str]) -> None:
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(_contained, "find_command", lambda _: None if problem == "missing" else tmp_path / "docker")
+    write_configuration(tmp_path, worker_os="linux")
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    data = json.loads(settings.read_bytes())
+    data["agents"][0]["worker"] = "container"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    calls = []
+
+    def run(_program: str, args: list[str], timeout: int, *_: object) -> RunResult:
+        command = args[2] if args[0] == "--host" else args[0]
+        calls.append((command, timeout))
+        if command == problem:
+            return RunResult(exit_code=1, output="", error="", timed_out=True)
+        if command == "context":
+            return RunResult(exit_code=0, output="unix:///var/run/docker.sock", error="", timed_out=False)
+        if problem == "windows":
+            return RunResult(exit_code=0, output="windows amd64 fixture-engine", error="", timed_out=False)
+        error = "This error may indicate that the Docker daemon is not running" if problem == "uncertain" else "The Docker daemon is not running"
+        return RunResult(exit_code=1, output="", error=error, timed_out=False)
+
+    monkeypatch.setattr(_contained, "run_command", run)
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--no-color"])
+    assert result.exit_code == 0, result.output
+    assert result.stderr == "Checking the container engine...\n"
+    assert any("Engine" in line and state in line for line in result.stdout.splitlines())
+    assert message in result.stdout
+    assert "Start the container engine and check" not in result.stdout
+    assert calls == [(command, 3) for command in commands]
 
 
 def test_codex_without_a_login_file_has_unknown_signin(tmp_path: Path) -> None:
@@ -123,7 +221,43 @@ def test_status_uses_recorded_versions_and_compares_releases(tmp_path: Path, mon
 
 def running(_host: HostClient) -> Health:
     yesterday = datetime.now().date() - timedelta(days=1)
-    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version="0.1.0", post_available=True)
+    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version="0.1.0", post_available=True, channels=[])
+
+
+def test_status_reports_a_failed_channel_read_while_post_is_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    with open_test_post(tmp_path, session_exists=lambda _: False) as post:
+        set_test_channel(post, Channel(id="lantern", name="Lantern", mode="simple", own_program=True, capabilities=caps))
+    monkeypatch.setattr(HostClient, "health", lambda client: running(client).model_copy(update={"channels": None}))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["legion"]["service"]["state"] == "running"
+    assert data["legion"]["post"] == "Ready"
+    assert data["channels"] == [{"id": "lantern", "name": "Lantern", "kind": "own-program", "state": "Unknown"}]
+    assert [(issue["code"], issue["item"]) for issue in data["issues"]] == [("check.failed", "Channels")]
+
+
+def test_status_enter_opens_the_faulty_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    channels = [
+        {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": "Connecting"},
+        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Change the key."},
+    ]
+    health = Health.model_validate({**running(HostClient(ServiceFolder(tmp_path))).model_dump(), "channels": channels})
+    monkeypatch.setattr(HostClient, "health", lambda _: health)
+    opened = Mock(return_value="")
+    monkeypatch.setattr(ChannelPage, "show", opened)
+    report = StatusReport(Stores(tmp_path))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["channels"] == channels[::-1]
+    assert [issue["code"] for issue in data["issues"]] == ["channel.connection"]
+    output = select_issue(StatusPage(report, lambda _: pytest.fail("expected a channel page"), color=False), monkeypatch)
+    opened.assert_called_once_with("quill")
+    assert "Status / 1 problem" in output
+    assert output.index("Quill") < output.index("Lantern")
+    assert "Open channel" in output
 
 
 @pytest.mark.parametrize("answer", ["y\n", "n\n", "\x03"])

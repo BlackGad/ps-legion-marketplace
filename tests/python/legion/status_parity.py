@@ -42,6 +42,8 @@ def status_home(tmp_path: Path) -> tuple[Path, Path]:
 def parity_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     repo, home = status_home(tmp_path)
     monkeypatch.chdir(repo)
+    # The engine probe refuses remote endpoints before launching a command.
+    monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"):
         monkeypatch.delenv(name, raising=False)
     return repo, home

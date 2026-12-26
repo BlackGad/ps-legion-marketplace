@@ -25,6 +25,7 @@ from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp import _paging
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
+from legion.services.post.channels import Capabilities, Channel
 from legion.services.repository import _guard
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session_store import SessionStore
@@ -33,6 +34,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
+from post_fixtures import open_test_post, set_test_channel
 from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
@@ -126,8 +128,8 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
     assert schema["properties"]["action"]["enum"] == ["start", "progress", "collect", "close"]
     request = schema["$defs"]["Request"]
-    assert set(request["required"]) == {"id", "account", "mode", "brief", "report", "repo", "intent"}
-    assert set(request["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
+    assert set(request["required"]) == {"id", "account", "brief", "report", "intent"}
+    assert set(request["properties"]) == {"id", "account", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
     attachments = request["properties"]["attachments"]
     assert attachments["type"] == "array"
     assert attachments["items"]["type"] == "string"
@@ -213,6 +215,9 @@ def test_all_hosts_register_same_installed_command() -> None:
 
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    with open_test_post(home, session_exists=lambda _: False) as post:
+        set_test_channel(post, Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
     assert reserve(home, "pending", repo=repo)
     head = _guard.guard_path(repo).parent / "legion/head.json"
     head.parent.mkdir(parents=True)
@@ -222,7 +227,8 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)["data"]
-    assert set(expected) == {"legion", "accounts", "workers", "issues"}
+    assert set(expected) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert expected["channels"] == [{"id": "quill", "name": "Quill", "kind": "own-program", "state": "Unknown"}]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:

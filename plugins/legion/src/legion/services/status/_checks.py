@@ -21,11 +21,17 @@ class Checks:
                 detail = error.strerror
             else:
                 detail = " ".join(str(error).split()) or type(error).__name__
-            self.issues.append(Issue(code=IssueCode.CHECK_FAILED, item=item, message=f"{item} check failed: {detail}"))
+            self.failed(item, detail)
             return None
 
-    def manual(self, code: IssueCode, item: str, problem: str, instruction: str) -> None:
-        self.issues.append(Issue(code=code, item=item, message=f"{problem.rstrip('.')}. {instruction.rstrip('.')}.", fix=Fix(command=None, needs_person=True)))
+    def failed(self, item: str, detail: str) -> None:
+        self.issues.append(Issue(code=IssueCode.CHECK_FAILED, item=item, message=f"{item} check failed: {detail}"))
+
+    def manual(self, code: IssueCode, item: str, problem: str, instruction: str = "") -> None:
+        message = f"{problem.rstrip('.')}."
+        if instruction:
+            message += f" {instruction.rstrip('.')}."
+        self.issues.append(Issue(code=code, item=item, message=message, fix=Fix(command=None, needs_person=True)))
 
     def repair(self, code: IssueCode, item: str, message: str, words: str, *, needs_person: bool = False) -> None:
         self.issues.append(Issue(code=code, item=item, message=message, fix=Fix(command=f"{self.command} {words}", needs_person=needs_person)))

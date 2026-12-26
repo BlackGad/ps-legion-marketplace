@@ -19,7 +19,6 @@ from legion.services.dispatch import Request
 def test_task_key_validates_milestone_and_number(key: str, valid: bool) -> None:
     inputs = {
         "id": "review",
-        "mode": "review",
         "repo": "repo",
         "brief": "repo/.legion/temp/brief.md",
         "report": "repo/.legion/temp/report.md",
@@ -36,18 +35,23 @@ def test_task_key_validates_milestone_and_number(key: str, valid: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("changes", "error"),
+    ("changes", "mode", "error"),
     [
-        ({}, None),
-        ({"mode": "build", "commit": None}, "build dispatches require worktree"),
-        ({"commit": None}, "review dispatches require commit"),
-        ({"resume": "prior"}, "resuming a review requires worktree"),
+        ({}, "review", None),
+        ({"worktree": "work"}, "review", None),
+        ({"worktree": "work", "commit": None}, "build", None),
+        ({"commit": None}, "build", None),
+        ({"repo": None, "commit": None}, "build", None),
+        ({"repo": None}, None, "require repo"),
+        ({"repo": None, "commit": None, "worktree": "work"}, None, "require repo"),
+        ({"repo": None, "commit": None, "task_key": "20261217-094500-c3d4/2"}, None, "require repo"),
+        ({"mode": "build"}, None, "Extra inputs"),
+        ({"resume": "prior"}, None, "resuming a review requires worktree"),
     ],
 )
-def test_omitting_worktree_requires_a_fresh_review_at_a_commit(changes: dict[str, Any], error: str | None) -> None:
+def test_dispatch_checkout_inputs(changes: dict[str, Any], mode: str | None, error: str | None) -> None:
     inputs = {
         "id": "review",
-        "mode": "review",
         "repo": "repo",
         "brief": "repo/.legion/temp/brief.md",
         "report": "repo/.legion/temp/report.md",
@@ -57,7 +61,7 @@ def test_omitting_worktree_requires_a_fresh_review_at_a_commit(changes: dict[str
         **changes,
     }
     if error is None:
-        assert Request.model_validate(inputs).worktree is None
+        assert Request.model_validate(inputs).mode == mode
     else:
         with pytest.raises(ValidationError, match=error):
             Request.model_validate(inputs)

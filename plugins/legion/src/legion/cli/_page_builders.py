@@ -37,25 +37,36 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
     return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, command=command, color=color)
 
 
-def open_channels(stores: Stores, command: str, color: bool) -> None:
+def open_channels(stores: Stores, command: str, color: bool, *, channel_id: str | None = None) -> None:
     from legion.cli._channel_page import ChannelPage
     from legion.cli._channels_page import ChannelsPage
     from legion.cli._connect_page import ConnectPage
     from legion.cli._key_page import KeyPage
     from legion.cli._menu_item_page import MenuItemPage
+    from legion.cli._page_helpers import show_problem
     from legion.cli._repository_prompt import RepositoryPrompt
     from legion.cli._topic_page import TopicPage
     from legion.host._channel_client import ChannelClient
     from legion.host._post_client import PostClient, post_http
+    from legion.services.post.letters import PostError
 
     with post_http(10) as http:
         client = ChannelClient(PostClient(http, stores.home))
         key = KeyPage(client, color=color)
         topic = TopicPage(client, stores.guardians, RepositoryPrompt(stores.home, color=color), color=color)
+        channel = ChannelPage(client, stores.guardians, topic, MenuItemPage(client, color=color), key, color=color)
+        if channel_id is not None:
+            try:
+                message = channel.show(channel_id)
+            except PostError as error:
+                message = str(error)
+            if message:
+                show_problem("Channels", message, color=color)
+            return
         ChannelsPage(
             client,
             stores.guardians,
-            ChannelPage(client, stores.guardians, topic, MenuItemPage(client, color=color), key, color=color),
+            channel,
             topic,
             ConnectPage(client, key, topic, color=color),
             partial(_other_channels, stores, command),

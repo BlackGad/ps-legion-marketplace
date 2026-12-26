@@ -4,6 +4,7 @@ from functools import partial
 
 import click
 
+from legion.cli._page_builders import open_channels
 from legion.cli._status_commands import service_register_question
 from legion.reports._status_view import issue_action, status_groups, status_title
 from legion.reports._status import StatusReport
@@ -57,6 +58,9 @@ class StatusPage:
         return Page(View([Section(status_title(report))]), groups, color=self.color)
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
+        if issue.code == IssueCode.CHANNEL_CONNECTION:
+            open_channels(self.report.stores, self.report.command, self.color, channel_id=issue.item)
+            return identity
         if issue.fix is None or issue.fix.command is None:
             details: Future[View] = Future()
             details.set_result(View([Lines([Cell(issue.message, role="danger")])]))
