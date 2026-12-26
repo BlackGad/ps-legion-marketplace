@@ -1831,7 +1831,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     change_guest_selector(dispatch, "codex-g", "container:replacement")
     with pytest.raises(DispatchError) as refused:
         dispatch.admit("changed", resume="empty", **options)
-    assert str(refused.value) == "cannot resume empty; use a settled dispatch with a session on the same account, worker and worktree"
+    assert str(refused.value) == "cannot resume empty; use a settled dispatch with a session on the same account, worker and worktree; omit worktree for a folder Legion made"
     assert containers.calls() == calls
     for id in ("review", "again", "empty"):
         close_run(Stores(dispatch.home), id, fixture_caller(dispatch.home))
