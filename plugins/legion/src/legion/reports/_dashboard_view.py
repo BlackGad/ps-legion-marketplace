@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from legion.console import Cell, Lines, Piece, Problem, View
+from legion.console import Cell, Lines, ListPiece, Piece, Problem, View
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
@@ -10,6 +10,7 @@ from legion.console._widget_book import WidgetBook
 from legion.reports._dashboard_roadmap import backlog_box, roadmap_boxes
 from legion.reports._dashboard_work import NO_PROJECT, Work, WorkCells, count, heading
 from legion.reports._inbox_view import count_text
+from legion.reports._name_cells import activity_cell
 from legion.services.dashboard._models import Dashboard, DashboardGuardian, DashboardLetter, DashboardProblem, DashboardProject, DashboardRun
 from legion.services.dispatch._run_state import UNDER_WORK
 from legion.services.sessions._session import activity_text
@@ -85,11 +86,17 @@ def _closing(item: Work) -> bool:
     return isinstance(item, DashboardRun) and item.state not in UNDER_WORK
 
 
+def _under_work(cells: WorkCells, group: Group, items: list[Work]) -> bool | None:
+    if isinstance(group, DashboardProject):
+        return group.under_work
+    return any(item.state in UNDER_WORK if isinstance(item, DashboardRun) else activity_cell(item.last_activity, cells.data.read_at).role == "recent" for item in items)
+
+
 def _all(cells: WorkCells, by: str) -> View:
     data = cells.data
     inbox = _inbox(cells, data.letters, "Inbox")
     letters = str(len(data.letters)) if data.letters is not None else "Not known"
-    needs = BoxRow(Cell(letters, role="owner" if data.letters else "muted"), notes=[Cell("needs you", role="muted")])
+    needs = BoxRow(Cell(letters, role="owner" if data.letters else "strong"), notes=[Cell("needs you", role="muted")])
     counters = [Box("needs", Cell(), [needs], detail=inbox.detail, attention=bool(data.letters))]
     categories = {
         "running": [item for item in cells.work if isinstance(item, DashboardRun) and item.state in UNDER_WORK],
@@ -98,7 +105,7 @@ def _all(cells: WorkCells, by: str) -> View:
     }
     for label, items in categories.items():
         box = _work_box(cells, label, Cell(label, role="id"), items)
-        counters.append(Box(label, Cell(), [BoxRow(Cell(str(len(items)) if data.known or items else "Not known"), notes=[Cell(label, role="muted")])], detail=box.detail))
+        counters.append(Box(label, Cell(), [BoxRow(Cell(str(len(items)) if data.known or items else "Not known", role="strong"), notes=[Cell(label, role="muted")])], detail=box.detail))
     groups: Iterable[Group] = data.projects if by == "project" else data.guardians
     boxes = []
     quiet = []
@@ -109,8 +116,6 @@ def _all(cells: WorkCells, by: str) -> View:
             continue
         project = isinstance(group, DashboardProject)
         intro = [Cell(heading(group), role="muted")] if project and heading(group) else []
-        if project and group.under_work:
-            intro.append(Cell("Under work", role="running"))
         badge = Cell(count(len(letters), "letter"), role="owner") if letters else Cell()
         key = _id(group)
         boxes.append(_work_box(cells, f"card:{key}", Cell(group.name, role="id" if project else "guardian"), items, badge=badge, intro=intro, target=key))
@@ -171,14 +176,12 @@ def _focus(cells: WorkCells, group: Group) -> View:
     project = isinstance(group, DashboardProject)
     status = count_text(len(letters)) if letters else "Inbox · Not known" if letters is None else ""
     title = Cell(group.name, role="id" if project else "guardian")
-    heading_lines = [Cell(parts=[title, Cell(f"  ·  {status}", role="owner")])] if status else [title]
+    heading_rows = [[title, Cell(status, role="owner")]]
     inbox = _inbox(cells, letters, "Inbox" if project else "Needs you", group.name, project=project)
     problems = _problems(cells, (problem for problem in data.problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
     if project:
         if heading(group):
-            heading_lines.append(Cell(heading(group), role="muted"))
-        work = "Under work" if group.under_work else "Not known" if group.under_work is None else "Quiet"
-        heading_lines.append(Cell(work, role="running" if group.under_work else "muted"))
+            heading_rows.append([Cell(heading(group), role="muted"), Cell()])
         left = [_work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else "")), inbox]
         details = data.project
         right = [*roadmap_boxes(details), backlog_box(group, details)] if details and details.id == group.id else []
@@ -188,7 +191,7 @@ def _focus(cells: WorkCells, group: Group) -> View:
         projects = [item for item in data.projects if any(cells.in_project(work, item) for work in items)]
         closing = sum(_closing(item) for item in items)
         summary = f"{len(items) - closing} running or open · {closing} to close · {count(len(projects), 'project')}"
-        heading_lines.append(Cell(summary if items or data.known else "Not known", role="muted"))
+        heading_rows.append([Cell(summary if items or data.known else "Not known", role="muted"), Cell()])
         left = []
         for item in [*projects, None]:
             group_items = [work for work in items if cells.in_project(work, item)]
@@ -196,7 +199,7 @@ def _focus(cells: WorkCells, group: Group) -> View:
                 intro = [Cell(heading(item), role="muted")] if item and heading(item) else []
                 left.append(_work_box(cells, f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), group_items, intro=intro, hide_guardian=True))
         right = [inbox, _account_box(cells, items)]
-    return View([Lines(heading_lines), *problems, BoxGrid([left, right] if left and right else [left or right])])
+    return View([ListPiece([], heading_rows, right_state=True), *problems, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50)])
 
 
 def dashboard_view(data: Dashboard, *, by: str) -> View:
@@ -209,12 +212,12 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 
 def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
-    entries = [PageEntry("all", Cell("All work", role="title"), Cell(str(len(cells.work)) if data.known or cells.work else "Not known", role="running"))]
+    entries = [PageEntry("all", Cell("All work"), Cell(str(len(cells.work)) if data.known or cells.work else "Not known", role="muted"))]
     groups: dict[str, Group] = {}
     sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
     for label, group_list in sections.items():
         if group_list:
-            entries.append(PageEntry("", Cell(label, role="muted")))
+            entries.extend([PageEntry("", Cell()), PageEntry("", Cell(label, role="muted"))])
         for group in group_list:
             items, letters = _work(cells, group), _mail(data.letters, group)
             key = _id(group)
@@ -222,8 +225,10 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
             groups[key] = group
             quiet = not items and not letters and data.known
             amount = str(len(items)) if items or data.known else "Not known"
-            badge = Cell(f"{amount} · {count(len(letters), 'letter')}", role="owner") if letters else Cell(amount, role="running") if not quiet else Cell()
-            entries.append(PageEntry(key, Cell(group.name, role="muted" if quiet else "id" if project else "guardian"), badge, quiet, group.id if project else ""))
+            active = _under_work(cells, group, items)
+            muted = data.known and not active and not letters and not any(_closing(item) for item in items)
+            badge = Cell(amount, role="owner" if letters else "running" if active else "muted") if not quiet else Cell()
+            entries.append(PageEntry(key, Cell(group.name, role="muted" if muted else None), badge, quiet, group.id if project else ""))
 
     def view(selected: str) -> View:
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")

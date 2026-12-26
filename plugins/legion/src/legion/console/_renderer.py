@@ -32,7 +32,12 @@ _STANDARD_THEME = Theme(_style.COLORS_16, inherit=False)
 # Rich caches a style's first ANSI encoding, so each palette needs its own colours.
 _PALETTE_THEME = Theme(
     {
-        role: Style(color=style.color.downgrade(ColorSystem.EIGHT_BIT), bold=style.bold, italic=style.italic) if style.color else style
+        role: Style(
+            color=style.color.downgrade(ColorSystem.EIGHT_BIT) if style.color else None,
+            bgcolor=style.bgcolor.downgrade(ColorSystem.EIGHT_BIT) if style.bgcolor else None,
+            bold=style.bold,
+            italic=style.italic,
+        )
         for role, style in ((role, Style.parse(value)) for role, value in _style.COLORS.items())
     }
 )
@@ -64,9 +69,13 @@ def _text(value: str, style: str = "") -> Text:
     return Text("".join(char for char in value if category(char) not in {"Cc", "Cf"}), style=style)
 
 
-def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool = True) -> Text:
+def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool = True, width: int | None = None) -> Text:
     if (tight and cell.hide_when_tight) or (not bars and cell.hide_without_bar):
         return Text()
+    if cell.progress is not None:
+        length = width if width is not None else 20
+        filled = int(length * cell.progress)
+        return Text().append("━" * filled, cell.role).append("━" * (length - filled), _style.BORDER)
     value = cell.text
     if tight and cell.role == "title" and cell_len(value) > _style.COMPACT_TITLE_WIDTH:
         value = set_cell_size(value, _style.COMPACT_TITLE_WIDTH - 1).rstrip() + _style.ELLIPSIS
@@ -239,6 +248,9 @@ class Renderer:
     def screen_lines(self, view: View) -> list[Text]:
         return self._draw_view(view, self._console(StringIO(), screen=True))
 
+    def screen_cell(self, cell: Cell) -> Text:
+        return _cell_text(cell, self._console(StringIO(), screen=True))
+
     def screen_text(self, lines: list[Text]) -> str:
         output = StringIO()
         self._console(output, screen=True).print(Text("\n").join(_screen_line(line) for line in lines), soft_wrap=True)
@@ -354,7 +366,7 @@ class Renderer:
                 lines.extend(self._wrap(_text(piece.message, "danger"), console))
                 lines.extend(self._wrap(_text("Fix: ", _style.NOTE).append(_text(piece.fix, "running")), console))
             elif isinstance(piece, BoxGrid):
-                lines.extend(draw_grid(piece, self.width or 100, self.layout_width or self.width or 100, self.selected, lambda cell: _cell_text(cell, console), console))
+                lines.extend(draw_grid(piece, self.width or 100, self.layout_width or self.width or 100, self.selected, lambda cell, width: _cell_text(cell, console, width=width), console))
             else:
                 lines.extend(self._draw_table(piece, console))
             previous = piece
@@ -433,7 +445,7 @@ class Renderer:
 
     def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
         if piece.lines:
-            return [line for value in piece.lines for line in self._wrap(_cell_text(value, console) if isinstance(value, Cell) else _text(value), console)]
+            return [line for value in piece.lines for line in self._wrap(_cell_text(value, console, width=self.width) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:

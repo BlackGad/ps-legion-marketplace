@@ -61,6 +61,9 @@ COLORS = {
     "empty": "#F06474",
     "danger": "#F06474",
     "tool": "",
+    "strong": "bold #E8EEF6",
+    "box_title": "bold #A9B6C6",
+    "selected": "bold on #142334",
 }
 
 COLORS_16 = {
@@ -86,6 +89,9 @@ COLORS_16 = {
     "empty": "bright_red",
     "danger": "bright_red",
     "tool": "",
+    "strong": "bold bright_white",
+    "box_title": "bold white",
+    "selected": "bold reverse",
 }
 
 HTML_WIDTH = 100

@@ -17,3 +17,4 @@ class BoxRow:
     id: str = ""
     detail: View | None = None
     context: str = ""
+    compact_value: Cell | None = None

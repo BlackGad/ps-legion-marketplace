@@ -36,8 +36,7 @@ def heading(project: DashboardProject) -> str:
 
 
 def progress(done: int, total: int, role: CellRole = "done") -> Cell:
-    filled = min(20, 20 * done // total) if total else 0
-    return Cell(parts=[Cell("━" * filled, role=role), Cell("━" * (20 - filled), role="line")])
+    return Cell(role=role, progress=min(1.0, done / total) if total else 0.0)
 
 
 def duration(run: DashboardRun, now: datetime) -> int:
@@ -58,6 +57,16 @@ def run_label(run: DashboardRun) -> Cell:
 def state(run: DashboardRun, now: datetime) -> Cell:
     label = run_label(run)
     return replace(label, text=f"{label.text} {duration(run, now)} min") if run.state == "running" else label
+
+
+def _short_state(item: Work, status: Cell) -> Cell:
+    if isinstance(item, DashboardConversation):
+        return replace(status, text=status.text.removeprefix("active "))
+    if item.state == "running":
+        return replace(status, text=status.text.removeprefix(run_label(item).text + " "))
+    if item.ended:
+        return Cell("not closed", role="low")
+    return status
 
 
 def plain_label(label: Cell) -> str:
@@ -105,7 +114,7 @@ def task_rows(data: Dashboard, run: DashboardRun) -> list[Cell]:
     label = f"task {position} of {len(tasks)}" if position else f"Task {task_id} not found"
     return [
         Cell(f"{milestone.title} · {label}", role="id"),
-        *(Cell(f"{'❯' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}") for task in tasks),
+        *(Cell(f"{'•' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}") for task in tasks),
     ]
 
 
@@ -135,7 +144,7 @@ class WorkCells:
         status = state(item, self.data.read_at) if run else activity_cell(item.last_activity, self.data.read_at)
         mark = "review" if run and item.review else "running" if run else "bullet"
         mark_role = ("review" if item.review else "running") if run else status.role
-        label = Cell(parts=[Cell(mark=mark, role=mark_role), Cell(" "), Cell(title, role="title")])
+        label = Cell(parts=[Cell(mark=mark, role=mark_role), Cell(" "), Cell(title, role="strong")])
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
         meta = [] if hide_guardian else [guardian]
@@ -154,12 +163,13 @@ class WorkCells:
             f"{'run' if run else 'chat'}:{item.id}",
             self.detail(item, title, status, guardian, account) if details else None,
             project.id if details and run and item.task_key and project else "",
+            compact_value=_short_state(item, status),
         )
 
     def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell) -> View:
         now = self.data.read_at
         run = isinstance(item, DashboardRun)
-        lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="id"), status]
+        lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="strong"), status]
         facts = {"Guardian": guardian, "Account": account if item.account else Cell("Not known", role="muted")}
         if not run:
             facts["Last activity"] = Cell(activity_text(item.last_activity, now, clock=True))

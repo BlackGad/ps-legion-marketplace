@@ -152,7 +152,7 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "Waiting 2 days" in panels["Inbox"]
     assert "2 open items" in panels["Backlog"]
     assert panels["Backlog"].index("Coupons") < panels["Backlog"].index("Gift cards")
-    assert "Goal · 0 of 1 milestones done" in panels["Payment"]
+    assert re.search(r"^Goal +0 of 1 milestones done$", panels["Payment"], re.MULTILINE)
     details = reading.data.project
     assert details is not None
     assert details.backlog == 2
@@ -173,6 +173,67 @@ def test_widget_borders_fit_long_and_wide_text(place: DashboardHome) -> None:
         assert all(cell_len(line) <= width for line in text.splitlines())
         assert text.count("╭") == text.count("╮") == text.count("╰") == text.count("╯")
         assert "會議🐈👩💻" in text
+
+
+def test_dashboard_html_keeps_work_titles_bright_inside_borders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    source = report(drawn_home(tmp_path), project=tmp_path / "shop")
+    page = Renderer(width=104, color=True).html(source.view(source.read()))
+    title = re.search(r'<span class="(\w+)">Build the card form</span>', page)
+    assert title is not None
+    style = re.search(rf"\.{title[1]} \{{([^}}]+)\}}", page)
+    assert style is not None
+    assert "#e8eef6" in style[1]
+    assert "font-weight: bold" in style[1]
+
+
+def test_live_dashboard_panel_covers_the_board_and_right_reaches_the_goal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = drawn_home(tmp_path)
+    write_tasks(tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Prices", "done", None)])
+    page = DashboardPage(report(place), color=False, interval=30)
+    with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> list[str]:
+            return shown(screen.getvalue(), 104, 34)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(current()), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Build the card form")
+                pipe.send_text("\x1b[B\r")
+                see("Payment ─")
+                pipe.send_text("\x1b[C")
+                see("❯ ■ Build the card form")
+                before = current()
+                assert "\n".join(before).count("❯") == 1
+                pipe.send_text("\r")
+                see("Given to codex-a")
+                opened = current()
+                edge = next(line.index("┃") for line in opened if "┃" in line)
+                assert [line[:edge].replace("❯", " ").rstrip() for line in before[:-2]] == [line[:edge].rstrip() for line in opened[:-2]]
+                pipe.send_text("\x1b")
+                see("❯ ■ Build the card form")
+                pipe.send_text("\x1b[C\r")
+                see("milestones done")
+                pipe.send_text("\x1b")
+                see("❯ 1 Prices")
+                pipe.send_text("\x1b[D")
+                see("❯ ■ Build the card form")
+                pipe.send_text("\x1b[B")
+                see("❯ ⬡ Check the login fix")
+                pipe.send_text("\x1b[C\x1b[B")
+                see("❯ Next milestones")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
 
 
 def test_taken_letter_names_the_guardian(place: DashboardHome) -> None:
@@ -255,13 +316,13 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
                 pipe.send_text("\x1b[6~" * 4)
                 see("❯ River")
                 pipe.send_text("\x1b[A\r")
-                see("❯ shop-39")
                 see("╭─ ❯ Now")
+                see("  shop-39")
                 pipe.send_text("\x1b[C\r")
                 see("Given to codex-a")
                 see("會議🐈??")
                 pipe.send_text("\x1b")
-                see("╭─ Now")
+                see("❯ ■")
                 pipe.send_text("\x1b")
                 see("❯ All work")
             finally:
@@ -754,7 +815,7 @@ def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: Dashboar
     assert "╭─ river" in drawn(report(place, by="guardian"))
     text = drawn(report(place))
     assert "╭─ shop" in text
-    assert "Under work" in text
+    assert "Under work" not in text
     assert "shop · Folder has no .legion" in text
 
 
@@ -876,7 +937,7 @@ def test_the_command_prints_the_dashboard_of_a_home(tmp_path: Path) -> None:
 
     text = legion("--width", "72")
     assert "╭─ shop" in text
-    assert "Under work" in text
+    assert "Under work" not in text
     assert "River" in text
     assert "Not available, the Legion service is stopped" in text
     # The watching process of this run is the test, which lives.

@@ -107,18 +107,18 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
  [↑↓] Move   [Esc] Close
 ```
 
-Every widget opens its details in the same place. They hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
+Every widget opens its details in the same place. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
 
 ### Keys
 
 | Key | What it does |
 | --- | --- |
-| Arrows | Up and Down move through the current list, widgets or rows. Right moves into the widgets or rows. Left moves back |
+| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details |
 | Esc | Close the details, then go back to All work, then leave the page |
 | Page Up, Page Down | Scroll what is longer than the window |
 
-The chosen widget has a bright border and a pointer. A new reading keeps the entry, widget, open details and scroll position. If an entry or row is gone, the page says so and closes its details.
+The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position. If an entry or row is gone, the page says so and closes its details.
 
 ### Width
 
@@ -126,9 +126,9 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Rules of the content
 
-- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. The intention stands below its run. A run without a title shows its ID.
+- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. A work row uses up to three lines. Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
 - A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
-- In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet ones are grey.
+- In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a letter needs the owner, cyan while the group is under work, or grey otherwise.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - The current goal and milestone are the first active one, or else the first waiting one. The takeover brief takes the first that is either, so the two can differ.
 - The backlog follows the owner's order, then come the other items by ID.

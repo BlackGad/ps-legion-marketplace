@@ -9,7 +9,7 @@ from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 
-type DrawCell = Callable[[Cell], Text]
+type DrawCell = Callable[[Cell, int], Text]
 
 
 def fitted(line: Text, width: int) -> Text:
@@ -20,33 +20,35 @@ def fitted(line: Text, width: int) -> Text:
 
 
 def padded(line: Text, width: int) -> Text:
-    line = line.copy()
-    line.append(" " * max(0, width - line.cell_len))
-    return line
+    return Text().append(line).append(" " * max(0, width - line.cell_len))
 
 
-def split_line(label: Text, value: Text, width: int, console: Console) -> list[Text]:
+def right_aligned(label: Text, value: Text, width: int) -> Text:
     if not value.plain:
-        return list(label.wrap(console, width, overflow="fold"))
+        return fitted(label, width)
+    value = fitted(value, max(1, width - 2))
     room = width - value.cell_len
-    if room > 2 and label.cell_len < room:
-        return [padded(label, room).append(value)]
-    return [*label.wrap(console, width, overflow="fold"), *value.wrap(console, width, overflow="fold")]
+    return padded(fitted(label, room - 1), room).append(value)
 
 
 def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
     if width < 8:
         cells = [box.title, box.badge, *box.intro, *(cell for row in box.rows for cell in [row.label, row.value, *row.notes])]
-        return [line for cell in cells if (text := draw(cell)).plain for line in text.wrap(console, width, overflow="fold")]
+        return [fitted(text, width) for cell in cells if (text := draw(cell, width)).plain]
     inner = width - 4
     active = bool(selected) and (selected == box.id or selected.startswith(f"{box.id}/"))
     role = "hint" if active else "owner" if box.attention else _style.BORDER
-    title = draw(box.title)
+    title = draw(box.title, inner)
+    title.stylize("box_title")
+    if active:
+        title.stylize("hint")
     if active and selected == box.id:
-        title = Text(_style.POINTER, _style.POINTER_ROLE).append(title)
-    badge = fitted(draw(box.badge), inner // 2)
+        title = Text().append(_style.POINTER, _style.POINTER_ROLE).append(title)
+    badge = fitted(draw(box.badge, inner), inner // 2)
+    if box.badge.role is None:
+        badge.stylize("box_title")
     title = fitted(title, width - (8 + badge.cell_len if badge.plain else 5))
-    top = Text(_style.DANGER_TOP[0], role)
+    top = Text().append(_style.DANGER_TOP[0], role)
     if title.plain:
         top.append(_style.RULE + " ", role).append(title).append(" ")
     gap = width - top.cell_len - 1 - (badge.cell_len + 3 if badge.plain else 0)
@@ -54,32 +56,44 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     if badge.plain:
         top.append(" ").append(badge).append(" " + _style.RULE, role)
     top.append(_style.DANGER_TOP[1], role)
-    body = [line for cell in box.intro for line in draw(cell).wrap(console, inner, overflow="fold")]
+    body = [line for cell in box.intro for line in draw(cell, inner).wrap(console, inner, overflow="fold")]
     if box.intro and box.rows:
         body.append(Text())
     for index, row in enumerate(box.rows):
         if index and box.separate:
             body.append(Text())
-        label = draw(row.label)
+        label = draw(row.label, inner)
+        if box.attention:
+            label.stylize("bold")
         if row.id and selected == f"{box.id}/{row.id}":
-            label = Text(_style.POINTER, _style.POINTER_ROLE).append(label)
-        body.extend(split_line(label, draw(row.value), inner, console))
-        body.extend(line for note in row.notes for line in draw(note).wrap(console, inner, overflow="fold"))
+            label = Text().append(_style.POINTER, _style.POINTER_ROLE).append(label)
+        value = row.compact_value if inner < 40 and row.compact_value is not None else row.value
+        body.append(right_aligned(label, draw(value, inner), inner))
+        for note in row.notes:
+            text = draw(note, inner)
+            body.extend([fitted(text, inner)] if row.compact_value is not None else text.wrap(console, inner, overflow="fold"))
     lines = [top]
     for line in body:
-        lines.append(Text(_style.VERTICAL, role).append(" ").append(padded(line, inner)).append(" ").append(_style.VERTICAL, role))
+        lines.append(Text().append(_style.VERTICAL, role).append(" ").append(padded(line, inner)).append(" ").append(_style.VERTICAL, role))
     lines.append(Text(_style.DANGER_BOTTOM[0] + _style.RULE * (width - 2) + _style.DANGER_BOTTOM[1], role))
     return lines
 
 
+def grid_columns(grid: BoxGrid, width: int, layout_width: int) -> list[list[Box]]:
+    if layout_width < grid.minimum_width or width < 16 * len(grid.columns):
+        return [[box for column in grid.columns for box in column]]
+    return grid.columns
+
+
 def draw_grid(grid: BoxGrid, width: int, layout_width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
-    columns = grid.columns
-    if layout_width < grid.minimum_width or width < 16 * len(columns):
-        columns = [[box for column in columns for box in column]]
+    columns = grid_columns(grid, width, layout_width)
     if not columns:
         return []
     base, extra = divmod(width - 2 * (len(columns) - 1), len(columns))
     widths = [base + int(index < extra) for index in range(len(columns))]
+    if len(columns) == 2 and grid.left_percent != 50:
+        left = (width - 2) * grid.left_percent // 100
+        widths = [left, width - 2 - left]
     lanes: list[list[Text]] = []
     for column, available in zip(columns, widths, strict=True):
         lane: list[Text] = []

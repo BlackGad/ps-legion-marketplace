@@ -30,16 +30,17 @@ def _goal_detail(details: ProjectDetails, goal: Goal, current: Milestone | None,
     done = [*details.done_milestones, *(item.title for item in goal.milestones or [] if item.status == "done")]
     later = _later(goal, current)
     total = len(done) + len(later) + int(current is not None)
-    label = "Goal · Earlier milestones · Not known" if details.history_problems else f"Goal · {len(done)} of {total} milestones done"
-    lines: list[Cell | str] = [Cell(label, role="muted"), Cell(goal.title, role="id"), ""]
+    label = "Earlier milestones · Not known" if details.history_problems else f"{len(done)} of {total} milestones done"
+    heading = ListPiece([], [[Cell("Goal", role="muted"), Cell(label, role="muted")], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
+    lines: list[Cell | str] = []
     if not details.history_problems:
         lines.extend([progress(len(done), total), ""])
     if details.done_milestones or details.history_problems:
         lines.append(Cell("Earlier milestones are found by the goal’s title.", role="muted"))
     lines.extend(Cell(problem, role="low") for problem in details.history_problems)
-    timeline = [[Cell(f"●  {name}"), _status("done")] for name in done]
+    timeline = [[Cell(parts=[Cell("●  ", role="done"), Cell(name, role="strong")]), _status("done")] for name in done]
     if current is not None:
-        timeline.append([Cell(f"◉  {current.title}", role="running"), Cell(_task_count(current), role="running")])
+        timeline.append([Cell(parts=[Cell("◉  ", role="running"), Cell(current.title, role="strong")]), Cell(_task_count(current), role="running")])
         timeline.extend([Cell(f"│  {row.label.text}"), row.value] for row in _tasks(current))
     for index, item in enumerate(later):
         status = ("later" if index else "next") if item.status == "planned" else item.status
@@ -51,7 +52,7 @@ def _goal_detail(details: ProjectDetails, goal: Goal, current: Milestone | None,
             for milestone in other.milestones or []:
                 other_goals.append(Cell(f"  {milestone.title} · {milestone.status}"))
                 other_goals.extend(Cell(parts=[Cell(f"    {row.label.text} · "), row.value]) for row in _tasks(milestone))
-    return View([Lines(lines), ListPiece([], timeline, right_state=True), Lines(other_goals)])
+    return View([heading, Lines(lines), ListPiece([], timeline, right_state=True), Lines(other_goals)])
 
 
 def roadmap_boxes(details: ProjectDetails) -> list[Box]:
