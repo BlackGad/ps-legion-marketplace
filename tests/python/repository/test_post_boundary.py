@@ -30,29 +30,29 @@ def test_post_and_its_host_have_no_provider_names() -> None:
 def test_post_imports_use_public_modules() -> None:
     source = REPO / "plugins/legion/src/legion"
     public: dict[str, set[str]] = {}
-    for name in ("letters", "channels", "skill"):
+    for name in ("letters", "channels"):
         tree = ast.parse((source / "services/post" / f"{name}.py").read_text(encoding="utf-8"))
         exports = next(node.value for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets))
         public[f"{POST}.{name}"] = set(ast.literal_eval(exports))
     skills = REPO / "plugins/legion/skills"
-    channel_parts = set(skills.glob("*/channel"))
+    channel_programs = set(skills.glob("*/channel"))
     for descriptor in skills.glob("*/channel.json"):
-        part = json.loads(descriptor.read_text(encoding="utf-8")).get("part")
-        if part:
-            channel_parts.add(descriptor.parent / part)
+        program = json.loads(descriptor.read_text(encoding="utf-8")).get("program")
+        if program:
+            channel_programs.add(descriptor.parent / program)
     violations = []
     for root in (source, skills, REPO / "tests", REPO / "tools"):
         for path in root.rglob("*.py"):
             if path.is_relative_to(source / "services/post"):
                 continue
-            channel_part = any(path.is_relative_to(folder) for folder in channel_parts)
+            channel_program = any(path.is_relative_to(folder) for folder in channel_programs)
             package = ".".join(path.parent.relative_to(source.parent).parts) if path.is_relative_to(source) else ""
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"))):
                 if not isinstance(node, (ast.Import, ast.ImportFrom)):
                     continue
                 for module in imported_modules(node, package):
-                    if channel_part and (module == "legion" or module.startswith("legion.")):
-                        allowed = module == f"{POST}.skill"
+                    if channel_program and (module == "legion" or module.startswith("legion.")):
+                        allowed = False
                     elif module == POST or module.startswith(f"{POST}."):
                         allowed = module in public
                     else:
