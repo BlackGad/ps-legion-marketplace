@@ -134,10 +134,11 @@ class ChannelPipe:
     async def close(self) -> None:
         # Stop buffered writes even if the child stopped reading its input.
         self.input.transport.abort()
-        tasks = [self.reading, *self.calls]
-        for task in tasks:
+        self.reading.cancel()
+        calls = list(self.calls)
+        for task in calls:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(self.reading, return_exceptions=True)
         # Keep the OS pipe draining even after an invalid frame, so wait can reap the child.
         drain = asyncio.create_task(self.discard())
         try:
@@ -149,4 +150,4 @@ class ChannelPipe:
             await self.process.wait()
         finally:
             drain.cancel()
-            await asyncio.gather(drain, return_exceptions=True)
+            await asyncio.gather(drain, *calls, return_exceptions=True)
