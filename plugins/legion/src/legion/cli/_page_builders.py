@@ -31,6 +31,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Channels", partial(open_channels, stores, command, color), partial(_channels_preview, stores.home)),
         StartEntry("Limits", ReportPage("Limits", LimitsReport(stores.home, command=command), color=color).show),
         StartEntry("Status", partial(_open_status, stores.home, status, color), partial(_status_problems, status)),
+        StartEntry("Dashboard", partial(_open_dashboard, stores, color)),
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
         StartEntry("Options", partial(_open_options, stores.home, color)),
     ]
@@ -83,6 +84,14 @@ def _open_status(home: Path, report: StatusReport, color: bool) -> None:
     from legion.cli._status_page import StatusPage
 
     StatusPage(report, partial(run_page_command, home, page="Status"), color=color).show()
+
+
+def _open_dashboard(stores: Stores, color: bool) -> None:
+    from legion.cli._dashboard_command import dashboard_letters
+    from legion.cli._dashboard_page import DashboardPage
+    from legion.reports._dashboard import DashboardReport
+
+    DashboardPage(DashboardReport(stores, partial(dashboard_letters, stores.home)), color=color).show()
 
 
 def _open_inbox(stores: Stores, color: bool) -> None:

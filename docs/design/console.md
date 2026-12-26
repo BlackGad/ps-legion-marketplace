@@ -19,7 +19,7 @@ flowchart LR
     T --> C["Command text"]
     T --> P["Interactive page"]
     V --> H["HTML page"]
-    P -->|Refresh Status| R
+    P -->|Refresh Status or timer on Dashboard| R
 ```
 
 | Form | Who reads it | How to get it |
@@ -39,7 +39,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 ## How a view becomes output
 
 - A report in `reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
-- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
+- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits, Dashboard and Guardians use the same reports from Start. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A wide line runs over the empty columns after it, such as the intention of a run. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
@@ -51,7 +51,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
-**Not built.** The [dashboard](dashboard.md#staying-fresh) will read again by a timer.
+**Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine with a two-second pause after each read. The page cancels the timer when it closes.
 
 ## The pieces
 
@@ -149,7 +149,7 @@ Each interactive page that shows something has a command with the same view:
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
-| Dashboard, **not built** as a page | `legion dashboard` | **Built**, with `--json` and [more forms](dashboard.md#forms) |
+| Dashboard | `legion dashboard` | **Built**, with `--json` and [more forms](dashboard.md#forms) |
 
 The session list includes conversations started in open chats. Their account is blank. Select the session in bare `legion` to continue it on a chosen account.
 
@@ -189,14 +189,14 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
+| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Dashboard, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
-| Dashboard | **Not built.** [What is being worked on](dashboard.md), by Guardian or by project | `V` switches the view. Enter goes to the project |
+| Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | `V` switches the view. Enter opens the project. Esc returns to the chosen row |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
@@ -213,7 +213,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 flowchart LR
     Start --> All[All sessions]
     Start --> New[New session]
-    Start --> Reports["Limits, Status, Inbox"]
+    Start --> Reports["Limits, Status, Dashboard, Inbox"]
     Start --> Options
     Start --> Guardians
     Guardians -->|Enter| Guardian[One Guardian]

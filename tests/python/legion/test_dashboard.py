@@ -6,12 +6,17 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from io import StringIO
 from pathlib import Path
+from threading import Event
+from time import monotonic
+from typing import cast
 
 import pytest
 from app_fakes import make_link
-from cli_runner import run
+from cli_runner import run, terminal
 from dashboard_home import (
     GOAL,
     MILESTONE,
@@ -19,6 +24,7 @@ from dashboard_home import (
     answer,
     drawn_home,
 )
+from legion.cli._dashboard_page import DashboardPage
 from legion.console import Renderer
 from legion.core._home import dispatch_journal, repository_notes_path
 from legion.core import _place
@@ -32,7 +38,11 @@ from legion.services.dashboard._models import Dashboard, DashboardProject
 from legion.services.post.letters import InboxListing, PostError
 from legion.services.sessions._reads import Reads
 from legion.services.takeover.dispatches import dispatch_status
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
 from strategy_fixtures import item, write_json, write_tasks
+from vt_screen import shown
+from waiting import eventually
 
 DESIGN = Path(__file__).parents[3] / "docs/design/dashboard.md"
 VIEWS: tuple[DashboardGroup, ...] = ("guardian", "project")
@@ -127,6 +137,177 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert details is not None
     assert details.backlog == 1
     assert [letter.first_line for letter in details.letters or []] == ["Which card brands do we accept?"]
+
+
+def test_live_dashboard_switches_views_and_returns_to_the_chosen_row(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop", "Open the shop", "Payment")
+    place.project("blog")
+    place.chat("river", "Payment page", shop)
+    place.run("loose", "river", None, "Compare three hosts")
+    backlog = shop / ".legion/state/backlog/20260501-100200-c001.json"
+    write_json(backlog, item(backlog.stem, "Gift cards", "open", origin="owner", reason="later"))
+    calls = []
+
+    def inbox() -> InboxListing:
+        calls.append(True)
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=30)
+    with terminal(monkeypatch, None, columns=90, rows=16) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(pattern: str) -> None:
+            eventually(lambda: re.search(pattern, "\n".join(shown(screen.getvalue(), 90, 16)), re.MULTILINE), pattern, timeout=5)
+
+        def visit() -> None:
+            try:
+                see(r"^❯ shop +Payment page")
+                pipe.send_text("\x1b[B")
+                see(r"^❯ No project +.*Compare three hosts")
+                see(r"Move · \[V\] By project")
+                pipe.send_text("\rV")
+                see(r"^❯ shop +■ Under work")
+                assert len(calls) == 1
+                pipe.send_text("v\r")
+                see(r"^Dashboard / shop ─")
+                see(r"^Now ─")
+                pipe.send_text("\x1b[6~" * 4)
+                see("1 open item")
+                pipe.send_text("\x1b")
+                see(r"^❯ shop +Payment page")
+                pipe.send_text("V\x1b[B\r")
+                see(r"^Dashboard / blog ─")
+                pipe.send_text("\x1b")
+                see(r"^❯ blog +Quiet")
+                see(r"\[V\] By Guardian")
+                eventually(lambda: len(calls) == 5, "a reading at each return", timeout=5)
+            except BaseException:
+                pipe.send_text("\x03")
+                raise
+            pipe.send_text("\x1b")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_shows_the_newest_work_when_work_starts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    page = DashboardPage(DashboardReport(place.stores, place.inbox), color=False, interval=0.05)
+    with terminal(monkeypatch, None, columns=90, rows=16) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(pattern: str) -> None:
+            eventually(lambda: re.search(pattern, "\n".join(shown(screen.getvalue(), 90, 16)), re.MULTILINE), pattern, timeout=5)
+
+        def visit() -> None:
+            try:
+                see(r"^Nothing is running")
+                see(r"^❯ Back")
+                for number in range(9):
+                    place.run(f"run-{number}", "river", shop, f"Task {number}")
+                see(r"^❯ shop +.*Task")
+                see(r"^River ─")
+            except BaseException:
+                pipe.send_text("\x03")
+                raise
+            pipe.send_text("\x1b")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    first = place.chat("river", "Payment page", shop)
+    place.chat("river", "Review notes", shop, minutes=2)
+    place.letter(shop, "A question for you")
+    calls = []
+    unavailable = Event()
+    failed = Event()
+    closing = Event()
+    started = Event()
+    release = Event()
+    finished = Event()
+
+    def inbox() -> InboxListing:
+        calls.append(True)
+        if closing.is_set():
+            started.set()
+            try:
+                assert release.wait(timeout=8)
+            finally:
+                finished.set()
+        if unavailable.is_set():
+            raise PostError("Fixture Inbox unavailable")
+        if failed.is_set():
+            raise OSError("Fixture report failed")
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    try:
+        with terminal(monkeypatch, None, columns=100, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+            pipe = cast(PipeInput, get_app_session().input)
+
+            def current() -> str:
+                return "\n".join(shown(screen.getvalue(), 100, 24))
+
+            def visit() -> None:
+                try:
+                    eventually(lambda: re.search(r"^❯ shop +Payment page", current(), re.MULTILINE), "selected conversation", timeout=5)
+                    output = len(screen.getvalue())
+                    count = len(calls)
+                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads", timeout=5)
+                    # A redraw may write terminal controls, but it does not repaint the row.
+                    assert not re.sub(r"\x1b\[[?0-9;]*[A-Za-z]", "", screen.getvalue()[output:]).strip()
+                    place.stores.sessions.delete(first.id)
+                    eventually(lambda: re.search(r"^❯ shop +Review notes", current(), re.MULTILINE), "neighbour selected", timeout=5)
+                    pipe.send_text("v")
+                    eventually(lambda: "1 letter needs you" in current(), "Inbox count", timeout=5)
+                    unavailable.set()
+                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 letter needs you" not in current(), "partial failure", timeout=5)
+                    assert "Read failed." not in current()
+                    unavailable.clear()
+                    eventually(lambda: "1 letter needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
+                    pipe.send_text("\r")
+                    eventually(lambda: "A question for you" in current(), "project opened", timeout=5)
+                    place.letter(shop, "Another question for you")
+                    eventually(lambda: "Another question for you" in current(), "project refresh", timeout=5)
+                    failed.set()
+                    eventually(lambda: "Read failed." in current(), "whole read failed", timeout=5)
+                    assert "Another question for you" in current()
+                    failed.clear()
+                    eventually(lambda: "Read failed." not in current(), "whole read recovered", timeout=5)
+                    pipe.send_text("\x1b")
+                    eventually(lambda: "Dashboard / by project" in current(), "returned from project", timeout=5)
+                    closing.set()
+                    eventually(started.is_set, "read blocked in Inbox", timeout=5)
+                    pipe.send_text("v")
+                    eventually(lambda: "Dashboard / by Guardian" in current(), "switch during a read", timeout=5)
+                except BaseException:
+                    pipe.send_text("\x03")
+                    raise
+                pipe.send_text("\x1b")
+
+            visiting = driver.submit(visit)
+            with suppress(KeyboardInterrupt):
+                page.show()
+            visiting.result()
+        assert not finished.is_set()
+        count, output = len(calls), len(screen.getvalue())
+    finally:
+        release.set()
+    eventually(finished.is_set, "abandoned read ended", timeout=5)
+    until = monotonic() + 2 * page.interval
+    eventually(lambda: monotonic() >= until, "two timer intervals after close", timeout=5)
+    assert len(calls) == count
+    assert len(screen.getvalue()) == output
 
 
 @pytest.mark.parametrize("empty", ["", "goal"])

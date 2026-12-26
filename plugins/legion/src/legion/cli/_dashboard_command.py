@@ -9,6 +9,15 @@ from legion.cli._report_command import report_options, show_report
 
 if TYPE_CHECKING:
     from legion.reports._dashboard import DashboardGroup
+    from legion.services.post.letters import InboxListing
+
+
+def dashboard_letters(home: Path) -> "InboxListing":
+    from legion.host._post_client import PostClient, post_http
+    from legion.services.post.letters import InboxListing, InboxRequest
+
+    with post_http(2) as http:
+        return PostClient(http, home).inbox(InboxRequest(action="list"), InboxListing)
 
 
 @click.command("dashboard", help="See what is being worked on, by Guardian or by project")
@@ -17,12 +26,9 @@ if TYPE_CHECKING:
 @click.option("--html", "as_html", is_flag=True, help="Print one HTML page.")
 @report_options("Print the dashboard as JSON.")
 def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None, as_html: bool, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.host._post_client import PostClient, post_http
     from legion.reports._dashboard import DashboardReport
-    from legion.services.post.letters import InboxListing, InboxRequest
 
     select_home(context, as_json=as_json)
     stores = command_stores(context)
-    with post_http(2) as http:
-        letters = partial(PostClient(http, stores.home).inbox, InboxRequest(action="list"), InboxListing)
-        show_report(context, DashboardReport(stores, letters, by=by, project=project), as_json, no_color, width, as_html=as_html)
+    letters = partial(dashboard_letters, stores.home)
+    show_report(context, DashboardReport(stores, letters, by=by, project=project), as_json, no_color, width, as_html=as_html)

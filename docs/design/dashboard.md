@@ -4,7 +4,7 @@ The dashboard shows what Legion works on right now, for whom and why. This docum
 
 **Built** means the code does this. **Not built** is approved design. Everything here is built, except where a part says Not built.
 
-**Not built:** the live page inside `legion` with its keys, the timer and the browser. `legion dashboard` prints each view once.
+**Not built:** the live page in a browser. `legion` opens the live terminal page. `legion dashboard` prints each view once.
 
 The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
 
@@ -16,7 +16,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 
 ## Two views of the same facts
 
-Both show every run that is not closed. The drawings show the page inside `legion`. **Not built:** the page, with its pointer `❯`, Back and the keys, where `V` switches the view. The command prints the same rows without them, and its columns are as wide as their values.
+Both show every run that is not closed. The drawings show the page inside `legion`, with its pointer `❯`, Back and keys. `V` switches the view using the current reading and moves the pointer to the first row. The command prints the same rows without the controls, and its columns are as wide as their values.
 
 ### By Guardian
 
@@ -84,7 +84,7 @@ No project ───────────────────────
 
 ### One project
 
-`legion dashboard --project <folder>` shows the page of one project. **Not built:** Enter on a project opens it. Its row from the view by project stands on top. The parts stand in this order, and an empty part is left out.
+Enter on a row with a project opens its live page. A row without a project has no Enter action. Page Up and Page Down scroll through a long project page. Esc returns to the same view and row. `legion dashboard --project <folder>` prints the project once. Its row from the view by project stands on top. The parts stand in this order, and an empty part is left out.
 
 | Part | Shows |
 | --- | --- |
@@ -146,30 +146,30 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-**Not built**, except the last three points below. Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+**Built.** Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended, and at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
     X["Timer"] --> R["Report reads"]
     F["Journal, sessions, roadmaps, Inbox"] --> R
     R --> D["Data"]
-    D -->|shown values changed| V["View"]
+    D --> V["View"]
     V --> T["Terminal renderer"]
     V --> H["HTML renderer"]
     D --> J["JSON"]
 ```
 
-- The report reads in the background, so keys work during a read. Reads do not pile up, and nothing runs when no dashboard is open.
-- Only shown values and time labels are compared. The time of the read itself does not count. After a change the engine draws the whole view again. The pointer stays on the same row by its ID, and the scroll position stays.
+- The report reads in the background, so keys work during a read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running. Only the opening read may show `Loading…`.
+- The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same row ID and the page scrolls as needed to keep it in view. When the row is gone, the pointer moves to a neighbour.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
 - These reads take no lock of Legion and do not wait, except for the letters. The service gets at most two seconds for them. When it lists letters for anyone, it also puts back the letters that a deleted session had taken.
-- If the journal is busy or a file is half written, the report gives the problem. **Not built:** a live page keeps the last data of that part, marked as old, and the next round tries again.
+- If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms
 
 | Form | How to get it |
 | --- | --- |
-| Live page | **Not built.** Dashboard in `legion`, among the Legion views |
+| Live page | Dashboard in `legion`, next to Status among the Legion views |
 | Text, once | `legion dashboard`, with `--by project` for the second view or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
 | JSON, once | The same command with `--json` |
 | One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
@@ -229,7 +229,8 @@ sequenceDiagram
 | No runs and no open conversation | "Nothing is running." The projects stay in the second view |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
 | The service is stopped | The console page works. The Inbox of a project, and one line below the projects, say "Not available, the Legion service is stopped". **Not built:** `--browser` says how to start the service |
-| The journal cannot be read and there is no earlier data | The problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
+| The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
+| The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Back stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | One roadmap is damaged | The problem stands at that project. The rest is shown |
 | A session record, or what a conversation has read, is damaged | The problem stands at its Guardian, and on top in the view by project. A session record that does not tell its Guardian has its problem on top in both. Nothing is called Quiet |

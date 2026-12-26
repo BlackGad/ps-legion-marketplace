@@ -134,6 +134,7 @@ Legion views ──────────────────────�
   Channels    3 connected · 1 message failed
   Limits
   Status      1 problem
+  Dashboard
   Inbox       2 letters need you
   Options
 ───────────────────────────────────────────────────────────────────────
@@ -247,7 +248,7 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Built** as the views of `legion dashboard`. **Not built** as a page. [Its two views](dashboard.md#two-views-of-the-same-facts) are drawn in its own document and use the parts of [a page](#a-page-in-the-terminal).
+**Built.** The live page and `legion dashboard` share the report rows. [The drawings](dashboard.md#two-views-of-the-same-facts) show the pointer and keys for both views.
 
 - Under work is cyan with `■`. Quiet is muted and has no mark.
 - The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.

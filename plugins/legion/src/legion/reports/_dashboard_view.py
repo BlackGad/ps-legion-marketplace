@@ -12,6 +12,7 @@ from legion.console import (
     View,
 )
 from legion.console._cell import CellRole
+from legion.console._list_piece import RowChoice
 from legion.reports._inbox_view import columns, count_text, letter_cells
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
 from legion.reports._strategy_view import goal_list_view
@@ -26,6 +27,8 @@ from legion.services.dashboard._models import (
 from legion.services.dispatch._wait import elapsed_minutes
 
 NO_PROJECT = "No project"
+BY_GUARDIAN = "Dashboard / by Guardian"
+BY_PROJECT = "Dashboard / by project"
 _TOP = ("runs", "sessions", "guardians", "projects")
 _WORDS: dict[str, tuple[str, CellRole]] = {
     "starting": ("Starting", "running"),
@@ -44,7 +47,7 @@ class _Cells:
     def __init__(self, data: Dashboard) -> None:
         self.now = data.read_at
         self.guardians = {guardian.id: guardian.name for guardian in data.guardians}
-        self.projects = {project.path: project.name for project in data.projects}
+        self.projects = {project.path: project for project in data.projects}
         accounts = [*(data.runs or []), *(item for guardian in data.guardians for item in guardian.conversations)]
         self.tools = account_tools(item.tool for item in accounts)
 
@@ -52,7 +55,10 @@ class _Cells:
         return Cell(self.guardians.get(identifier, identifier), role="guardian")
 
     def project(self, path: Path | None) -> Cell:
-        return Cell(self.projects[path], role="id") if path is not None else Cell(NO_PROJECT, role="muted")
+        return Cell(self.projects[path].name, role="id") if path is not None else Cell(NO_PROJECT, role="muted")
+
+    def project_id(self, path: Path | None) -> str | None:
+        return self.projects[path].id if path is not None else None
 
     def account(self, item: DashboardRun | DashboardConversation) -> Cell:
         return account_cell(item.account, item.tool, self.tools.get(item.tool)) if item.account else Cell()
@@ -80,13 +86,18 @@ def _problems(found: Iterable[DashboardProblem]) -> list[Piece]:
 def guardians_view(data: Dashboard) -> View:
     cells = _Cells(data)
     rows: dict[str, list[list[Cell]]] = defaultdict(list)
+    choices: dict[str, dict[int, RowChoice]] = defaultdict(dict)
     for guardian in data.guardians:
         for item in guardian.conversations:
-            rows[guardian.id] += [[cells.project(path), cells.title(item), cells.account(item), activity_cell(item.last_activity, cells.now)] for path in item.projects or [None]]
+            for path in item.projects or [None]:
+                target = cells.project_id(path)
+                choices[guardian.id][len(rows[guardian.id])] = RowChoice(f"conversation:{guardian.id}:{item.id}:{target}", target)
+                rows[guardian.id].append([cells.project(path), cells.title(item), cells.account(item), activity_cell(item.last_activity, cells.now)])
     for run in data.runs or []:
+        choices[run.guardian][len(rows[run.guardian])] = RowChoice(f"run:{run.id}", cells.project_id(run.project))
         rows[run.guardian].append([cells.project(run.project), cells.work(run), cells.account(run), cells.state(run)])
     peers = [row for group in rows.values() for row in group]
-    pieces: list[Piece] = [Section("Dashboard / by Guardian"), *_problems(problem for problem in data.problems if problem.about in _TOP and problem.id is None)]
+    pieces: list[Piece] = [Section(BY_GUARDIAN), *_problems(problem for problem in data.problems if problem.about in _TOP and problem.id is None)]
     if not rows and data.known:
         pieces.append(Lines(["Nothing is running."]))
     quiet = []
@@ -95,7 +106,7 @@ def guardians_view(data: Dashboard) -> View:
         if not rows[guardian.id] and not problems:
             quiet.append(guardian.name)
             continue
-        pieces += [Section(cells.guardian(guardian.id)), ListPiece(["Project", "Work", "Account", "State"], rows[guardian.id], peers=peers), *problems]
+        pieces += [Section(cells.guardian(guardian.id)), ListPiece(["Project", "Work", "Account", "State"], rows[guardian.id], peers=peers, choices=choices[guardian.id]), *problems]
     if quiet:
         pieces.append(Lines([Cell(f"{'Quiet' if data.known else 'Not known'}: {', '.join(quiet)}", role="muted")]))
     return View(pieces)
@@ -119,21 +130,28 @@ def projects_view(data: Dashboard) -> View:
     cells = _Cells(data)
     runs = data.runs or []
     rows = []
+    choices = {}
     for project in data.projects:
+        choices[len(rows)] = RowChoice(f"project:{project.id}", project.id)
         rows.append(_project_row(data, project, cells))
         rows += [[Cell(), cells.work(run, wide=True), Cell(), cells.state(run)] for run in runs if run.project == project.path]
         rows += [[Cell(), Cell(problem.message, role="danger", wide=True)] for problem in data.problems if problem.id == project.id]
     pieces: list[Piece] = [
-        Section("Dashboard / by project"),
+        Section(BY_PROJECT),
         *_problems(problem for problem in data.problems if problem.about in _TOP),
         Section("Projects"),
-        ListPiece([], rows, "No projects yet. A project appears when a Guardian has read its whole context or works on it.", right_state=True),
+        ListPiece([], rows, "No projects yet. A project appears when a Guardian has read its whole context or works on it.", right_state=True, choices=choices),
     ]
     if problem := next((problem for problem in data.problems if problem.about == "letters"), None):
         pieces.append(Lines([Cell(f"Letters: {problem.message}", role="muted")]))
-    if loose := [[cells.work(run, indent="  "), cells.guardian(run.guardian), cells.state(run)] for run in runs if run.project is None]:
-        pieces += [Section(NO_PROJECT), ListPiece([], loose, right_state=True)]
+    if loose := [run for run in runs if run.project is None]:
+        rows = [[cells.work(run, indent="  "), cells.guardian(run.guardian), cells.state(run)] for run in loose]
+        pieces += [Section(NO_PROJECT), ListPiece([], rows, right_state=True, choices={index: RowChoice(f"run:{run.id}") for index, run in enumerate(loose)})]
     return View(pieces)
+
+
+def project_title(name: str) -> str:
+    return f"Dashboard / {name}"
 
 
 def project_view(data: Dashboard, details: ProjectDetails) -> View:
@@ -144,7 +162,7 @@ def project_view(data: Dashboard, details: ProjectDetails) -> View:
     for guardian in data.guardians:
         now += [[cells.title(item), cells.guardian(guardian.id), cells.account(item), activity_cell(item.last_activity, cells.now)] for item in guardian.conversations if project.path in item.projects]
     pieces: list[Piece] = [
-        Section(f"Dashboard / {project.name}"),
+        Section(project_title(project.name)),
         ListPiece([], [_project_row(data, project, cells)], right_state=True),
         *_problems(problem for problem in data.problems if problem.about in _TOP or problem.id == project.id),
     ]
