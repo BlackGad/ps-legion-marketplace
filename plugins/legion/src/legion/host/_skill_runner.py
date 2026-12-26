@@ -166,7 +166,7 @@ class SkillRunner:
             except PostError:
                 await self.work(partial(sender.record, self.channel, entry.id, Result(status="retry")))
                 return
-            result = Result.model_validate(await pipe.call("entry", call.data, paths=call.paths, seconds=120))
+            result = Result.model_validate(await pipe.call("entry", call.data, paths=call.paths))
         if any(secret in value for value in [*result.message_ids, result.topic_id or "", result.reason or ""] for secret in secrets.values()):
             raise ConnectionError
         await self.work(partial(sender.record, self.channel, entry.id, result))
