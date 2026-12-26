@@ -2,7 +2,16 @@ from typing import Literal
 
 from pydantic import BaseModel, computed_field
 
-from legion.services.post._channel_errors import CONNECTING, FAILED, INSTALLING, LOCKED, NO_SAFE, REFUSED, SKILL_MISSING, UNSUPPORTED_MODE
+from legion.services.post._channel_errors import (
+    CONNECTING,
+    FAILED,
+    INSTALLING,
+    LOCKED,
+    NO_SAFE,
+    REFUSED,
+    SKILL_MISSING,
+    UNSUPPORTED_MODE,
+)
 from legion.services.post._topic_data import Channel, Entry, TopicStatus
 
 

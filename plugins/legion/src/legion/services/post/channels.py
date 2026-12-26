@@ -13,7 +13,12 @@ from legion.services.post._channel_errors import (
     problem,
 )
 from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
-from legion.services.post._channel_overview import CHANNEL_STATES, ChannelHealth, ChannelOverview, channel_health
+from legion.services.post._channel_overview import (
+    CHANNEL_STATES,
+    ChannelHealth,
+    ChannelOverview,
+    channel_health,
+)
 from legion.services.post._channels import Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History

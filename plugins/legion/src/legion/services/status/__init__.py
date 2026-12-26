@@ -11,7 +11,12 @@ from legion.services.post.channels import offline_channels
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
 from legion.services.status._legion import legion_status
-from legion.services.status._models import ContainerStatus, IssueCode, ServiceReading, StatusReport
+from legion.services.status._models import (
+    ContainerStatus,
+    IssueCode,
+    ServiceReading,
+    StatusReport,
+)
 from legion.services.status._settings import settings_status
 from legion.services.status._workers import worker_status
 from legion.services.stores import Stores
