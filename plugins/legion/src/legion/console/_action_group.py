@@ -3,8 +3,6 @@ from dataclasses import dataclass, field
 
 from legion.console._action import Action
 from legion.console._cell import Cell
-from legion.console._list_piece import ListPiece
-from legion.console._view import View
 
 
 @dataclass(frozen=True)
@@ -17,5 +15,3 @@ class ActionGroup[T]:
     rule: bool = False
     separate_rows: bool = False
     right_state: bool = False
-    listing: ListPiece | None = None
-    content: View | None = None

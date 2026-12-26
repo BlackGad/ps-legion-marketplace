@@ -1,0 +1,23 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from legion.console._box_row import BoxRow
+from legion.console._cell import Cell
+
+if TYPE_CHECKING:
+    from legion.console._view import View
+
+
+@dataclass(frozen=True)
+class Box:
+    id: str
+    title: Cell
+    rows: list[BoxRow]
+    badge: Cell = field(default_factory=Cell)
+    detail: View | None = None
+    target: str = ""
+    separate: bool = False
+    attention: bool = False
+    intro: list[Cell] = field(default_factory=list)

@@ -303,7 +303,7 @@ class _Reader:
 
 
 def done_milestones(repo: Path, roadmap: GoalList, problems: list[str]) -> list[str]:
-    goal = _in_work(roadmap.goals)
+    goal = in_work(roadmap.goals)
     if not goal:
         return []
     # History keeps the parent title, without its ID.
@@ -407,13 +407,13 @@ def summary(repo: Path) -> StrategySummary:
     return summarize([reader.with_children(head)] if head else [], len(reader.backlog()[0]))
 
 
-def _in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:
+def in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:
     return next((item for status in ("active", "waiting") for item in items if item.status == status), None)
 
 
 def headings(repo: Path) -> StrategyHeadings:
     # The goal and milestone in work, without tasks and backlog. The first active one counts, or else the first waiting one.
     reader = _Reader(repo)
-    goal = _in_work(reader.goals()[0])
-    milestone = _in_work(reader.milestones(goal)[0]) if goal else None
+    goal = in_work(reader.goals()[0])
+    milestone = in_work(reader.milestones(goal)[0]) if goal else None
     return StrategyHeadings(goal.title if goal else None, milestone.title if milestone else None, reader.problems)

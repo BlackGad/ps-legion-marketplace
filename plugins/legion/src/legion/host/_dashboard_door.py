@@ -10,6 +10,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
+from legion.reports._dashboard_work import browser_work
 from legion.reports._report import ReportError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -81,4 +82,5 @@ class DashboardDoor:
             return Response(status_code=404, headers=NO_STORE)
         data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters"}})
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
-        return JSONResponse(answer.model_dump(), headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})
+        display = {"known": reading.data.known, "work": browser_work(reading.data)}
+        return JSONResponse({**answer.model_dump(), "display": display}, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})

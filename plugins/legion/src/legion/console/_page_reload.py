@@ -28,6 +28,7 @@ class PageReload[T]:
         self.pending: Future[T] | None = None
         self.failed = False
         self.elapsed = 0.0
+        self.pause: asyncio.Task[None] | None = None
 
     @property
     def loading(self) -> bool:
@@ -36,6 +37,9 @@ class PageReload[T]:
     def request(self, _event: KeyPressEvent | None = None) -> None:
         if self.load is None or self.pending is not None:
             return
+        if self.pause is not None:
+            self.pause.cancel()
+            self.pause = None
         app = get_app()
         result: Future[T] = Future()
         self.pending = result
@@ -63,12 +67,13 @@ class PageReload[T]:
         result, self.pending = self.pending, None
         self.attempted = True
         self.failed = result.exception() is not None
+        if self.interval is not None:
+            self.pause = app.create_background_task(self._after_pause(max(self.interval, 10 * self.elapsed)))
         if not self.failed:
             self.publish(result.result())
-        if self.interval is not None:
-            app.create_background_task(self._after_pause(max(self.interval, 10 * self.elapsed)))
 
     async def _after_pause(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
+        self.pause = None
         if not get_app().is_done:
             self.request()
