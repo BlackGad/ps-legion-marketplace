@@ -22,4 +22,3 @@ class Cell:
     hide_when_tight: bool = False
     hide_without_bar: bool = False
     word_limit: bool = False
-    wide: bool = False  # In a list it may run over the empty columns after it and does not widen its own.

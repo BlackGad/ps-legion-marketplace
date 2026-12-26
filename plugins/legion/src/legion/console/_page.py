@@ -30,7 +30,6 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.processors import BeforeInput, PasswordProcessor
-from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.validation import ValidationError
 
@@ -41,7 +40,7 @@ from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
-from legion.console._page_keys import PageKeys, caption, page_renderer
+from legion.console._page_keys import PageKeys, caption, page_renderer, run_page
 from legion.console._page_reload import PageReload, start_read
 from legion.console._section import Section
 from legion.console._view import View
@@ -53,13 +52,10 @@ else:
 
 
 class Page[T]:
-    def __init__(self, view: View, groups: Sequence[ActionGroup[T]] = (), *, color: bool = False, alternate: Page[T] | None = None, switch_label: str = "") -> None:
+    def __init__(self, view: View, groups: Sequence[ActionGroup[T]] = (), *, color: bool = False) -> None:
         self.view = view
         self.groups = groups
         self.color = color
-        self.alternate = alternate
-        self.switch_label = switch_label
-        self.flipped = False
         # The lines of the current row below its first one.
         self.lines_below = 0
 
@@ -71,7 +67,6 @@ class Page[T]:
         previews: Mapping[str, Cell] | None = None,
         load_previews: Callable[[Callable[[], None]], None] | None = None,
         reload: Callable[[], Page[T]] | None = None,
-        reload_interval: float | None = None,
         scroll_view: bool = False,
         back: str = "",
     ) -> Callable[[], T | None] | None:
@@ -80,8 +75,7 @@ class Page[T]:
             return None
 
         first_read = not self.groups
-        timed = reload_interval is not None
-        manual = reload is not None and not timed
+        manual = reload is not None
 
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
@@ -89,26 +83,24 @@ class Page[T]:
 
         def publish(updated: Page[T]) -> None:
             nonlocal first_read, at
-            self.view, self.groups, self.alternate = updated.view, updated.groups, updated.alternate
+            self.view, self.groups = updated.view, updated.groups
             previous_order = order
             update_rows()
-            at = self._updated_choice(at, previous_order, order, first_read, timed=timed)
+            at = self._updated_choice(at, previous_order, order, first_read)
             first_read = False
 
-        reading = PageReload(reload, publish, reload_interval, initial=first_read)
+        reading = PageReload(reload, publish, None, initial=first_read)
         refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), reading.request, enter="Refresh")
         closing = [refresh_action, back_action] if manual else [back_action]
         closing_group = ActionGroup(closing, rule=True, separate_rows=True)
-        displayed: Page[T]
         groups: list[ActionGroup[T | None]]
         render_group: Callable[[int, int], list[str]]
         actions: dict[str, Action[T | None]] = {}
         order: list[str] = []
 
         def update_rows() -> None:
-            nonlocal displayed, groups, render_group, actions, order
-            displayed = self.alternate if self.flipped and self.alternate is not None else self
-            groups = [*displayed.groups, closing_group]
+            nonlocal groups, render_group, actions, order
+            groups = [*self.groups, closing_group]
             render_group = self._group_renderer(groups, previews)
             actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
             order = list(actions)
@@ -145,17 +137,9 @@ class Page[T]:
             wrap_lines=False,
         )
 
-        def switch(_event: KeyPressEvent) -> None:
-            nonlocal at
-            self.flipped = not self.flipped
-            update_rows()
-            at = order[0]
-            body.vertical_scroll = 0
-
-        self._bind_view_switch(keys, switch)
         keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
         keys.cancel()
-        intro = self._choice_intro(keys, lambda: displayed.view, scroll_view, lambda: self._read_notice(reading.loading, reading.failed))
+        intro = self._choice_intro(keys, lambda: self.view, scroll_view, lambda: self._read_notice(reading.loading, reading.failed))
         layout = Layout(HSplit([*intro, body, keys.window(self.color)]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
@@ -180,12 +164,6 @@ class Page[T]:
                     event.app.exit(result=action.run)
                     return
 
-    def _bind_view_switch(self, keys: PageKeys, switch: Callable[[KeyPressEvent], None]) -> None:
-        if self.alternate is not None:
-            other_label = self.alternate.switch_label
-            keys.bind("v", "", switch, hint=False)
-            keys.hints.append(lambda: caption("v", Cell(self.switch_label if self.flipped else other_label, role="hint")))
-
     def _choice_intro(self, keys: PageKeys, view: Callable[[], View], scroll: bool, notice: Callable[[], View]) -> list[Window]:
         if not (self.view.pieces or self.view.note):
             return []
@@ -209,19 +187,17 @@ class Page[T]:
         return View([Lines([Cell(parts=cells)])] if cells else [])
 
     @staticmethod
-    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, *, timed: bool) -> str:
+    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool) -> str:
         # Refresh has its own place, outside the ordered issue choices.
-        choices = (new_order[:-1] or [""]) if timed else [*new_order[:-2], ""]
+        choices = [*new_order[:-2], ""]
         # Nobody chose Back while it was the only row.
-        if at == "" and (first_read or (timed and len(order) == 1)):
+        if at == "" and first_read:
             return choices[0]
         return at if at in new_order else choices[min(order.index(at), len(choices) - 1)]
 
     def _group_renderer(self, groups: Sequence[ActionGroup[T | None]], previews: Mapping[str, Cell] | None = None) -> Callable[[int, int], list[str]]:
         def render(index: int, width: int, details: Mapping[str, Cell]) -> list[str]:
             group = groups[index]
-            if group.listing is not None:
-                return page_renderer(width - (3 if group.listing.right_state else 2), self.color).choice_rows(group.listing, [])
             rows = []
             for action in group.actions:
                 row = [action.label, *action.cells]
@@ -252,7 +228,7 @@ class Page[T]:
         surface = _style.selection_background(renderer.screen_colors) if renderer.color else ""
         pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
         for index, group in enumerate(groups):
-            content = group.content or (View([Section(group.heading)]) if group.heading else None)
+            content = View([Section(group.heading)]) if group.heading else None
             if not group.actions and content is None and not group.empty:
                 continue
             if group.rule:
@@ -513,17 +489,7 @@ class Page[T]:
         after_render: Callable[[Application[R]], None] | None = None,
         start: Callable[[], None] | None = None,
     ) -> R:
-        depth = None if self.color else ColorDepth.DEPTH_1_BIT
-        app: Application[R] = Application(
-            layout=layout,
-            key_bindings=keys.bindings,
-            full_screen=True,
-            color_depth=depth,
-            include_default_pygments_style=False,
-            after_render=after_render,
-        )
-        app.ttimeoutlen = 0.1
-        return app.run(pre_run=start)
+        return run_page(layout, keys, color=self.color, after_render=after_render, start=start)
 
 
 def confirm_danger(box: DangerBox, *, color: bool, note: str = "") -> bool:

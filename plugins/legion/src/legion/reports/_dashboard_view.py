@@ -1,184 +1,231 @@
-from collections import defaultdict
 from collections.abc import Iterable
-from pathlib import Path
+from datetime import UTC, datetime
 
-from legion.console import (
-    Cell,
-    Lines,
-    ListPiece,
-    Piece,
-    Problem,
-    Section,
-    View,
-)
-from legion.console._cell import CellRole
-from legion.console._list_piece import RowChoice
-from legion.reports._inbox_view import columns, count_text, letter_cells
-from legion.reports._name_cells import account_cell, account_tools, activity_cell
-from legion.reports._strategy_view import goal_list_view
-from legion.services.dashboard._models import (
-    Dashboard,
-    DashboardConversation,
-    DashboardProblem,
-    DashboardProject,
-    DashboardRun,
-    ProjectDetails,
-)
-from legion.services.dispatch._wait import elapsed_minutes
+from legion.console import Cell, Lines, Piece, Problem, View
+from legion.console._box import Box
+from legion.console._box_grid import BoxGrid
+from legion.console._box_row import BoxRow
+from legion.console._page_entry import PageEntry
+from legion.console._widget_book import WidgetBook
+from legion.reports._dashboard_roadmap import backlog_box, roadmap_boxes
+from legion.reports._dashboard_work import NO_PROJECT, Work, WorkCells, count, heading
+from legion.reports._inbox_view import count_text
+from legion.services.dashboard._models import Dashboard, DashboardGuardian, DashboardLetter, DashboardProblem, DashboardProject, DashboardRun
+from legion.services.dispatch._run_state import UNDER_WORK
+from legion.services.sessions._session import activity_text
 
-NO_PROJECT = "No project"
-BY_GUARDIAN = "Dashboard / by Guardian"
-BY_PROJECT = "Dashboard / by project"
-_TOP = ("runs", "sessions", "guardians", "projects")
-_WORDS: dict[str, tuple[str, CellRole]] = {
-    "starting": ("Starting", "running"),
-    "overdue": ("Overdue", "low"),
-    "not_started": ("Did not start", "low"),
-    "no_watcher": ("No watcher", "low"),
-    "done": ("Done", "done"),
-    "failed": ("Failed", "danger"),
-    "stopped": ("Stopped", "low"),
-    "lost": ("Lost", "danger"),
-}
+type Group = DashboardProject | DashboardGuardian
 
 
-class _Cells:
-    # The cells that the views share, with the names of one reading.
-    def __init__(self, data: Dashboard) -> None:
-        self.now = data.read_at
-        self.guardians = {guardian.id: guardian.name for guardian in data.guardians}
-        self.projects = {project.path: project for project in data.projects}
-        accounts = [*(data.runs or []), *(item for guardian in data.guardians for item in guardian.conversations)]
-        self.tools = account_tools(item.tool for item in accounts)
-
-    def guardian(self, identifier: str) -> Cell:
-        return Cell(self.guardians.get(identifier, identifier), role="guardian")
-
-    def project(self, path: Path | None) -> Cell:
-        return Cell(self.projects[path].name, role="id") if path is not None else Cell(NO_PROJECT, role="muted")
-
-    def project_id(self, path: Path | None) -> str | None:
-        return self.projects[path].id if path is not None else None
-
-    def account(self, item: DashboardRun | DashboardConversation) -> Cell:
-        return account_cell(item.account, item.tool, self.tools.get(item.tool)) if item.account else Cell()
-
-    def title(self, item: DashboardConversation) -> Cell:
-        return Cell(item.title or "Untitled conversation", role="title")
-
-    def work(self, run: DashboardRun, *, indent: str = "", wide: bool = False) -> Cell:
-        mark = "review" if run.review else "running"
-        intent = [Cell(indent + run.intent, wide=True)] if run.intent else []
-        return Cell(parts=[Cell(" ", mark=mark, role=mark), Cell(run.title, role="title")], below=intent, wide=wide)
-
-    def state(self, run: DashboardRun) -> Cell:
-        if run.state == "running":
-            minutes = elapsed_minutes((self.now - run.started).total_seconds()) if run.started else 0
-            return Cell(f"In progress {minutes} min", role="review") if run.review else Cell(f"Running {minutes} min", role="running")
-        word, role = _WORDS[run.state]
-        return Cell(word, role=role, parts=[Cell(", not closed", role="low")] if run.ended else [])
+def _box_columns(boxes: list[Box]) -> BoxGrid:
+    return BoxGrid([boxes[::2], boxes[1::2]] if len(boxes) > 1 else [boxes])
 
 
-def _problems(found: Iterable[DashboardProblem]) -> list[Piece]:
-    return [Problem(problem.message, problem.fix) if problem.fix else Lines([Cell(problem.message, role="danger")]) for problem in found]
+def _problems(cells: WorkCells, found: Iterable[DashboardProblem]) -> list[Piece]:
+    names = cells.names | {project.id: project.name for project in cells.data.projects}
+    pieces: list[Piece] = []
+    for problem in found:
+        name = names.get(problem.id or "")
+        message = f"{name} · {problem.message}" if name else problem.message
+        pieces.append(Problem(message, problem.fix) if problem.fix else Lines([Cell(message, role="danger")]))
+    return pieces
 
 
-def guardians_view(data: Dashboard) -> View:
-    cells = _Cells(data)
-    rows: dict[str, list[list[Cell]]] = defaultdict(list)
-    choices: dict[str, dict[int, RowChoice]] = defaultdict(dict)
-    for guardian in data.guardians:
-        for item in guardian.conversations:
-            for path in item.projects or [None]:
-                target = cells.project_id(path)
-                choices[guardian.id][len(rows[guardian.id])] = RowChoice(f"conversation:{guardian.id}:{item.id}:{target}", target)
-                rows[guardian.id].append([cells.project(path), cells.title(item), cells.account(item), activity_cell(item.last_activity, cells.now)])
-    for run in data.runs or []:
-        choices[run.guardian][len(rows[run.guardian])] = RowChoice(f"run:{run.id}", cells.project_id(run.project))
-        rows[run.guardian].append([cells.project(run.project), cells.work(run), cells.account(run), cells.state(run)])
-    peers = [row for group in rows.values() for row in group]
-    pieces: list[Piece] = [Section(BY_GUARDIAN), *_problems(problem for problem in data.problems if problem.about in _TOP and problem.id is None)]
-    if not rows and data.known:
-        pieces.append(Lines(["Nothing is running."]))
-    quiet = []
-    for guardian in data.guardians:
-        problems = _problems(problem for problem in data.problems if problem.id == guardian.id)
-        if not rows[guardian.id] and not problems:
-            quiet.append(guardian.name)
-            continue
-        pieces += [Section(cells.guardian(guardian.id)), ListPiece(["Project", "Work", "Account", "State"], rows[guardian.id], peers=peers, choices=choices[guardian.id]), *problems]
-    if quiet:
-        pieces.append(Lines([Cell(f"{'Quiet' if data.known else 'Not known'}: {', '.join(quiet)}", role="muted")]))
-    return View(pieces)
+def _id(group: Group) -> str:
+    return f"{'project' if isinstance(group, DashboardProject) else 'guardian'}:{group.id}"
 
 
-def _project_row(data: Dashboard, project: DashboardProject, cells: _Cells) -> list[Cell]:
-    names = {run.guardian for run in data.runs or [] if run.project == project.path}
-    names |= {guardian.id for guardian in data.guardians for item in guardian.conversations if project.path in item.projects}
-    heading = " › ".join(filter(None, [project.goal, project.milestone]))
-    below = [Cell(heading, wide=True)] if heading else []
-    quiet = Cell("Not known" if project.under_work is None else "Quiet", role="muted", below=below)
-    return [
-        Cell(project.name, role="id"),
-        Cell(" Under work", role="running", mark="running", below=below) if project.under_work else quiet,
-        Cell(", ".join(sorted(cells.guardians.get(name, name) for name in names)), role="guardian"),
-        Cell(count_text(project.letters), role="owner") if project.letters else Cell(),
-    ]
+def _work(cells: WorkCells, group: Group) -> list[Work]:
+    if isinstance(group, DashboardProject):
+        return [item for item in cells.work if cells.in_project(item, group)]
+    return [item for item in cells.work if cells.guardian(item) == group.id]
 
 
-def projects_view(data: Dashboard) -> View:
-    cells = _Cells(data)
-    runs = data.runs or []
+def _mail(letters: list[DashboardLetter] | None, group: Group | None) -> list[DashboardLetter] | None:
+    if letters is None or group is None:
+        return letters
+    if isinstance(group, DashboardProject):
+        return [letter for letter in letters if letter.project == group.id]
+    return [letter for letter in letters if letter.guardian == group.id]
+
+
+def _inbox(cells: WorkCells, letters: list[DashboardLetter] | None, label: str, name: str = "", *, project: bool = False) -> Box:
+    data = cells.data
+    amount = count_text(len(letters)) if letters is not None else "Not known"
+    lines: list[str | Cell] = [Cell(f"Inbox · {name}" if name else "Inbox", role="id"), Cell(amount, role="owner" if letters else "muted")]
     rows = []
-    choices = {}
-    for project in data.projects:
-        choices[len(rows)] = RowChoice(f"project:{project.id}", project.id)
-        rows.append(_project_row(data, project, cells))
-        rows += [[Cell(), cells.work(run, wide=True), Cell(), cells.state(run)] for run in runs if run.project == project.path]
-        rows += [[Cell(), Cell(problem.message, role="danger", wide=True)] for problem in data.problems if problem.id == project.id]
-    pieces: list[Piece] = [
-        Section(BY_PROJECT),
-        *_problems(problem for problem in data.problems if problem.about in _TOP),
-        Section("Projects"),
-        ListPiece([], rows, "No projects yet. A project appears when a Guardian has read its whole context or works on it.", right_state=True, choices=choices),
-    ]
-    if problem := next((problem for problem in data.problems if problem.about == "letters"), None):
-        pieces.append(Lines([Cell(f"Letters: {problem.message}", role="muted")]))
-    if loose := [run for run in runs if run.project is None]:
-        rows = [[cells.work(run, indent="  "), cells.guardian(run.guardian), cells.state(run)] for run in loose]
-        pieces += [Section(NO_PROJECT), ListPiece([], rows, right_state=True, choices={index: RowChoice(f"run:{run.id}") for index, run in enumerate(loose)})]
+    projects = {item.id: item.name for item in data.projects}
+    for letter in letters or []:
+        to = cells.names.get(letter.guardian, letter.guardian) if letter.guardian else projects.get(letter.project or "", "Unassigned")
+        where = projects.get(letter.project or "")
+        title = f"Letter to {to}" if project and letter.guardian else f"Letter in {where}" if where else "Letter"
+        row = [
+            Cell(f"{letter.sender or 'Unknown sender'} → {to}", role="guardian"),
+            Cell("Written " + activity_text(datetime.fromtimestamp(letter.saved_at, UTC), data.read_at, clock=True), role="muted"),
+            Cell(letter.reason, role="owner"),
+        ]
+        if preview := data.letter_previews.get(letter.id):
+            row.append(Cell(preview))
+        lines.extend(["", *row])
+        rows.append(BoxRow(Cell(title, mark="bullet"), Cell("needs you", role="owner"), id=f"letter:{letter.id}", detail=View([Lines([lines[0], "", *row])])))
+    empty = "No letters need you" if letters is not None else "Not known"
+    return Box("inbox", Cell(label), rows or [BoxRow(Cell(empty, role="muted"))], Cell(str(len(rows)), role="owner") if rows else Cell(), View([Lines(lines)]))
+
+
+def _work_box(cells: WorkCells, id: str, title: Cell, items: list[Work], *, badge: Cell = Cell(), intro: list[Cell] | None = None, target: str = "", hide_guardian: bool = False) -> Box:
+    rows = [cells.row(item, hide_guardian=hide_guardian) for item in items]
+    if not cells.data.known or not rows:
+        word = "Not known" if not cells.data.known else "No work"
+        rows.append(BoxRow(Cell(word, role="muted")))
+    detail = View([Lines([title]), BoxGrid([[Box("", Cell(), rows, separate=True)]])]) if not target else None
+    return Box(id, title, rows, badge, detail, target, separate=True, intro=intro or [])
+
+
+def _closing(item: Work) -> bool:
+    return isinstance(item, DashboardRun) and item.state not in UNDER_WORK
+
+
+def _all(cells: WorkCells, by: str) -> View:
+    data = cells.data
+    inbox = _inbox(cells, data.letters, "Inbox")
+    letters = str(len(data.letters)) if data.letters is not None else "Not known"
+    needs = BoxRow(Cell(letters, role="owner" if data.letters else "muted"), notes=[Cell("needs you", role="muted")])
+    counters = [Box("needs", Cell(), [needs], detail=inbox.detail, attention=bool(data.letters))]
+    categories = {
+        "running": [item for item in cells.work if isinstance(item, DashboardRun) and item.state in UNDER_WORK],
+        "to close": [item for item in cells.work if _closing(item)],
+        "open chats": [item for item in cells.work if not isinstance(item, DashboardRun)],
+    }
+    for label, items in categories.items():
+        box = _work_box(cells, label, Cell(label, role="id"), items)
+        counters.append(Box(label, Cell(), [BoxRow(Cell(str(len(items)) if data.known or items else "Not known"), notes=[Cell(label, role="muted")])], detail=box.detail))
+    groups: Iterable[Group] = data.projects if by == "project" else data.guardians
+    boxes = []
+    quiet = []
+    for group in groups:
+        items, letters = _work(cells, group), _mail(data.letters, group)
+        if not items and not letters:
+            quiet.append(group.name)
+            continue
+        project = isinstance(group, DashboardProject)
+        intro = [Cell(heading(group), role="muted")] if project and heading(group) else []
+        if project and group.under_work:
+            intro.append(Cell("Under work", role="running"))
+        badge = Cell(count(len(letters), "letter"), role="owner") if letters else Cell()
+        key = _id(group)
+        boxes.append(_work_box(cells, f"card:{key}", Cell(group.name, role="id" if project else "guardian"), items, badge=badge, intro=intro, target=key))
+    grid = _box_columns(boxes)
+    if by == "project":
+        loose = [item for item in cells.work if cells.in_project(item, None)]
+        loose_letters = [letter for letter in data.letters or [] if not letter.project or not any(project.id == letter.project for project in data.projects)]
+        if loose or loose_letters:
+            box = _work_box(cells, "no-project", Cell(NO_PROJECT, role="muted"), loose, badge=Cell(count(len(loose_letters), "letter"), role="owner") if loose_letters else Cell())
+            if loose_letters:
+                mail = _inbox(cells, loose_letters, "Inbox", NO_PROJECT)
+                rows = [*box.rows, *mail.rows] if loose or not data.known else mail.rows
+                pieces = [piece for panel in (box.detail if loose else None, mail.detail) if panel for piece in panel.pieces]
+                box = Box(box.id, box.title, rows, box.badge, View(pieces), separate=True)
+            if not boxes:
+                grid = BoxGrid([[box]])
+            elif len(grid.columns) == 1:
+                grid.columns.append([box])
+            else:
+                grid.columns[1].append(box)
+    names = {group.name for group in groups}
+    other: Iterable[Group] = data.guardians if by == "project" else data.projects
+    quiet.extend(group.name for group in other if group.name not in names and not _work(cells, group) and not _mail(data.letters, group))
+    pieces: list[Piece] = [BoxGrid([[box] for box in counters], minimum_width=65), *_problems(cells, data.problems)]
+    if any(grid.columns):
+        pieces.append(grid)
+    if not cells.work and data.known:
+        pieces.append(Lines(["Nothing is running."]))
+    if not data.projects and by == "project" and not any(problem.about == "projects" for problem in data.problems):
+        pieces.append(Lines(["No projects yet. A project appears when a Guardian has read its whole context or works on it."]))
+    if quiet or not data.known:
+        title = "Quiet" if data.known else "Not known"
+        pieces.append(Lines([Cell(f"{title}  {' · '.join(quiet)}".rstrip(), role="muted")]))
     return View(pieces)
 
 
-def project_title(name: str) -> str:
-    return f"Dashboard / {name}"
+def _account_box(cells: WorkCells, items: list[Work]) -> Box:
+    rows = []
+    accounts = {f"{item.tool}:{item.account}": item for item in items}
+    for key, account in accounts.items():
+        related = [item for item in cells.work if item.account == account.account and item.tool == account.tool]
+        own = sum(item.account == account.account and item.tool == account.tool for item in items)
+        label = cells.account(account) if account.account else Cell("Not known", role="muted")
+        title = Lines([Cell("Account", role="muted"), label, Cell(f"{len(related)} {'piece' if len(related) == 1 else 'pieces'} of work now", role="running")])
+        boxes = []
+        for project in [*cells.data.projects, None]:
+            group = [item for item in related if cells.in_project(item, project)]
+            if group:
+                boxes.append(_work_box(cells, "", Cell(project.name if project else NO_PROJECT, role="id"), group))
+        rows.append(BoxRow(label, Cell(count(own, "item"), role="running"), id=f"account:{key}", detail=View([title, BoxGrid([boxes])])))
+    base = _work_box(cells, "accounts", Cell("Accounts at work"), items)
+    return Box(base.id, base.title, rows or base.rows, detail=base.detail)
 
 
-def project_view(data: Dashboard, details: ProjectDetails) -> View:
-    cells = _Cells(data)
-    project = next(project for project in data.projects if project.id == details.id)
-    runs = [run for run in data.runs or [] if run.project == project.path]
-    now = [[cells.work(run), cells.guardian(run.guardian), cells.account(run), cells.state(run)] for run in runs]
-    for guardian in data.guardians:
-        now += [[cells.title(item), cells.guardian(guardian.id), cells.account(item), activity_cell(item.last_activity, cells.now)] for item in guardian.conversations if project.path in item.projects]
-    pieces: list[Piece] = [
-        Section(project_title(project.name)),
-        ListPiece([], [_project_row(data, project, cells)], right_state=True),
-        *_problems(problem for problem in data.problems if problem.about in _TOP or problem.id == project.id),
-    ]
-    if now:
-        pieces += [Section("Now"), ListPiece(["Work", "Guardian", "Account", "State"], now)]
-    if details.roadmap.goals:
-        by_task: dict[str, list[Cell]] = defaultdict(list)
-        for run in runs:
-            if run.task_key:
-                by_task[run.task_key].append(Cell(parts=[Cell(" " * 6), cells.work(run), Cell("  "), cells.state(run)]))
-        pieces += goal_list_view(details.roadmap, title="Roadmap", below=by_task).pieces
-    if details.letters:
-        rows = [letter_cells(row, data.read_at, cells.guardians) for row in details.letters]
-        pieces += [Section("Inbox"), ListPiece(columns(finished=False), rows, right_state=True)]
-    elif details.letters is None:
-        pieces += [Section("Inbox"), *_problems(problem for problem in data.problems if problem.about == "letters")]
-    if details.backlog:
-        pieces += [Section("Backlog"), Lines([f"{details.backlog} open {'item' if details.backlog == 1 else 'items'}"])]
-    return View(pieces)
+def _focus(cells: WorkCells, group: Group) -> View:
+    data = cells.data
+    items, letters = _work(cells, group), _mail(data.letters, group)
+    project = isinstance(group, DashboardProject)
+    status = count_text(len(letters)) if letters else "Inbox · Not known" if letters is None else ""
+    title = Cell(group.name, role="id" if project else "guardian")
+    heading_lines = [Cell(parts=[title, Cell(f"  ·  {status}", role="owner")])] if status else [title]
+    inbox = _inbox(cells, letters, "Inbox" if project else "Needs you", group.name, project=project)
+    problems = _problems(cells, (problem for problem in data.problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
+    if project:
+        if heading(group):
+            heading_lines.append(Cell(heading(group), role="muted"))
+        work = "Under work" if group.under_work else "Not known" if group.under_work is None else "Quiet"
+        heading_lines.append(Cell(work, role="running" if group.under_work else "muted"))
+        left = [_work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else "")), inbox]
+        details = data.project
+        right = [*roadmap_boxes(details), backlog_box(group, details)] if details and details.id == group.id else []
+        if not right:
+            problems.append(Lines([Cell("Roadmap and backlog · Not known", role="muted")]))
+    else:
+        projects = [item for item in data.projects if any(cells.in_project(work, item) for work in items)]
+        closing = sum(_closing(item) for item in items)
+        summary = f"{len(items) - closing} running or open · {closing} to close · {count(len(projects), 'project')}"
+        heading_lines.append(Cell(summary if items or data.known else "Not known", role="muted"))
+        left = []
+        for item in [*projects, None]:
+            group_items = [work for work in items if cells.in_project(work, item)]
+            if group_items:
+                intro = [Cell(heading(item), role="muted")] if item and heading(item) else []
+                left.append(_work_box(cells, f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), group_items, intro=intro, hide_guardian=True))
+        right = [inbox, _account_box(cells, items)]
+    return View([Lines(heading_lines), *problems, BoxGrid([left, right] if left and right else [left or right])])
+
+
+def dashboard_view(data: Dashboard, *, by: str) -> View:
+    cells = WorkCells(data)
+    if data.project:
+        project = next(item for item in data.projects if item.id == data.project.id)
+        return _focus(cells, project)
+    return _all(cells, by)
+
+
+def dashboard_book(data: Dashboard) -> WidgetBook:
+    cells = WorkCells(data)
+    entries = [PageEntry("all", Cell("All work", role="title"), Cell(str(len(cells.work)) if data.known or cells.work else "Not known", role="running"))]
+    groups: dict[str, Group] = {}
+    sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
+    for label, group_list in sections.items():
+        if group_list:
+            entries.append(PageEntry("", Cell(label, role="muted")))
+        for group in group_list:
+            items, letters = _work(cells, group), _mail(data.letters, group)
+            key = _id(group)
+            project = isinstance(group, DashboardProject)
+            groups[key] = group
+            quiet = not items and not letters and data.known
+            amount = str(len(items)) if items or data.known else "Not known"
+            badge = Cell(f"{amount} · {count(len(letters), 'letter')}", role="owner") if letters else Cell(amount, role="running") if not quiet else Cell()
+            entries.append(PageEntry(key, Cell(group.name, role="muted" if quiet else "id" if project else "guardian"), badge, quiet, group.id if project else ""))
+
+    def view(selected: str) -> View:
+        return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
+
+    return WidgetBook(entries, view)

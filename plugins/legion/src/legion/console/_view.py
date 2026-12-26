@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
 from legion.console._facts import Facts
@@ -10,7 +11,7 @@ from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
 
-Piece = Section | Table | ListPiece | Lines | Facts | Problem | DangerBox
+Piece = Section | Table | ListPiece | Lines | Facts | Problem | DangerBox | BoxGrid
 
 
 @dataclass(frozen=True)

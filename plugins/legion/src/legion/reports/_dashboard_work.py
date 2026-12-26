@@ -1,0 +1,194 @@
+from dataclasses import replace
+from datetime import datetime, timedelta
+
+from pydantic import JsonValue
+
+from legion.console import Cell, Facts, Lines, View
+from legion.console._box_row import BoxRow
+from legion.console._cell import CellRole
+from legion.reports._name_cells import account_cell, account_tools, activity_cell
+from legion.services.dashboard._models import Dashboard, DashboardConversation, DashboardProject, DashboardRun
+from legion.services.dispatch._run_state import UNDER_WORK
+from legion.services.dispatch._wait import elapsed_minutes
+from legion.services.sessions._session import activity_text
+
+type Work = DashboardRun | DashboardConversation
+
+NO_PROJECT = "No project"
+_WORDS = {
+    "starting": Cell("Starting", role="running"),
+    "overdue": Cell("Overdue", role="low"),
+    "not_started": Cell("Did not start", role="low"),
+    "no_watcher": Cell("No watcher", role="low"),
+    "done": Cell("Done", role="done"),
+    "failed": Cell("Failed", role="danger"),
+    "stopped": Cell("Stopped", role="low"),
+    "lost": Cell("Lost", role="danger"),
+}
+
+
+def count(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def heading(project: DashboardProject) -> str:
+    return " › ".join(filter(None, [project.goal, project.milestone]))
+
+
+def progress(done: int, total: int, role: CellRole = "done") -> Cell:
+    filled = min(20, 20 * done // total) if total else 0
+    return Cell(parts=[Cell("━" * filled, role=role), Cell("━" * (20 - filled), role="line")])
+
+
+def duration(run: DashboardRun, now: datetime) -> int:
+    return elapsed_minutes(((run.ended or now) - (run.started or run.requested)).total_seconds())
+
+
+def _clock(at: datetime, now: datetime) -> str:
+    return activity_text(at, now, clock=True).removeprefix("today ")
+
+
+def run_label(run: DashboardRun) -> Cell:
+    if run.state == "running":
+        return Cell("In progress", role="review") if run.review else Cell("Running", role="running")
+    word = _WORDS[run.state]
+    return replace(word, parts=[Cell(", not closed", role="low")]) if run.ended else word
+
+
+def state(run: DashboardRun, now: datetime) -> Cell:
+    label = run_label(run)
+    return replace(label, text=f"{label.text} {duration(run, now)} min") if run.state == "running" else label
+
+
+def plain_label(label: Cell) -> str:
+    return label.text + "".join(part.text for part in label.parts)
+
+
+def browser_work(data: Dashboard) -> dict[str, JsonValue]:
+    display: dict[str, JsonValue] = {}
+    for run in data.runs or []:
+        value = state(run, data.read_at)
+        display[f"run:{run.id}"] = {
+            "label": plain_label(value),
+            "color": value.role,
+            "state": plain_label(run_label(run)),
+            "active": run.state in UNDER_WORK,
+            "elapsed": duration(run, data.read_at),
+        }
+    for guardian in data.guardians:
+        for chat in guardian.conversations:
+            value = activity_cell(chat.last_activity, data.read_at)
+            display[f"chat:{chat.session}:{chat.id}"] = {
+                "label": value.text,
+                "color": "done" if value.role == "recent" else value.role,
+            }
+    return display
+
+
+def task_rows(data: Dashboard, run: DashboardRun) -> list[Cell]:
+    if not run.task_key:
+        return []
+    milestone_id, _, task_id = run.task_key.partition("/")
+    details = data.project
+    milestone = (
+        next(
+            (milestone for goal in details.roadmap.goals for milestone in goal.milestones or [] if milestone.id == milestone_id),
+            None,
+        )
+        if details
+        else None
+    )
+    if milestone is None:
+        return [Cell(f"Task {task_id} · Not known", role="muted")]
+    tasks = milestone.tasks or []
+    position = next((index for index, task in enumerate(tasks, 1) if task.id == task_id), 0)
+    label = f"task {position} of {len(tasks)}" if position else f"Task {task_id} not found"
+    return [
+        Cell(f"{milestone.title} · {label}", role="id"),
+        *(Cell(f"{'❯' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}") for task in tasks),
+    ]
+
+
+class WorkCells:
+    def __init__(self, data: Dashboard) -> None:
+        self.data = data
+        self.names = {guardian.id: guardian.name for guardian in data.guardians}
+        self.projects = {project.path: project for project in data.projects}
+        self.work: list[Work] = [*(data.runs or []), *(chat for guardian in data.guardians for chat in guardian.conversations)]
+        self.owners = {chat.id: guardian.id for guardian in data.guardians for chat in guardian.conversations}
+        self.tools = account_tools(item.tool for item in self.work)
+
+    def guardian(self, item: Work) -> str:
+        return item.guardian if isinstance(item, DashboardRun) else self.owners[item.id]
+
+    def account(self, item: Work) -> Cell:
+        return account_cell(item.account, item.tool, self.tools.get(item.tool)) if item.account else Cell()
+
+    def in_project(self, item: Work, project: DashboardProject | None) -> bool:
+        if isinstance(item, DashboardRun):
+            return item.project == (project.path if project else None)
+        return project.path in item.projects if project else not item.projects
+
+    def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
+        run = isinstance(item, DashboardRun)
+        title = (item.title or item.id) if run else (item.title or "Untitled conversation")
+        status = state(item, self.data.read_at) if run else activity_cell(item.last_activity, self.data.read_at)
+        mark = "review" if run and item.review else "running" if run else "bullet"
+        mark_role = ("review" if item.review else "running") if run else status.role
+        label = Cell(parts=[Cell(mark=mark, role=mark_role), Cell(" "), Cell(title, role="title")])
+        guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
+        account = self.account(item)
+        meta = [] if hide_guardian else [guardian]
+        if item.account:
+            if meta:
+                meta.append(Cell(" · ", role="muted"))
+            meta.append(account)
+        notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
+        if meta:
+            notes.append(Cell("  ", parts=meta))
+        project = self.projects.get(item.project) if run and item.project else None
+        return BoxRow(
+            label,
+            status,
+            notes,
+            f"{'run' if run else 'chat'}:{item.id}",
+            self.detail(item, title, status, guardian, account) if details else None,
+            project.id if details and run and item.task_key and project else "",
+        )
+
+    def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell) -> View:
+        now = self.data.read_at
+        run = isinstance(item, DashboardRun)
+        lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="id"), status]
+        facts = {"Guardian": guardian, "Account": account if item.account else Cell("Not known", role="muted")}
+        if not run:
+            facts["Last activity"] = Cell(activity_text(item.last_activity, now, clock=True))
+            facts["Projects"] = Cell(", ".join(self.projects[path].name for path in item.projects) or NO_PROJECT, role="id")
+            return View([Lines(lines), Facts(facts)])
+        if item.intent:
+            lines.append(item.intent)
+        began = item.started or item.requested
+        timed = item.state in UNDER_WORK or item.ended is not None
+        if timed:
+            elapsed = duration(item, now)
+            expected = item.expected_minutes
+            lines.extend(["", Cell(f"{elapsed} min" + (f" of {expected} expected" if expected else " · No estimate"), role="running")])
+            if expected:
+                lines.append(progress(elapsed, expected, "running"))
+        lines.extend(["", Cell(f"●  Given to {item.account} · {_clock(item.requested, now)}", role="done")])
+        if item.started:
+            lines.append(Cell(f"◉  Started · {_clock(item.started, now)}", role="running"))
+        if item.ended:
+            lines.append(Cell(f"●  Ended · {_clock(item.ended, now)}", role="muted"))
+        if timed and item.expected_minutes:
+            end = began + timedelta(minutes=item.expected_minutes)
+            lines.append(Cell(f"○  Expected end · {_clock(end, now)}", role="muted"))
+        pieces = [Lines(lines), Facts(facts)]
+        tasks = task_rows(self.data, item)
+        if tasks:
+            pieces.append(Lines(["", *tasks]))
+            others = [other for other in self.data.runs or [] if other.id != item.id and other.project == item.project and other.task_key == item.task_key]
+            if others:
+                rows = [self.row(other, details=False) for other in others]
+                pieces.append(Lines(["", Cell("Other runs for this task", role="muted"), *(Cell(parts=[row.label, Cell(" · "), row.value]) for row in rows)]))
+        return View(pieces)

@@ -23,7 +23,7 @@ def dashboard_letters(home: Path) -> "InboxListing":
 
 
 @click.command("dashboard", help="See what is being worked on, by Guardian or by project")
-@click.option("--by", type=click.Choice(["guardian", "project"]), default="guardian", help="Group the work by Guardian or by project.")
+@click.option("--by", type=click.Choice(["guardian", "project"]), default="project", help="Group the work by project or by Guardian.")
 @click.option("--project", type=click.Path(path_type=Path), help="Show one project, given by its folder.")
 @click.option("--html", "as_html", is_flag=True, help="Print one HTML page.")
 @click.option("--browser", is_flag=True, help="Open the live dashboard in your browser.")
@@ -42,7 +42,7 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
         from legion.reports._report import ReportError
         from legion.services.post.letters import InboxListing
 
-        opening: dict[str, str] = {"by": "project" if context.get_parameter_source("by") == click.core.ParameterSource.DEFAULT else by}
+        opening = {"by": by}
         if project is not None:
             report = DashboardReport(stores, lambda: InboxListing(letters=[]), project=project)
             try:

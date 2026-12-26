@@ -1,9 +1,9 @@
 from collections.abc import Callable, Sequence
 
-from prompt_toolkit.application import get_app
+from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
-from prompt_toolkit.layout import FormattedTextControl, Window
+from prompt_toolkit.layout import FormattedTextControl, Layout, Window
 from prompt_toolkit.output import ColorDepth
 
 from legion.console import _style
@@ -11,14 +11,27 @@ from legion.console._cell import Cell
 from legion.console._renderer import Renderer, ScreenColors
 
 
-def page_renderer(width: int, color: bool) -> Renderer:
+def page_renderer(width: int, color: bool, *, selected: str = "", layout_width: int | None = None) -> Renderer:
     depth = get_app().color_depth
     colors: ScreenColors = "standard"
     if depth == ColorDepth.TRUE_COLOR:
         colors = "truecolor"
     elif depth == ColorDepth.DEPTH_8_BIT:
         colors = "256"
-    return Renderer(width=width, color=color and depth != ColorDepth.DEPTH_1_BIT, screen_colors=colors)
+    return Renderer(width=width, color=color and depth != ColorDepth.DEPTH_1_BIT, screen_colors=colors, selected=selected, layout_width=layout_width)
+
+
+def run_page[R](layout: Layout, keys: "PageKeys", *, color: bool, after_render: Callable[[Application[R]], None] | None = None, start: Callable[[], None] | None = None) -> R:
+    app: Application[R] = Application(
+        layout=layout,
+        key_bindings=keys.bindings,
+        full_screen=True,
+        color_depth=None if color else ColorDepth.DEPTH_1_BIT,
+        include_default_pygments_style=False,
+        after_render=after_render,
+    )
+    app.ttimeoutlen = 0.1
+    return app.run(pre_run=start)
 
 
 def caption(keys: str | Sequence[str], label: Cell) -> list[Cell]:

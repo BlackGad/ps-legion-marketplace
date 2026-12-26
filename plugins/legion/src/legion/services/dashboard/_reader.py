@@ -74,7 +74,8 @@ class DashboardReader:
         projects = self._projects(guardians, runs or [], letters, known=known)
         key = self._selected_id(selected) if selected is not None else project_id
         details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
-        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details)
+        previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
+        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews)
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
         problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix)
@@ -243,4 +244,5 @@ class DashboardReader:
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
             done_milestones=done,
             history_problems=problems,
+            backlog_problems=backlog.problems,
         )

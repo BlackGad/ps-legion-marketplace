@@ -14,6 +14,7 @@ DANGER_TOP = "╭╮"
 DANGER_BOTTOM = "╰╯"
 DANGER_WIDTH = 64
 POINTER = "❯ "
+POINTER_ROLE = "pointer"
 SEPARATOR = " · "
 ELLIPSIS = "…"
 DIAMOND = "◆"
@@ -38,6 +39,7 @@ MARKS = {
 }
 
 COLORS = {
+    POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
     "running": "#00CADD",
     "review": "#A79BFF",
@@ -62,6 +64,7 @@ COLORS = {
 }
 
 COLORS_16 = {
+    POINTER_ROLE: "bold bright_blue",
     "name": "bright_cyan",
     "running": "bright_cyan",
     "review": "bright_magenta",

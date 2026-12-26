@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 
 from legion.console import View
-from legion.reports._dashboard_view import guardians_view, project_view, projects_view
+from legion.reports._dashboard_view import dashboard_view
 from legion.reports._report import Reading, report_errors
 from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._reader import DashboardReader
@@ -14,7 +14,7 @@ DashboardGroup = Literal["guardian", "project"]
 
 
 class DashboardReport:
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], *, by: DashboardGroup = "guardian", project: Path | None = None) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], *, by: DashboardGroup = "project", project: Path | None = None) -> None:
         self.stores = stores
         self.letters = letters  # The letters that need the owner.
         self.by: DashboardGroup = by
@@ -25,6 +25,4 @@ class DashboardReport:
             return Reading(DashboardReader(self.stores, self.letters).read(self.project, project_id=project_id))
 
     def view(self, reading: Reading[Dashboard]) -> View:
-        if reading.data.project is not None:
-            return project_view(reading.data, reading.data.project)
-        return guardians_view(reading.data) if self.by == "guardian" else projects_view(reading.data)
+        return dashboard_view(reading.data, by=self.by)
