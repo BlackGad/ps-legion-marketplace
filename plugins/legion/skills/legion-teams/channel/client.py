@@ -63,8 +63,7 @@ class Client:
         self.serving: asyncio.Task[None] | None = None
         self.incoming: asyncio.Queue[tuple[dict, asyncio.Future[int]] | None] = asyncio.Queue()
         self.renewed = False
-        self.reading = False
-        self.posts: asyncio.Queue[dict] | None = None
+        self.mode = ""
 
     async def token(self, scope: str) -> Any:
         # The SDK's default credential provider performs blocking discovery during connect.
@@ -105,7 +104,7 @@ class Client:
                     raise
 
     async def check_team(self, team: str, writer: str, channel: str | None = None) -> str:
-        general = await self.graph.primary(team)
+        general, self.primary_time = await self.graph.primary(team)
         if channel is not None and channel != general:
             raise ChannelError(NEW_POST)
         await self.members(general, writer)
@@ -137,8 +136,7 @@ class Client:
             self.error = error
             self.lost.set()
             self.ready.set()
-            if self.posts is not None:
-                self.posts.put_nowait({})
+            self.incoming.put_nowait(None)
 
     async def connect(self) -> None:
         self.serving = asyncio.create_task(self.socket.start())
@@ -153,14 +151,11 @@ class Client:
             self.fail(error if isinstance(error, Exception) else ConnectionError())
 
     async def receive(self, event: Any) -> Any:
-        if self.posts is not None and not self.lost.is_set() and self.posts.qsize() < 64:
-            self.posts.put_nowait(event.body.model_dump(by_alias=True, exclude_none=True))
-            return self.models.InvokeResponse()
-        if self.reading and not self.lost.is_set():
-            done = asyncio.get_running_loop().create_future()
-            self.incoming.put_nowait((event.body.model_dump(by_alias=True, exclude_none=True), done))
-            return self.models.InvokeResponse(status=await asyncio.shield(done))
-        return self.models.InvokeResponse(status=503)
+        if self.lost.is_set() or not self.mode or (self.mode == "pair" and self.incoming.qsize() >= 64):
+            return self.models.InvokeResponse(status=503)
+        done = asyncio.get_running_loop().create_future()
+        self.incoming.put_nowait((event.body.model_dump(by_alias=True, exclude_none=True), done))
+        return self.models.InvokeResponse(status=200 if self.mode == "pair" else await asyncio.shield(done))
 
     async def close(self) -> None:
         if self.deadline:

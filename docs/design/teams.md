@@ -43,9 +43,9 @@ The bot asks for text instead of attachments. Unknown channels get the same answ
 
 Socket Mode does not replay missed messages. The first connection starts with an empty history. On later starts and whenever Socket Mode renews or restores a connection, the program checks General and its topic channels for missed posts and replies.
 It combines renewals close together. A permanent loss of one region stops reading at once. Otherwise all regions have two minutes to be ready again.
-It pages from the last time saved for each channel and handles older messages first, ahead of new live traffic.
+It uses the time in Microsoft Graph's first response for each history check. It reads the previous ten minutes again for late posts, starting no earlier than the first full second after pairing or assigning the channel to a topic. It handles older messages first, ahead of new live traffic.
 
-The private `state.json` holds team and channel IDs, topic mappings, thread roots, the last Legion message per thread, recent message IDs and a time per channel. It holds no message text.
+The private `state.json` holds team and channel IDs, topic mappings, thread roots, the last Legion message per thread, recent message IDs and the start and last check times per channel. It holds no message text.
 The program records a message as brought after Post answers. It checks IDs before bringing a message again because Graph's HTML can differ from the live text.
 
 ## Live evidence

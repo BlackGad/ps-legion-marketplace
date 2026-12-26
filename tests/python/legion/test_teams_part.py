@@ -6,6 +6,7 @@ import sys
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from email.utils import formatdate
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ pytest.importorskip("microsoft_teams.apps")
 
 SKILL = REPO / "plugins/legion/skills/legion-teams"
 CLIENT, TENANT, TEAM, OWNER, OTHER = (str(UUID(int=i)) for i in range(1, 6))
+NOW = int(time.time())
 GENERAL = "19:main@thread.tacv2"
 CHANNEL = "19:second@thread.tacv2"
 ADD = {"kind": "command", "command": "topic_add", "topic": "one", "name": "Work"}
@@ -47,6 +49,7 @@ class Network:
     def __init__(self) -> None:
         self.members = [OWNER]
         self.more = False
+        self.now = NOW
         self.channels: list[dict] = []
         self.history: dict[str, dict | int] = {}
         self.reads: list[str] = []
@@ -104,9 +107,10 @@ class Network:
                 return httpx.Response(401, request=request, json={"error": "invalid_client"})
             dummy = import_module("jwt").encode({}, key=None, algorithm="none")
             return httpx.Response(200, request=request, json={"access_token": dummy, "expires_in": 3600})
+        headers = {"Date": formatdate(self.now, usegmt=True)}
         assert path.startswith(f"/v1.0/teams/{TEAM}/")
         if path.endswith("/primaryChannel"):
-            return httpx.Response(200, request=request, json={"id": GENERAL})
+            return httpx.Response(200, request=request, headers=headers, json={"id": GENERAL})
         if request.method == "GET":
             if "/messages" in path:
                 key = path.split("/channels/")[1]
@@ -117,10 +121,10 @@ class Network:
                     return httpx.Response(page, request=request)
                 if key.endswith("/messages"):
                     assert request.url.params["$expand"] == "replies"
-                return httpx.Response(200, request=request, json=page)
+                return httpx.Response(200, request=request, headers=headers, json=page)
             assert path.endswith("/channels")
             self.lists += 1
-            return httpx.Response(200, request=request, json={"value": self.channels})
+            return httpx.Response(200, request=request, headers=headers, json={"value": self.channels})
         body = json.loads(request.content)
         self.changes.append((path, body))
         if request.method == "PATCH":
@@ -132,7 +136,7 @@ class Network:
                 self.channels.append(channel)
             return httpx.Response(code, request=request, json={"error": {"code": "NameAlreadyExists"}})
         self.channels.append(channel)
-        return httpx.Response(201, request=request, json=channel)
+        return httpx.Response(201, request=request, headers=headers, json=channel)
 
     async def sdk(self, method: str, url: str, **kwargs: Any) -> Any:
         http = import_module("httpx2")
@@ -168,7 +172,7 @@ class Network:
             "entities": [{"type": "clientInfo"}],
         }
         body = import_module("microsoft_teams.apps.events").CoreActivity.model_validate(data | extra)
-        return (await self.receive(SimpleNamespace(body=body))).status
+        return (await asyncio.wait_for(self.receive(SimpleNamespace(body=body)), 4)).status
 
 
 class Pipe:
@@ -237,6 +241,7 @@ async def pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setattr(logging.root.manager, "disable", sys.maxsize)
     network = Network()
+    monkeypatch.setattr(time, "time", lambda: NOW + 0.5)
     monkeypatch.setattr(import_module("microsoft_teams.apps"), "SocketModeAdapter", network.adapter)
     monkeypatch.setattr(import_module("httpx2").AsyncClient, "request", network.sdk)
     monkeypatch.setattr(httpx.AsyncClient, "send", network.graph)
@@ -310,6 +315,12 @@ async def test_pair_normal_teams_fields(pipe: Pipe) -> None:
         **{"from": {"id": "29:user", "aadObjectId": OWNER, "properties": {}}},
     )
     assert (await pipe.next())["result"]["place"] == TEAM
+
+
+async def test_pair_wakes_on_disconnect(pipe: Pipe) -> None:
+    await pipe.pair()
+    pipe.network.handlers["disconnected"](SimpleNamespace(terminal=True, error=None))
+    assert (await pipe.next())["error"]["code"] == "connection"
 
 
 async def test_pair_refuses_second_member(pipe: Pipe) -> None:
@@ -608,7 +619,16 @@ MENTION = {"type": "mention", "mentioned": {"id": "28:bot"}, "text": "<at>Bot</a
         ("Hello", "Hello", {"forwarded": True}, True),
         ("Hello", "Hello", {"entities": [{"type": "something"}]}, True),
         ("Hello", "Hello", {"channelData": source() | {"onBehalfOf": [{"id": OTHER}]}}, True),
-        ("Hello", "Hell o", {}, True),
+        ("Hello", "Hell o", {}, False),
+        ("Hello", "Help", {}, True),
+        ("a b", "<ul><li>a</li><li>b</li></ul>", {}, False),
+        ("a b", "<h1>a</h1><hr><codeblock>b</codeblock>", {}, False),
+        ("a b", "<customemoji>a</customemoji>b", {}, True),
+        ("Hello", "Hello", {"entities": [MENTION | {"mentioned": None}]}, True),
+        ("Hello", "Hello", {"from": {"aadObjectId": OWNER}}, True),
+        ("Hello", "Hello", {"recipient": None}, True),
+        ("Hello", "Hello", {"channelData": source() | {"tenant": None}}, False),
+        ("Hello", "Hello", {"channelData": source() | {"replyChain": None}}, False),
         ("Hello", "Hello", {"from": {"id": "other", "aadObjectId": OWNER}}, True),
     ],
 )
@@ -672,6 +692,9 @@ async def test_threads_both_ways(pipe: Pipe) -> None:
     ("fields", "answer"),
     [
         ({"type": "messageUpdate"}, "Send it as a new message."),
+        ({"text": None, "attachments": []}, "Send plain text without attachments."),
+        ({"text": "<at>Bot</at>", "entities": [MENTION], "attachments": []}, "Send plain text without attachments."),
+        ({"attachments": html('<img alt="123 456">')}, "Send plain text without attachments."),
         ({"attachments": [{"contentType": "file"}]}, "Send plain text without attachments."),
         ({"channelData": source(CHANNEL, "9")}, "Nobody reads this topic."),
     ],
@@ -707,7 +730,7 @@ async def test_rate_retries_same_letter_and_answers_once(pipe: Pipe, monkeypatch
 
 
 def past(number: int, **extra: Any) -> dict:
-    stamp = datetime.fromtimestamp(time.time() + number, UTC).isoformat()
+    stamp = datetime.fromtimestamp(NOW + number, UTC).isoformat()
     return {"id": str(number), "createdDateTime": stamp, "messageType": "message", "from": {"user": {"id": OWNER}}, "body": {"contentType": "html", "content": "<p>Hello<br>again</p>"}} | extra
 
 
@@ -832,7 +855,9 @@ async def test_crash_after_post_accepts_through_service(pipe: Pipe) -> None:
                 assert receipt.answer
             pipe.feed(id=frame["id"], result=receipt.model_dump(exclude_none=True))
         assert await pipe.network.post(type="conversationUpdate") == 200
-        assert len(pipe.network.sent) == 1
+        assert not pipe.network.sent
+        assert json.loads(saved)["brought"][f"{GENERAL}/41"] is False
+        assert json.loads(path.read_bytes())["brought"][f"{GENERAL}/41"] is True
         await pipe.restart()
         assert await pipe.network.post(id="42") == 200
         assert pipe.frames.empty()
@@ -935,10 +960,10 @@ async def test_only_bot_mention_removed(pipe: Pipe) -> None:
     assert await task == 200
 
 
-async def test_missing_timestamp_and_empty_post_do_not_block_live(pipe: Pipe) -> None:
+@pytest.mark.parametrize("fields", [{"timestamp": None}, {"timestamp": "invalid"}, *[{"channelData": source() | {field: None}} for field in ("team", "channel")]])
+async def test_unreadable_activity_does_not_block_live(pipe: Pipe, fields: dict) -> None:
     await pipe.open()
-    assert await pipe.network.post(timestamp=None) == 200
-    assert await pipe.network.post(text=None, attachments=[]) == 200
+    assert await pipe.network.post(**fields) == 200
     task = asyncio.create_task(pipe.network.post())
     assert (await pipe.letter())["id"] == "41"
     assert await task == 200
@@ -953,9 +978,10 @@ async def test_refusal_does_not_replace_post_reply_address(pipe: Pipe) -> None:
     assert await task == 200
 
 
-async def test_referenced_message_is_information(pipe: Pipe) -> None:
+@pytest.mark.parametrize("kind", ["messageReference", "forwardedMessageReference"])
+async def test_referenced_message_is_information(pipe: Pipe, kind: str) -> None:
     await pipe.open()
-    task = asyncio.create_task(pipe.network.post(attachments=[{"contentType": "messageReference", "content": "{}"}]))
+    task = asyncio.create_task(pipe.network.post(attachments=[{"contentType": kind, "content": "{}"}]))
     assert (await pipe.letter())["forwarded"]
     assert await task == 200
 
@@ -967,15 +993,140 @@ async def test_quoted_after_mention(pipe: Pipe) -> None:
     assert await task == 200
 
 
-async def test_a_missing_channel_keeps_its_cursor(pipe: Pipe, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("status", [400, 403, 404, 429, 500])
+async def test_unreadable_topic_keeps_its_time_and_others_continue(pipe: Pipe, status: int) -> None:
+    net = pipe.network
     await pipe.open()
     channel = (await pipe.entry(ADD))["topic_id"]
-    saved = past(30)
-    later = time.time() + 60
-    monkeypatch.setattr(time, "time", lambda: later)
-    pipe.network.history[channel + "/messages"] = 404
+    other = (await pipe.entry(ADD | {"topic": "two"}))["topic_id"]
+    net.now += 900
+    net.history = {MAIN: {"value": [past(20)]}, channel + "/messages": status, other + "/messages": {"value": [past(40)]}}
     await pipe.restart()
-    assert await pipe.network.post(type="conversationUpdate") == 200
-    pipe.network.history[channel + "/messages"] = {"value": [saved]}
+    assert [(await pipe.letter())["id"] for _ in range(2)] == ["20", "40"]
+    assert await net.post(type="conversationUpdate") == 200
+    net.history[channel + "/messages"] = {"value": [past(30)]}
     await pipe.restart()
     assert (await pipe.letter())["id"] == "30"
+
+
+async def test_topic_unauthorized_stops_reading(pipe: Pipe) -> None:
+    await pipe.open()
+    channel = (await pipe.entry(ADD))["topic_id"]
+    pipe.network.history[channel + "/messages"] = 401
+    await pipe.restart()
+    assert (await pipe.next())["call"] == "problem"
+    assert await pipe.network.post() == 503
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"body": 12},
+        {"body": {"content": 12}},
+        {"createdDateTime": None},
+        {"createdDateTime": "bad"},
+        {"id": []},
+        {"from": {"user": []}},
+        {"body": 12, "replies": 12},
+        {"body": 12, "replies@odata.nextLink": 12},
+    ],
+)
+async def test_bad_history_item_does_not_hide_later_pages(pipe: Pipe, bad: dict) -> None:
+    await pipe.open()
+    pipe.network.history = {MAIN: {"value": [past(20, **bad)], "@odata.nextLink": GRAPH + MAIN + "/more"}, MAIN + "/more": {"value": [past(10)]}}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "10"
+    assert await pipe.network.post(type="conversationUpdate") == 200
+
+
+@pytest.mark.parametrize(
+    ("markup", "fields", "expected", "information"),
+    [
+        ("<p>Yes</p>", {"subject": "Ready?"}, "Ready?\nYes", False),
+        *[("Hi", {field: None}, "Hi", False) for field in ("mentions", "attachments", "replies")],
+        ("Hi", {"mentions": [{"mentioned": None}]}, "Hi", True),
+        ("Hi", {"mentions": [{"id": 1, "mentioned": None}]}, "Hi", True),
+        ('<img alt="🚀" itemtype="http://schema.skype.com/Emoji">', {}, "🚀", False),
+        ("<ol><li>one</li><li>two</li></ol>three", {}, "one\ntwo\nthree", False),
+        ("<h6>A</h6>B<hr>C<sub>d</sub><sup>e</sup><codeblock>f</codeblock>g", {}, "A\nB\nCde\nf\ng", False),
+        ("Hi", {"attachments": [{"contentType": "forwardedMessageReference"}]}, "Hi", True),
+        *[(f"<{tag}>Hi</{tag}>", {}, "Hi", True) for tag in ("customemoji", "table", "blockquote", "attachment", "unknown")],
+    ],
+)
+async def test_history_words(pipe: Pipe, markup: str, fields: dict, expected: str, information: bool) -> None:
+    await pipe.open()
+    pipe.network.history[MAIN] = {"value": [past(10, body={"contentType": "html", "content": markup}, **fields), past(11)]}
+    await pipe.restart()
+    letter = await pipe.letter()
+    assert letter["manifest"]["text"] == expected
+    assert letter.get("forwarded", False) is information
+
+
+@pytest.mark.parametrize("markup", ['Look <img alt="Approve" itemtype="http://schema.skype.com/Giphy">', "<img>", "<p></p>", None])
+async def test_history_asks_for_text(pipe: Pipe, markup: str | None) -> None:
+    await pipe.open()
+    pipe.network.history[MAIN] = {"value": [past(10, body={"contentType": "html", "content": markup}, attachments=[]), past(11)]}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "11"
+    assert [body["text"] for _, body in pipe.network.sent] == ["Send plain text without attachments."]
+
+
+async def test_first_dropped_letter_still_gets_an_answer(pipe: Pipe) -> None:
+    await pipe.open()
+    task = asyncio.create_task(pipe.network.post())
+    await pipe.letter(status="dropped", answer="Try a shorter message.")
+    assert await task == 200
+    assert [body["text"] for _, body in pipe.network.sent] == ["Try a shorter message."]
+
+
+async def test_changed_forgets_only_this_thread(pipe: Pipe) -> None:
+    await pipe.open()
+    await pipe.entry(MESSAGE)
+    await pipe.entry(MESSAGE)
+    for number, root, status, expected in [("10", "1", "changed", "1"), ("11", "1", "accepted", None), ("12", "2", "accepted", "2")]:
+        task = asyncio.create_task(pipe.network.post(id=number, channelData=source(root=root)))
+        assert (await pipe.letter(status=status)).get("answers") == expected
+        assert await task == 200
+
+
+@pytest.mark.parametrize(("suffix", "reply"), [(";messageid=1", "opaque"), (";messageid=1", None), ("", "1")])
+async def test_thread_without_reply_chain(pipe: Pipe, suffix: str, reply: str | None) -> None:
+    await pipe.open()
+    await pipe.entry(MESSAGE)
+    chat = {"conversationType": "channel", "id": GENERAL + suffix, "tenantId": TENANT}
+    task = asyncio.create_task(pipe.network.post(conversation=chat, channelData={"team": {"id": GENERAL}, "channel": {"id": GENERAL}}, replyToId=reply))
+    assert (await pipe.letter()).get("answers") == "1"
+    assert await task == 200
+
+
+@pytest.mark.parametrize("skew", [0, 300])
+async def test_server_time_and_ten_minutes_for_late_posts(pipe: Pipe, monkeypatch: pytest.MonkeyPatch, skew: int) -> None:
+    net = pipe.network
+    monkeypatch.setattr(time, "time", lambda: net.now + skew)
+    await pipe.open()
+    net.now += 900
+    net.history[MAIN] = {"value": [past(10), past(905)]}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "10"
+    assert (await pipe.letter())["id"] == "905"
+    assert await net.post(type="conversationUpdate") == 200
+    net.history[MAIN] = {"value": [past(906), past(905), past(300), past(299)]}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "300"
+    assert (await pipe.letter())["id"] == "906"
+    assert await net.post(type="conversationUpdate") == 200
+
+
+async def test_overlap_excludes_pairing_and_posts_before_reuse(pipe: Pipe) -> None:
+    net = pipe.network
+    await pipe.open()
+    channel = (await pipe.entry(ADD))["topic_id"]
+    await pipe.entry(ADD | {"command": "topic_delete"})
+    net.now += 60
+    assert (await pipe.entry(ADD | {"topic": "two"}))["topic_id"] == channel
+    net.history = {MAIN: {"value": [past(0, id="5")]}, channel + "/messages": {"value": [past(59), past(61)]}}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "61"
+    assert await net.post(type="conversationUpdate") == 200
+    await pipe.restart()
+    assert await net.post(type="conversationUpdate") == 200

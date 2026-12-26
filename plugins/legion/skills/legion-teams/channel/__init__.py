@@ -72,7 +72,7 @@ class TeamsProgram:
                         storage = Storage(Path(data["folder"]), data["place"])
                         general = await self.client.check_team(data["place"], data["writer"])
                         self.sender = Sender(self.client, storage, general)
-                        self.client.reading = True
+                        self.client.mode = "open"
                     await self.client.connect()
                 if name == "pair":
                     reply["result"] = await pair(self.client, self.call)

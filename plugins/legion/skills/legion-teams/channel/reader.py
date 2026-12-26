@@ -1,10 +1,10 @@
 import asyncio
-import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 import httpx
 
+from .client import status
 from .message import Message, historical, live
 from .sender import MESSAGE_ID, Sender
 
@@ -18,7 +18,7 @@ class Reader:
         self.call = call
         self.first = not self.state.since
         if self.first:
-            self.state.since = dict.fromkeys([sender.general, *self.state.topics.values()], time.time())
+            self.state.start(sender.general, self.client.primary_time)
             sender.storage.save()
 
     async def run(self) -> None:
@@ -37,7 +37,11 @@ class Reader:
                     await self.catch_up()
                 if pending:
                     data, done = pending
-                    if message := live(data, client.keys, self.state.team, self.sender.general):
+                    try:
+                        message = live(data, client.keys, self.state.team, self.sender.general)
+                    except Exception:
+                        message = None
+                    if message:
                         await self.bring(message)
                     done.set_result(200)
                     pending = None
@@ -53,25 +57,27 @@ class Reader:
     async def catch_up(self) -> None:
         since = self.state.since
         # Only completed history reads advance the cursor. A newer live post cannot hide a gap.
-        start = time.time()
         messages = []
         checked = {}
         for channel, before in since.copy().items():
+            start = self.state.started.setdefault(channel, before)
             try:
-                items = await self.client.graph.history(self.state.team, channel, before)
-            except httpx.HTTPStatusError as error:
-                if error.response.status_code == 404 and channel != self.sender.general:
-                    continue
-                raise
-            checked[channel] = before
+                items, now = await self.client.graph.history(self.state.team, channel, max(start, before - 600))
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
+                if channel == self.sender.general or status(error) == 401:
+                    raise
+                continue
+            checked[channel] = before, now
             for item in items:
-                if message := historical(channel, item, self.client.keys):
-                    messages.append(message)
+                with suppress(Exception):
+                    if message := historical(channel, item, self.client.keys):
+                        messages.append(message)
         for message in sorted(messages, key=lambda m: m.written):
-            await self.bring(message)
-        for channel, before in checked.items():
+            if since.get(message.channel) == checked[message.channel][0]:
+                await self.bring(message)
+        for channel, (before, now) in checked.items():
             if since.get(channel) == before:
-                since[channel] = start
+                since[channel] = now
         self.sender.storage.save()
 
     async def bring(self, message: Message) -> None:
@@ -79,7 +85,8 @@ class Reader:
         key = f"{channel}/{message.id}"
         if message.edit:
             key += "/edit"
-        if key in self.state.brought or not MESSAGE_ID.fullmatch(message.id) or not MESSAGE_ID.fullmatch(root):
+        previous = self.state.brought.get(key)
+        if previous or not all(isinstance(value, str) and MESSAGE_ID.fullmatch(value) for value in (message.id, root)):
             return
         data = {"id": message.id, "writer": message.writer, "place": self.state.team, "written_at": message.written, "manifest": {"text": ""}}
         topic = next((name for name, value in self.state.topics.items() if value == channel), None)
@@ -90,9 +97,9 @@ class Reader:
             answer = "Nobody reads this topic."
         elif message.edit:
             answer = "Send it as a new message."
-        elif message.attachment:
+        elif message.attachment or not message.text.strip():
             answer = "Send plain text without attachments."
-        elif message.text:
+        else:
             self.state.remember(channel, message.id, root)
             if topic:
                 data["topic"] = topic
@@ -101,8 +108,13 @@ class Reader:
             if message.forwarded:
                 data["forwarded"] = True
             data["manifest"] = {"text": message.text}
+            self.state.brought[key] = False
+            self.sender.storage.save()
             receipt = await self.call("letter", data)
-            answer = receipt.get("answer")
+            if receipt.get("status") == "changed":
+                self.state.last.pop(f"{channel}/{root}", None)
+            if previous is not False or receipt.get("status") != "dropped":
+                answer = receipt.get("answer")
         self.state.brought[key] = True
         if len(self.state.brought) > 4096:
             del self.state.brought[next(iter(self.state.brought))]

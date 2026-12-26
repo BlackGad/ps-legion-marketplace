@@ -1,10 +1,9 @@
-import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from .client import ChannelError, Client, KeyRefusedError
-from .message import NEW_POST, new_post, reason, without_mentions
+from .message import NEW_POST, OWN_POST, attachments, new_post, reason, without_mentions
 
 Call = Callable[[str, dict], Awaitable[str]]
 
@@ -25,10 +24,12 @@ async def credentials(call: Call, data: dict | None) -> dict:
 async def pair(client: Client, call: Call) -> dict:
     await call("show", {"text": "Microsoft Teams bot"})
     expected = await call("code", {"instructions": "Write this code as a new post in General in your private team."})
-    client.posts = asyncio.Queue()
+    client.mode = "pair"
     await call("wait", {"text": "Waiting for the code…"})
     while not client.lost.is_set():
-        post = await client.posts.get()
+        if not (pending := await client.incoming.get()):
+            continue
+        post, _ = pending
         if "".join(without_mentions(post, pairing=True).split()) != expected:
             continue
         try:
@@ -36,6 +37,8 @@ async def pair(client: Client, call: Call) -> dict:
                 raise ChannelError(NEW_POST)
             if problem := reason(post, client.keys["tenant_id"]):
                 raise ChannelError(problem)
+            if any(attachments(post)):
+                raise ChannelError(OWN_POST)
             author, source = post["from"], post["channelData"]
             info, channel = source["team"], source["channel"]["id"]
             team, address = info.get("aadGroupId"), info.get("name")

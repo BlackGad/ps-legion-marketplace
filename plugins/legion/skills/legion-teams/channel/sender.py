@@ -99,6 +99,7 @@ class Sender:
         if kind == "topic_delete":
             if channel := self.state.topics.pop(entry["topic"], None):
                 self.state.since.pop(channel, None)
+                self.state.started.pop(channel, None)
             self.storage.save()
             return {"status": "done"}
         if kind == "mode_update":
@@ -108,9 +109,9 @@ class Sender:
         if kind == "topic_add":
             if not channel:
                 used = {self.general, *self.state.topics.values()}
-                channel = await self.client.graph.add(self.state.team, entry["name"], used)
+                channel, now = await self.client.graph.add(self.state.team, entry["name"], used)
                 self.state.topics[topic] = channel
-                self.state.since[channel] = time.time()
+                self.state.start(channel, now)
             self.storage.save()
             return {"status": "done", "topic_id": channel}
         if kind == "topic_update" and channel:

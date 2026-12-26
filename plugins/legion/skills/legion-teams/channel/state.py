@@ -11,6 +11,12 @@ class State(BaseModel):
     last: dict[str, str] = {}
     brought: dict[str, bool] = {}
     since: dict[str, float] = {}
+    started: dict[str, float] = {}
+
+    def start(self, channel: str, now: float) -> None:
+        # HTTP dates omit fractions. Exclude the whole second that could contain an earlier post.
+        self.started[channel] = now + 1
+        self.since[channel] = now
 
     def remember(self, channel: str, message: str, root: str) -> None:
         self.roots[f"{channel}/{message}"] = root
