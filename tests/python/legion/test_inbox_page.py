@@ -38,7 +38,6 @@ from legion.services.post.letters import (
 from legion.services.stores import Stores
 from post_fixtures import (
     caller,
-    http_for,
     mailbox,
     set_test_topic,
 )
@@ -62,8 +61,8 @@ state = test_post_door.state
 def owner(tmp_path: Path, client: TestClient, state: ServiceState) -> Iterator[PostClient]:
     folder = ServiceFolder(tmp_path)
     folder.publish(state)
-    with folder.acquire(), http_for(client) as http:
-        yield PostClient(http, tmp_path)
+    with folder.acquire():
+        yield PostClient(client, tmp_path)
 
 
 @pytest.fixture

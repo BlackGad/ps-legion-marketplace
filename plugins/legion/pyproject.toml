@@ -24,7 +24,7 @@ host = ["fastapi>=0.168.3,<1", "keyring>=25.7,<26", "ps-service>=0.2.57,<0.3", "
 mcp = ["mcp>=1.30,<2"]
 
 [dependency-groups]
-dev = ["distlib>=0.4,<0.5; sys_platform == 'win32'", "microsoft-teams-apps==2.3.1", "ruff>=0.14.9", "pyright>=1.1.408", "pytest>=9.0.2", "pytest-cov>=7.0.0", "pytest-xdist>=3.8.0"]
+dev = ["distlib>=0.4,<0.5; sys_platform == 'win32'", "ruff>=0.14.9", "pyright>=1.1.408", "pytest>=9.0.2", "pytest-cov>=7.0.0", "pytest-xdist>=3.8.0"]
 installed = ["legion[mcp]"]
 
 [build-system]

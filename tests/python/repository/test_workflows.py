@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import runpy
@@ -53,7 +54,7 @@ def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, capsys: 
     assert run_gate() == 0
     uv = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--group", "dev"]
     assert all(command[: len(uv)] == uv for command in calls)
-    lint, formatting, types, unit = (command[len(uv) :] for command in calls)
+    lint, formatting, types, unit = (command[len(uv) :] for command in calls[:4])
     assert lint[:2] == ["ruff", "check"]
     assert formatting[:3] == ["ruff", "format", "--check"]
     assert types == ["pyright", "--project", "pyproject.toml"]
@@ -65,8 +66,24 @@ def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, capsys: 
         "== ruff format check",
         "== pyright",
         "== pytest",
+        *(f"== pytest {command[-1]}" for command in calls[4:]),
         f"PASSED all checks in {REPO}",
     ]
+
+
+def test_gate_runs_channel_tests_with_only_their_own_pins(gate_tools: GateTools) -> None:
+    run_gate, calls, _, _ = gate_tools
+    assert run_gate("-k", "unrelated") == 0
+    channels = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((REPO / "plugins/legion/skills").glob("*/channel.json"))]
+    pinned = [channel for channel in channels if channel.get("dependencies")]
+    assert pinned
+    assert len(calls[4:]) == len(pinned)
+    for command, channel in zip(calls[4:], pinned, strict=True):
+        pins = [arg for pin in channel["dependencies"] for arg in ("--with", pin)]
+        test = f"tests/python/legion/test_{channel['id']}_part.py"
+        assert command[command.index("--with") :] == [*pins, "python", "-m", "pytest", "-p", "tools.check", "-o", "addopts=", "--basetemp=.legion/temp/pt", test]
+    calls.clear()
+    assert run_gate(fail_at=5) == 17
 
 
 def test_gate_goes_on_without_pwsh_locally_and_fails_in_ci(gate_tools: GateTools, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

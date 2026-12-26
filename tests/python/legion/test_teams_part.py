@@ -3,7 +3,6 @@ import importlib.util
 import json
 import logging
 import sys
-import tomllib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from importlib import import_module
@@ -16,8 +15,9 @@ import httpx
 import pytest
 from conftest import REPO
 
-PLUGIN = REPO / "plugins/legion"
-SKILL = PLUGIN / "skills/legion-teams"
+pytest.importorskip("microsoft_teams.apps")
+
+SKILL = REPO / "plugins/legion/skills/legion-teams"
 CLIENT, TENANT, TEAM, OWNER, OTHER = (str(UUID(int=i)) for i in range(1, 6))
 GENERAL = "19:main@thread.tacv2"
 CHANNEL = "19:second@thread.tacv2"
@@ -29,13 +29,6 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
-
-
-def test_sdk_pin_matches_the_program() -> None:
-    dev = tomllib.loads((PLUGIN / "pyproject.toml").read_text())["dependency-groups"]["dev"]
-    pins = json.loads((SKILL / "channel.json").read_text())["dependencies"]
-    assert "microsoft-teams-apps==2.3.1" in dev
-    assert "microsoft-teams-apps==2.3.1" in pins
 
 
 class Network:

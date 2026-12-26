@@ -40,7 +40,6 @@ from legion.services.post.letters import Manifest, Part
 from legion.services.stores import Stores
 from post_fixtures import (
     caller,
-    http_for,
     dropped_messages,
     mailbox,
     open_test_app,
@@ -338,8 +337,8 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                 service = ServiceFolder(tmp_path)
                 service.prepare()
                 service.publish(state)
-                with service.acquire(), http_for(client) as http:
-                    post = PostClient(http, tmp_path, launch)
+                with service.acquire():
+                    post = PostClient(client, tmp_path, launch)
                     if check == "kind":
                         assert post.read(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
                         assert post.take(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"

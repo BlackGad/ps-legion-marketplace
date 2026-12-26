@@ -27,7 +27,6 @@ from legion.services.stores import Stores
 from missing_safe import MissingSafe
 from post_fixtures import (
     caller,
-    http_for,
     mailbox,
     open_test_app,
 )
@@ -110,9 +109,8 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert client.post("/stop", headers=headers).status_code == 204
             assert shutdowns == [True]
 
-            status_client = http_for(client)
             with monkeypatch.context() as patch:
-                patch.setattr(httpx, "Client", Mock(return_value=status_client))
+                patch.setattr(httpx, "Client", Mock(return_value=client))
                 status = HostClient(host.folder).status()
             assert status.code == 0
             assert "version 1.2.3, PID 42" in status.message
