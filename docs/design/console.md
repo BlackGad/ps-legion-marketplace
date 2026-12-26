@@ -18,7 +18,7 @@ flowchart LR
     V --> T["Terminal renderer + style"]
     T --> C["Command text"]
     T --> P["Interactive page"]
-    V -.-> H["HTML renderer · Not built"]
+    V --> H["HTML page"]
     U["Timer, F5 or a fix · Not built"] -.-> R
 ```
 
@@ -28,22 +28,24 @@ flowchart LR
 | Text with colour | A person who wants one answer | A command in a terminal, such as `legion limits` |
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
-| HTML | A person in a browser | **Not built.** `--html` or a browser, for the [dashboard](dashboard.md#forms) |
+| HTML | A person in a browser | `legion dashboard --html`. **Not built.** [The live page in a browser](dashboard.md#in-a-browser) |
 
 The first three share one view. An interactive page adds a pointer, keys and actions. A tool label identifies its account when the terminal uses no colour or the tool has no usable colour for it. In a table with a Tool column, that column identifies the account.
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
-**Built** in colour and plain text for status, limits, account, channel, Guardian and session lists, and the goals and backlog reads. JSON uses the reports and rows directly.
+**Built** in colour and plain text for status, limits, account, channel, Guardian and session lists, and the goals and backlog reads. The [dashboard](dashboard.md) has colour, plain text, JSON and HTML. JSON uses the reports and rows directly.
 
 ## How a view becomes output
 
 - A report in `reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
 - `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
-- A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
+- A cell can carry parts with their own roles and lines below its first line. A wide line runs over the empty columns after it, such as the intention of a run. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
-**Not built.** One part of the engine [reads a report again, compares and draws](dashboard.md#staying-fresh). When a shown value changed, it draws the whole view again and keeps the pointer on its row. A page only chooses the trigger: a timer on the dashboard, and `F5`, Refresh or a finished fix on Status. The console and HTML renderers each draw the view from scratch.
+**Not built.** One part of the engine [reads a report again, compares and draws](dashboard.md#staying-fresh). When a shown value changed, it draws the whole view again and keeps the pointer on its row. A page only chooses the trigger: a timer on the dashboard, and `F5`, Refresh or a finished fix on Status.
+
+**Built.** An HTML page is the drawing of the terminal with its colours. It is 100 columns wide unless `--width` is given, and `--no-color` takes the colours away.
 
 ## The pieces
 
@@ -141,7 +143,7 @@ Each interactive page that shows something has a command with the same view:
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
-| Dashboard | `legion dashboard` | **Not built.** [Its forms](dashboard.md#forms) |
+| Dashboard, **not built** as a page | `legion dashboard` | **Built**, with `--json` and [more forms](dashboard.md#forms) |
 
 The session list includes conversations started in open chats. Their account is blank. Select the session in bare `legion` to continue it on a chosen account.
 
@@ -196,7 +198,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Options | **Built.** The [options of each tool](tool-roles.md#options), grouped by role, and [how long finished letters are kept](post.md#looking-back), each with its present value. The current choice says what it does. [The page](visual-identity.md#options) | Enter changes the value. Esc goes back |
 
 - **Built.** Start shows up to five sessions, pinned ones first. Earlier accounts appear under the session row. Show all opens the full list. A narrow terminal shortens the title.
-- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. The page offers no repositories to choose from. **Not built.** Legion keeps a [list of the projects](dashboard.md#the-list-of-projects) that Guardians have read, for the dashboard. It does not search the disk.
+- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. The page offers no repositories to choose from. Legion keeps a [list of the projects](dashboard.md#the-list-of-projects) that Guardians have read, for the dashboard. It does not search the disk.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 
 ```mermaid

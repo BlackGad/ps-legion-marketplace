@@ -132,7 +132,7 @@ Legion grows with the way I work. Next on the road:
 
 - **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
-- **A dashboard:** running members, pull requests, checks and limits at a glance.
+- **A live dashboard:** who works on what and why, for every Guardian and project, updated while you look at it.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.
 - **A safer default:** members confined to the folders, tools and sites you approve.
 - **One subscription is enough:** the full flow on a single account.

@@ -8,7 +8,7 @@ Status shows Legion health, accounts and workers. Use account IDs from `accounts
 
 Read `issues` in the MCP overview or `data.issues` in CLI JSON status. Each item gives a stable code, the affected item, a message and any fix. An empty list means the checks found no problems. Read `legion channel list --json` warnings for misplaced bot token files.
 
-Read `dispatches.items` in the takeover brief for active runs and finished runs awaiting closure. `recent_dispatches` in the same brief gives up to 20 closed runs from the last 24 hours, newest first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run.
+Read `dispatches.items` in the takeover brief for active runs and finished runs awaiting closure. `recent_dispatches` in the same brief gives up to 20 closed runs from the last 24 hours, newest first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run. When the owner asks what is running across all Guardians and projects, read `legion dashboard --json`.
 
 ## Shell answers
 
