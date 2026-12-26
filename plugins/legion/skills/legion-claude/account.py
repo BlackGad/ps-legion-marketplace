@@ -3,7 +3,6 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 if TYPE_CHECKING:
     from legion.core._settings_models import Provider, ToolDescriptor
@@ -29,14 +28,6 @@ def installed_manifests(folder: Path, cache: Path | None, plugin_id: str, manife
 def reported_session_id(text: str) -> str | None:
     ids = SESSION_ID.findall(text)
     return ids[-1].lower() if ids else None
-
-
-def overseer_session(saved: str, folder: Path, _tool: "ToolDescriptor") -> tuple[str, list[str]]:
-    projects = folder / "projects"
-    if saved and not saved.startswith("-") and not any(char in saved for char in "/\\:") and projects.is_dir() and any((project / f"{saved}.jsonl").is_file() for project in projects.iterdir()):
-        return saved, ["--resume", saved]
-    session = str(uuid4())
-    return session, ["--session-id", session]
 
 
 def foundry_settings(provider: "Provider", text: str | None, _az_command: Callable[[], Path], _resource: str) -> str:

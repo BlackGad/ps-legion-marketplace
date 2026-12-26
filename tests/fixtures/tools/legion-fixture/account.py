@@ -27,11 +27,3 @@ def foundry_environment(provider: "Provider", _aliases: list[str]) -> tuple[dict
 
 
 FOUNDRY: "FoundryRecipe" = {"environment": foundry_environment}
-
-
-def resume_arguments(session: str) -> list[str]:
-    return ["reopen", session]
-
-
-def overseer_session(saved: str, _folder: Path, _tool: object) -> tuple[str, list[str]]:
-    return saved, resume_arguments(saved) if saved else []

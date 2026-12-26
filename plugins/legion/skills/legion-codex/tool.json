@@ -6,9 +6,8 @@
   "signinArgs": ["login", "--device-auth"], "loginFiles": {"ready": "auth.json"},
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
-  "overseer": {"options": "overseer.options.json", "capabilities": ["start", "wake"]},
+  "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]},
   "member": {"script": "member.py", "options": "member.options.json", "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]},
-  "overseerArgs": [],
   "inboxQueueArgs": ["queue", "--thread", "{session}", "--message", "{pointer}"],
   "identityEnvironment": {
     "localPresenceOnly": true,

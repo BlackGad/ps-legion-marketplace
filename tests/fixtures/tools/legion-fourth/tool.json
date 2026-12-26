@@ -12,11 +12,7 @@
       "alpha"
     ]
   },
-  "overseer": {"options": "overseer.options.json", "capabilities": ["start"]},
-  "overseerArgs": [
-    "--interactive",
-    "space value"
-  ],
+  "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start"]},
   "plugin": {
     "marketplaceListing": {"format": "json", "nameField": "name"},
     "uninstall": ["plugin", "erase", "legion@ps-legion-marketplace"],

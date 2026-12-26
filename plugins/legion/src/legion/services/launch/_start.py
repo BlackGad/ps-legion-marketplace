@@ -1,5 +1,6 @@
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import replace
 
 import click
 
@@ -17,10 +18,11 @@ from legion.core._launch_record import (
 )
 from legion.core._launch_writer import publish_launch
 from legion.core._output import error_line
-from legion.services.accounts._accounts import AccountError, get_tool, require_agent
+from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.services.accounts._accounts import AccountError, require_agent
 from legion.services.accounts._launch import run_account
 from legion.services.accounts._overseer_eligibility import require_overseer
-from legion.services.channels import _channel, _launch_channels, _receivers
+from legion.services.channels import _launch_channels, _receivers
 from legion.services.channels._pairing import admit_pairing, create_pairing_folder
 from legion.services.context._context import overseer_pack
 from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
@@ -28,21 +30,13 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._overseer_error import OverseerError
 from legion.services.launch._plan import LaunchPlan
 from legion.services.launch._session import admit_session, announce_session
+from legion.services.launch._window import window_plan
 from legion.services.sessions._reads import Reads
 from legion.services.stores import Stores
 
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
 # An agent's tool shell reports TERM=dumb; a real terminal keeps its own TERM so the session gets its colours.
 AGENT_TERMINALS = {"", "dumb"}
-
-
-def _launch_arguments(launch: LaunchPlan, tool: str, channels: dict[str, str]) -> list[str]:
-    kinds = [launch.pairing.kind] if launch.pairing is not None else channels
-    integrations = [_channel.channel_descriptor(kind).tools[tool] for kind in kinds]
-    attach = [arg for ref in integrations for arg in ref.attach]
-    separator = next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None)
-    prompt = "finish channel pairing" if launch.pairing is not None else "start overseer"
-    return [*launch.arguments, *attach, *get_tool(tool).overseer_args, *([separator] if separator else []), prompt]
 
 
 def _environment() -> dict[str, str]:
@@ -74,23 +68,27 @@ def _launch_identity(launch: LaunchPlan, *, guardians: GuardianStore) -> Iterato
             guardians.create_guardian(identity, launch.profile)
 
 
+def _launch_account(launch: LaunchPlan, settings: PersonalisationSettings) -> Agent:
+    try:
+        agent = require_agent(settings, launch.account, launch.tool)
+    except AccountError:
+        if launch.channels:
+            raise OverseerError(_launch_channels.CHANNEL_CHANGED) from None
+        raise
+    require_overseer(agent.tool)
+    return agent
+
+
 def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None, stores: Stores) -> int:
     repo, guardian = launch.folder, launch.guardian
     home = stores.home
     resumed = bool(launch.session_id)
-    replaces_thread = bool(launch.conversation_id and launch.new_conversation and launch.thread)
     with ExitStack() as registration, ExitStack() as unstarted:
         pairing = launch.pairing
         needs_token = None
         with _launch_identity(launch, guardians=stores.guardians):
             settings = _settings_io.load(home)
-            try:
-                agent = require_agent(settings, launch.account, launch.tool)
-            except AccountError:
-                if launch.channels:
-                    raise OverseerError(_launch_channels.CHANNEL_CHANGED) from None
-                raise
-            require_overseer(agent.tool)
+            agent = _launch_account(launch, settings)
             admitted = _launch_channels.admit_channels(settings, agent, launch.channels, home, tool=launch.tool, guardian=guardian, required_channels=tuple(launch.required_channels))
             if pairing is not None:
                 admission = admit_pairing(settings, agent, home, guardian, pairing, registration)
@@ -98,9 +96,14 @@ def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", aft
                     admitted.folders[pairing.kind] = admission.token.parent
                 else:
                     needs_token = admission.token
+            window = window_plan(launch, agent, settings, home, admitted.channels) if needs_token is None else None
         if pairing is not None and needs_token is not None:
             create_pairing_folder(pairing.kind, needs_token, pairing_command)
             return 0
+        assert window is not None
+        new_conversation = resumed and not (launch.thread and window.thread == launch.thread)
+        replaces_thread = bool(launch.conversation_id and new_conversation and window.thread)
+        launch = replace(launch, thread=window.thread or "")
         launch = admit_session(launch, agent, unstarted, sessions=stores.sessions)
         GuardianLaunchChoice(stores.guardians).check_choice(guardian, None)
         _stop_event.discard_crashed_launches(home)
@@ -109,7 +112,7 @@ def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", aft
         for warning in admitted.warnings:
             click.echo(warning, err=True)
         connection = ", ".join(f"channel {name}" for name in admitted.channels.values()) or "console only"
-        announce_session(launch, connection, resumed=resumed)
+        announce_session(launch, connection, resumed=resumed, new_conversation=new_conversation)
         context = GuardianLaunch(
             agent.tool,
             agent.id,
@@ -150,7 +153,7 @@ def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", aft
 
             code = run_account(
                 agent,
-                _launch_arguments(launch, agent.tool, admitted.channels),
+                window.args,
                 home,
                 cwd=repo,
                 environment=_environment(),
