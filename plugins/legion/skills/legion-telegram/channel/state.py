@@ -1,6 +1,6 @@
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-from legion.services.post.skill import atomic_write_bytes
 from pydantic import BaseModel, Field
 
 
@@ -20,4 +20,11 @@ class Storage:
 
     def save(self) -> None:
         # No await between applying a change and replacing the shared snapshot.
-        atomic_write_bytes(self.path, self.state.model_dump_json().encode())
+        with NamedTemporaryFile(dir=self.path.parent, delete=False) as file:
+            path = Path(file.name)
+            try:
+                file.write(self.state.model_dump_json().encode())
+                file.close()
+                path.replace(self.path)
+            finally:
+                path.unlink(missing_ok=True)

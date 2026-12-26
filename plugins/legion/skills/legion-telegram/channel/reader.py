@@ -1,24 +1,14 @@
-from collections import deque
+import asyncio
+import hashlib
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from legion.services.post.skill import (
-    Incoming,
-    IncomingFile,
-    OutsideMessage,
-    OutsideReceipt,
-    Refusal,
-)
-
-from .client import (
-    MB,
-    Client,
-    OfflineError,
-    RejectedError,
-    UnknownResultError,
-)
+from .client import MB, Client, ChannelError, KeyRefusedError, FileUnavailableError, OfflineError, RejectedError, UnknownResultError
 from .pairing import person
 from .state import Storage
+from .upload import BLOCK_BYTES
 
 SERVICE = {
     "pinned_message",
@@ -42,58 +32,72 @@ def sender(message: dict) -> dict:
 
 
 class Reader:
-    def __init__(self, client: Client, storage: Storage) -> None:
+    def __init__(self, client: Client, storage: Storage, writer: str, downloads: Path) -> None:
         self.client = client
         self.storage = storage
-        self.pending: deque[dict] = deque()
+        self.writer = writer
+        self.downloads = downloads
 
-    async def read(self) -> Incoming | Refusal | None:
-        if not self.pending:
-            self.pending.extend(await self.client.updates(self.storage.state.offset))
-        while self.pending:
-            update = self.pending[0]
-            message = update.get("message") or update.get("edited_message")
-            if message and SERVICE.isdisjoint(message):
-                return self.convert(message, "edited_message" in update)
-            self.advance()
-        return None
-
-    def advance(self) -> None:
-        self.storage.state.offset = self.pending.popleft()["update_id"] + 1
-        self.storage.save()
-
-    def convert(self, message: dict, edited: bool) -> Incoming | Refusal:
+    async def read(self, letter: Callable[[dict, list[dict]], Awaitable[object]], ready: Callable[[], Awaitable[object]]) -> None:
         state = self.storage.state
-        identifier = str(message["message_id"])
+        connected = False
+        while True:
+            updates = await self.client.updates(state.offset)
+            if not connected:
+                await ready()
+                connected = True
+            if not updates:
+                await asyncio.sleep(0.25)
+            for update in updates:
+                message = update.get("message") or update.get("edited_message")
+                if message and SERVICE.isdisjoint(message):
+                    await self.bring(message, "edited_message" in update, letter)
+                state.offset = update["update_id"] + 1
+                self.storage.save()
+
+    async def bring(self, message: dict, edited: bool, letter: Callable[[dict, list[dict]], Awaitable[object]]) -> None:
+        state = self.storage.state
         writer = str(message.get("from", {}).get("id", ""))
         place = str(message["chat"]["id"])
-
-        def refuse(reason: str) -> Refusal:
-            return Refusal(identifier, writer, place, reason)
-
+        data = {"id": str(message["message_id"]), "writer": writer, "place": place, "written_at": message["date"], "manifest": {"text": ""}}
+        if writer != self.writer or place != str(state.chat):
+            await letter(data, [])
+            return
         thread = message.get("message_thread_id")
-        topic = None
-        if thread is not None:
-            topic = next((key for key, value in state.threads.items() if value == thread), None)
-            if not state.enabled or topic is None:
-                return refuse("Nobody reads this topic.")
+        topic = next((key for key, value in state.threads.items() if value == thread), None)
+        if thread is not None and (not state.enabled or topic is None):
+            await self.answer(message, "Nobody reads this topic.")
+            return
         if edited:
-            return refuse("Send it as a new message.")
-        try:
-            item = self.attachment(message)
-        except (KeyError, TypeError, ValueError):
-            item = "Legion cannot carry this kind of message."
-        if isinstance(item, str):
-            return refuse(item)
-        if not item and "text" not in message:
-            return refuse("Legion cannot carry this kind of message.")
+            await self.answer(message, "Send it as a new message.")
+            return
         reply = message.get("reply_to_message", {})
         answers = str(reply["message_id"]) if "message_id" in reply and "forum_topic_created" not in reply else None
-        text = message.get("text", message.get("caption", ""))
-        outside = OutsideMessage(id=identifier, writer=writer, place=place, written_at=message["date"], topic=topic, answers=answers, **sender(message))
-        return Incoming(outside, text, [item] if item else [])
+        data.update(topic=topic, answers=answers, **sender(message))
+        manifest = {"text": message.get("text", message.get("caption", ""))}
+        data["manifest"] = manifest
+        with TemporaryDirectory(dir=self.downloads) as stage:
+            try:
+                item = self.attachment(message)
+                if not item and "text" not in message:
+                    raise ValueError
+                paths = []
+                if item:
+                    path = Path(stage) / "media"
+                    manifest["parts"] = [await self.download(item, path)]
+                    paths.append({"id": manifest["parts"][0]["part_id"], "path": str(path)})
+            except (KeyError, TypeError, ValueError):
+                await self.answer(message, "Legion cannot carry this kind of message.")
+                return
+            except FileUnavailableError as error:
+                await self.answer(message, str(error) or "This file is no longer available.")
+                return
+            receipt = await letter(data, paths)
+        if isinstance(receipt, dict) and (answer := receipt.get("answer")):
+            await self.answer(message, answer)
 
-    def attachment(self, message: dict) -> IncomingFile | str | None:
+    @staticmethod
+    def attachment(message: dict) -> dict | None:
         if photos := message.get("photo"):
             file = max(photos, key=lambda p: p["width"] * p["height"])
             kind = "photo"
@@ -103,21 +107,30 @@ class Reader:
                 return None
             file = message[kind]
         if file.get("file_size", 0) > 20 * MB:
-            return "The file exceeds Telegram's 20 MB download limit."
+            raise FileUnavailableError("The file exceeds Telegram's 20 MB download limit.")
         default = {"photo": "image/jpeg", "voice": "audio/ogg", "audio": "audio/mpeg", "video": "video/mp4"}
         name = file.get("file_name") or {"photo": "photo.jpg", "voice": "voice.ogg"}.get(kind, kind)
-        return IncomingFile(file["file_unique_id"], name, partial(self.client.download, file["file_id"]), file.get("mime_type", default.get(kind, "application/octet-stream")), kind == "voice")
+        return {
+            "file_id": file["file_id"],
+            "part_id": file["file_unique_id"],
+            "display_name": name,
+            "type": file.get("mime_type", default.get(kind, "application/octet-stream")),
+            "voice": kind == "voice",
+        }
 
-    async def acknowledge(self, receipt: OutsideReceipt) -> None:
-        update = self.pending[0]
-        message = update.get("message") or update["edited_message"]
-        try:
-            if not receipt.answer:
-                return
-            fields = {"chat_id": message["chat"]["id"], "text": receipt.answer, "reply_parameters": {"message_id": message["message_id"]}}
-            if "message_thread_id" in message:
-                fields["message_thread_id"] = message["message_thread_id"]
-            with suppress(OfflineError, RejectedError, UnknownResultError):
-                await self.client.call("sendMessage", fields, once=True)
-        finally:
-            self.advance()
+    async def download(self, item: dict, path: Path) -> dict:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("wb") as output:
+            async for block in self.client.download(item.pop("file_id"), BLOCK_BYTES):
+                digest.update(block)
+                size += len(block)
+                await asyncio.to_thread(output.write, block)
+        return {**item, "size": size, "digest": digest.hexdigest()}
+
+    async def answer(self, message: dict, text: str) -> None:
+        fields = {"chat_id": message["chat"]["id"], "text": text, "reply_parameters": {"message_id": message["message_id"]}}
+        if "message_thread_id" in message:
+            fields["message_thread_id"] = message["message_thread_id"]
+        with suppress(OfflineError, RejectedError, UnknownResultError, ChannelError, KeyRefusedError):
+            await self.client.call("sendMessage", fields, once=True)

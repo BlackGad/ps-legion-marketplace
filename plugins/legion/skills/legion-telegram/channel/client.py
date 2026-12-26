@@ -2,13 +2,20 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any
 
 import httpx
-from legion.services.post.skill import ChannelError, FileUnavailableError, KeyRefusedError
 
-from .transport import BotTransport
+from .transport import BotTransport, KeyRefusedError
 from .upload import Upload
 
 MB = 1024**2
 type Wait = Callable[[float], Awaitable[None]]
+
+
+class ChannelError(Exception):
+    pass
+
+
+class FileUnavailableError(Exception):
+    pass
 
 
 class OfflineError(Exception):
@@ -96,7 +103,7 @@ class Client:
                     yield chunk
         except RejectedError:
             raise FileUnavailableError from None
-        except (ChannelError, FileUnavailableError):
+        except (ChannelError, KeyRefusedError, FileUnavailableError):
             raise
         except Exception:
             raise UnknownResultError from None

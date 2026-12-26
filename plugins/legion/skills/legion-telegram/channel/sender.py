@@ -1,15 +1,11 @@
 from collections.abc import Iterator
-
-from legion.services.post.skill import (
-    ChannelError,
-    Delivery,
-    Part,
-    Result,
-)
+from pathlib import Path
 
 from .client import (
     MB,
     Client,
+    ChannelError,
+    KeyRefusedError,
     FormattingError,
     OfflineError,
     RejectedError,
@@ -39,11 +35,11 @@ def pieces(text: str) -> Iterator[str]:
         start = end
 
 
-def method(item: Part) -> str:
-    mime = item.type.partition(";")[0].lower()
-    if mime in {"image/jpeg", "image/png", "image/webp"} and item.size <= 10 * MB:
+def method(item: dict) -> str:
+    mime = item["type"].partition(";")[0].lower()
+    if mime in {"image/jpeg", "image/png", "image/webp"} and item["size"] <= 10 * MB:
         return "sendPhoto"
-    if item.voice and mime in {"audio/ogg", "audio/mpeg", "audio/mp4", "audio/x-m4a"}:
+    if item.get("voice") and mime in {"audio/ogg", "audio/mpeg", "audio/mp4", "audio/x-m4a"}:
         return "sendVoice"
     return "sendDocument"
 
@@ -55,42 +51,40 @@ class Sender:
         self.chat = self.state.chat
         self.commands = Commands(client, storage)
 
-    async def send(self, delivery: Delivery) -> Result:
+    async def send(self, entry: dict, paths: dict[str, Path]) -> dict:
         ids: list[str] = []
-        entry = delivery.entry
         try:
-            if entry.command:
-                return await self.commands.apply(entry.command)
-            if entry.kind == "reaction":
-                await self.client.call("setMessageReaction", {"chat_id": self.chat, "message_id": int(entry.message or ""), "reaction": [{"type": "emoji", "emoji": entry.emoji}]})
-                return Result(status="done")
-            return await self.message(delivery, ids)
-        except (OfflineError, ChannelError):
+            if "command" in entry:
+                return await self.commands.apply(entry)
+            if entry["kind"] == "reaction":
+                await self.client.call("setMessageReaction", {"chat_id": self.chat, "message_id": int(entry["message"]), "reaction": [{"type": "emoji", "emoji": entry["emoji"]}]})
+                return {"status": "done"}
+            return await self.message(entry, paths, ids)
+        except (OfflineError, ChannelError, KeyRefusedError):
             # Reading reports a refused key or a second reader.
-            return Result(status="failed", message_ids=ids, reason="unavailable") if ids else Result(status="retry")
+            return {"status": "failed", "message_ids": ids, "reason": "unavailable"} if ids else {"status": "retry"}
         except RejectedError:
-            return Result(status="failed", reason="unsupported" if entry.kind == "reaction" else "rejected", message_ids=ids)
+            return {"status": "failed", "reason": "unsupported" if entry["kind"] == "reaction" else "rejected", "message_ids": ids}
         except Exception:
-            if entry.kind == "message":
-                return Result(status="unconfirmed", message_ids=ids)
-            if entry.command and entry.command.kind == "topic_add":
+            if entry["kind"] == "message":
+                return {"status": "unconfirmed", "message_ids": ids}
+            if entry.get("command") == "topic_add":
                 # A repeat could make a second topic.
-                return Result(status="failed", reason="unavailable")
-            return Result(status="retry")
+                return {"status": "failed", "reason": "unavailable"}
+            return {"status": "retry"}
 
-    async def message(self, delivery: Delivery, ids: list[str]) -> Result:
-        manifest = delivery.manifest
-        assert manifest
-        if any(item.size > 50 * MB for item in manifest.parts):
-            return Result(status="failed", reason="too_large")
+    async def message(self, entry: dict, paths: dict[str, Path], ids: list[str]) -> dict:
+        files = entry.get("files", [])
+        if any(item["size"] > 50 * MB for item in files):
+            return {"status": "failed", "reason": "too_large"}
         fields = {"chat_id": self.chat}
-        topic = delivery.entry.topic
+        topic = entry.get("topic")
         if topic is not None:
             thread = self.state.threads.get(topic)
             if not self.state.enabled or thread is None:
-                return Result(status="retry")
+                return {"status": "retry"}
             fields["message_thread_id"] = thread
-        for text in pieces(manifest.text):
+        for text in pieces(entry["text"]):
             if not text.strip():
                 continue
             try:
@@ -98,8 +92,8 @@ class Sender:
             except FormattingError:
                 sent = await self.client.call("sendMessage", {**fields, "text": text})
             ids.append(str(int(sent["message_id"])))
-        for item in manifest.parts:
-            upload = Upload(item, delivery.files[item.part_id])
+        for item in files:
+            upload = Upload(item, paths[item["id"]])
             action = method(item)
             try:
                 sent = await self.client.call(action, fields, upload)
@@ -108,4 +102,4 @@ class Sender:
                     raise
                 sent = await self.client.call("sendDocument", fields, upload)
             ids.append(str(int(sent["message_id"])))
-        return Result(status="arrived", message_ids=ids)
+        return {"status": "arrived", "message_ids": ids}
