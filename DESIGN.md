@@ -33,7 +33,7 @@ flowchart LR
     CLI["legion CLI"] -->|install, launch, status| Session
 ```
 
-The brief, attachments and checkout supply everything a member needs ([member boundary](docs/design/members.md)).
+The brief, attachments and checkout supply everything a member needs ([member boundary](docs/design/members.md)). A task [without a repository](docs/design/members.md#a-task-without-a-repository) is planned.
 
 The owner opens the start page with `legion`. They choose a recent session or start a new one in any folder. The tool receives the Guardian’s supported channels. Where the tool provides a startup hook, it tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
 
@@ -63,7 +63,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `cli/` | `__init__.py` starts the program and puts the command groups together. Each command group has its own `_<group>_command.py` or `_<group>_commands.py` file, which loads its services when a command runs. |
 | `mcp/` | `server.py` puts the tool groups together, serves them and runs one from a shell. Each tool group has its own file, `_call_checks.py` holds what every call passes, and only `_fastmcp.py` reaches into private parts of FastMCP. |
 | `reports/` | Holds the answer model, reads typed service data and builds views. The command output sends the same data to JSON or draws the view. Interactive report pages use the same reads and diagnostics. The console, the service and the MCP tools use this package, and it does not import `cli/`. |
-| `console/` | Measures and draws sections, lists, tables, facts and problems for terminal pages and plain text. The style module supplies colours, borders and marks. Tool descriptors supply their account colours. Pages group actions and use them for selection, keys and hints. [Console design](docs/design/console.md) |
+| `console/` | Measures and draws sections, lists, tables, facts and problems for terminal pages and plain text. The style module supplies colours, borders and marks. Tool descriptors supply their account colours. Pages group actions and use them for selection, keys and hints. [Console design](docs/design/console.md) and the planned [dashboard](docs/design/dashboard.md) |
 | `host/` | Service lifetime, per-user login start, local HTTP door and health. [Service design](docs/design/service.md) |
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |

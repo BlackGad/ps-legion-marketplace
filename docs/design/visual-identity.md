@@ -192,7 +192,7 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+**Built.** Status is mechanical data about Legion: whether it is healthy on this computer. Runs, goals and the backlog are logical work and do not belong here. The [dashboard](dashboard.md) shows them.
 
 ```text
 Status / 2 problems ───────────────────────────────────────────────────
@@ -233,6 +233,14 @@ Workers ────────────────────────
 - F5 and Enter on Refresh read the report again. Changed results update the rows and problem count. The pointer stays on the same choice when it can.
 - While reading, Status shows muted `Loading…` below the title. A failed read keeps the last good rows and shows `Read failed.` in red until a read succeeds.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
+
+### Dashboard
+
+**Not built.** [Its two views](dashboard.md#two-views-of-the-same-facts) are drawn in its own document and use the parts of [a page](#a-page-in-the-terminal).
+
+- Under work is cyan with `■`. Quiet is muted and has no mark.
+- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue and "not closed" yellow, Failed and Lost red.
+- The number of letters that need the owner is amber.
 
 ### Guardians
 

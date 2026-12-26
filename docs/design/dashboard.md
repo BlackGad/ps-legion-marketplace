@@ -1,0 +1,230 @@
+# Dashboard
+
+The dashboard shows what Legion works on right now, for whom and why. It changes while the owner looks at it. This document says what stands on it, where each fact comes from and how it stays fresh in a terminal and in a browser. It is for people who build or change it.
+
+**Built** means the code does this. **Not built** is a proposed design. Everything here is not built, except where a line says Built.
+
+The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
+
+| Word here | Meaning |
+| --- | --- |
+| Project | A [sealed repository](guardians.md#who-owns-what) |
+| Run | One task that a Guardian gave to a member. A roadmap task can have several runs |
+| Intention | One or two sentences on why the run is needed. Every run has one. **Built** |
+
+## Two views of the same facts
+
+`V` switches between them. Both show every run that is not closed.
+
+### By Guardian
+
+What is each Guardian doing? The dashboard opens with this view.
+
+```text
+Dashboard / by Guardian ────────────────────────────────────────────────
+
+River ──────────────────────────────────────────────────────────────────
+  Project     Work                       Account     State
+❯ shop        Payment page               ● claude-a  active just now
+  shop        ■ Build the card form      ● codex-a   Running 12 min
+              Customers cannot pay by card. This adds the form.
+  shop        ⬡ Check the login fix      ● claude-a  In progress 4 min
+              Confirms that the login fix can be merged.
+  No project  ■ Compare three hosts      ● codex-a   Done, not closed
+              The owner chooses a host this week. This finds the facts.
+
+Stone ──────────────────────────────────────────────────────────────────
+  Project     Work                       Account     State
+  blog        Write the release notes    ● claude-a  active 9 min ago
+
+Quiet: Fern, Moss
+────────────────────────────────────────────────────────────────────────
+  Back
+────────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Show project · [V] By project · [Esc] Back
+```
+
+- A row without a mark is an open conversation: the title of its session and its last activity. It has one row for each project it has read, or one row with No project. A Guardian that works alone has only such rows and does nothing extra for them.
+- `■` is a run. `⬡` is a run that only reads a commit, which is a review. The intention stands below each run. A run without a title shows its ID.
+- Guardians with the newest activity stand first. The others from the list of Guardians share the line Quiet.
+
+### By project
+
+Which projects are under work, and what is active in each?
+
+```text
+Dashboard / by project ─────────────────────────────────────────────────
+
+Projects ───────────────────────────────────────────────────────────────
+❯ shop        ■ Under work    River               1 letter needs you
+              Open the spring shop › Payment
+              ■ Build the card form                     Running 12 min
+              Customers cannot pay by card. This adds the form.
+              ⬡ Check the login fix                  In progress 4 min
+              Confirms that the login fix can be merged.
+  blog        ■ Under work    Stone
+              Release 2 › Notes
+  garden      Quiet
+              Water plan › Sensors
+
+No project ─────────────────────────────────────────────────────────────
+  ■ Compare three hosts       River                   Done, not closed
+    The owner chooses a host this week. This finds the facts.
+────────────────────────────────────────────────────────────────────────
+  Back
+────────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [V] By Guardian · [Esc] Back
+```
+
+- Projects under work stand first, then the others by name. The second line is the current goal and milestone: the first active one, or else the first waiting one.
+- A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
+
+### One project
+
+Enter on a project opens its page. The parts stand in this order, and an empty part is left out.
+
+| Part | Shows |
+| --- | --- |
+| Now | Its runs with their intentions, and its conversations |
+| Roadmap | Open goals, milestones and tasks with their status. A run that names its roadmap task stands below that task |
+| Inbox | Letters for this project that need the owner, each with its reason |
+| Backlog | The number of open items |
+
+## Under work
+
+A project is **Under work** when at least one of these is true at the moment of reading. Nothing stores this mark.
+
+1. It has a run that counts as starting or running in the table below.
+2. An open conversation was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
+
+A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each conversation counts with its own account, activity and projects. A new conversation of a session does not take over the projects of the one before.
+
+A conversation that read two projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. **Built.** So one long turn without such a call can look quiet.
+
+| Words for a run | When | Under work |
+| --- | --- | --- |
+| Starting | Admitted, and the time to claim it is not over | Yes |
+| Running 12 min, or In progress for a review | Its watching process is alive, known by its number and start time | Yes |
+| Overdue, instead of the two above | It takes longer than the minutes that the Guardian expected, if any were given | Yes |
+| Did not start | The time to claim it is over | No |
+| No watcher | The watching process is gone. The member may still work or may have finished | No |
+| Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
+
+The page repairs no record. The next wait or collect records what happened.
+
+## Where each fact comes from
+
+| Fact | Source, **Built** | Needed for the dashboard |
+| --- | --- | --- |
+| Run: Guardian, title, intention, account, state, start, end | The dispatch journal in the Legion home | The shared read also has to return the time of the request, the time limit to claim it and the expected minutes |
+| Project and roadmap task of a run | The same record | The same. A run without a project becomes [possible](members.md#a-task-without-a-repository) |
+| Conversation: title, account, last activity, projects read | The session records, the running launches and the reads of each conversation | One list of open conversations |
+| Names of all Guardians | The list of Guardians | Nothing |
+| Goals, milestones, tasks, backlog | The files in `.legion/state` of the project | A plain read of headings that takes no [repository guard](coordination.md#the-repository-guard), follows no links and reports problems |
+| Letters that need the owner | The owner's Inbox list of the service, grouped by the repository of the letter | Nothing |
+| Projects | – | [The list](#the-list-of-projects) |
+
+## The list of projects
+
+The list writes itself. When a Guardian has read the whole [context of a place](guardians.md#how-the-context-is-built) and the place is sealed, Legion writes the path of its main checkout to `repos/<key>/path.txt` in the Legion home. The key is made from that path. It is the folder for the owner's [personal notes](guardians.md#where-it-is-kept) on that repository.
+
+- Each project has its own small file, and each write replaces the whole file. So nobody waits, and there is no lock. A file that already has this path is left alone.
+- The list is best effort. If a file cannot be written, the read still succeeds.
+- The page adds the projects of open runs and of open conversations, so work that is going on shows even without a file. The same main checkout appears once.
+- A folder without `.legion` is left out, but its file stays, so the project returns when the folder does. While it has an open run it is shown with "Folder has no .legion".
+- A project that no Guardian has read is missing. Legion does not search the disk.
+
+## Staying fresh
+
+Other programs change the facts and share no signal. So one part of the engine reads a report again, compares and draws. Only the trigger differs. The dashboard uses a timer, two seconds after the last read ended. [Status](visual-identity.md#status) is refreshed by hand, with `F5` or Refresh, and after a fix.
+
+```mermaid
+flowchart LR
+    X["Timer, F5, Refresh or a fix"] --> R["Report reads"]
+    F["Journal, sessions, roadmaps, Inbox"] --> R
+    R --> D["Data"]
+    D -->|shown values changed| V["View"]
+    V --> T["Terminal renderer"]
+    V --> H["HTML renderer"]
+    D --> J["JSON"]
+```
+
+- The report reads in the background, so keys work during a read. Reads do not pile up, and nothing runs when no dashboard is open.
+- Only shown values and time labels are compared. The time of the read itself does not count. After a change the engine draws the whole view again. The pointer stays on the same row by its ID, and the scroll position stays.
+- For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
+- These reads take no lock of Legion and do not wait. If the journal is busy or a file is half written, that part keeps its last data, marked as old, and the next round tries again.
+
+## Forms
+
+| Form | How to get it |
+| --- | --- |
+| Live page | Dashboard in `legion`, among the Legion views |
+| Text, once | `legion dashboard`, with `--by project` for the second view or `--project <folder>` for one project. `--width` and `--no-color` work as everywhere |
+| JSON, once | The same command with `--json` |
+| One HTML file, once | `legion dashboard --html > dashboard.html`. It has its style inside, no script and no links to load |
+| Live in a browser | `legion dashboard --browser` |
+
+JSON has the same data for both views. `--by` does not change it. `--project` adds the roadmap and the letters of that project. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
+
+```json
+{
+  "read_at": "2026-05-04T10:12:00Z",
+  "guardians": [{"id": "river", "name": "River", "conversations": [{"id": "5f0c", "session": "7c1e", "title": "Payment page", "account": "claude-a", "last_activity": "2026-05-04T10:11:48Z", "projects": ["/work/shop"]}]}],
+  "projects": [{"id": "shop-1a2b3c4d5e6f", "path": "/work/shop", "name": "shop", "under_work": true, "goal": "Open the spring shop", "milestone": "Payment", "letters": 1}],
+  "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "review": false, "state": "running", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
+  "problems": []
+}
+```
+
+`guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
+
+## In a browser
+
+The Legion service already answers on this computer only and refuses calls from other web pages. [The local door](service.md#the-local-door) **Built.** The dashboard adds one page to it.
+
+```mermaid
+sequenceDiagram
+    participant C as legion dashboard --browser
+    participant S as Legion service
+    participant B as Browser
+    C->>S: ask for the view key, with the service key
+    S-->>C: the view key
+    C->>B: open the page, with the view key after #
+    B->>S: GET /dashboard, without any key
+    S-->>B: an empty page with a small script
+    loop every 2 seconds while the tab is visible
+        B->>S: GET /dashboard/view, with the view key, the view and the project ID
+        S-->>B: the view as HTML
+    end
+```
+
+- **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
+- **The view key** is made new at each start of the service and is not written to a file. It opens only `/dashboard/view`, which only reads. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
+- A browser does not send the part of an address after `#`. The script takes the key out of the address bar and sends it as a header. There is no cookie.
+- The service keeps its checks of `Host` and `Origin` on both routes. Only the empty page needs no key.
+- The browser sends which view is open and, for one project, its ID from the last answer. The service looks this ID up in its own list and accepts no path.
+- The service draws the HTML, and the renderer escapes every value. The script replaces the view when the HTML differs. The page may load nothing from elsewhere and may not stand inside another page.
+- After a reload or a restart of the service the page asks the owner to run the command again.
+
+## Empty and broken
+
+| Case | What the page does |
+| --- | --- |
+| No runs and no open conversation | "Nothing is running." The projects stay in the second view |
+| No projects yet | "No projects yet. A project appears when a Guardian first reads it." |
+| The service is stopped | The console page works. Where the letters stand it says "Not available, the Legion service is stopped". `--browser` says how to start the service |
+| The journal cannot be read and there is no earlier data | The problem and its fix stand on top. No project is called Quiet, because that is not known |
+| One roadmap or session record is damaged | The problem stands at that project or Guardian. The rest is shown |
+| The Guardian of a run is deleted | Its ID stands in place of the name |
+
+## What stays out
+
+- Starting, stopping, collecting or closing a run. The owner asks a Guardian.
+- Limits, sign-ins, workers and versions. They have their own pages.
+- Pull requests and checks of a code host, history and charts.
+- The text of a task, the report and the output of a member.
+- Access from another computer or a phone.
+
+## Open
+
+Is two seconds the right pause? Proposal: start with it and measure with many projects.
