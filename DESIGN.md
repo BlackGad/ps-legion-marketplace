@@ -118,7 +118,7 @@ Status uses separate readers for Legion, accounts and workers. The CLI, MCP over
 
 Inbox, its Start preview, the list command, the context summary and the Guardian tool use the attention reasons from Post. The context adds up to five Inbox IDs when the attention check finishes within its time budget. The owner and verified Guardian sessions use separate service routes. A revision derived from the letter's state, time taken and receiver makes edits conditional on the state the caller read. [Post](docs/design/post.md#letters-that-need-the-owner)
 
-Letter envelopes and topic filters show the kind of a connected skill channel. The Guardian uses that kind to find the skill before replying. [Post](docs/design/post.md#capabilities)
+Letter envelopes and topic filters show the kind of a connected skill channel. The Guardian uses that kind to find the skill before replying. The bundled channels are [Microsoft Teams](docs/design/teams.md) and [Telegram](docs/design/telegram.md). [Post](docs/design/post.md#capabilities)
 
 Post reads the owner's `finished_letter_days` each time it needs it. Only maintenance deletes letters whose time is over. The fixed three days for repeats, sending and receipts are separate. [Looking back](docs/design/post.md#looking-back)
 

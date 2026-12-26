@@ -1,0 +1,57 @@
+# Microsoft Teams
+
+The [Teams skill](../../plugins/legion/skills/legion-teams/SKILL.md) provides a [channel from a skill](post.md#a-channel-from-a-skill).
+Post starts its program in a private Python environment. The Teams SDK handles Socket Mode, messages, reactions and the member list.
+The program calls Microsoft Graph for channels and history. [Setup and permissions](../../plugins/legion/skills/legion-teams/references/connect.md)
+
+## Pairing and membership
+
+- The account is the bot, identified by a hash of its client ID. The place is the team. The writer is the owner's Entra object ID.
+- [Pairing](post.md#pairing) asks for `client_id`, `tenant_id` and `client_secret`. Post keeps all three in the system safe.
+- The program accepts a fresh code in a plain new post in the tenant's team. It checks the channel against the team's primary channel ID. A second channel named General cannot stand in for it.
+- For the [one-person rule](../../plugins/legion/skills/legion-teams/references/connect.md#before-you-start), the bot reads the member list for the primary channel. It refuses any result other than one complete page containing just the writer. The owner sets the team's privacy in Teams.
+- The owner confirms the sender and team in Legion. A refused key needs a new pairing with the same bot. A missing permission is a channel problem.
+
+## Topics and commands
+
+The [channel manifest](../../plugins/legion/skills/legion-teams/channel.json) offers topics mode only. General is the place outside named topics.
+Each named topic uses a standard channel. There is no command menu.
+
+| Command | Effect |
+| --- | --- |
+| `topic_add` | Return the saved channel ID, reuse a free standard channel with the same name or create one. Save its ID before answering so a retry can find it |
+| `topic_update` | Rename the channel by its saved ID |
+| `topic_delete` | Leave the channel and its posts in Teams. Further messages there get “Nobody reads this topic.” |
+| `mode_update` | Acknowledge without changing Teams |
+
+Names lose forbidden characters and fit 50 characters. An empty name becomes “Topic”.
+If General, another topic or a channel of the wrong type already uses the name, creation tries a numbered suffix.
+
+## Threads and delivery
+
+A thread consists of a first post and its replies. The first post's ID is the thread root.
+
+- **To Teams.** A reply entry's `message` names the Teams message that brought the letter. The program looks up its root in that channel. If the root is unknown, it tries the given ID as the root. News has no `message` and starts a post.
+- **From Teams.** A reply names the last known Legion message in its thread as `answers`. This lets Post find the session that wrote it, even when two threads are active in one channel. Without a known message the letter omits `answers`.
+- **Long text.** Each piece stays in the thread. The program returns the IDs it received, including after a partial send. An uncertain delivery is `unconfirmed`. A reaction targets the individual message. [Text and reactions](../../plugins/legion/skills/legion-teams/references/formats.md)
+
+## Reading and catching up
+
+Only the paired writer in the paired team can bring a letter. Plain words can count as the owner's words.
+Quotes and text of uncertain origin count as information. An edit gets “Send it as a new message.”
+The bot asks for text instead of attachments. Unknown channels get the same answer as deleted topics.
+
+Socket Mode does not replay missed messages. After opening, the program reads recent history for General and its topic channels.
+It pages from the last time saved for each channel and handles older messages first, ahead of new live traffic.
+
+The private `state.json` holds team and channel IDs, topic mappings, thread roots, the last Legion message per thread, recent message IDs and a time per channel. It holds no message text.
+The program records a message as brought after Post answers. It checks IDs before bringing a message again because Graph's HTML can differ from the live text.
+
+## Live evidence
+
+A trial on one Mac connected in all three regions. Posts arrived without a mention in 0.7 to 1.4 seconds.
+Replies carried the thread ID, including in a thread started by the bot. The bot created and renamed channels and heard a new channel immediately.
+History contained posts made while the bot was off. The phone worked after a search for the channel.
+
+The trial did not verify the complete Legion pairing and recovery flow, the member check, reactions, files, overnight connections, two computers, Windows or Linux.
+The [program tests](../../tests/python/legion/test_teams_part.py) use a fake network.
