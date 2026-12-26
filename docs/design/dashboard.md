@@ -119,7 +119,7 @@ The page repairs no record. The next wait or collect records what happened.
 
 The page makes one decision for all its idle words: could it read every run, every session and what each open conversation has read? If not, the missing part may be work of any Guardian or project. Then the page does not say "Nothing is running." or Quiet. It says Not known, and the problem stands on the page. What it did read is still shown.
 
-A run counts only when its whole record makes sense. Otherwise the page names it as damaged, and it counts nowhere. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
+A run counts only when its record can be read. Otherwise the page names it as damaged, and it counts nowhere. The page trusts the values that Legion wrote itself. A record that somebody changed by hand can still give a wrong word. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
 
 ## Where each fact comes from
 
