@@ -559,15 +559,9 @@ class Install(InstallRecipe):
 
 
 class OverseerRole(ToolModel):
-    script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")] | None = None
+    script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")]
     options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
     capabilities: UniqueItems[list[Literal["start", "wake"]]]
-
-    @model_validator(mode="after")
-    def _capabilities_need_script(self) -> Self:
-        if self.capabilities and self.script is None:
-            raise ValueError(f"the overseer {self.capabilities[0]} capability needs a script")
-        return self
 
 
 class MemberRole(ToolModel):

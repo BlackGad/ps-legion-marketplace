@@ -26,13 +26,17 @@ def can_resume(profile: Path, thread: str) -> bool:
     return False
 
 
-def start(request: dict) -> dict:
-    if request.get("call") != "start":
-        raise ValueError("expected a start call")
+def read_request() -> dict:
     try:
-        OverseerOptions.model_validate(request.get("options"))
-    except ValidationError:
-        raise ValueError("invalid overseer options") from None
+        request = json.load(sys.stdin)
+    except ValueError:
+        sys.exit("request is not valid JSON")
+    if not isinstance(request, dict) or request.get("call") not in ("start", "wake"):
+        sys.exit("expected a start or wake call")
+    return request
+
+
+def start(request: dict, options: OverseerOptions) -> dict:  # noqa: ARG001 - This tool has no overseer options yet.
     saved = request["thread"]
     channel = request["channel"]
     separator = [channel["separator"]] if channel["separator"] else []
@@ -47,8 +51,13 @@ def wake(request: dict) -> dict:
 
 
 if __name__ == "__main__":
-    try:
-        request = json.load(sys.stdin)
-        print(json.dumps(wake(request) if request.get("call") == "wake" else start(request)))
-    except ValueError as error:
-        sys.exit(str(error))
+    request = read_request()
+    if request["call"] == "wake":
+        reply = wake(request)
+    else:
+        try:
+            options = OverseerOptions.model_validate(request.get("options"))
+        except ValidationError:
+            sys.exit("invalid overseer options")
+        reply = start(request, options)
+    print(json.dumps(reply))

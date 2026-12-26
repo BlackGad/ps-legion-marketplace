@@ -30,12 +30,12 @@ def admit_session(launch: LaunchPlan, agent: Agent, unstarted: ExitStack, *, ses
     return launch
 
 
-def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool) -> None:
+def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool, new_conversation: bool) -> None:
     if launch.pairing is None:
         click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
     if launch.session_id:
         click.echo(f"session {launch.session_id}", err=True)
-    if launch.new_conversation:
+    if new_conversation:
         hint = get_tool(launch.tool).hooks.hint
         message = f"Session {launch.session_id} is opening a new conversation and keeps its title and handoff."
         click.echo(f"{message} {hint}" if hint else message, err=True)

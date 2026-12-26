@@ -1,7 +1,6 @@
 import sys
 from collections.abc import Callable
 from dataclasses import replace
-from functools import partial
 
 import click
 
@@ -84,10 +83,11 @@ def new_session(
 
 def _start_prepared(ready: LaunchPlan, stores: Stores, *, explicit_pair: bool, after_start: Callable[[], None] | None) -> int:
     pairing_command = "this again"
-    if not explicit_pair and ready.pairing is not None:
-        pairing_command = f"legion --pair {ready.pairing.channel} --kind {ready.pairing.kind}"
-    finish_update = None if explicit_pair else partial(first_run, stores.home)
-    code = _start.start_launch(ready, pairing_command=pairing_command, finish_update=finish_update, after_start=after_start, stores=stores)
+    if not explicit_pair:
+        first_run(stores.home)
+        if ready.pairing is not None:
+            pairing_command = f"legion --pair {ready.pairing.channel} --kind {ready.pairing.kind}"
+    code = _start.start_launch(ready, pairing_command=pairing_command, after_start=after_start, stores=stores)
     if ready.pairing is not None and code and not _stop_event.stop_raised(stores.home):
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     return code

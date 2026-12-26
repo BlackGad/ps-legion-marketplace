@@ -32,7 +32,7 @@ flowchart LR
 
 ## The manifest
 
-**Built.** `tool.json` has one section for each role. A tool without a section does not have that role. Each section names the script, the options schema and the capabilities. An overseer with no capabilities needs no script. `memberResume` stays, because Legion checks a continued session where the member runs.
+**Built.** `tool.json` has one section for each role. A tool without a section does not have that role. Each section names the script, the options schema and the capabilities. `memberResume` stays, because Legion checks a continued session where the member runs.
 
 **Built.** The overseer's script answers `wake` when the section declares it.
 
@@ -104,7 +104,7 @@ A script is one file. It uses only the standard library and pydantic.
 
 A script that ends with an error refuses the call. The first line of its error text is the reason. After a refused start, nothing is started.
 
-An old chat that cannot be continued is no error: a new one opens. After a refused wake, the letter waits.
+When an old chat cannot be continued, a new one opens. After a refused wake, the letter waits.
 
 The answer holds arguments for the tool's own program. Legion chooses the program, the folder it starts in and its environment, and handles sign-in, Foundry and time limits.
 
@@ -165,7 +165,7 @@ Names inside the run folder are fixed:
 | Field | Means |
 | --- | --- |
 | `profile` | The folder of the account, on this computer |
-| `thread` | The tool's own ID of the chat to continue. An empty string means Continue with no known chat ID. `null` means New or pairing |
+| `thread` | The tool's own ID of the chat to continue, or `null` when there is no chat to continue |
 | `name` | A name for the window, today the Guardian and the folder. A tool that cannot show one ignores it |
 | `arguments` | Words that the owner added to the command |
 | `channel` | What the [channel's skill](channels.md) needs on the command line for this tool |
@@ -255,9 +255,7 @@ def start(request: dict, options: MemberOptions) -> dict:
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
 - An option about rights has the most careful choice that works as its default. The first one changes accounts that work without questions today. Before it is built, the owner decides what it does in a container and on a worker, and what happens where a place cannot keep the choice.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
-- On the owner's computer Legion reads the schema file. It does not load the class to check a value. When it cannot read the file, it passes no options. The script then uses its defaults.
-
-**Not built.** Each overseer script has a pydantic `OverseerOptions` class, even when it is empty. Overseers have empty schemas today. The Options page reads the schema file without loading the class. When Legion cannot read the file, the page says so.
+- On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 
 ### On the way to the script
 
@@ -269,19 +267,17 @@ flowchart LR
     D --> E["Command line"]
 ```
 
-**Built for members.** Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part. A wrong saved value uses the default, and a wrong `tool_options` structure is reported like any other settings error.
+**Built.** Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part. A wrong `tool_options` structure is reported like any other settings error.
 
-A saved choice applies to the next start for that role, including a continuation. Running windows and members keep their choices.
-
-Legion reads choices from `tool_options` in `personalisation.json`:
+The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. Legion keeps the choices in `tool_options` in `personalisation.json`:
 
 ```json
 {"tool_options": {"member": {"quill": {"mode": "full rights"}}, "overseer": {"quill": {"compact": true}}}}
 ```
 
-After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default.
+Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
 
-**Not built.** The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. Legion saves only choices that differ from the default, in `tool_options` in `personalisation.json`. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs. The Options page says when a value is no longer allowed and Legion uses the default. The entry goes away when the owner next saves an option.
+After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries.
 
 ### Places
 
@@ -319,4 +315,4 @@ The rule of JSON only holds for the role scripts. These parts of a skill still r
 - Shared code does not know how a tool is woken or which options it has.
 - A failed or missing `wake` loses no letter.
 - A member gets no new way to reach Legion. The [member boundary](members.md) stays.
-- **Built.** The example tool of the tests has both roles and one option for each. The tests follow each choice from settings to the command line. One more example has only `member`. **Not built.** The tests follow the option from the page to the command line. A fixture with only the overseer role and `wake` remains to be added.
+- **Built.** The example tool of the tests has both roles and one option for each. The tests follow each choice from the page to the command line. One more example has only `member`. **Not built.** One more example has only `overseer` with `wake`.

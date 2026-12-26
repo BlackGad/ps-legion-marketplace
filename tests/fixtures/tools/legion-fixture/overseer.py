@@ -11,7 +11,7 @@ class OverseerOptions(BaseModel):
 if __name__ == "__main__":
     request = json.load(sys.stdin)
     options = OverseerOptions.model_validate(request["options"])
-    thread = request["thread"] or None
+    thread = request["thread"]
     chat = ["reopen", thread] if thread else []
     compact = ["--compact"] if options.compact else []
     channel = request["channel"]

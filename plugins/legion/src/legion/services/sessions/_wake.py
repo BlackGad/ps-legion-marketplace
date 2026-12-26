@@ -41,7 +41,7 @@ def wake(launch: GuardianLaunch, message: str, home: Path, warn: Callable[[str],
     try:
         tool = get_tool(launch.tool)
         role = tool.overseer
-        if role is None or "wake" not in role.capabilities or role.script is None:
+        if role is None or "wake" not in role.capabilities:
             return False
         agent = require_agent(_settings_io.load(home), launch.account, launch.tool)
         reply = run_role_script(

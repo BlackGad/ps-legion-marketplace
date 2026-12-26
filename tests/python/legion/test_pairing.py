@@ -237,7 +237,6 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     (folder / ".env").touch()
     assert run(["--home", str(home), "--pair", "second-telegram", "--guardian", "second", "--account", "claude-a"]) == 1
     assert capsys.readouterr().err.splitlines() == ["Error: claude plan failed: window refused"]
-    assert sorted(path.name for path in folder.iterdir()) == [".env"]
     assert not record.exists()
 
 

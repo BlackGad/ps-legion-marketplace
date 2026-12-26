@@ -1885,13 +1885,13 @@ def test_lost_session_is_named_without_starting_another_one(home: Path, repo: Pa
     assert list(SessionStore(home).sessions_folder().iterdir()) == [folder]
 
 
-@pytest.mark.parametrize("evidence", ["same", "missing", "different"])
+@pytest.mark.parametrize("evidence", ["same", "missing", "different", "unknown"])
 def test_copilot_overseer_session_arguments(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, evidence: str) -> None:
-    if evidence != "missing":
+    if evidence in ("same", "different"):
         folder = home / "copilot/session-state" / (THREAD if evidence == "same" else "rival")
         folder.mkdir(parents=True)
         (folder / "workspace.yaml").write_text(f"name: {THREAD}\n", encoding="utf-8")
-    session = seed_session(home, repo, "copilot-a", THREAD)
+    session = seed_session(home, repo, "copilot-a", "" if evidence == "unknown" else THREAD)
     calls = fake_account(monkeypatch, 0)
     assert run(["--home", str(home), "--session", session.id]) == 0
     [(account, arguments, _, _, _, _)] = calls
@@ -1901,7 +1901,7 @@ def test_copilot_overseer_session_arguments(home: Path, repo: Path, monkeypatch:
     else:
         thread = SessionStore(home).read(session.id).conversations[0].thread
         assert thread != THREAD
-        assert arguments == [f"--session-id={thread}", "--experimental", "-i", "start overseer"]
+        assert arguments == [f"--session-id={thread}", "--name=fixture · my project", "--experimental", "-i", "start overseer"]
 
 
 @pytest.mark.parametrize("unavailable_thread", ["", "missing"])

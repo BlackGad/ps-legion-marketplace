@@ -111,7 +111,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. Windows read saved choices from `tool_options.overseer` when they open. Member starts read `tool_options.member`. Both are in `personalisation.json`. The three supported tools have empty options for both roles.
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open, member starts read `tool_options.member`. The three supported tools have no options.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
@@ -372,7 +372,7 @@ Before its first change in a repository without `.legion`, the Guardian offers r
 
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. A launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
-Claude receives the name for New and Continue. Copilot receives it for New. The name combines the Guardian ID and repository folder, as in `my-guardian · my-project`. Copilot keeps the saved session's name on Continue. Codex has no launch option to set a session name.
+Claude receives the name for New and Continue. Copilot receives it for every new chat, including when Continue opens a fresh chat. A reopened Copilot chat keeps its name. The name combines the Guardian ID and repository folder, as in `my-guardian · my-project`. Codex has no launch option to set a session name.
 
 Press Enter on a session to continue its newest conversation in that conversation's folder and account. If its folder is unavailable, Legion says so and starts a new conversation in the current folder. If only the chat is unavailable, Legion opens a fresh chat in the same conversation record. The session keeps its ID, title and handoff. The same conversation can open in more than one window. Its connected channel stays with the window that holds it. A default channel with a missing token is skipped. Codex also shows how to approve its hooks. If repository setup is missing, the terminal asks before setting it up as Private. If Legion cannot continue, the page keeps the selected row and gives the next step.
 
