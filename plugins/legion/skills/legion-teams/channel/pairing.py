@@ -1,11 +1,11 @@
 import asyncio
 import hashlib
+import re
 from collections.abc import Awaitable, Callable
-from time import time
 from uuid import UUID
 
-from .client import Client, KeyRefusedError
-from .message import plain_code
+from .client import ChannelError, Client, KeyRefusedError
+from .message import NEW_POST, reason
 
 Call = Callable[[str, dict], Awaitable[str]]
 
@@ -25,26 +25,34 @@ async def credentials(call: Call, data: dict | None) -> dict:
 
 async def pair(client: Client, call: Call) -> dict:
     await call("show", {"text": "Microsoft Teams bot"})
-    since = time() - 60  # Allow a minute of clock skew.
     expected = await call("code", {"instructions": "Write this code as a new post in General in your private team."})
     client.posts = asyncio.Queue()
     await call("wait", {"text": "Waiting for the code…"})
     while not client.lost.is_set():
         post = await client.posts.get()
+        text = post.get("text", "")
+        for entity in post.get("entities", []):
+            if entity.get("type") == "mention" and re.fullmatch(r"<at>[^<]*</at>", entity.get("text", "")):
+                text = text.replace(entity["text"], "")
+        if "".join(text.split()) != expected:
+            continue
         try:
-            if not plain_code(post, client.keys["tenant_id"], expected, since):
-                continue
-            client.models.ActivityTypeAdapter.validate_python(post)
-        except (KeyError, AttributeError, ValueError, TypeError):
+            if problem := reason(post, client.keys["tenant_id"]):
+                raise ChannelError(problem)
+            author, source = post["from"], post["channelData"]
+            info, channel = source["team"], source["channel"]["id"]
+            team, address = info.get("aadGroupId"), info.get("name")
+            if not team or not address:
+                details = await client.call(client.api.teams.get_by_id, channel)
+                if team and details.aad_group_id and UUID(team) != UUID(details.aad_group_id):
+                    raise ChannelError(NEW_POST)
+                team, address = team or details.aad_group_id, address or details.name
+            writer = str(UUID(author["aadObjectId"]))
+            await client.check_team(str(UUID(team)), writer, channel)
+        except (KeyError, AttributeError, ValueError, TypeError, ChannelError) as error:
+            await call("wait", {"text": str(error) if isinstance(error, ChannelError) else NEW_POST})
             continue
-        author, source = post["from"], post["channelData"]
-        team = source["team"]["aadGroupId"]
-        writer = author["aadObjectId"]
-        general = await client.check_team(team, writer, source["channel"]["id"])
-        if not general:
-            continue
-        address = source["team"].get("name") or (await client.api.teams.get_by_id(general)).name
         # Post refuses an account containing any named secret, including the client ID.
         account = hashlib.sha256(client.keys["client_id"].encode()).hexdigest()
-        return {"account": account, "address": address, "writer": writer, "person": author["name"], "place": team, "code": expected}
+        return {"account": account, "address": address, "writer": writer, "person": author.get("name", ""), "place": team, "code": expected}
     raise client.error

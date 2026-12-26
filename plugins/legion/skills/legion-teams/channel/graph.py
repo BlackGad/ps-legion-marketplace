@@ -1,5 +1,7 @@
+import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from functools import partial
 from urllib.parse import quote
 
 import httpx
@@ -17,11 +19,12 @@ def channel_name(name: str, number: int = 1) -> str:
 
 
 class Graph:
-    def __init__(self, http: httpx.AsyncClient, token: Callable[[], Awaitable[object]]) -> None:
+    def __init__(self, http: httpx.AsyncClient, token: Callable[[], Awaitable[object]], with_refresh: Callable) -> None:
         self.http = http
         self.token = token
+        self.call = partial(with_refresh, self.request)
 
-    async def call(self, method: str, url: str, body: dict | None = None) -> dict:
+    async def request(self, method: str, url: str, body: dict | None = None) -> dict:
         if not url.startswith(GRAPH):
             raise ValueError
         response = await self.http.request(method, url, json=body, headers={"Authorization": f"Bearer {await self.token()}"})
@@ -34,7 +37,7 @@ class Graph:
     async def rename(self, team: str, channel: str, name: str) -> None:
         await self.call("PATCH", f"{GRAPH}{team}/channels/{quote(channel, safe='')}", {"displayName": channel_name(name)})
 
-    async def add(self, team: str, name: str, used: set[str]) -> str:
+    async def add(self, team: str, name: str, used: set[str], *, retry: bool = True) -> str:
         url = f"{GRAPH}{team}/channels"
         page = url
         channels = {}
@@ -50,4 +53,10 @@ class Graph:
                 return channel["id"]
             number += 1
             candidate = channel_name(name, number)
-        return (await self.call("POST", url, {"displayName": candidate, "membershipType": "standard"}))["id"]
+        try:
+            return (await self.call("POST", url, {"displayName": candidate, "membershipType": "standard"}))["id"]
+        except httpx.HTTPStatusError as error:
+            if not retry or error.response.status_code != 400 or "NameAlreadyExists" not in error.response.text:
+                raise
+        await asyncio.sleep(1)
+        return await self.add(team, name, used, retry=False)

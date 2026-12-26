@@ -1,11 +1,34 @@
 import asyncio
+import re
+import time
+from collections.abc import Iterator
+from contextlib import suppress
 from importlib import import_module
 
-from .client import Client, KeyRefusedError, status
+import httpx
+
+from .client import Client, KeyRefusedError, retry_after, status
 from .state import Storage
 
 REACTIONS = {"👍": "like", "❤": "heart", "👀": "1f440_eyes", "✅": "2705_whiteheavycheckmark", "🚀": "launch", "📌": "1f4cc_pushpin"}
-PIECE = 2000  # Allow for JSON escaping and the Teams envelope.
+PIECE = 15_000
+MESSAGE_ID = re.compile(r"(?!0$)[0-9]{1,256}")
+thread = import_module("microsoft_teams.apps.utils.thread").to_threaded_conversation_id
+OFFLINE = tuple(cls for http in (httpx, import_module("httpx2")) for cls in (http.ConnectError, http.ConnectTimeout, http.PoolTimeout, http.ProxyError))
+
+
+def pieces(text: str) -> Iterator[str]:
+    start = 0
+    while start < len(text):
+        end = start + PIECE
+        if end < len(text):
+            for separator in ("\n\n", "\n", " "):
+                if (cut := text.rfind(separator, start, end)) >= 0:
+                    end = cut + len(separator)
+                    break
+        if (piece := text[start:end]).strip():
+            yield piece
+        start = end
 
 
 def failed(reason: str) -> dict:
@@ -31,15 +54,14 @@ class Sender:
             if not channel or self.client.lost.is_set():
                 return {"status": "retry"}
             message = entry.get("message")
-            if message is not None and (not message.isascii() or not message.isdecimal() or message == "0"):
+            if message is not None and not MESSAGE_ID.fullmatch(message):
                 return failed("rejected")
             root = self.state.roots.get(f"{channel}/{message}", message)
             if kind == "reaction":
                 reaction = REACTIONS.get(entry["emoji"].removesuffix("\ufe0f"))
                 if not reaction or not message:
                     return failed("unsupported")
-                async with asyncio.timeout(30):
-                    await self.client.api.conversations.add_reaction(thread(channel, root), message, reaction)
+                await self.client.call(self.client.api.conversations.add_reaction, thread(channel, root), message, reaction)
                 return {"status": "done"}
             if kind != "message" or entry.get("files") or not entry["text"].strip():
                 return failed("unsupported")
@@ -48,34 +70,36 @@ class Sender:
         except Exception as error:
             code = status(error)
             result: dict
-            if isinstance(error, KeyRefusedError) or code in (401, 403):
-                self.client.fail(error)
             if code in (400, 403, 404, 410, 413, 422):
                 result = failed("too_large" if code == 413 else "rejected")
-            elif kind != "message" or code in (401, 429) or isinstance(error, (KeyRefusedError, ConnectionRefusedError)):
+            elif kind != "message" or code in (401, 429) or isinstance(error, (KeyRefusedError, ConnectionRefusedError, *OFFLINE)):
                 result = failed("unavailable") if ids else {"status": "retry"}
             else:
                 result = {"status": "unconfirmed"}
             if ids:
                 result["message_ids"] = ids
+            elif (delay := retry_after(error)) is not None:
+                result["retry_at"] = time.time() + delay
             return result
 
     async def message(self, channel: str, root: str | None, text: str, ids: list[str]) -> None:
-        for start in range(0, len(text), PIECE):
-            if self.client.lost.is_set():
-                raise self.client.error
-            payload = self.client.models.MessageActivityInput(text=text[start : start + PIECE], text_format="plain")
-            async with asyncio.timeout(30):
-                sent = await self.client.api.conversations.create_activity(thread(channel, root), payload)
-            if not sent.id.isascii() or not sent.id.isdecimal() or sent.id == "0" or len(sent.id) > 256:
+        for piece in pieces(text):
+            payload = self.client.models.MessageActivityInput(text=piece, text_format="plain")
+            sent = await self.client.call(self.client.api.conversations.create_activity, thread(channel, root) if root else channel, payload, wait=30 if ids else None)
+            if not MESSAGE_ID.fullmatch(sent.id):
                 raise ValueError
             ids.append(sent.id)
             root = root or ids[-1]
-            self.storage.remember(channel, sent.id, root)
+            with suppress(OSError):
+                self.storage.remember(channel, sent.id, root)
 
     async def command(self, entry: dict) -> dict:
         kind = entry["command"]
-        if kind in ("topic_delete", "mode_update"):
+        if kind == "topic_delete":
+            self.state.topics.pop(entry["topic"], None)
+            self.storage.save()
+            return {"status": "done"}
+        if kind == "mode_update":
             return {"status": "done"}
         topic = entry["topic"]
         channel = self.state.topics.get(topic)
@@ -90,9 +114,3 @@ class Sender:
             await self.client.graph.rename(self.state.team, channel, entry["name"])
             return {"status": "done"}
         return failed("unavailable")
-
-
-def thread(channel: str, root: str | None) -> str:
-    if not root:
-        return channel
-    return import_module("microsoft_teams.apps.utils.thread").to_threaded_conversation_id(channel, root)
