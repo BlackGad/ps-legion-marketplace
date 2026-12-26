@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread, current_thread
 from time import monotonic, perf_counter, time
 from typing import Any
 from unittest.mock import Mock
@@ -367,6 +367,46 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         eventually(lambda: read().status_code == 200, "failed limits refresh finishes")
         assert read().json() == answer | {"failed": True}
         assert calls == 4
+
+
+def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = settings_path(tmp_path)
+    config.parent.mkdir(parents=True)
+    agents = [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in ("codex-a", "codex-b")]
+    config.write_text(json.dumps({"schemaVersion": 1, "channels": [], "agents": agents}), encoding="utf-8")
+    entered, release = Event(), Event()
+    probes: list[Thread] = []
+
+    def probe(*_args: object, **_options: object) -> Measurement:
+        probes.append(current_thread())
+        entered.set()
+        assert release.wait(5)
+        return Measurement([LimitRow(window="7d", used="20%")], time(), {})
+
+    monkeypatch.setattr(limits, "probe", probe)
+    stop = Event()
+
+    def serve() -> None:
+        with (
+            open_test_app(state, stop.set, Stores(tmp_path), None, safe=MissingSafe()) as app,
+            TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as browser,
+        ):
+            key = browser_view_key(browser)
+            assert browser.get("/dashboard/limits", headers={"Authorization": f"Bearer {key}"}).status_code == 202
+            assert entered.wait(5)
+            assert browser.post("/stop").status_code == 204
+            assert stop.is_set()
+
+    with ThreadPoolExecutor(max_workers=1) as service:
+        stopped = service.submit(serve)
+        try:
+            stopped.result(timeout=2)
+        finally:
+            release.set()
+            if probes:
+                probes[0].join(timeout=5)
+    assert len(probes) == 1
+    assert not probes[0].is_alive()
 
 
 @pytest.mark.parametrize(

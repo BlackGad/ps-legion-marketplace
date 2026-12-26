@@ -1,5 +1,5 @@
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import ModuleType
@@ -27,7 +27,23 @@ _HEADERS = ["Account", "5 hours", "Week", "Month", "Paid"]
 _LOW = 25
 _NOT_STARTED = "not started"
 RESET_COUNTDOWN = "in {count} {unit}"
-RESET_UNITS = ((86400, "day", "days"), (3600, "hr", "hrs"), (60, "min", "min"))
+
+
+@dataclass(frozen=True)
+class ResetUnit:
+    seconds: int
+    one: str
+    many: str
+
+
+RESET_UNITS = (ResetUnit(86400, "day", "days"), ResetUnit(3600, "hr", "hrs"), ResetUnit(60, "min", "min"))
+
+
+class BlockedReset(BaseModel):
+    reset_at: datetime
+    out: str = "out"
+    role: CellRole = "empty"
+    until: str
 
 
 def _reset_clock(at: datetime, now: datetime, *, clock_only: bool) -> str:
@@ -38,18 +54,24 @@ def _reset_clock(at: datetime, now: datetime, *, clock_only: bool) -> str:
     return when
 
 
+def _blocked_reset(at: datetime, now: datetime) -> BlockedReset:
+    when = _reset_clock(at, now, clock_only=False)
+    return BlockedReset(reset_at=at, until=f" until {when}{SEPARATOR.rstrip()}")
+
+
 def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False) -> Cell:
     seconds = max(0, (at - now).total_seconds())
-    size, singular, plural = next((unit for unit in RESET_UNITS if seconds >= unit[0]), RESET_UNITS[-1])
-    count = ceil(seconds / size)
-    unit = singular if count == 1 else plural
-    countdown = Cell(RESET_COUNTDOWN.format(count=f"{count:>2}", unit=f"{unit:<4}"))
-    when = _reset_clock(at, now, clock_only=clock_only)
+    unit = next((unit for unit in RESET_UNITS if seconds >= unit.seconds), RESET_UNITS[-1])
+    count = ceil(seconds / unit.seconds)
+    word = unit.one if count == 1 else unit.many
+    countdown = Cell(RESET_COUNTDOWN.format(count=f"{count:>2}", unit=f"{word:<4}"))
     if blocked:
+        reset = _blocked_reset(at, now)
         return Cell(
-            parts=[Cell("out", role="empty"), Cell(f" until {when}{SEPARATOR.rstrip()}", role="muted", hide_when_tight=True), Cell(" "), countdown],
+            parts=[Cell(reset.out, role=reset.role), Cell(reset.until, role="muted", hide_when_tight=True), Cell(" "), countdown],
             group_message=True,
         )
+    when = _reset_clock(at, now, clock_only=clock_only)
     return Cell(parts=[countdown, Cell(f" {when}", role="muted", hide_when_tight=True)])
 
 
@@ -199,6 +221,15 @@ class BrowserSubscription(BaseModel):
     reason: str | None
     windows: list[BrowserLimitLine]
     paid: BrowserLimitLine | None
+    blocked: BlockedReset | None
+
+
+def _browser_reason(report: AccountLimits) -> str | None:
+    if report.state != "unknown":
+        return None
+    if report.reason in (None, "sign-in verification failed") and report.rows and report.rows[0].status not in ("", "-"):
+        return report.rows[0].status
+    return report.reason or "no limit readout"
 
 
 def _browser_line(label: str, row: LimitRow, now: datetime, *, clock_only: bool = False, paid: bool = False) -> BrowserLimitLine:
@@ -231,9 +262,10 @@ def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserS
                 color=descriptor.account_color if descriptor else None,
                 mates=_mates(report),
                 status=status,
-                reason=(report.reason or "no limit readout") if report.state == "unknown" else None,
+                reason=_browser_reason(report),
                 windows=windows,
                 paid=_browser_line(_HEADERS[-1], paid, now, paid=True) if paid and (paid.left.endswith("%") or _paid_amount(paid) is not None) else None,
+                blocked=_blocked_reset(report.reset_at, now) if report.reset_at is not None else None,
             )
         )
     return subscriptions

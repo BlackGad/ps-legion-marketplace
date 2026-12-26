@@ -5,7 +5,7 @@ const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, data, work, known, display, previous;
-const limitsInterval = 300000;
+const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
@@ -490,14 +490,27 @@ function quotaStatus() {
 
 function quotaCountdown(resetAt, now) {
   const seconds = Math.max(0, (resetAt - now) / 1000);
-  const [size, singular, plural] = resetUnits.find(([size]) => seconds >= size) ?? resetUnits.at(-1);
-  const count = Math.ceil(seconds / size);
-  return resetCountdown.replace("{count}", count).replace("{unit}", count === 1 ? singular : plural);
+  const unit = resetUnits.find(unit => seconds >= unit.seconds) ?? resetUnits.at(-1);
+  const count = Math.ceil(seconds / unit.seconds);
+  return resetCountdown.replace("{count}", count).replace("{unit}", count === 1 ? unit.one : unit.many);
+}
+
+function showQuotaCountdown(parent, at) {
+  const resetAt = Date.parse(at);
+  const countdown = element("span", parent, quotaCountdown(resetAt, Date.now()), "quota-countdown");
+  countdown.dataset.resetAt = resetAt;
 }
 
 function quotaBlock(parent, subscription, expanded) {
   const name = element("b", parent, "● " + subscription.name);
   if (subscription.color) name.style.color = subscription.color;
+  if (subscription.blocked) {
+    const blocked = subscription.blocked;
+    const when = element("div", parent, null, "quota-when muted");
+    element("span", when, blocked.out, blocked.role);
+    when.append(blocked.until + " ");
+    showQuotaCountdown(when, blocked.reset_at);
+  }
   if (expanded) {
     for (const mate of subscription.mates) element("div", parent, "↳ " + mate, "quota-mate meta");
   }
@@ -510,9 +523,7 @@ function quotaBlock(parent, subscription, expanded) {
     element(fact.percent === null ? "span" : "b", line, fact.text, "quota-value " + fact.role);
     if (fact.reset_at) {
       const when = element("div", line, null, "quota-when");
-      const resetAt = Date.parse(fact.reset_at);
-      const countdown = element("span", when, quotaCountdown(resetAt, Date.now()), "quota-countdown");
-      countdown.dataset.resetAt = resetAt;
+      showQuotaCountdown(when, fact.reset_at);
       when.append(" · " + fact.reset);
     } else if (fact.reset_note) {
       element("div", line, fact.reset_note, "quota-when");

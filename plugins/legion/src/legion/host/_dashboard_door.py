@@ -1,7 +1,8 @@
 import asyncio
 import json
 from collections.abc import Callable
-from concurrent.futures import Executor
+from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import UTC, datetime
 from importlib.resources import files
 from secrets import token_hex
@@ -26,6 +27,7 @@ from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
+LIMITS_TTL = 300
 PAGE = (
     ASSETS.joinpath("dashboard.html")
     .read_text("utf-8")
@@ -33,16 +35,16 @@ PAGE = (
     .replace("{palette}", PALETTE)
     .replace("{script}", ASSETS.joinpath("dashboard.js").read_text("utf-8"))
     .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
-    .replace('["{resetUnits}"]', json.dumps(RESET_UNITS))
+    .replace('["{resetUnits}"]', json.dumps([asdict(unit) for unit in RESET_UNITS]))
+    .replace('"{limitsInterval}"', str(LIMITS_TTL * 1000))
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
 VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits"})
-LIMITS_TTL = 300
 
 
 class DashboardDoor:
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: Executor) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor) -> None:
         self.stores = stores
         self.letters = letters
         self.worker = worker
@@ -51,6 +53,7 @@ class DashboardDoor:
         self.codes: dict[str, float] = {}
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
+        self.limits_stopping = False
         self.limits_pending = False
         self.limits_expires = clock()
         self.limits_read_at: datetime | None = None
@@ -65,7 +68,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
 
     async def limits(self) -> Response:
-        if not self.limits_pending and self.clock() >= self.limits_expires:
+        if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
             pending = asyncio.get_running_loop().run_in_executor(self.limits_worker, self.read_limits)
             self.limits_pending = True
             pending.add_done_callback(self.finish_limits)
@@ -80,14 +83,23 @@ class DashboardDoor:
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )
 
+    def stop_limits(self) -> None:
+        if not self.limits_stopping:
+            self.limits_stopping = True
+            self.limits_worker.shutdown(wait=False, cancel_futures=True)
+
+    def check_limits_progress(self, _account: str) -> None:
+        if self.limits_stopping:
+            raise CancelledError()
+
     def read_limits(self) -> list[BrowserSubscription]:
-        reading = LimitsReport(self.stores.home).read()
+        reading = LimitsReport(self.stores.home, progress=self.check_limits_progress).read()
         return browser_limits(reading.data, datetime.now(UTC))
 
     def finish_limits(self, pending: asyncio.Future[list[BrowserSubscription]]) -> None:
         try:
             self.subscriptions = pending.result()
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             self.limits_failed = True
         else:
             self.limits_read_at = datetime.now(UTC)
