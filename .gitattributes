@@ -1,7 +1,7 @@
 /plugins/legion/tools.json text eol=lf
-/plugins/legion/skills/*/member.options.json text eol=lf
+/plugins/legion/skills/*/*.options.json text eol=lf
 /plugins/legion/**/hooks/*.json text eol=lf
-/tests/fixtures/tools/*/member.options.json text eol=lf
+/tests/fixtures/tools/*/*.options.json text eol=lf
 /tools/README.md text eol=lf
 /plugins/legion/containment/check.sh text eol=lf
 /install.sh text eol=lf

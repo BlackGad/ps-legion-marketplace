@@ -34,7 +34,7 @@ In a terminal, choosing **New session** with no registered accounts opens a page
 
 In tool descriptors, `displayName` is the full name shown to the owner. It defaults to the tool ID. `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 
-The `roles` field declares whether a tool supports `overseer`, `member` or both. [Tool role contract](docs/design/tools.md#roles)
+The `overseer` and `member` sections declare which roles a tool supports. [Tool role contract](docs/design/tools.md#roles)
 
 For the skill, descriptor and verification steps, see [Tools, roles and accounts](docs/design/tools.md).
 

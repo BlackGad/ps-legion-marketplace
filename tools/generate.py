@@ -157,8 +157,13 @@ def _role_schemas(skills: Path) -> dict[Path, bytes]:
                 raise ValueError(f"invalid options schema path: {output}")
             options = runpy.run_path(str(script)).get(model)
             if not isinstance(options, type) or not issubclass(options, BaseModel):
-                raise TypeError(f"{script} needs an {model} model")
-            outputs[output] = (json.dumps(options.model_json_schema(), ensure_ascii=False, indent=2) + "\n").encode()
+                raise TypeError(f"{script} needs the model {model}")
+            schema = options.model_json_schema()
+            for name, field in schema["properties"].items():
+                default = field.get("default")
+                if not ((field.get("type") == "boolean" and isinstance(default, bool)) or (field.get("type") == "string" and isinstance(default, str) and default in field.get("enum", []))):
+                    raise ValueError(f"{script}: option {name!r} needs a default and must be a switch or an inline list of string choices")
+            outputs[output] = (json.dumps(schema, ensure_ascii=False, indent=2) + "\n").encode()
     return outputs
 
 

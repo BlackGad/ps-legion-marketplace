@@ -630,7 +630,7 @@ class ToolDescriptor(ToolModel):
             return None
 
     @model_validator(mode="after")
-    def _check_tool(self) -> Self:
+    def _check_tool_requirements(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
         if self.local_login_file_only_on and "ready" not in self.login_files:

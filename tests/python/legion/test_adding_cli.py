@@ -1191,12 +1191,28 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
 
 
 @pytest.mark.parametrize(
-    ("member", "overseer", "member_args", "overseer_args"),
-    [({}, {}, [], []), ({"format": "compact"}, {"compact": True}, ["--compact"], ["--compact"]), ({"format": "removed"}, {"compact": "removed", "old_option": True}, [], [])],
+    ("member", "overseer", "damaged_schemas", "member_args", "overseer_args"),
+    [
+        ({}, {}, False, [], []),
+        ({"format": "compact"}, {"compact": True}, False, ["--compact"], ["--compact"]),
+        ({"format": "removed"}, {"compact": "removed", "old_option": True}, False, [], []),
+        ({"format": "compact"}, {"compact": True}, True, [], []),
+    ],
 )
 def test_fixture_plans_use_saved_role_options(
-    sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, member: dict[str, object], overseer: dict[str, object], member_args: list[str], overseer_args: list[str]
+    sample: Agent,
+    packaged_fixture: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    member: dict[str, object],
+    overseer: dict[str, object],
+    damaged_schemas: bool,
+    member_args: list[str],
+    overseer_args: list[str],
 ) -> None:
+    if damaged_schemas:
+        for role in ("member", "overseer"):
+            (packaged_fixture / f"plugins/legion/skills/legion-fixture/{role}.options.json").write_text("{", encoding="utf-8")
     program = tmp_path / "bin" / EXECUTABLE
     program.parent.mkdir()
     program.touch()
