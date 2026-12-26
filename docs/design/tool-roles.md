@@ -94,7 +94,7 @@ Each account has a copy of the same skills in its plugin. There the agent reads 
 
 Legion runs the script as its own program with its own Python, using `python -I -X utf8 <script>`. It writes one JSON object to standard input and reads one from standard output. The script gets no sign-in data and no environment beyond what the system needs. It has ten seconds. **Built** for both starts and wake.
 
-A script is one file. It uses only the standard library and pydantic.
+A script is one file. It uses only the standard library and pydantic. **Not built:** a tool can [name more packages](skill-packages.md).
 
 | Script | Call | Question |
 | --- | --- | --- |
