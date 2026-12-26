@@ -361,10 +361,10 @@ function milestoneWidgets(parent, roadmap) {
 function backlogWidget(parent, p, items) {
   const render = () => {
     title("Backlog of " + p.name, count(items.length, "item"));
-    for (const item of items) {
+    for (const item of items.toReversed()) {
       const card = element("div", details, null, "tile");
-      const day = item.id.slice(0, 8);
-      split(card, item.title + (item.status === "planned" ? " · planned" : ""), day.slice(0,4) + "-" + day.slice(4,6) + "-" + day.slice(6), "muted", true);
+      const day = new Date(item.id.slice(0, 4), item.id.slice(4, 6) - 1, item.id.slice(6, 8)).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"});
+      split(card, item.title + (item.status === "planned" ? " · planned" : ""), day, "muted", true);
       element("div", card, item.reason, "reason");
     }
   };
