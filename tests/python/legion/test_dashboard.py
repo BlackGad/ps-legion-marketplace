@@ -1061,13 +1061,29 @@ def test_html_is_one_page_that_loads_nothing_and_escapes_values(place: Dashboard
     assert "#00cadd" not in capsys.readouterr().out
 
 
-def test_browser_command_explains_how_to_start_the_stopped_service(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:
-    command = ["--home", str(place.home), "dashboard", "--browser"]
+def test_browser_command_explains_how_to_start_the_stopped_service(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    opener = Mock()
+    monkeypatch.setattr(webbrowser, "open", opener)
+    command = ["--home", str(place.home), "dashboard"]
     assert run(command) == 1
-    assert "service register" in capsys.readouterr().err
-    for option in ("--html", "--json"):
-        assert run([*command, option]) == 2
-        assert "--browser cannot be combined" in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert "service register" in message
+    assert "legion dashboard --text" in message
+    opener.assert_not_called()
+
+
+def test_dashboard_rejects_conflicting_output_options(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    opener = Mock()
+    monkeypatch.setattr(webbrowser, "open", opener)
+    command = ["--home", str(place.home), "dashboard"]
+    for options in (["--text", "--html"], ["--text", "--json"], ["--html", "--json"]):
+        assert run([*command, *options]) == 2
+        assert "Choose only one of --text, --html, and --json." in capsys.readouterr().err
+    for form in ([], ["--json"]):
+        for options in (["--no-color"], ["--width", "72"]):
+            assert run([*command, *form, *options]) == 2
+            assert "--no-color and --width require --text or --html." in capsys.readouterr().err
+    opener.assert_not_called()
 
 
 def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1085,7 +1101,7 @@ def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardH
         return httpx.Response(200, json={"code": code, "key": key})
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", grant)
-    command = ["--home", str(place.home), "dashboard", "--browser"]
+    command = ["--home", str(place.home), "dashboard"]
     project_id = read(place).projects[0].id
     for options, selection in (
         ([], {"by": ["project"]}),
@@ -1102,7 +1118,9 @@ def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardH
         assert capsys.readouterr() == ("", "")
     opener.return_value = False
     assert run(command) == 1
-    assert "Could not open the default browser." in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert "Could not open the default browser." in message
+    assert "legion dashboard --text" in message
 
 
 @pytest.mark.integration
@@ -1117,7 +1135,7 @@ def test_the_command_prints_the_dashboard_of_a_home(tmp_path: Path) -> None:
         command = [sys.executable, "-m", "legion.cli", "--home", str(place.home), "dashboard", *options]
         return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60, check=True).stdout
 
-    text = legion("--width", "72")
+    text = legion("--text", "--width", "72")
     assert "╭─ shop" in text
     assert "Under work" not in text
     assert "River" in text
