@@ -25,6 +25,7 @@ from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
 from legion.host._skill_runner import MenuAnswer, SkillRunner
+from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.guardians._guardian_caller import GuardianCaller
 import legion.services.post.channels as post_channels
 import legion.services.post.letters as post_letters
@@ -104,11 +105,12 @@ def open_app(
             replies = MenuReplies(services.queue, MenuAnswers(stores, letters).text)
             programs = ProgramDoor(services.channels, services.topics, services.keys, services.channel, services.queue, services.delivery, work, events, replies)
             storage = post_channels.SkillStorage(stores.home, safe)
+            environment = SkillEnvironment(stores.home)
 
             def start_runner(channel: str, answer: MenuAnswer) -> SkillRunner:
-                return SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, answer, work, file_work, events.change)
+                return SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, environment, answer, work, file_work, events.change)
 
-            skills = SkillChannels(services.channels, work, replies, library, storage, start_runner, clock)
+            skills = SkillChannels(services.channels, work, replies, library, storage, environment, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
             app.state.stop_events = events.stop

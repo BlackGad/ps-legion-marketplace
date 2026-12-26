@@ -4,12 +4,15 @@ import json
 import os
 import runpy
 import sys
+import time
 from pathlib import Path
 
 from fake_cli import log_call, stall, write_shim
 
 
 def main(args: list[str]) -> int:
+    if args[0] == "--no-python-downloads":
+        return packages(args[1:])
     state_file = Path(os.environ["FAKE_UV_STATE"])
     log_call(state_file.with_suffix(".log"), args)
     group, *operands = args
@@ -50,6 +53,29 @@ def main(args: list[str]) -> int:
             state_file.with_suffix(".path").write_text(os.environ["PATH"], encoding="utf-8")
     else:
         raise ValueError(f"unexpected uv arguments: {args}")
+    return 0
+
+
+def packages(args: list[str]) -> int:
+    operation = args[0]
+    if operation == "venv":
+        assert args[1:3] == ["--relocatable", "--python"]
+        folder = Path(args[4])
+        python = folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        python.parent.mkdir()
+        python.touch()
+        return 0
+    assert args[:3] == ["pip", "install", "--python"]
+    assert args[4] == "--"
+    folder = Path(args[3]).parent.parent
+    (folder / "installing").write_text(str(os.getpid()))
+    if release := os.environ.get("FAKE_UV_PACKAGE_RELEASE"):
+        while not Path(release).is_file():
+            time.sleep(0.05)  # wait-ok: fake uv stays busy until its test releases or kills it
+    if diagnostic := os.environ.get("FAKE_UV_PACKAGE_FAIL"):
+        print(f"{diagnostic}: https://example.invalid/private-diagnostic", file=sys.stderr)
+        return 1
+    (folder / "installed").write_text("\n".join(args[5:]))
     return 0
 
 

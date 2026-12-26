@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from pydantic import Field, field_validator
@@ -6,6 +7,10 @@ from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT, skill_file
 from legion.services.post._clean_text import short_name
 from legion.services.post._topic_data import Capabilities, PostData
 
+_PACKAGE_NAME = r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?"
+_VERSION = r"[0-9][a-z0-9.!+_-]*"
+_DEPENDENCY = re.compile(rf"{_PACKAGE_NAME}(?:\[{_PACKAGE_NAME}\])?=={_VERSION}", re.ASCII | re.IGNORECASE)
+
 
 class Kind(PostData):
     id: str = Field(pattern=f"^{NAME_PATTERN}$")
@@ -13,6 +18,14 @@ class Kind(PostData):
     description: str
     capabilities: Capabilities
     program: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+    dependencies: list[str] = Field(default_factory=list, strict=True)
+
+    @field_validator("dependencies")
+    @classmethod
+    def pinned(cls, values: list[str]) -> list[str]:
+        if any(not _DEPENDENCY.fullmatch(value) for value in values):
+            raise ValueError("Use a package name and an exact version")
+        return values
 
     @field_validator("name", "description")
     @classmethod

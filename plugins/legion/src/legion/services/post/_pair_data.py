@@ -1,12 +1,12 @@
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 
 from legion.services.post._topic_data import ChannelId, PostData
 
 
 class PairRequest(PostData):
-    action: Literal["start", "answer", "poll", "confirm", "again", "cancel"]
+    action: Literal["start", "install", "answer", "poll", "confirm", "again", "cancel"]
     session: str = ""
     id: ChannelId = ""
     name: str = ""
@@ -17,7 +17,8 @@ class PairRequest(PostData):
 
 class PairPage(PostData):
     session: str
-    step: Literal["ask", "wait", "locked", "confirm", "connected", "error"] = "wait"
+    step: Literal["packages", "ask", "wait", "locked", "confirm", "connected", "error"] = "wait"
+    packages: list[str] = Field(default_factory=list)
     text: str = ""
     label: str = ""
     secret: bool = False
