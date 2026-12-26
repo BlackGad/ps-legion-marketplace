@@ -18,10 +18,10 @@ class ToolOption:
     lost: bool  # The saved choice is no longer allowed.
 
 
-def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"]) -> list[ToolOption]:
+def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"]) -> list[ToolOption] | None:
     section = tool.member if role == "member" else tool.overseer
     if section is None:
-        return []
+        return None
     try:
         schema = json.loads(tool_file(tool.id, section.options).read_bytes())
     except (OSError, ValueError):
@@ -47,4 +47,4 @@ def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, r
 
 
 def tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"]) -> dict[str, str | bool]:
-    return {option.name: option.value for option in read_tool_options(settings, tool, role)}
+    return {option.name: option.value for option in read_tool_options(settings, tool, role) or []}

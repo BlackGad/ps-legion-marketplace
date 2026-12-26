@@ -60,10 +60,10 @@ class PostNotices:
         return True
 
     def tell(self, launches: list[GuardianLaunch]) -> None:
+        logger = logging.getLogger("legion.host")
         for launch in launches:
-            if not launch.thread:
-                continue
-            with suppress(OSError, ValueError):
-                if self.wake(launch, LETTER_POINTER, self.sessions.home, lambda _: None):
+            try:
+                if self.wake(launch, LETTER_POINTER, self.sessions.home, logger.warning):
                     return
-            logging.getLogger("legion.host").warning("Letter saved; wake failed.")
+            except (OSError, ValueError):
+                logger.warning("Letter saved; wake failed.")

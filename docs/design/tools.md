@@ -76,7 +76,7 @@ interactive session then do not apply. See
 | The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
 | The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the account code adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
-| An interactive session started in the selected folder, taking a positional first prompt | Overseer | Yes | Legion starts it in that folder and appends `start overseer`, which asks the model to call the `overseer` tool. |
+| An interactive session started in the selected folder, with a way to deliver a first prompt | Overseer | Yes | Legion starts it in that folder and the skill passes `start overseer`, which asks the model to call the `overseer` tool. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
 | The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the start reply's fallback. |
 | An exit status that tells failure from success | Member | Yes | No. A tool that exits 0 after a refused action reports success. |
@@ -308,8 +308,8 @@ logins on two subscriptions.
 | Container | No | Yes, when the skill allows containers |
 | SSH worker | No | Yes, on the systems the skill lists |
 
-An account can lead a Guardian when it runs on this machine and its tool
-supports the overseer role. Channel owners also need a local account. A
+An account can lead a Guardian from the launcher when it runs on this
+machine and its tool's overseer section declares `start`. Channel owners also need a local account. A
 Foundry account is a local account that reaches models through the
 owner's Azure Foundry deployments, paid per use; it has its own sign-in
 check and no channels.
@@ -536,7 +536,7 @@ Shared checklist:
 Merge into the shared `tool.json`:
 
 ```json
-{"overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start"]}}
+{"overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]}}
 ```
 
 Put these settings in `account.py`:
@@ -548,11 +548,12 @@ PROFILE = None
 ```
 
 Put the start call in `overseer.py`. The generator writes the options schema from its class.
-This example opens a fresh chat. Keep `NONINTERACTIVE_MODES` tokens out of the returned arguments so the window gets a receipt.
+This example opens a fresh chat with an ID and uses a command to wake it. Keep `NONINTERACTIVE_MODES` tokens out of the returned arguments so the window gets a receipt.
 
 ```python
 import json
 import sys
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -563,19 +564,22 @@ class OverseerOptions(BaseModel):
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
+    if request.get("call") == "wake":
+        print(json.dumps({"args": ["queue", "--thread", request["thread"], "--message", request["message"]]}))
+        sys.exit(0)
     if request.get("call") != "start":
-        sys.exit("expected a start call")
+        sys.exit("expected a start or wake call")
     OverseerOptions.model_validate(request["options"])
+    thread = str(uuid4())
     channel = request["channel"]
     separator = [channel["separator"]] if channel["separator"] else []
-    args = [*request["arguments"], *channel["arguments"], *separator, request["prompt"]]
-    print(json.dumps({"args": args, "thread": None}))
+    args = [*request["arguments"], *channel["arguments"], *separator, "--session-id", thread, "--prompt", request["prompt"]]
+    print(json.dumps({"args": args, "thread": thread}))
 ```
 
 - [ ] **Launch.** A real launch opens a session in the repository that
   reads the prompt `start overseer`, attaches with `overseer`, reads the
-  base and place context, then runs `dispatch`. Not built: a tool without a
-  positional first prompt.
+  base and place context, then runs `dispatch`.
 - [ ] **Legion's MCP tools.** With a server: the tool's MCP configuration
   passes `LEGION_LAUNCH_ID` through (`.mcp.json` uses
   `${LEGION_LAUNCH_ID:-}`). If the tool does not expand environment
@@ -589,7 +593,7 @@ if __name__ == "__main__":
   reopen arguments when the chat is available. Declare `hooks.threadEvidence`
   when the tool reports its ID at startup.
 - [ ] **Naming** *(optional)*. Use `name` in the script where the tool accepts it.
-- [ ] **Wake for letters** *(optional)*. Declare `wake` in the overseer section when the skill can signal a launched chat. Follow the [wake contract](tool-roles.md#something-arrived) and check it in the real tool.
+- [ ] **Wake for letters** *(optional)*. Declare `wake` in the overseer section when the skill can signal a launched chat. Supply the chat ID in the start reply or through a startup hook with `hooks.threadEvidence`. Follow the [wake contract](tool-roles.md#something-arrived) and check it in the real tool.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
   supported channel skill, following the
   [channel reference format](channels.md). Without it: console only.
@@ -640,10 +644,14 @@ def start(request: dict, options: MemberOptions) -> dict:
 
 
 if __name__ == "__main__":
-    request = json.load(sys.stdin)
-    if request["call"] != "start":
-        sys.exit("expected a start call")
-    json.dump(start(request, MemberOptions.model_validate(request["options"])), sys.stdout)
+    try:
+        request = json.load(sys.stdin)
+        if not isinstance(request, dict) or request.get("call") != "start":
+            sys.exit("expected a start call")
+        reply = start(request, MemberOptions.model_validate(request["options"]))
+    except (KeyError, ValueError, TypeError):
+        sys.exit("invalid start request")
+    json.dump(reply, sys.stdout)
 ```
 
 - [ ] **Start.** Follow [the member start call](tool-roles.md#a-member-starts).
@@ -735,6 +743,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
 | `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
+| `mcpClientAliases` | MCP client reports a name outside its tool ID | O | Extra lowercase names for identifying an open chat. The name matches the tool ID or alias exactly, or starts with it followed by a space or hyphen. |
 | `accountColor`, `accountColor16` | Account colours | O | RGB colour and its 16-colour equivalent. The console uses them for the tool's account names and dots. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
 | `minimumMemberVersion` | Older releases lack a feature | O, M | Install and update check the command on `PATH` against it, whatever the roles; dispatch checks the member's executable. Needs `versionBanner`. |
@@ -866,7 +875,7 @@ patches with `pytest.MonkeyPatch.context()`.
 | Recorded replies | O, M | `write_shim` from [fake_cli.py](../../tests/python/legion/fake_cli.py) with `FAKE_CLI_LISTING_FORMATS` set to your `formats.json`. |
 | Plugin lifecycle | O, M | `test_discovery` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py). |
 | Catalog and hook round trip | O, M | `test_fixture_generation_round_trip` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py), with the `generator` fixture from [test_tools_index.py](../../tests/python/legion/test_tools_index.py). |
-| The examples on this page | O, M | `test_page_overseer_example` and `test_page_member_example` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py) build Quill from the code blocks above. Both check generation, plugin install with a fake tool, the unknown quota result and refusal of the other role. The overseer test checks the launch arguments and launch ID before the child starts; the member test checks dispatch admission of the fresh arguments, stdin and report, and the resume refusal. Keep them passing when you change an example. |
+| The examples on this page | O, M | `test_page_overseer_example` and `test_page_member_example` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py) build Quill from the code blocks above. Both check generation, plugin install with a fake tool, the unknown quota result and refusal of the other role. The overseer test checks the launch arguments, launch ID and wake for a fresh chat. The member test checks dispatch admission of the fresh arguments, stdin and report, and the resume refusal. The [wheel check](../../tests/python/test_wheel.py) packages each example. |
 | Startup hook process test | O, M, with a hook | [test_hook_commands.py](../../tests/python/legion/test_hook_commands.py). |
 | Turn-end process test | O, with turn end | [test_turn_end_hook.py](../../tests/python/legion/test_turn_end_hook.py). |
 | Member start process test | M | [test_dispatch_plans.py](../../tests/python/legion/test_dispatch_plans.py): fresh arguments, stdin, fallback, and resume or its refusal. |

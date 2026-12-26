@@ -157,11 +157,14 @@ def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, colo
     return screen.getvalue()
 
 
-def test_options_page_names_every_tool_below_its_roles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.usefixtures("quill")
+def test_empty_options_page_starts_at_letters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    skill = tmp_path / "packaged/skills/legion-fixture"
+    for role in ("overseer", "member"):
+        (skill / f"{role}.options.json").write_text('{"properties": {}}', encoding="utf-8")
     output = walk_options(monkeypatch, tmp_path, "")
-    for text in ("Overseer", "Member", "Letters", "Claude Code", "Codex", "Copilot CLI", "No options"):
+    for text in ("Overseer", "Member", "Letters", "Sample Studio", "No options"):
         assert text in output
-    # No tool has an option of its own yet, so the pointer starts at the letters.
     assert "❯ Keep finished letters" in output
 
 

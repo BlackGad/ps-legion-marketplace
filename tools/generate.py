@@ -159,7 +159,7 @@ def _role_schemas(skills: Path) -> dict[Path, bytes]:
                 continue
             script = skill_file(folder, role.script)
             output = folder / role.options
-            if output == descriptor or not owner_path_safe(output, skills.parent) or (output.exists() and not output.is_file()):
+            if output in outputs or output == descriptor or not owner_path_safe(output, skills.parent) or (output.exists() and not output.is_file()):
                 raise ValueError(f"invalid options schema path: {output}")
             options = runpy.run_path(str(script)).get(model)
             if not isinstance(options, type) or not issubclass(options, BaseModel):

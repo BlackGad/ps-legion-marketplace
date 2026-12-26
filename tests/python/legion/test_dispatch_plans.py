@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import (
+    Path,
     PurePath,
     PurePosixPath,
     PureWindowsPath,
@@ -13,15 +14,19 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from test_tools_index import write_page_tool
 from conftest import REPO
 
 from legion.core._plugin import packaged_skills
+from legion.core._settings_models import ToolDescriptor
 from legion.services.runs._entry import run_layout
 
 pytestmark = pytest.mark.integration
 
 SKILLS = REPO / "plugins/legion/skills"
-TOOLS = list(packaged_skills(SKILLS.parent))
+MEMBER_SCRIPTS = {
+    tool: folder / member.script for tool, folder in packaged_skills(SKILLS.parent).items() if (member := ToolDescriptor.model_validate_json((folder / "tool.json").read_bytes()).member) is not None
+}
 SENTINEL = "LEGION_PLAN_PARENT_SENTINEL"
 
 
@@ -29,10 +34,10 @@ def refused_read(report: object) -> str:
     return f" If a read is refused, name the refused path in the report at {report}."
 
 
-def run_plan(tool: str, request: object, raw: str | None = None) -> subprocess.CompletedProcess[str]:
+def run_plan(script: Path, request: object, raw: str | None = None) -> subprocess.CompletedProcess[str]:
     environment = {**os.environ, SENTINEL: "leaked"}
     return subprocess.run(
-        [sys.executable, "-I", str(SKILLS / f"legion-{tool}" / "member.py")],
+        [sys.executable, "-I", str(script)],
         input=raw if raw is not None else json.dumps(request),
         check=False,
         capture_output=True,
@@ -52,7 +57,7 @@ def plan(tool: str, **overrides: str | None) -> dict[str, Any]:
         "resume": None,
     }
     request.update(overrides)
-    result = run_plan(tool, request)
+    result = run_plan(MEMBER_SCRIPTS[tool], request)
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
     return json.loads(result.stdout)
@@ -158,7 +163,7 @@ def test_copilot_new_run_and_resume():
     assert plan("copilot", resume=session)["args"] == [f"--resume={session}", *tail]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_awkward_values_stay_one_argument(tool):
     folder = "/w x/a&b;c/ünï"
     model = "m\"o 'd;el"
@@ -180,7 +185,7 @@ def test_awkward_values_stay_one_argument(tool):
         assert "s &1" in result["args"]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", [*MEMBER_SCRIPTS, "quill"])
 @pytest.mark.parametrize(
     "raw",
     [
@@ -190,8 +195,16 @@ def test_awkward_values_stay_one_argument(tool):
         *(json.dumps({"call": "start", "run": "/", "model": None, "resume": None, "options": {}} | overrides) for overrides in ({"call": "wake"}, {"options": []})),
     ],
 )
-def test_bad_input_exits_with_one_stderr_line(tool, raw):
-    result = run_plan(tool, None, raw=raw)
+def test_bad_input_exits_with_one_stderr_line(tool: str, raw: str, tmp_path: Path) -> None:
+    if tool == "quill":
+        (tmp_path / "skills").mkdir()
+        skill = write_page_tool(tmp_path, "Member only")
+        member = ToolDescriptor.model_validate_json((skill / "tool.json").read_bytes()).member
+        assert member is not None
+        script = skill / member.script
+    else:
+        script = MEMBER_SCRIPTS[tool]
+    result = run_plan(script, None, raw=raw)
     assert result.returncode != 0
     assert result.stdout == ""
     assert len(result.stderr.strip().splitlines()) == 1
@@ -220,7 +233,7 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
 def test_container_copilot_grants_only_the_run_and_member_skill_folders() -> None:
     skills = ["/opt/legion/plugin/skills/legion-member", "/opt/legion/plugin/skills/legion-copilot"]
     request = {"call": "start", "run": "/run", "model": None, "resume": None, "options": {}, "member_skills": skills}
-    result = run_plan("copilot", request)
+    result = run_plan(MEMBER_SCRIPTS["copilot"], request)
     assert result.returncode == 0, result.stderr
     assert [arg for arg in json.loads(result.stdout)["args"] if arg.startswith("--add-dir=")] == [
         "--add-dir=/run",

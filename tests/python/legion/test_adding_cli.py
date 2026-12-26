@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
@@ -50,6 +50,7 @@ from legion.core._home import (
     run_folder,
     settings_path,
 )
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._settings_models import (
@@ -101,6 +102,7 @@ from legion.services.limits.limit_probes import (
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
 from legion.services.runs._named_run import MemberCommand, NamedRun
+from legion.services.sessions import _wake
 from legion.services.sessions._session_store import SessionStore
 from legion.services.lifecycle import _targets
 from legion.services.stores import Stores
@@ -1028,34 +1030,20 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
     assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None
 
 
-GUIDE = REPO / "docs/design/tools.md"
-
-
-def page_blocks(section: str) -> dict[str, list[str]]:
-    # The code blocks under one "Add a tool" heading, by language, so the tests run the page itself.
-    body = GUIDE.read_text(encoding="utf-8").split(f"\n### {section}\n", 1)[1].split("\n### ", 1)[0]
-    blocks: dict[str, list[str]] = {}
-    for language, code in re.findall(r"^```(\w+)\n(.*?)^```$", body, re.MULTILINE | re.DOTALL):
-        blocks.setdefault(language, []).append(code)
-    return blocks
-
-
 @pytest.fixture
 def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, request: pytest.FixtureRequest) -> Agent:
-    # Build Quill from the page: the shared part plus the role path named by the test's parameter.
-    shared, path = page_blocks("Shared part (both paths)"), page_blocks(request.param)
-    skill = packaged_fixture / "plugins/legion/skills/legion-quill"
-    skill.mkdir()
-    (skill / "tool.json").write_text(json.dumps(json.loads(shared["json"][0]) | json.loads(path["json"][0])), encoding="utf-8")
-    (skill / "limits.py").write_text(shared["python"][0], encoding="utf-8")
-    (skill / "account.py").write_text(path["python"][0], encoding="utf-8")
-    if request.param == "Member only":
-        (skill / "member.py").write_text(path["python"][1], encoding="utf-8")
-    else:
-        (skill / "overseer.py").write_text(path["python"][1], encoding="utf-8")
-    (skill / "SKILL.md").write_text("---\nname: legion-quill\ndescription: Use when running Quill.\n---\n# Quill tool\n", encoding="utf-8")
-    result = CliRunner().invoke(generator.main)
+    test_tools_index.write_page_tool(packaged_fixture / "plugins/legion", request.param)
+    runner = CliRunner()
+    result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
+    result = runner.invoke(generator.main, ["--check"])
+    assert result.exit_code == 0, result.output
+    tool = get_tool("quill")
+    letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
+    role, letters_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
+    assert role.heading == request.param.removesuffix(" only")
+    assert [row.label.text.strip() for row in role.actions] == ["Quill", "No options"]
+    assert letters_group.heading == "Letters"
     program = tmp_path / "bin/quill"
     program.parent.mkdir(exist_ok=True)
     program.touch()
@@ -1146,15 +1134,24 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    captured: list[list[str]] = []
+    command = Mock(return_value=RunResult(exit_code=0, output="", error="", timed_out=False))
+    monkeypatch.setattr(_wake, "run_command", command)
 
-    def account(_agent: Agent, words: list[str], _home: Path, **_options: object) -> int:
-        captured.append(words)
+    def account(_agent: Agent, words: list[str], home: Path, *, launch_id: str, before_start: Callable[[dict[str, str]], None], **_options: object) -> int:
+        before_start({LAUNCH_ID: launch_id})
+        receipt = read_guardian_launch(home, launch_id)
+        assert receipt is not None
+        assert receipt.thread
+        assert words == ["--session-id", receipt.thread, "--prompt", "start overseer"]
+        warnings: list[str] = []
+        assert _wake.wake(receipt, "Read Inbox.", home, warnings.append)
+        assert not warnings
+        assert command.call_args.args == (page_tool.command, ["queue", "--thread", receipt.thread, "--message", "Read Inbox."])
         return 0
 
     monkeypatch.setattr(_start, "run_account", account)
     assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 0
-    assert captured == [["start overseer"]]
+    command.assert_called_once()
 
     class ReachedChildError(Exception):
         pass
@@ -1164,7 +1161,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
         raise ReachedChildError
 
     with pytest.raises(ReachedChildError):
-        _launch.run_account_result(page_tool, ["start overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+        _launch.run_account_result(page_tool, ["--prompt", "start overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
     # A full start cleans the fake receipt and creates the owner's notes.
     authorize(repo, monkeypatch, home=tmp_path)
     with pytest.raises(DispatchError, match="cannot run as a member"):

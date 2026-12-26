@@ -3,6 +3,7 @@
   "id": "copilot", "command": "copilot", "configEnv": "COPILOT_HOME",
   "accountColor": "#C9D1D9", "accountColor16": "white",
   "displayName": "Copilot CLI",
+  "mcpClientAliases": ["github-copilot-developer"],
   "signinArgs": ["login", "--device-code"], "loginFiles": {"link": "config.json"},
   "foundry": {"deploymentPrefix": "claude", "aliases": [], "preferredToken": "sol"},
   "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]},

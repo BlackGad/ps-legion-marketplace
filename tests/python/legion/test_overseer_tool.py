@@ -8,8 +8,10 @@ from typing import IO, Any
 
 import anyio
 import pytest
+import test_tools_index
 from app_fakes import make_link
 from launch_fakes import seed_guardian
+from legion.core import _plugin, _validate
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -34,12 +36,47 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import remember
 from legion.services.stores import Stores
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, Implementation, TextContent
 from strategy_fixtures import track_scaffold
 
 
 def answer(result: CallToolResult) -> str:
     return "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+
+
+plugin = test_tools_index.plugin
+
+
+@pytest.mark.parametrize(
+    ("name", "explicit", "expected"),
+    [
+        ("Quill-CLI", None, "quill"),
+        ("quill CLI", None, "quill"),
+        ("quills", None, "unknown"),
+        ("quills", "quill", "quill"),
+        ("legion-shell", None, "shell"),
+        ("legion-shell", "quill", "quill"),
+        ("claude-code", None, "claude"),
+        ("codex-mcp-client", None, "codex"),
+        ("copilot-cli", None, "copilot"),
+        ("github-copilot-developer", None, "copilot"),
+    ],
+)
+def test_open_chat_records_the_client_tool(tmp_path: Path, plugin: Path, monkeypatch: pytest.MonkeyPatch, name: str, explicit: str | None, expected: str) -> None:
+    test_tools_index.write_page_tool(plugin, "Overseer only")
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    seed_guardian(tmp_path, "river", "Review the work.")
+
+    async def exercise() -> None:
+        client_info = Implementation(name=name, version="1")
+        async with create_connected_server_and_client_session(build(tmp_path), client_info=client_info) as client:
+            result = await client.call_tool("overseer", {"guardian": "river", "path": str(tmp_path), "tool": explicit, "max_tokens": 0})
+            assert not result.isError, answer(result)
+
+    anyio.run(exercise)
+    [session] = SessionStore(tmp_path).list_sessions(lambda _: None)
+    assert session.conversations[0].tool == expected
 
 
 def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

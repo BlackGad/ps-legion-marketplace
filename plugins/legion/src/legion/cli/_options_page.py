@@ -49,21 +49,21 @@ class OptionsPage:
             # The rows stay, and a change explains what is wrong with the settings.
             readable = False
             settings = PersonalisationSettings.model_validate_json(_settings_io.EMPTY)
-        found = {f"{role}:{tool.id}": read_tool_options(settings, tool, role) for role in _ROLES for tool in self.tools}
+        tools = {tool.id: tool for tool in self.tools}
+        found = {role: {tool.id: options for tool in self.tools if (options := read_tool_options(settings, tool, role)) is not None} for role in _ROLES}
         # One width, so the values of all groups stand in one column.
-        width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for options in found.values() for option in options)])) + 1
+        width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for by_tool in found.values() for options in by_tool.values() for option in options)])) + 1
 
         groups = []
         for role in _ROLES:
             rows: list[Action[str]] = []
-            for tool in self.tools:
-                if (tool.member if role == "member" else tool.overseer) is None:
-                    continue
+            for tool_id, options in found[role].items():
+                tool = tools[tool_id]
                 name = Cell(tool.title, role="tool", tool_color=tool.account_color, tool_color_16=tool.account_color_16)
                 rows.append(Action(f"{role}:{tool.id}", name, None))
-                if not found[f"{role}:{tool.id}"]:
+                if not options:
                     rows.append(Action(f"{role}:{tool.id}:none", Cell("  No options", role="muted"), None))
-                for option in found[f"{role}:{tool.id}"]:
+                for option in options:
                     editor = ToolOptionEditor(self.home, tool, role, option, color=self.color)
                     rows.append(self.option_row(f"{role}:{tool.id}:{option.name}", editor, width, readable=readable))
             if rows:
