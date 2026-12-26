@@ -6,8 +6,8 @@ declared in its own skill, and the design of each tool says how it does it:
 [Claude Code](claude-code.md), [Codex](codex.md) and
 [Copilot CLI](copilot-cli.md).
 
-**Built.** The manifest describes each role, and member start uses the
-tool's saved options. **Not built.** The overseer calls and the Options
+**Built.** The manifest describes each role, and both starts use the
+tool's saved options. **Not built.** The wake call and the Options
 page described in [Tool roles, scripts and options](tool-roles.md).
 
 ## What a tool is to Legion
@@ -27,6 +27,7 @@ flowchart LR
     subgraph skill["Tool skill: skills/legion-id/"]
         T["tool.json<br/>descriptor"]
         P["account.py<br/>account and launch settings"]
+        W["overseer.py<br/>window start"]
         B["member.py<br/>member start"]
         L["limits.py<br/>quota reader"]
         H["hooks/name.json<br/>hook template"]
@@ -38,6 +39,7 @@ flowchart LR
     I["Plugin lifecycle"] -->|reads| C
     A["Accounts and launcher"] -->|reads| T
     A -->|imports modes and profile| P
+    A -->|runs over stdin| W
     D["Dispatch"] -->|runs over stdin| B
     Q["Limits"] -->|imports| L
     Tool["The tool"] -->|loads| N
@@ -716,7 +718,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
-| `overseer`, `member` | At least one | O, M | The role sections name the options schema and capabilities. Members and overseers with `start` name their script. |
+| `overseer`, `member` | At least one | O, M | Each role section names its script, options schema and capabilities. |
 | `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |

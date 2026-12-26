@@ -270,7 +270,7 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
         assert set(row["hooks"]) == expected_hooks
     projected = tool.plugin.model_dump(by_alias=True)
     assert all(projected[field] == arguments for field in PLUGIN_ARGUMENTS)
-    assert all(key not in content for key in ("foundry", "overseerArgs", "overseerNameArgs", "SkillRoot", "legacyHookTrust"))
+    assert all(key not in content for key in ("foundry", "SkillRoot", "legacyHookTrust"))
 
 
 def test_external_catalog_uses_only_hook_approval_settings() -> None:
@@ -305,8 +305,6 @@ def test_rejects_tool_argument_type(generator: ModuleType, plugin: Path, field: 
         ("plugin.listing.format", ["json"], "listing"),
         ("plugin.listing.collectionField", "", "collectionField"),
         ("install.windows.portableCommand", "../outside.exe", "portableCommand"),
-        ("overseerArgs", [], "overseerArgs"),
-        ("overseerNameArgs", {"arguments": ["--name"]}, "overseerNameArgs"),
         ("overseer.script", "../outside.py", "overseer.script"),
         ("hooks.hint", ["status"], "hooks.hint"),
         ("member.capabilities", ["container", "container"], "member.capabilities"),
@@ -322,17 +320,15 @@ def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, v
 
 
 @pytest.mark.parametrize(
-    ("sections", "capabilities", "script", "message"),
+    ("sections", "capabilities", "message"),
     [
-        (["overseer"], ["start"], "overseer.py", None),
-        (["overseer"], ["wake"], None, None),
-        (["member"], [], None, None),
-        (["overseer", "member"], ["start", "wake"], "overseer.py", None),
-        ([], [], None, "needs an overseer or member section"),
-        (["overseer"], ["start"], None, "overseer start capability needs a script"),
+        (["overseer"], ["start"], None),
+        (["member"], [], None),
+        (["overseer", "member"], ["start", "wake"], None),
+        ([], [], "needs an overseer or member section"),
     ],
 )
-def test_tool_roles_and_overseer_script(generator: ModuleType, plugin: Path, sections: list[str], capabilities: list[str], script: str | None, message: str | None) -> None:
+def test_tool_roles_and_overseer_script(generator: ModuleType, plugin: Path, sections: list[str], capabilities: list[str], message: str | None) -> None:
     descriptor = plugin / "skills" / "legion-codex" / "tool.json"
     data = json.loads(descriptor.read_bytes())
     for role in ("overseer", "member"):
@@ -340,10 +336,6 @@ def test_tool_roles_and_overseer_script(generator: ModuleType, plugin: Path, sec
             del data[role]
     if "overseer" in data:
         data["overseer"]["capabilities"] = capabilities
-        if script is None:
-            del data["overseer"]["script"]
-        else:
-            data["overseer"]["script"] = script
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     if message is None:
         generator.render_tools_index(plugin / "skills")

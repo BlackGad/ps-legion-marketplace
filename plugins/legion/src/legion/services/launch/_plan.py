@@ -28,7 +28,6 @@ class LaunchPlan:
     session_id: str = ""
     conversation_id: str = ""
     thread: str = ""
-    new_conversation: bool = False
     channels: dict[str, str] = field(default_factory=dict)
     required_channels: list[str] = field(default_factory=list)
     pairing: Pairing | None = None

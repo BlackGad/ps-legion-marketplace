@@ -32,7 +32,7 @@ flowchart LR
 
 ## The manifest
 
-**Built.** `tool.json` has one section for each role. A tool without a section does not have that role. Each section names the script, the options schema and the capabilities. An overseer without `start` needs no script yet. `memberResume` stays, because Legion checks a continued session where the member runs.
+**Built.** `tool.json` has one section for each role. A tool without a section does not have that role. Each section names the script, the options schema and the capabilities. `memberResume` stays, because Legion checks a continued session where the member runs.
 
 **Not built.** The overseer's script also answers `wake`. That replaces `inboxQueueArgs` and `hooks.letterWake`, which the wake paths use today.
 
@@ -99,12 +99,12 @@ A script is one file. It uses only the standard library and pydantic.
 | Script | Call | Question |
 | --- | --- | --- |
 | `member.py` | `start` | **Built.** Which command line does this task? |
-| `overseer.py` | `start` | **Not built.** Which command line opens this window? |
+| `overseer.py` | `start` | **Built.** Which command line opens this window? |
 | `overseer.py` | `wake` | **Not built.** Can this window be told that something arrived? |
 
 A script that ends with an error refuses the call. The first line of its error text is the reason. After a refused start, nothing is started.
 
-**Not built for overseer scripts.** An old chat that cannot be continued is no error: a new one opens. After a refused wake, the letter waits.
+When an old chat cannot be continued, a new one opens. **Not built.** After a refused wake, the letter waits.
 
 The answer holds arguments for the tool's own program. Legion chooses the program, the folder it starts in and its environment, and handles sign-in, Foundry and time limits.
 
@@ -165,7 +165,7 @@ Names inside the run folder are fixed:
 | Field | Means |
 | --- | --- |
 | `profile` | The folder of the account, on this computer |
-| `thread` | The tool's own ID of the chat to continue. An empty string means Continue with no known chat ID. `null` means New or pairing |
+| `thread` | The tool's own ID of the chat to continue, or `null` when there is no chat to continue |
 | `name` | A name for the window, today the Guardian and the folder. A tool that cannot show one ignores it |
 | `arguments` | Words that the owner added to the command |
 | `channel` | What the [channel's skill](channels.md) needs on the command line for this tool |
@@ -257,7 +257,7 @@ def start(request: dict, options: MemberOptions) -> dict:
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
 - On the owner's computer Legion reads the schema file. It does not load the class to check a value. When it cannot read the file, it passes no options. The script then uses its defaults.
 
-**Not built.** Each overseer script has a pydantic `OverseerOptions` class, even when it is empty. Overseers have empty schemas today. The Options page reads the schema file without loading the class. When Legion cannot read the file, the page says so.
+**Not built.** The Options page reads the schema file without loading the class. When Legion cannot read the file, the page says so.
 
 ### On the way to the script
 
@@ -269,7 +269,7 @@ flowchart LR
     D --> E["Command line"]
 ```
 
-**Built for members.** Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part. A wrong saved value uses the default, and a wrong `tool_options` structure is reported like any other settings error.
+**Built for both roles.** Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part. A wrong saved value uses the default, and a wrong `tool_options` structure is reported like any other settings error.
 
 A saved choice applies to the next start for that role, including a continuation. Running windows and members keep their choices.
 

@@ -434,6 +434,7 @@
         }
       },
       "required": [
+        "script",
         "options",
         "capabilities"
       ],

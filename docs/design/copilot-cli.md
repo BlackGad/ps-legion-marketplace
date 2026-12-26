@@ -8,7 +8,7 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 
 | Role | It can |
 | --- | --- |
-| Overseer | Open a window, continue a chat, show a name in a new session, be woken |
+| Overseer | Open a window, continue a chat, name every new chat, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers, with version 1.0.125 or later. Continue a session. Install and update check the same version on this computer |
 
 **Built.** The [role sections](tool-roles.md#the-manifest) and both start calls. **Not built.** The wake call.
@@ -20,7 +20,7 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | The account's profile | `COPILOT_HOME` |
 | A new chat | `--session-id=` with an ID that the skill chooses |
 | Continue a chat | `--resume=<id>` when the folder `session-state/<id>` is in the account. Otherwise a new chat |
-| A name | `--name=` for a new session. A continued session gets none, also when a new chat opens in it |
+| A name | `--name=` for every new chat, including one that opens when the saved chat is unavailable. A reopened chat keeps its name |
 | The first message | `-i` and the message |
 | Legion's tools | The plugin starts Legion's MCP server and passes the launch ID from the environment |
 | Rules of the repository | It reads `AGENTS.md` and the files that it imports |

@@ -1,10 +1,8 @@
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
-from pathlib import Path
 
 import click
-from pydantic import BaseModel
 
 from legion.core import (
     _home,
@@ -20,58 +18,25 @@ from legion.core._launch_record import (
 )
 from legion.core._launch_writer import publish_launch
 from legion.core._output import error_line
-from legion.core._role_script import run_role_script
 from legion.core._settings_models import Agent, PersonalisationSettings
-from legion.core._tool_options import tool_options
-from legion.services.accounts._accounts import AccountError, get_tool, require_agent
+from legion.services.accounts._accounts import AccountError, require_agent
 from legion.services.accounts._launch import run_account
 from legion.services.accounts._overseer_eligibility import require_overseer
-from legion.services.channels import _channel, _launch_channels, _receivers
-from legion.services.channels._pairing import admit_pairing, create_pairing_folder, register_pairing
+from legion.services.channels import _launch_channels, _receivers
+from legion.services.channels._pairing import admit_pairing, create_pairing_folder
 from legion.services.context._context import overseer_pack
 from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._overseer_error import OverseerError
 from legion.services.launch._plan import LaunchPlan
 from legion.services.launch._session import admit_session, announce_session
+from legion.services.launch._window import window_plan
 from legion.services.sessions._reads import Reads
 from legion.services.stores import Stores
 
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
 # An agent's tool shell reports TERM=dumb; a real terminal keeps its own TERM so the session gets its colours.
 AGENT_TERMINALS = {"", "dumb"}
-
-
-class WindowPlan(BaseModel, extra="forbid", strict=True):
-    args: list[str]
-    thread: str | None
-
-
-def _window_plan(launch: LaunchPlan, agent: Agent, settings: PersonalisationSettings, home: Path, channels: dict[str, str]) -> WindowPlan:
-    kinds = [launch.pairing.kind] if launch.pairing is not None else channels
-    integrations = [_channel.channel_descriptor(kind).tools[agent.tool] for kind in kinds]
-    attach = [arg for ref in integrations for arg in ref.attach]
-    separator = next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None)
-    prompt = "finish channel pairing" if launch.pairing is not None else "start overseer"
-    tool = get_tool(agent.tool)
-    assert tool.overseer is not None
-    assert tool.overseer.script is not None
-    return run_role_script(
-        tool.id,
-        tool.overseer.script,
-        launch.folder,
-        {
-            "call": "start",
-            "profile": str(_home.home_path(agent.config_dir, home)),
-            "thread": launch.thread if launch.session_id else None,
-            "name": f"{launch.guardian} · {launch.folder.name}" if launch.guardian else launch.folder.name,
-            "arguments": launch.arguments,
-            "channel": {"arguments": attach, "separator": separator},
-            "prompt": prompt,
-            "options": tool_options(settings, tool, "overseer"),
-        },
-        WindowPlan,
-    )
 
 
 def _environment() -> dict[str, str]:
@@ -88,7 +53,7 @@ def _announce_context_size(stores: Stores, context: GuardianLaunch) -> None:
 
 
 @contextmanager
-def _launch_identity(launch: LaunchPlan, *, guardians: GuardianStore, finish_update: Callable[[], None] | None) -> Iterator[None]:
+def _launch_identity(launch: LaunchPlan, *, guardians: GuardianStore) -> Iterator[None]:
     selection = GuardianLaunchChoice(guardians)
     guardian = launch.guardian
     existing = selection.read_identity(guardian, profile=launch.profile)
@@ -96,8 +61,6 @@ def _launch_identity(launch: LaunchPlan, *, guardians: GuardianStore, finish_upd
     if existing is None and identity is None:
         raise selection.missing_identity(guardian)
     yield
-    if finish_update is not None:
-        finish_update()
     if existing is None and identity is not None:
         if launch.profile is None:
             guardians.save_guardian(identity)
@@ -116,36 +79,31 @@ def _launch_account(launch: LaunchPlan, settings: PersonalisationSettings) -> Ag
     return agent
 
 
-def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", finish_update: Callable[[], None] | None = None, after_start: Callable[[], None] | None = None, stores: Stores) -> int:
+def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None, stores: Stores) -> int:
     repo, guardian = launch.folder, launch.guardian
     home = stores.home
     resumed = bool(launch.session_id)
     with ExitStack() as registration, ExitStack() as unstarted:
         pairing = launch.pairing
         needs_token = None
-        with _launch_identity(launch, guardians=stores.guardians, finish_update=finish_update):
+        with _launch_identity(launch, guardians=stores.guardians):
             settings = _settings_io.load(home)
             agent = _launch_account(launch, settings)
             admitted = _launch_channels.admit_channels(settings, agent, launch.channels, home, tool=launch.tool, guardian=guardian, required_channels=tuple(launch.required_channels))
             if pairing is not None:
-                admission = admit_pairing(settings, agent, home, guardian, pairing)
+                admission = admit_pairing(settings, agent, home, guardian, pairing, registration)
                 if admission.ready:
                     admitted.folders[pairing.kind] = admission.token.parent
                 else:
                     needs_token = admission.token
-            if needs_token is None:
-                window = _window_plan(launch, agent, settings, home, admitted.channels)
-                if pairing is not None:
-                    register_pairing(pairing, admitted.folders[pairing.kind], registration)
-            else:
-                window = None
+            window = window_plan(launch, agent, settings, home, admitted.channels) if needs_token is None else None
         if pairing is not None and needs_token is not None:
             create_pairing_folder(pairing.kind, needs_token, pairing_command)
             return 0
         assert window is not None
         new_conversation = resumed and not (launch.thread and window.thread == launch.thread)
         replaces_thread = bool(launch.conversation_id and new_conversation and window.thread)
-        launch = replace(launch, thread=window.thread or "", new_conversation=new_conversation)
+        launch = replace(launch, thread=window.thread or "")
         launch = admit_session(launch, agent, unstarted, sessions=stores.sessions)
         GuardianLaunchChoice(stores.guardians).check_choice(guardian, None)
         _stop_event.discard_crashed_launches(home)
@@ -154,7 +112,7 @@ def start_launch(launch: LaunchPlan, *, pairing_command: str = "this again", fin
         for warning in admitted.warnings:
             click.echo(warning, err=True)
         connection = ", ".join(f"channel {name}" for name in admitted.channels.values()) or "console only"
-        announce_session(launch, connection, resumed=resumed)
+        announce_session(launch, connection, resumed=resumed, new_conversation=new_conversation)
         context = GuardianLaunch(
             agent.tool,
             agent.id,

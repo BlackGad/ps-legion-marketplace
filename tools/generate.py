@@ -149,7 +149,7 @@ def _role_schemas(skills: Path) -> dict[Path, bytes]:
         tool = ToolDescriptor.model_validate_json(read_text(descriptor))
         folder = descriptor.parent
         for role, model in ((tool.member, "MemberOptions"), (tool.overseer, "OverseerOptions")):
-            if role is None or role.script is None:
+            if role is None:
                 continue
             script = skill_file(folder, role.script)
             output = folder / role.options
