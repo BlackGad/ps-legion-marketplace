@@ -1953,7 +1953,7 @@ def test_strategy_writes_continue_during_result_transfer(dispatch: DispatchBench
         dispatch.start("boxed", account="claude-g")
         wait_for_guest_file(containers.state / "result-entered")
         writes: dict[Group, dict[str, object]] = {
-            "goals": {"item": {"title": "A goal"}, "target": {"kind": "goal"}},
+            "goals": {"item": {"title": "A goal", "description": "Track the work."}, "target": {"kind": "goal"}},
             "backlog": {"item": {"title": "An idea", "origin": "owner", "reason": "later"}},
         }
         for group, fields in writes.items():
