@@ -560,6 +560,7 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 | The skill brings | Where | Post and `legion` do |
 | --- | --- | --- |
 | Name, description and [capabilities](#capabilities) | Manifest `channel.json` | Show them and hold to them |
+| Python packages | Optional `dependencies` in `channel.json` | Ask when needed during pairing and use a private Python environment |
 | [Pairing](#pairing) | Program | Draw each step, keep the secret, ask for the last yes |
 | Reading messages, with writer, place, time and files | Program | Check rights, save and deliver |
 | How to write for this channel: formatting, types of files, limits | Text for the Guardian | Nothing. The Guardian reads it |
@@ -580,11 +581,11 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 }
 ```
 
-Legion starts the skill's [program](skill-programs.md) with its own Python. The program speaks the contract of an own program through a pipe. Post decides who may write and give orders. The program receives its own channel state and the named secrets it asked for.
+Legion starts the skill's [program](skill-programs.md) with the Python of its package environment, or with Legion's Python when the manifest lists no packages. The program speaks the contract of an own program through a pipe. Post decides who may write and give orders. The program receives its own channel state and the named secrets it asked for.
 
 ### Pairing
 
-The skill decides the steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. During pairing the program can ask Legion to draw four kinds of steps:
+If a new channel needs a package environment, Legion lists the packages and asks before the first provider step. Yes installs the packages and continues. No ends pairing. The skill decides the provider steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. During pairing the program can ask Legion to draw four kinds of steps:
 
 | Call | What the owner sees |
 | --- | --- |
@@ -981,7 +982,7 @@ Keep the names and ways of single tools out of Post's routing and storage.
 ### Add a channel skill
 
 1. In `plugins/legion/skills/legion-<kind>/`, write `SKILL.md` for the Guardian. Explain formatting, file types, sizes and limits. Copy the [manifest example](#a-channel-from-a-skill) into `channel.json`. Match the ID to the skill folder suffix and put `__main__.py` in the folder named by `program`.
-2. Read and write the [pipe contract](skill-programs.md#the-contract-through-the-pipe) in UTF-8. Import only your own code and libraries installed with Legion. Keep provider diagnostics and keys out of files and output. Stop provider calls and exit when stdin closes.
+2. Read and write the [pipe contract](skill-programs.md#the-contract-through-the-pipe) in UTF-8. Add any [pinned packages](skill-programs.md#the-manifest) to the manifest. A program with packages uses its own environment. Keep provider diagnostics and keys out of files and output. Stop provider calls and exit when stdin closes.
 3. On `pair`, use `ask` once per named secret. Use `show` for the account and `code` and `wait` for the owner to prove who they are. Consider only new messages of six digits after removing spaces. Confirm the matching message at the provider. If that drops earlier messages, tell the writer to send them again. Return the account, address, writer ID, person, place ID and received code. Legion checks the code and asks “Is this you?” The safe stores all named secrets together. Windows Credential Manager allows 1,280 UTF-16 code units for the whole JSON entry.
 4. On `open`, restore the cursor, mode and topic IDs from the private folder. Clear its `downloads` folder. Bring letters with stable IDs, provider times and Legion topic IDs. Omit `sender` for the owner's words. Bring a stranger's IDs to Post for counting and skip their downloads. Tell only the paired person about a local refusal. On a Post answer, attempt the reply once and advance the cursor. Keep the cursor on a temporary error.
 5. Handle `entry` while polling the provider. Post can send one entry per topic at a time. Read files by path in blocks. Return a [result](#results-and-message-ids) with all known message IDs. Save a new provider topic ID before answering `topic_add` and reuse it on a repeat. Return `retry` for a command that arrives before its mode is on. Report a lost connection with `problem`.

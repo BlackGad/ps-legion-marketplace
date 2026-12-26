@@ -45,7 +45,7 @@ class MemoryProcess:
 
 
 def memory_program(monkeypatch: pytest.MonkeyPatch, program: Callable[[asyncio.StreamReader, Callable[[bytes], None]], Awaitable[None]]) -> None:
-    async def start(_folder: Path, handle: Handler) -> ChannelPipe:
+    async def start(_folder: Path, handle: Handler, **_options: str) -> ChannelPipe:
         return ChannelPipe(cast(asyncio.subprocess.Process, MemoryProcess(program)), handle)
 
     monkeypatch.setattr(ChannelPipe, "start", start)

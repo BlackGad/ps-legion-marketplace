@@ -4,6 +4,7 @@ from collections.abc import Callable
 from uuid import uuid4
 
 from legion.host._channel_pipe import ChannelPipe
+from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import (
     LOCKED,
     Binding,
@@ -35,16 +36,34 @@ class Proof(PostData):
 
 
 class Pairing:
-    def __init__(self, request: PairRequest, kind: Kind, clock: Callable[[], float], library: SkillLibrary, safe: Safe, failed: Callable[[str], None], secrets: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        request: PairRequest,
+        kind: Kind,
+        clock: Callable[[], float],
+        library: SkillLibrary,
+        safe: Safe,
+        environment: SkillEnvironment,
+        failed: Callable[[str], None],
+        secrets: dict[str, str] | None = None,
+    ) -> None:
         self.kind = kind
         self.request = request.model_copy(update={"answer": None})
         self.page = PairPage(session=uuid4().hex)
         self.clock = clock
         self.expires = clock() + 600  # A code starts them again. A closed window ends here.
         self.pending: asyncio.Future[str] | None = None
+        self.approval: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self.secrets = secrets if secrets is not None else {}
         self.channel: Channel | None = None
-        self.task: asyncio.Task[bool | None] = asyncio.create_task(self.run(library, safe, failed))
+        self.task: asyncio.Task[bool | None] = asyncio.create_task(self.run(library, safe, environment, failed))
+
+    def approve(self) -> None:
+        if self.page.step != "packages" or self.approval.done():
+            raise PostError("This question has ended")
+        self.expires = self.clock() + 600
+        self.page = PairPage(session=self.page.session, text="Installing packages…")
+        self.approval.set_result(None)
 
     async def ask(self, label: str, help_text: str, *, secret_name: str | None = None) -> str:
         if secret_name is not None:
@@ -97,8 +116,18 @@ class Pairing:
             raise ValueError
         return None
 
-    async def run(self, library: SkillLibrary, safe: Safe, failed: Callable[[str], None]) -> None:
+    async def run(self, library: SkillLibrary, safe: Safe, environment: SkillEnvironment, failed: Callable[[str], None]) -> None:
         try:
+            python = environment.installed(self.kind.id, self.kind.dependencies)
+            if python is None:
+                if self.request.replace:
+                    self.wait("Installing packages…")
+                else:
+                    self.page = PairPage(session=self.page.session, step="packages", packages=self.kind.dependencies)
+                    await self.approval
+                python = await environment.python(self.kind.id, self.kind.dependencies)
+                self.expires = self.clock() + 600
+                self.wait("Connecting…")
             # Find out whether the safe is usable before asking for a key.
             while True:
                 try:
@@ -107,7 +136,7 @@ class Pairing:
                 except SafeLockedError:
                     self.wait(LOCKED)
                     await asyncio.sleep(2)
-            pipe = await ChannelPipe.start(library.program(self.kind), self.step)
+            pipe = await ChannelPipe.start(library.program(self.kind), self.step, python=python)
             try:
                 proof = Proof.model_validate(await pipe.call("pair"))
             finally:

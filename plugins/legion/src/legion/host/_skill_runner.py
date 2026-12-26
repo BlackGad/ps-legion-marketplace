@@ -8,6 +8,7 @@ from functools import partial
 from legion.host._channel_pipe import ChannelPipe, reported_error
 from legion.host._program_data import channel_view, entry_view
 from legion.host._skill_inbox import SkillInbox
+from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import (
     Channel,
     ChannelMailbox,
@@ -46,6 +47,7 @@ class SkillRunner:
     channel: str
     library: SkillLibrary
     storage: SkillStorage
+    environment: SkillEnvironment
     answer: MenuAnswer
     work: Work
     file_work: Work
@@ -95,6 +97,11 @@ class SkillRunner:
             self.delay = min(60, self.delay * 2)
 
     async def connect(self, kind: Kind, secrets: Mapping[str, str], config: Channel) -> None:
+        python = self.environment.installed(kind.id, kind.dependencies)
+        if python is None:
+            self.state = "Installing packages…"
+            python = await self.environment.python(kind.id, kind.dependencies)
+            self.state = "Connecting"
         folder = await self.work(partial(self.storage.folder, self.channel))
         inbox = SkillInbox(self.mailbox, config, folder)
         lost: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
@@ -114,7 +121,7 @@ class SkillRunner:
                 self.answer(self.channel, data.get("topic"), receipt.epoch, receipt.action)
             return receipt.model_dump(mode="json", exclude={"action", "epoch"}, exclude_none=True)
 
-        pipe = await ChannelPipe.start(self.library.program(kind), receive)
+        pipe = await ChannelPipe.start(self.library.program(kind), receive, python=python)
         steady = None
         try:
             opened = await pipe.call("open", {"secrets": dict(secrets), "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)

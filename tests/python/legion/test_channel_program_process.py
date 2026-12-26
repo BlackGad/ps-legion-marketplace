@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
+from zipfile import ZipFile
 
 import pytest
 import test_skill_channels
@@ -15,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._run import hidden_creation_flags
 from legion.host._channel_pipe import ChannelPipe
+from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import Message
 from legion.services.post.letters import (
     Manifest,
@@ -34,11 +36,105 @@ from waiting import eventually
 app = test_skill_channels.app
 client = test_skill_channels.client
 events = test_skill_channels.events
+fake_package_uv = test_skill_channels.fake_package_uv
 state = test_skill_channels.state
 
 pytestmark = pytest.mark.integration
 PROGRAM = REPO / "tests/fixtures/post-channel"
 PAYLOAD = b"file through a path"
+
+
+def test_packages_publish_once_and_ignore_a_killed_install(tmp_path: Path, fake_package_uv: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = fake_package_uv / "release"
+    monkeypatch.setenv("FAKE_UV_PACKAGE_RELEASE", str(release))
+    environment = SkillEnvironment(tmp_path)
+    packages = ["lamp-core==1.0"]
+
+    def installing(count: int) -> bool:
+        return len(list(tmp_path.rglob("installing"))) == count
+
+    async def exercise() -> None:
+        killed = asyncio.create_task(environment.python("lantern", packages))
+        try:
+            await asyncio.to_thread(eventually, lambda: installing(1), "install started", timeout=8)
+            assert environment.installed("lantern", packages) is None
+        finally:
+            killed.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await killed
+        assert environment.installed("lantern", packages) is None
+        first = asyncio.create_task(environment.python("lantern", packages))
+        second = asyncio.create_task(environment.python("lantern", packages))
+        try:
+            await asyncio.to_thread(eventually, lambda: installing(2), "both installs started", timeout=8)
+            environment.clean(set())
+            assert installing(2)
+            release.touch()
+            one, two = await asyncio.gather(first, second)
+            assert one == two == environment.installed("lantern", packages)
+            kept = environment.folder("lantern", packages)
+            assert (kept / "installed").read_text() == "lamp-core==1.0"
+            assert list(kept.parent.iterdir()) == [kept]
+            environment.clean({kept})
+            assert kept.is_dir()
+            environment.clean(set())
+            assert not kept.exists()
+        finally:
+            first.cancel()
+            second.cancel()
+            await asyncio.gather(first, second, return_exceptions=True)
+
+    asyncio.run(exercise())
+
+
+def test_offline_package_is_visible_only_in_the_channel_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    executable = shutil.which("uv.exe" if sys.platform == "win32" else "uv")
+    if not executable:
+        pytest.skip("uv is unavailable")
+    wheels = tmp_path / "w"
+    wheels.mkdir()
+    info = "legion_lamp_fixture-1.0.dist-info"
+    with ZipFile(wheels / "legion_lamp_fixture-1.0-py3-none-any.whl", "w") as wheel:
+        wheel.writestr("legion_lamp_fixture.py", "answer = 42\n")
+        wheel.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: legion-lamp-fixture\nVersion: 1.0\n")
+        wheel.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        wheel.writestr(f"{info}/RECORD", "")
+    for name, value in {"UV_OFFLINE": "1", "UV_NO_INDEX": "1", "UV_FIND_LINKS": str(wheels), "UV_CACHE_DIR": str(tmp_path / "uv")}.items():
+        monkeypatch.setenv(name, value)
+    program = tmp_path / "program"
+    program.mkdir()
+    (program / "__main__.py").write_text(
+        dedent("""
+        import importlib.util
+        import json
+        import sys
+        import legion_lamp_fixture
+        for line in sys.stdin:
+            call = json.loads(line)
+            print(json.dumps({"id": call["id"], "result": {
+                "answer": legion_lamp_fixture.answer,
+                "prefix": sys.prefix,
+                "pid": __import__("os").getpid(),
+                "legion": importlib.util.find_spec("legion") is not None,
+            }}), flush=True)
+        """)
+    )
+
+    async def exercise() -> None:
+        async def receive(_name: str, _data: object, _paths: object) -> None:
+            raise AssertionError("Unexpected call")
+
+        environment = SkillEnvironment(tmp_path, lambda: executable)
+        packages = ["legion-lamp-fixture==1.0"]
+        python = await environment.python("lantern", packages)
+        pipe = await ChannelPipe.start(program, receive, python=python)
+        try:
+            result = await pipe.call("check", seconds=5)
+            assert result == {"answer": 42, "prefix": str(environment.folder("lantern", packages)), "pid": pipe.process.pid, "legion": False}
+        finally:
+            await pipe.close()
+
+    asyncio.run(exercise())
 
 
 @pytest.fixture

@@ -7,6 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from legion.core._run import hidden_creation_flags
+from legion.services.installation._skill_environment import BASE_PYTHON
 from legion.services.post.channels import ChannelError, KeyRefusedError
 from legion.services.post.letters import PostError
 
@@ -40,13 +41,12 @@ class ChannelPipe:
         self.reading = asyncio.create_task(self.read())
 
     @classmethod
-    async def start(cls, folder: Path, handle: Handler) -> "ChannelPipe":
-        python = sys.executable
+    async def start(cls, folder: Path, handle: Handler, *, python: str = sys.executable) -> "ChannelPipe":
         env = {name: os.environ[name] for name in os.environ if name.casefold() in {"systemroot", "https_proxy", "all_proxy", "no_proxy"}}
-        if sys.platform == "win32" and sys.prefix != sys.base_prefix:
+        if sys.platform == "win32" and (python != sys.executable or sys.prefix != sys.base_prefix):
             # Start the real interpreter directly, preserving its virtual environment.
-            python = getattr(sys, "_base_executable", python)
-            env["__PYVENV_LAUNCHER__"] = sys.executable
+            env["__PYVENV_LAUNCHER__"] = python
+            python = BASE_PYTHON
         process = await asyncio.create_subprocess_exec(
             python,
             "-I",

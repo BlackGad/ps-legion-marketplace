@@ -45,7 +45,7 @@ Install and update start the Legion service and set it to start at login where a
 
 Run `legion service status` to check the service and its login entry. While the service is answering, status also shows `Post: available` or `Post: unavailable`. `legion service stop` stops it until login or until you run `legion service register`. Registration exits 11 when login start is unavailable and 2 for other registration failures. `legion service unregister` also removes the login entry. The next install or update registers it again where login start is available. If you start a copy by hand while a login entry exists, stop that copy in its terminal. A local program can connect to Post with its own key and find the service address in `<home>/.legion/service/address.json`. If it cannot connect, it reads the file again. [Program setup and HTTP calls](design/post.md#an-own-program)
 
-For a channel supplied by an installed Post skill, the service starts the skill's program when the channel connects. [Channel program contract](design/skill-programs.md)
+For a channel supplied by an installed Post skill, the service starts the skill's program when the channel connects. If the skill needs Python packages and its environment is missing, a new pairing lists the packages and asks before installing them. Connected channels prepare updated package lists automatically as they start. [Channel program contract](design/skill-programs.md)
 
 ### Running sessions and the stop event
 

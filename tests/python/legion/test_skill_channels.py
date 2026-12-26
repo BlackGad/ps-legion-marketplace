@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import re
 import secrets
 import shutil
@@ -28,6 +29,7 @@ import pytest
 import test_channel_pages as pages
 import test_post_door
 from app_fakes import make_link
+from fake_cli import write_shim
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.host import _skill_runner
@@ -63,6 +65,7 @@ from post_fixtures import (
     open_test_post,
     set_test_topic,
 )
+from ssh_fake import windows_executable
 from waiting import eventually
 from channel_program_fixture import MemoryProgram, memory_program
 
@@ -530,12 +533,56 @@ def test_pairing_skips_strangers_and_ignores_spaces(client: TestClient, lantern:
     assert not client.get(BASE).json()
 
 
-def test_pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channels: ChannelClient, lantern: Lantern, client: TestClient) -> None:
+def set_packages(home: Path, *packages: str) -> None:
+    manifest = home / "skills/legion-lantern/channel.json"
+    data = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps(dict(data, dependencies=list(packages))))
+
+
+@pytest.fixture
+def fake_package_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    script = Path(__file__).with_name("fake_uv.py")
+    if sys.platform == "win32":
+        windows_executable(folder / "uv.exe", [sys.executable, str(script), "uv"])
+        monkeypatch.setenv("PYTHONPATH", str(script.parent))
+    else:
+        write_shim(folder, "uv", script)
+    monkeypatch.setenv("PATH", str(folder), prepend=os.pathsep)
+    return folder
+
+
+@pytest.mark.parametrize("packages", ["none", "yes", "no", "failure"])
+def test_pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channels: ChannelClient, lantern: Lantern, client: TestClient, fake_package_uv: Path, packages: str) -> None:
     monkeypatch.setattr("legion.host._post_client.post_http", lambda _: nullcontext(client))
+    release = fake_package_uv / "release"
+    if packages != "none":
+        set_packages(tmp_path, "lamp-core==1.0")
+        monkeypatch.setenv("FAKE_UV_PACKAGE_RELEASE", str(release))
+    if packages == "failure":
+        monkeypatch.setenv("FAKE_UV_PACKAGE_FAIL", "1")
 
     def act(screen: pages.Screen) -> None:
         screen.step(pages.ENTER, "Lantern")
-        screen.step(pages.ENTER + pages.ENTER + "fern" + pages.ENTER + pages.DOWN + pages.ENTER, "Paste the key")
+        screen.step(pages.ENTER + pages.ENTER + "fern" + pages.ENTER + pages.DOWN + pages.ENTER, "Paste the key" if packages == "none" else "Install the packages?")
+        if packages != "none":
+            screen.see("lamp-core==1.0")
+            screen.see("Yes")
+            screen.see("No")
+            assert not (tmp_path / ".legion" / "packages").exists()
+            assert not lantern.safe.saved
+            if packages == "no":
+                screen.step(pages.DOWN + pages.ENTER, "Connect a channel")
+                screen.press(pages.ESC)
+                return
+            screen.step(pages.ENTER, "Installing packages…")
+            release.touch()
+            if packages == "failure":
+                screen.see("Could not install the packages. uv could not reach the package source.")
+                screen.press(pages.ESC * 2)
+                return
+            screen.see("Paste the key")
         screen.step(lantern.key + pages.ENTER, "Send this code")
         lantern.reply(re.findall(r"[0-9]{3} [0-9]{3}", screen.output.getvalue())[-1])
         screen.see("Is this you?")
@@ -550,7 +597,56 @@ def test_pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channels: Channe
 
     screen = pages.drive(monkeypatch, tmp_path, act)
     check_hidden(lantern, screen)
-    assert pages.found(channels).kind == "lantern"
+    assert "private-diagnostic" not in screen
+    if packages in {"none", "yes"}:
+        assert pages.found(channels).kind == "lantern"
+    else:
+        assert not channels.channels()
+        assert not lantern.safe.saved
+        assert "Paste the key" not in screen
+        assert not list((tmp_path / ".legion" / "packages").rglob("installed"))
+
+
+@pytest.mark.integration
+def test_connected_channel_installs_an_updated_list(lantern: Lantern, app: FastAPI, state: ServiceState, tmp_path: Path, fake_package_uv: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def service_client() -> TestClient:
+        return TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization})
+
+    def installed() -> list[Path]:
+        return list((tmp_path / ".legion" / "packages").rglob("installed"))
+
+    with service_client() as client:
+        connect(client, lantern)
+        eventually(lambda: lantern.opened == 1, "first connection")
+    set_packages(tmp_path, "lamp-core==1.0")
+    with service_client() as client:
+        eventually(lambda: lantern.opened == 2, "connect with the first package list")
+        [first] = installed()
+        assert first.read_text() == "lamp-core==1.0"
+
+    set_packages(tmp_path, "lamp-core==2.0")
+    release = fake_package_uv / "release"
+    monkeypatch.setenv("FAKE_UV_PACKAGE_RELEASE", str(release))
+    with service_client() as client:
+        eventually(lambda: "Installing packages…" in client.get(BASE).text, "install status")
+        eventually(lambda: list((tmp_path / ".legion" / "packages").rglob("installing")), "uv started")
+        assert client.post("/post/owner/inbox", json={"action": "list"}).is_success
+        assert not first.exists()
+        assert lantern.opened == 2
+    assert not installed()
+    assert not list((tmp_path / ".legion" / "packages").rglob("installing"))
+
+    release.touch()
+    monkeypatch.setenv("FAKE_UV_PACKAGE_FAIL", "1")
+    with service_client() as client:
+        failure = "Could not install the packages. uv could not reach the package source."
+        eventually(lambda: failure in client.get(BASE).text, "lost connection with the install reason")
+        assert lantern.opened == 2
+    monkeypatch.delenv("FAKE_UV_PACKAGE_FAIL")
+    with service_client() as client:
+        eventually(lambda: lantern.opened == 3, "connect with the updated packages")
+        [second] = installed()
+        assert second.read_text() == "lamp-core==2.0"
 
 
 def test_safe_restart_and_refusal(lantern: Lantern, app: FastAPI, state: ServiceState) -> None:
@@ -1324,7 +1420,23 @@ def test_failed_change_resumes_and_absent_key_deletes(client: TestClient, lanter
     assert lantern.opened == 2
 
 
-def test_discovers_program_folder(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("dependencies", "valid"),
+    [
+        ([], True),
+        (["lamp-core[wire]==1.2.3"], True),
+        ("lamp==1", False),
+        (None, False),
+        ([1], False),
+        (["--index-url==1"], False),
+        (["lamp==1.*"], False),
+        (["lamp @ https://example.invalid/wheel"], False),
+        (["../lamp==1"], False),
+        (["lamp==1 rubbish"], False),
+        (["lamp==1\n"], False),
+    ],
+)
+def test_discovers_program_folder(tmp_path: Path, dependencies: object, valid: bool) -> None:
     skill = tmp_path / "skills" / "legion-lantern"
     program = skill / "lamp"
     program.mkdir(parents=True)
@@ -1336,9 +1448,13 @@ def test_discovers_program_folder(tmp_path: Path) -> None:
                 "name": "Lantern",
                 "description": "A light",
                 "program": "lamp",
+                "dependencies": dependencies,
                 "capabilities": {"toLegion": ["text"], "modes": ["simple"]},
             }
         )
     )
     (program / "__main__.py").touch()
-    assert list(SkillLibrary(tmp_path).kinds()) == ["lantern"]
+    kinds = SkillLibrary(tmp_path).kinds()
+    assert list(kinds) == (["lantern"] if valid else [])
+    if valid:
+        assert kinds["lantern"].dependencies == dependencies
