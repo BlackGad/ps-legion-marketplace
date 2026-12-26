@@ -142,7 +142,7 @@ Each interactive page that shows something has a command with the same view:
 | Page | Command | |
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
-| Status | `legion status` | **Built**, with Legion, accounts, workers and typed issues in `--json` |
+| Status | `legion status` | **Built**, with Legion, accounts, channels, the container engine, workers and typed issues in `--json` |
 | Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md) and for Post channels with their topics |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
@@ -172,12 +172,14 @@ A page that only asks something, such as pairing a channel, has no such command 
 | --- | --- | --- |
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
+| Only a person can finish it | A channel has a connection problem | Opens that channel's page |
+| Only a person can finish it | The container engine is unavailable | Shows the reason or repair for that engine check |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
 - Each issue appears beside its item. Use the session list for conversation activity.
 - Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
 - `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
-- The text form prints the fix below the item as a command.
+- The text form prints the command or repair instructions below the item when available.
 
 ## Interactive pages
 
@@ -191,7 +193,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | F5 or Refresh reads again. Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
+| Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
 | Dashboard | **Not built.** [What is being worked on](dashboard.md), by Guardian or by project | `V` switches the view. Enter goes to the project |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |

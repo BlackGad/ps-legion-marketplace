@@ -239,7 +239,9 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 ### Read status before making changes
 
-Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. If login start is unavailable, the service shows **Not available here**. Text prints the command under the affected item and gives first-account guidance in a fresh home.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. Press Enter on a channel connection problem to open its page. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
+
+On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. If login start is unavailable, the service shows **Not available here**. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
@@ -345,7 +347,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion mcp context [-p path <folder>]` | Reread the Guardian's base context or read what a folder adds as Markdown in `data`. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading the base and place context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
-| `legion status [--json]` | Show Legion health, accounts, workers and issues with fixes. JSON puts the status report in `data`. |
+| `legion status [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. JSON puts the status report in `data`. |
 | `legion inbox list [--json]` | List letters that need the owner with their reasons. JSON puts the letters in `data.letters`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.

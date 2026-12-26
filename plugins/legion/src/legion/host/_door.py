@@ -74,10 +74,26 @@ def open_app(
             redoc_url=None,
             telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
         )
+        channel_door: ChannelDoor | None = None
 
         @app.get("/status", response_model=Health)
         async def status() -> Health:
-            return state.health.model_copy(update={"post_available": post is not None and post.index.available, "post_error": startup_error})
+            channels = None
+            if channel_door is not None and post is not None and post.index.available:
+                # Channel storage shares Post's workers. Service health has its own deadline.
+                read = None
+                try:
+                    read = asyncio.get_running_loop().run_in_executor(workers, channel_door.health)
+                    done, _ = await asyncio.wait([read], timeout=0.5)
+                    if done:
+                        channels = read.result()
+                except Exception:
+                    logging.getLogger("legion.host").info("Channel health is unavailable")
+                finally:
+                    if read is not None and not read.cancel() and not read.cancelled():
+                        # A request cancelled as the read finishes must still collect its exception.
+                        read.exception()
+            return state.health.model_copy(update={"post_available": post is not None and post.index.available, "post_error": startup_error, "channels": channels})
 
         @app.post("/stop", status_code=204, response_class=Response)
         async def shutdown() -> Response:
@@ -120,5 +136,6 @@ def open_app(
             InboxDoor(letter_door.verify, work, notices, stores.guardians, services.inbox, services.queue).mount(app)
             programs.mount(app)
             skills.mount(app)
-            ChannelDoor(services.channels, services.topics, services.keys, services.queue, services.history, services.orders, programs, state.address, skills).mount(app)
+            channel_door = ChannelDoor(services.channels, services.topics, services.keys, services.queue, services.history, services.orders, programs, state.address, skills)
+            channel_door.mount(app)
         yield app

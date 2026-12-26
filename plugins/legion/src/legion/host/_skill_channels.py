@@ -13,6 +13,7 @@ from legion.host._post_metadata import read_post_data
 from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import (
     CLEANUP_WARNING,
+    CONNECTING,
     Binding,
     Channels,
     Kind,
@@ -74,7 +75,7 @@ class SkillChannels:
 
     def state(self, channel: str) -> str:
         runner = self.runners.get(channel)
-        return runner.state if runner else "Connecting"
+        return runner.state if runner else CONNECTING
 
     async def stop(self) -> None:
         tasks = [runner.task for runner in self.runners.values()] + [pairing.task for pairing in self.pairings.values()]

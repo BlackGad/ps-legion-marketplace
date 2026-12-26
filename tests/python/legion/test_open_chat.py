@@ -124,7 +124,7 @@ def test_short_id_opens_another_conversation_with_the_same_title_and_handoff(tmp
             assert f'"handoff_session": "{old.id}"' in answer(stale)
             overview = await client.call_tool("status", {"session": river, "max_tokens": 0})
             assert not overview.isError, answer(overview)
-            assert set((overview.structuredContent or {})["result"]) == {"legion", "accounts", "workers", "issues"}
+            assert set((overview.structuredContent or {})["result"]) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
             SessionStore(tmp_path).delete(old.id)
             for tool, selector in (("context", river), ("overseer", old.id)):
                 removed = await client.call_tool(tool, {"session": selector})

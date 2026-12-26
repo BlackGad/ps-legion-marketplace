@@ -38,6 +38,8 @@ def status_title(report: StatusReport) -> str:
 
 
 def issue_action(issue: Issue) -> str:
+    if issue.code == IssueCode.CHANNEL_CONNECTION:
+        return "Open channel"
     if issue.fix is None:
         return "Check again"
     if issue.fix.command is None:
@@ -122,7 +124,16 @@ def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGro
     }
     if not chat:
         facts["Folder"] = Cell(folder_label)
-    attached = [row.issue for row in [*accounts, *workers] if row.issue]
+    channels = []
+    for channel in report.channels:
+        issue = _row_issue(report.issues, channel.id, IssueCode.CHANNEL_CONNECTION, "Channels")
+        channels.append(StatusRow(channel.id, [Cell(channel.name, role="channel"), Cell(channel.kind), Cell(channel.state, role="danger" if issue else None)], issue))
+    containers = []
+    if report.containers:
+        issue = next((issue for issue in report.issues if issue.code == IssueCode.CONTAINER_ENGINE_UNAVAILABLE), None)
+        state = Cell(report.containers.state.capitalize(), role="danger" if issue else "done")
+        containers.append(StatusRow("Engine", [Cell("Engine"), state], issue))
+    attached = [row.issue for row in [*accounts, *channels, *containers, *workers] if row.issue]
     findings = [issue for issue in report.issues if issue not in attached]
     system_rows = [StatusRow(_system_row_id(issue), [Cell(issue.item), _problem_state(issue)], issue) for issue in findings]
     system_rows.extend(StatusRow(name, [Cell(name), value]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
@@ -131,6 +142,8 @@ def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGro
     return [
         StatusGroup("Legion", system_rows),
         StatusGroup("Accounts", sorted(accounts, key=_problem_row), ["Account", "Runs on", "Plugin", "State"], hidden if blocked else "No accounts yet."),
+        *([StatusGroup("Channels", channels, ["Channel", "Kind", "State"])] if channels else []),
+        *([StatusGroup("Containers", containers, ["Container", "State"])] if containers else []),
         StatusGroup("Workers", sorted(workers, key=_problem_row), ["Worker", "System", "Legion", "State"], hidden if blocked else "No workers yet."),
     ]
 
@@ -148,6 +161,8 @@ def _text_cells(row: StatusRow, *, chat: bool) -> list[Cell]:
         return [replace(cell, word_limit=False) for cell in row.cells]
     issue = row.issue
     label, *cells = row.cells
+    if issue.code in (IssueCode.CHANNEL_CONNECTION, IssueCode.CONTAINER_ENGINE_UNAVAILABLE):
+        return [replace(label, below=[Cell(issue.message, role="hint")]), *cells]
     if len(cells) == 1:
         cells = [Cell(issue.message, role="danger")]
     detail = issue.fix.command if issue.fix else issue.message if len(cells) > 1 else None

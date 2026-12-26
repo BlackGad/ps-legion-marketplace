@@ -4,7 +4,7 @@ Use `status` and `limits` on the plugin's `legion` MCP server for structured res
 
 At takeover, use the [takeover brief](takeover.md). Use the overview for Legion health. For a capped list, follow the takeover brief's full-read command. Finish any [paged read](#paged-reads) before using it.
 
-Status shows Legion health, accounts and workers. Use account IDs from `accounts` when choosing who runs a task or checking limits.
+Status shows Legion health, accounts, channel connections, the container engine and workers. Use account IDs from `accounts` when choosing who runs a task or checking limits.
 
 Read `issues` in the MCP overview or `data.issues` in CLI JSON status. Each item gives a stable code, the affected item, a message and any fix. An empty list means the checks found no problems. Read `legion channel list --json` warnings for misplaced bot token files.
 
