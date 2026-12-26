@@ -243,7 +243,8 @@ def _image_ids(engine: _container_base.BaseEngine, labels: dict[str, str]) -> li
     listed = engine.run("image", "ls", "--all", "--no-trunc", "--format", "{{.ID}}", *filters)
     ids = listed.output.split()
     if listed.exit_code or any(not IMAGE_ID.fullmatch(id) for id in ids):
-        raise SecurityError("Docker could not list Legion images.")
+        reason = " ".join(listed.error.split())[-300:]
+        raise SecurityError(f"Docker could not list Legion images (exit code {listed.exit_code}). {reason}".rstrip())
     return list(dict.fromkeys(ids))
 
 

@@ -568,6 +568,14 @@ def build_fake_descendant(engine: BaseEngine, tmp_path: Path, parent: str, *, ta
     return iidfile.read_text(encoding="ascii")
 
 
+def test_failed_image_list_says_what_docker_answered(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    _contained.preflight(home=home, tool="codex")
+    (containers.state / "images" / "broken").write_text("not an image", encoding="utf-8")
+    with pytest.raises(SecurityError, match=r"Docker could not list Legion images \(exit code 1\)\. .*JSONDecodeError"):
+        _contained.preflight(home=home, tool="codex")
+
+
 @pytest.mark.parametrize("warm", [True, False], ids=["warm-lookup", "collection"])
 def test_unbound_descendants_of_managed_final_are_ignored(tmp_path: Path, containers: Containers, warm: bool) -> None:
     home = tmp_path / "home"
