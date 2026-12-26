@@ -34,7 +34,7 @@ class LocalGuard:
         path = scope["path"]
         supplied = headers.getlist("authorization")
         program = path == "/channel" or path.startswith("/channel/")
-        dashboard = path in {"/dashboard", "/dashboard/view", "/dashboard/key"}
+        dashboard = path in {"/dashboard", "/dashboard/view", "/dashboard/code", "/dashboard/key"}
         response_headers = NO_STORE if dashboard else None
         if "origin" in headers or headers.getlist("host") != [self.state.address]:
             if program:
@@ -42,7 +42,9 @@ class LocalGuard:
             await Response(status_code=403, headers=response_headers)(scope, receive, send)
             return
         if not program:
-            if path == "/dashboard" and scope["method"] == "GET" and not supplied:
+            shell = path == "/dashboard" and not supplied
+            exchange = path == "/dashboard/key" and len(supplied) == 1 and supplied[0].startswith("Bearer dc-")
+            if scope["method"] == "GET" and (shell or exchange):
                 await self.app(scope, receive, send)
                 return
             expected = self.view_authorization if path == "/dashboard/view" else self.state.authorization.encode("ascii")

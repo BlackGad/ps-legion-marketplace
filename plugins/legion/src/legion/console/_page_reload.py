@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future
 from threading import Thread
+from time import monotonic
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.key_binding import KeyPressEvent
@@ -26,6 +27,7 @@ class PageReload[T]:
         self.attempted = not initial
         self.pending: Future[T] | None = None
         self.failed = False
+        self.elapsed = 0.0
 
     @property
     def loading(self) -> bool:
@@ -38,7 +40,16 @@ class PageReload[T]:
         result: Future[T] = Future()
         self.pending = result
         result.add_done_callback(lambda _: app.invalidate() if app.is_running and not app.is_done else None)
-        start_read(self.load, result)
+        load = self.load
+
+        def timed_load() -> T:
+            started = monotonic()
+            try:
+                return load()
+            finally:
+                self.elapsed = monotonic() - started
+
+        start_read(timed_load if self.interval is not None else load, result)
         if self.loading:
             app.invalidate()
 
@@ -55,7 +66,7 @@ class PageReload[T]:
         if not self.failed:
             self.publish(result.result())
         if self.interval is not None:
-            app.create_background_task(self._after_pause(self.interval))
+            app.create_background_task(self._after_pause(max(self.interval, 10 * self.elapsed)))
 
     async def _after_pause(self, seconds: float) -> None:
         await asyncio.sleep(seconds)

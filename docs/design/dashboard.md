@@ -146,7 +146,7 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-**Built.** Other programs change the facts and share no signal. The dashboard reads again on a timer, two seconds after the last read ended, and at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+**Built.** Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. It reads at once when the owner comes back from a project. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
@@ -203,26 +203,33 @@ sequenceDiagram
     participant C as legion dashboard --browser
     participant S as Legion service
     participant B as Browser
-    C->>S: GET /dashboard/key, with the service key
-    S-->>C: the view key
-    C->>B: open the page, with the view key after #
+    C->>S: GET /dashboard/code, with the service key
+    S-->>C: an opening code
+    C->>B: open the page, with the opening code after #
     B->>S: GET /dashboard, without any key
     S-->>B: an empty page with a small script
-    loop every 2 seconds while the tab is visible
+    B->>B: clear the fragment
+    B->>S: GET /dashboard/key, with the opening code in a header
+    S-->>B: the view key
+    loop while the tab is visible
         B->>S: GET /dashboard/view, with the view key, the view and the project ID
-        S-->>B: the view as HTML
+        S-->>B: HTML and read time, or 202 while busy
+        B->>B: pause before the next read
     end
 ```
 
 - **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
 - **The view key** is made new at each start of the service and is not written to a file. It opens only `/dashboard/view`, which only reads. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
-- A browser does not send the part of an address after `#`. The script clears the fragment at once and keeps the key in memory for the Authorization header. It uses no cookie or browser storage.
-- The service keeps its checks of `Host` and `Origin` on both routes. Only the empty page needs no key.
+- The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
+- Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
+- The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
+- The service checks `Host` and `Origin` on all four routes. Only the empty page needs no key or code.
 - The browser sends which view is open and, for one project, its ID from the last answer. The service looks this ID up in its own list and accepts no path.
 - The service draws the HTML, and the renderer escapes every value. The script replaces the view when the HTML differs and keeps the scroll position and the focused project link if it is still present. The page may load nothing from elsewhere and may not stand inside another page.
-- The By project or By Guardian button switches groups. A project link opens its details. Back returns to the previous group.
-- A tab waits for its answer before counting two seconds to the next read and pauses while hidden. The service keeps one dashboard read in a separate worker. Other tabs try on their next tick. The browser shows why each letter needs attention and leaves its first line in the terminal. Its Inbox read leaves the letter state alone.
-- After a reload or a refused view key the page asks the owner to run the command again. If the old address stops answering, the last view stays with a notice that it is out of date and a prompt to run the command again.
+- The By project or By Guardian button switches groups. A project link keeps the project colour and is underlined on hover or keyboard focus. Back returns to the previous group.
+- A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
+- The browser shows why each letter needs attention and leaves its first line in the terminal. Its Inbox read leaves the letter state alone.
+- After a reload or a refused opening code or view key, the page asks the owner to run the command again. If the last good answer is more than about 15 seconds old while visible, the page says it is out of date. If the old address stops answering it also prompts the owner to run the command again.
 
 ## Empty and broken
 
@@ -245,7 +252,3 @@ sequenceDiagram
 - Pull requests and checks of a code host, history and charts.
 - The text of a task, the report and the output of a member.
 - Access from another computer or a phone.
-
-## Open
-
-Is two seconds the right pause? Proposal: start with it and measure with many projects. One reading of 10 projects and 20 runs takes about 0.1 seconds on Windows.

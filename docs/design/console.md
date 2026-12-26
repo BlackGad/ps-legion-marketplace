@@ -53,7 +53,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
-**Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine with a two-second pause after each read. The page cancels the timer when it closes.
+**Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine. After each read the page waits two seconds or ten times the read time, whichever is longer. The page cancels the timer when it closes.
 
 ## The pieces
 

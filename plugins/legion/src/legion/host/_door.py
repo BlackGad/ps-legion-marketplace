@@ -83,7 +83,7 @@ def open_app(
             return post.inbox.list(post_letters.InboxRequest(action="list"), release_deleted=False)
 
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
-        dashboard = DashboardDoor(stores, dashboard_letters, dashboard_worker)
+        dashboard = DashboardDoor(stores, dashboard_letters, dashboard_worker, clock)
         dashboard.mount(app)
 
         @app.get("/status", response_model=Health)

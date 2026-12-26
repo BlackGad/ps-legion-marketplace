@@ -24,25 +24,37 @@ const toggle = document.querySelector("#switch");
 const back = document.querySelector("#back");
 const status = document.querySelector("#status");
 const reopen = "Run legion dashboard --browser again.";
-let previous = "", timer, reading = false, changed = true;
+const stale = "The dashboard is not up to date.";
+let previous = "", timer, staleTimer, lastGood = 0, attempt = 0, reading = false, changed = true;
 
 function showStatus(message) {
   if (status.textContent !== message) status.textContent = message;
 }
 
+function showStale() {
+  if (key && !document.hidden && lastGood && Date.now() - lastGood >= 15000 && !status.textContent.includes(stale))
+    showStatus([status.textContent, stale].filter(Boolean).join(" "));
+}
+
+function request(path, bearer) {
+  return fetch(path, {headers: {Authorization: "Bearer " + bearer}, mode: "same-origin", credentials: "omit", redirect: "error"});
+}
+
 async function read() {
+  showStale();
   clearTimeout(timer);
   if (!key || document.hidden || reading) return;
   reading = true;
   changed = false;
-  const requestedKey = key;
+  const opening = attempt, started = performance.now();
+  let serviceMs = Infinity, retry;
   const query = new URLSearchParams({by});
   if (project !== null) query.set("project", project);
   try {
-    const reply = await fetch("/dashboard/view?" + query, {
-      headers: {Authorization: "Bearer " + requestedKey}, mode: "same-origin", credentials: "omit", redirect: "error"
-    });
-    if (key !== requestedKey) return;
+    const reply = await request("/dashboard/view?" + query, key);
+    if (opening !== attempt) return;
+    serviceMs = Number(reply.headers.get("Dashboard-Read-Ms") ?? Infinity);
+    if (reply.status === 202) retry = 300;
     if (reply.status === 403) {
       key = null;
       showStatus(reopen);
@@ -51,6 +63,7 @@ async function read() {
         showStatus("This project is no longer available.");
       } else if (reply.ok) {
         const html = await reply.text();
+        if (opening !== attempt) return;
         if (!changed && html !== previous) {
           const focus = view.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
           const {scrollX, scrollY} = window;
@@ -62,16 +75,22 @@ async function read() {
           }
           window.scrollTo(scrollX, scrollY);
         }
-        if (!changed) showStatus("");
+        if (!changed) {
+          showStatus("");
+          lastGood = Date.now();
+          clearTimeout(staleTimer);
+          staleTimer = setTimeout(showStale, 15000);
+        }
       } else {
         showStatus("Read failed. The dashboard is not up to date.");
       }
     }
   } catch {
-    showStatus("The dashboard is not up to date. " + reopen);
+    if (opening === attempt) showStatus(stale + " " + reopen);
   } finally {
     reading = false;
-    if (key && !document.hidden) timer = setTimeout(read, changed ? 0 : 2000);
+    const pause = Math.max(2000, 10 * Math.min(serviceMs, performance.now() - started));
+    if (key && !document.hidden) timer = setTimeout(read, changed ? 0 : (retry ?? pause));
   }
 }
 
@@ -100,15 +119,24 @@ view.onclick = event => {
   navigate();
 };
 document.addEventListener("visibilitychange", read);
-function openView() {
+async function openView() {
   const opening = new URLSearchParams(location.hash.slice(1));
   history.replaceState(null, "", location.pathname);
-  key = opening.get("key");
-  nav.hidden = !key;
-  if (!key) {
-    showStatus(reopen);
+  const code = opening.get("code"), current = ++attempt;
+  key = null;
+  nav.hidden = true;
+  if (!code) return showStatus(reopen);
+  try {
+    const reply = await request("/dashboard/key", code);
+    if (!reply.ok) throw new Error();
+    const grant = await reply.json();
+    if (current !== attempt) return;
+    key = grant.key;
+  } catch {
+    if (current === attempt) showStatus(reopen);
     return;
   }
+  nav.hidden = false;
   by = opening.get("by") === "project" ? "project" : "guardian";
   project = opening.get("project");
   showStatus("Loading…");

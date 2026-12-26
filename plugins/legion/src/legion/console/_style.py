@@ -94,6 +94,8 @@ BROWSER_STYLE = (
     + f"""
 button {{ color: {COLORS["hint"]}; background: #142334; border: 1px solid {COLORS[BORDER]}; padding: .25em .6em; }}
 :focus-visible {{ outline: 2px solid {COLORS["owner"]}; }}
+a {{ color: inherit; text-decoration: none; }}
+a:hover, a:focus-visible {{ text-decoration: underline; }}
 #status {{ color: {COLORS["low"]}; min-height: 1.2em; }}
 """
 )

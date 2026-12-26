@@ -64,7 +64,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `mcp/` | `server.py` puts the tool groups together, serves them and runs one from a shell. Each tool group has its own file, `_call_checks.py` holds what every call passes, and only `_fastmcp.py` reaches into private parts of FastMCP. |
 | `reports/` | Holds the answer model, reads typed service data and builds views. The command output sends the same data to JSON or draws the view. Interactive report pages use the same reads and diagnostics. The console, the service and the MCP tools use this package, and it does not import `cli/`. |
 | `console/` | Measures and draws sections, lists, tables, facts and problems for terminal pages and plain text. The style module supplies colours, borders and marks. Tool descriptors supply their account colours. Pages group actions and use them for selection, keys and hints. The page engine owns background reloads and the live dashboard timer. [Console design](docs/design/console.md) |
-| `host/` | Service lifetime, per-user login start, local HTTP door, health and the live browser dashboard. [Service design](docs/design/service.md) |
+| `host/` | Service lifetime, per-user login start, local HTTP door, health and the live browser dashboard. The dashboard exchanges a one-use opening code for an in-memory view key. [Service design](docs/design/service.md) |
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |

@@ -46,12 +46,12 @@ class HostClient:
         base = f"http://{state.address}/dashboard"
         try:
             with httpx.Client(timeout=1, trust_env=False) as client:
-                response = client.get(f"{base}/key", headers={"Authorization": state.authorization})
+                response = client.get(f"{base}/code", headers={"Authorization": state.authorization})
                 response.raise_for_status()
                 body = response.json()
-            key = body.get("key") if isinstance(body, dict) else None
-            if isinstance(key, str) and fullmatch(r"dv-[0-9a-f]{64}", key):
-                return f"{base}#key={key}"
+            code = body.get("code") if isinstance(body, dict) else None
+            if isinstance(code, str) and fullmatch(r"dc-[0-9a-f]{64}", code):
+                return f"{base}#code={code}"
         except (OSError, ValueError, httpx.HTTPError):
             pass
         return self._unanswered(stopped)

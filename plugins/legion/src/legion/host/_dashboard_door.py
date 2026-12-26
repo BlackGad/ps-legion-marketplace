@@ -18,19 +18,32 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 class DashboardDoor:
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float]) -> None:
         self.stores = stores
         self.letters = letters
         self.worker = worker
+        self.clock = clock
         self.key = f"dv-{token_hex(32)}"
+        self.codes: dict[str, float] = {}
         self.pending: asyncio.Future[Response] | None = None
 
     def mount(self, app: FastAPI) -> None:
         app.add_api_route("/dashboard", self.page, methods=["GET"], response_class=HTMLResponse)
-        app.add_api_route("/dashboard/key", self.grant, methods=["GET"])
+        app.add_api_route("/dashboard/code", self.grant, methods=["GET"])
+        app.add_api_route("/dashboard/key", self.exchange, methods=["GET"])
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=HTMLResponse)
 
     async def grant(self) -> JSONResponse:
+        if len(self.codes) == 8:
+            del self.codes[next(iter(self.codes))]
+        code = f"dc-{token_hex(32)}"
+        self.codes[code] = self.clock() + 30
+        return JSONResponse({"code": code}, headers=NO_STORE)
+
+    async def exchange(self, request: Request) -> Response:
+        expires = self.codes.pop(request.headers["authorization"].removeprefix("Bearer "), None)
+        if expires is None or expires <= self.clock():
+            return Response(status_code=403, headers=NO_STORE)
         return JSONResponse({"key": self.key}, headers=NO_STORE)
 
     async def page(self) -> HTMLResponse:
@@ -49,8 +62,11 @@ class DashboardDoor:
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
+        started = self.clock()
         self.pending = asyncio.get_running_loop().run_in_executor(self.worker, partial(self.render, by, query.get("project")))
-        return await asyncio.shield(self.pending)
+        response = await asyncio.shield(self.pending)
+        response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
+        return response
 
     def render(self, by: DashboardGroup, project_id: str | None) -> Response:
         report = DashboardReport(self.stores, self.letters, by=by)

@@ -42,10 +42,6 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
         from legion.reports._report import ReportError
         from legion.services.post.letters import InboxListing
 
-        url = HostClient(ServiceFolder(stores.home)).dashboard_url()
-        if isinstance(url, Result):
-            click.echo(url.message, err=True)
-            context.exit(url.code)
         opening: dict[str, str] = {"by": by}
         if project is not None:
             report = DashboardReport(stores, lambda: InboxListing(letters=[], total=0), project=project)
@@ -55,6 +51,10 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
                 raise click.ClickException(str(error)) from None
             assert selected is not None
             opening["project"] = selected.id
+        url = HostClient(ServiceFolder(stores.home)).dashboard_url()
+        if isinstance(url, Result):
+            click.echo(url.message, err=True)
+            context.exit(url.code)
         try:
             opened = webbrowser.open(f"{url}&{urlencode(opening)}")
         except (OSError, webbrowser.Error):
