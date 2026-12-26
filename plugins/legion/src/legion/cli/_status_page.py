@@ -16,7 +16,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.services.status._models import Issue, IssueCode
+from legion.services.status._models import Issue, IssueCode, StatusReport as StatusData
 
 
 class StatusPage:
@@ -27,28 +27,34 @@ class StatusPage:
 
     def show(self) -> None:
         selected = ""
+        page: Page[str] = Page(View([Section("Status")]), color=self.color)
         while True:
-            report = self.report.read().data
-            groups = []
-            for group in status_groups(report):
-                rows = []
-                for index, row in enumerate(group.rows):
-                    label, *cells = row.cells
-                    issue = row.issue
-                    identity = f"{group.title}:{issue.item}:{issue.code}:{issue.message}" if issue else f"{group.title}:{index}"
-                    enter = issue_action(issue) if issue else ""
-                    # Keep action text clear of the terminal's last column when space is tight.
-                    hint = Cell(f"{enter} " if enter else "", role="hint")
-                    rows.append(Action(identity, label, partial(self._apply, identity, issue, report.legion.version) if issue else None, [*cells, hint], enter=enter))
-                columns = [*group.columns, ""] if group.columns else []
-                groups.append(ActionGroup(rows, group.title, columns=columns, empty=group.empty, compact_columns=[0, len(columns) - 2, len(columns) - 1] if columns else []))
-            if report.show_setup and not report.accounts:
-                guide = Cell(f"Run {self.report.command} account add to see the tools.", role="side")
-                groups.append(ActionGroup([Action("first-account-help", guide, None)], "Next: add your first account"))
-            action = Page(View([Section(status_title(report))]), groups, color=self.color).choose(first=False, selected=selected)
+            action = page.choose(first=False, selected=selected, reload=self._reader)
             if action is None:
                 return
             selected = action() or ""
+
+    def _reader(self) -> Page[str]:
+        return self._page(self.report.read().data)
+
+    def _page(self, report: StatusData) -> Page[str]:
+        groups = []
+        for group in status_groups(report):
+            rows = []
+            for row in group.rows:
+                label, *cells = row.cells
+                issue = row.issue
+                identity = f"{group.title}:{row.id}"
+                enter = issue_action(issue) if issue else ""
+                # Keep action text clear of the terminal's last column when space is tight.
+                hint = Cell(f"{enter} " if enter else "", role="hint")
+                rows.append(Action(identity, label, partial(self._apply, identity, issue, report.legion.version) if issue else None, [*cells, hint], enter=enter))
+            columns = [*group.columns, ""] if group.columns else []
+            groups.append(ActionGroup(rows, group.title, columns=columns, empty=group.empty, compact_columns=[0, len(columns) - 2, len(columns) - 1] if columns else []))
+        if report.show_setup and not report.accounts:
+            guide = Cell(f"Run {self.report.command} account add to see the tools.", role="side")
+            groups.append(ActionGroup([Action("first-account-help", guide, None)], "Next: add your first account"))
+        return Page(View([Section(status_title(report))]), groups, color=self.color)
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
         if issue.fix is None or issue.fix.command is None:
