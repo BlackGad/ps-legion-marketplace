@@ -626,7 +626,7 @@ JSON holds data only. Files, logs and chat text have the same words and lines wi
 
 ### Connecting a channel
 
-**Built.** With no installed channel part the page starts at the ID and capabilities for an own program. A skill channel needs a system safe. The example shows the planned first provider.
+**Built.** With no installed Post channel program the page starts at the ID and capabilities for an own program. A skill channel needs a system safe. The example shows the planned first provider.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 

@@ -45,6 +45,8 @@ Install and update start the Legion service and set it to start at login where a
 
 Run `legion service status` to check the service and its login entry. While the service is answering, status also shows `Post: available` or `Post: unavailable`. `legion service stop` stops it until login or until you run `legion service register`. Registration exits 11 when login start is unavailable and 2 for other registration failures. `legion service unregister` also removes the login entry. The next install or update registers it again where login start is available. If you start a copy by hand while a login entry exists, stop that copy in its terminal. A local program can connect to Post with its own key and find the service address in `<home>/.legion/service/address.json`. If it cannot connect, it reads the file again. [Program setup and HTTP calls](design/post.md#an-own-program)
 
+For a channel supplied by an installed Post skill, the service starts the skill's program when the channel connects. [Channel program contract](design/skill-programs.md)
+
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active. Their plans show the session stop step. Only an approved removal waits for sessions. Update and uninstall wait for the dispatch admission lock before raising the stop event.
