@@ -22,9 +22,11 @@ import test_skill_channels
 from conftest import REPO
 from fastapi.testclient import TestClient
 from channel_program_fixture import memory_program
+from legion.host._post_client import PostClient
 from legion.host._program_data import entry_view
 from legion.host._post_notices import PostNotices
 from legion.host._program_events import ProgramEvents
+from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.post.channels import (
     Command,
@@ -36,7 +38,13 @@ from legion.services.post.channels import (
 )
 from legion.services.post.letters import Manifest, Part
 from legion.services.stores import Stores
-from post_fixtures import dropped_messages, open_test_app, open_test_post
+from post_fixtures import (
+    caller,
+    dropped_messages,
+    mailbox,
+    open_test_app,
+    open_test_post,
+)
 from test_skill_channels import (
     BASE,
     Delivery,
@@ -204,8 +212,7 @@ def bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Telegram:
     folder = tmp_path / "skills/legion-telegram"
     shutil.copytree(source, folder / "channel")
     (folder / "SKILL.md").write_text("Telegram")
-    design = (REPO / "docs/design/post.md").read_text(encoding="utf-8")
-    (folder / "channel.json").write_text(design.split("### A channel from a skill")[1].split(chr(96) * 3)[1].removeprefix("json"))
+    shutil.copyfile(source.parent / "channel.json", folder / "channel.json")
     memory_program(monkeypatch, lambda source, write: module.TelegramProgram(source.readline, write, server, server.wait).run())
     return server
 
@@ -287,7 +294,8 @@ async def until(condition: Callable[[], bool]) -> None:
     await asyncio.to_thread(eventually, condition, "fake Telegram update", timeout=4)
 
 
-def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("check", ["restart", "attachments", "kind"])
+def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, caplog: pytest.LogCaptureFixture, check: str) -> None:
     caplog.set_level(logging.DEBUG)
     safe = MemorySafe()
     stores = Stores(tmp_path)
@@ -297,6 +305,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
         open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False, lambda _: True)) as app,
     ):
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+            [kind] = client.get("/post/owner/channels/kinds").json()
+            assert kind["id"] == "telegram"
+            assert kind["name"] == "Telegram"
             session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
             assert poll(client, session, "ask")["secret"]
             client.post(PAIR, json={"action": "answer", "session": session, "answer": bot.key})
@@ -319,8 +330,28 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             talk(mail, "t")
             eventually(lambda: bot.topics, "created", timeout=5)
             bot.add(6, text="hello", message_thread_id=20)
-            eventually(mail.inbox.envelopes, "letter", timeout=5)
+            [letter] = eventually(mail.inbox.envelopes, "letter", timeout=5)
             assert dropped_messages(mail, "fern") == 1
+            if check != "restart":
+                launch = caller(tmp_path, mailbox(tmp_path, "repo", "stone"), guardian="stone")
+                service = ServiceFolder(tmp_path)
+                service.prepare()
+                service.publish(state)
+                with service.acquire():
+                    post = PostClient(client, tmp_path, launch)
+                    if check == "kind":
+                        assert post.read(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
+                        assert post.take(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
+                        assert "legion-telegram" in post.summary(None)
+                    else:
+                        post.take(letter.letter_id)
+                        paths = [tmp_path / name for name in ("shot.png", "spoken.OGG", "music.mp3")]
+                        for path in paths:
+                            path.write_bytes(b"fixture")
+                        assert post.send_topics("", paths, "reply", reply_to=letter.letter_id).status == "accepted"
+                        eventually(lambda: len(bot.uploads) == 3, "reply files", timeout=5)
+                        assert bot.calls[-3:] == ["sendPhoto", "sendVoice", "sendDocument"]
+                return
             mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
             assert bot.sent[-1]["message_thread_id"] == 20
@@ -568,10 +599,10 @@ def file(mime: str, *, size: int = 3, voice: bool = False) -> Part:
         ("image/png", False, "sendPhoto"),
         ("image/webp", False, "sendPhoto"),
         ("audio/ogg", True, "sendVoice"),
-        ("audio/mpeg", True, "sendVoice"),
-        ("audio/mp4", True, "sendVoice"),
+        ("audio/mpeg", True, "sendDocument"),
+        ("audio/mp4", True, "sendDocument"),
         ("audio/wav", True, "sendDocument"),
-        ("audio/ogg", False, "sendDocument"),
+        ("audio/ogg", False, "sendVoice"),
     ],
 )
 async def test_upload(opened: TelegramSession, bot: Telegram, mime: str, voice: bool, method: str) -> None:

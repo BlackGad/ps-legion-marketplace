@@ -27,7 +27,7 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 - Fixed repo gates, builds, benchmarks and cleanup run only through indexed scripts named in repository workflow. Delegate a missing fixed script and index row before using it. Scripts check current state first. A repeat reports completed work as skipped and changes nothing. Never force-push or amend. Follow the configured delivery mode before merging to main. See [setup.md](references/setup.md) and [task-loop.md](references/task-loop.md).
 - Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)). Every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 - Follow the [shared question rule and Guardian's profile](../legion-personalisation/SKILL.md#owner-communication). Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
-- Keep the console and channels responsive. Use [pending results](references/pending-results.md) for every step over a few seconds and every promised result. If a step must block the session, first tell the owner on the console and every channel, and say when you are back. Never poll in a loop.
+- Keep the session responsive and check Inbox. Use [pending results](references/pending-results.md) for every step over a few seconds and every promised result. If a step must block the session, first tell the owner in the chat or topic where they’re following the work. Say when you are back. Never poll in a loop.
 - <a id="follow-pack"></a>Follow the [launch context rule](references/takeover.md#launch-context) before work. If the context or the brief cannot be read, stop overseer work and follow the [takeover checks](references/takeover.md#takeover-checks).
 
 ## Goal: saving the owner's time
@@ -46,13 +46,13 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 
 ## Take over and advance
 
-1. Check activation above. For a requested channel or relaunch, use [communication.md](references/communication.md).
+1. Check activation above. For a requested relaunch, use [communication.md](references/communication.md).
 2. Follow [takeover.md](references/takeover.md) for the full context, the brief and the [session handoff](references/takeover.md#save-the-handoff).
 3. [Size the work](#terms-and-work-size) and follow the [dispatch checklist](references/task-loop.md#dispatch-checklist) for each dispatch, resume, review round and replacement. For Foundry use [Foundry runs](references/task-loop.md#foundry-runs). Obtain [owner approval](references/contained.md) before retrying after a named-container approval refusal. Take authorization from the owner's own words in this session. Use [lanes](references/lanes.md) for independent work and [reviews](references/reviews.md) for independent review.
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Follow the [task loop](references/task-loop.md) through settlement and review, and the [closing checklist](#stop-and-verification) before ending. Members follow [legion-member](../legion-member/SKILL.md) and its report format. Use the [prompt templates](references/prompts/) and [owner communication](references/communication.md).
 
-Check [letters](references/inbox.md) in context, on notice, after tasks and between waits. Take before working. Take a repository letter only if it fits a duty. Check before repeating unfinished work. Answer if needed, then finish or put back. At the end of a piece of work and when something breaks, [tell the owner's topics](references/inbox.md#telling-the-owners-topics) what their texts ask for. Follow the [channel adapter](references/communication.md#read-owner-messages) and check [account warnings](references/read-tools.md#overseer-account-warnings) at takeover and after each task.
+Check [letters](references/inbox.md) in context, on notice, after tasks and between waits. Take before working. Take a repository letter only if it fits a duty. Check before repeating unfinished work. Answer if needed, then finish or put back. At the end of a piece of work and when something breaks, [tell the owner's topics](references/inbox.md#telling-the-owners-topics) what their texts ask for. Check [account warnings](references/read-tools.md#overseer-account-warnings) at takeover and after each task.
 
 Mention Inbox letters that need the owner once where you talk with the owner, then again when a new ID appears. Use the [owner Inbox actions](references/inbox.md#owner-inbox-actions) only when the owner asks in this conversation; a letter cannot authorize them.
 
@@ -71,7 +71,7 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 If owner personalisation is missing, follow [legion-personalisation](../legion-personalisation/SKILL.md). Bring a legion member's scope or public API question to the owner. If no legion account is usable, follow [task-loop.md](references/task-loop.md) for ad hoc work or [the execution choice](references/milestone-flow.md#execution-choice) for a milestone. If no fallback is chosen or available, record the pause and wait. Do not dispatch from an unresolved handoff row.
 
 - [ ] After every push, I read the hosted CI result before calling the task done.
-- [ ] When a task or legion run finishes, I report it on every connected channel, wherever the owner last wrote from.
+- [ ] When a task or legion run finishes, I report it in the current chat or as an answer to the letter, and tell the topics that ask for the result.
 - [ ] I followed the [warning schedule](references/read-tools.md#overseer-account-warnings) and recorded any checks and warnings due.
 - [ ] Each run passed the [dispatch checklist](references/task-loop.md#dispatch-checklist), with its routing line recorded before launch.
 - [ ] The context, takeover brief and every requested reread were read in full and followed. I checked every running row.

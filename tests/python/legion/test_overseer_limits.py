@@ -38,7 +38,6 @@ def overseer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pat
                     {"id": "claude-a", "tool": "claude", "configDir": "~/claude-a", "command": sys.executable},
                     {"id": "claude-guest", "tool": "claude", "configDir": "~/claude-guest", "worker": "container"},
                 ],
-                "channels": [],
             }
         ),
         encoding="utf-8",

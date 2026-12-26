@@ -19,7 +19,7 @@ from legion.core._settings_models import (
     ToolDescriptor,
     ToolsCatalog,
 )
-from legion.core._validate import read_channel, read_text
+from legion.core._validate import read_text
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1] / "plugins" / "legion"
 MAINTENANCE_TOOLS = {
@@ -42,20 +42,6 @@ def _check_skill(path: Path, kind: str, skill_id: str) -> None:
         raise ValueError(f"{kind} id '{skill_id}' does not match its skill directory: {path}")
     if not (path.parent / "SKILL.md").is_file():
         raise ValueError(f"{kind} '{skill_id}' requires SKILL.md: {path}")
-
-
-def _check_channels(skills: Path, tool_ids: set[str]) -> None:
-    for path in _descriptor_paths(skills, "channel.json"):
-        try:
-            channel = read_channel(path)
-            if channel is None:
-                continue
-        except ValueError as error:
-            raise ValueError(f"invalid channel descriptor '{path}': {error}") from error
-        _check_skill(path, "channel", channel.id)
-        for tool_id in channel.tools:
-            if tool_id not in tool_ids:
-                raise ValueError(f"unknown channel tool '{tool_id}': {path}")
 
 
 def _check_helpers(path: Path, tools: dict[str, ToolDescriptor]) -> None:
@@ -113,7 +99,6 @@ def render_tools_index(skills: Path) -> str:
                 skill_error = error
     if skill_error is not None:
         raise skill_error
-    _check_channels(skills, set(tools))
     _check_helpers(skills.parent / "helpers.json", tools)
 
     data = {"schemaVersion": 1, "wiki": WIKI, "tools": [entries[tool_id] for tool_id in sorted(entries)]}

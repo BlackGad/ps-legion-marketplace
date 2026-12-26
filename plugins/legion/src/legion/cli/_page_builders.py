@@ -28,7 +28,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
     status = StatusReport(stores, command)
     entries = [
         StartEntry("Guardians", partial(_open_guardians, stores, guardians, color), partial(_guardian_names, guardians)),
-        StartEntry("Channels", partial(open_channels, stores, command, color), partial(_channels_preview, stores.home)),
+        StartEntry("Channels", partial(open_channels, stores, color), partial(_channels_preview, stores.home)),
         StartEntry("Limits", ReportPage("Limits", LimitsReport(stores.home, command=command), color=color).show),
         StartEntry("Status", partial(_open_status, stores.home, status, color), partial(_status_problems, status)),
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
@@ -37,7 +37,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
     return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, command=command, color=color)
 
 
-def open_channels(stores: Stores, command: str, color: bool) -> None:
+def open_channels(stores: Stores, color: bool) -> None:
     from legion.cli._channel_page import ChannelPage
     from legion.cli._channels_page import ChannelsPage
     from legion.cli._connect_page import ConnectPage
@@ -58,7 +58,6 @@ def open_channels(stores: Stores, command: str, color: bool) -> None:
             ChannelPage(client, stores.guardians, topic, MenuItemPage(client, color=color), key, color=color),
             topic,
             ConnectPage(client, key, topic, color=color),
-            partial(_other_channels, stores, command),
             color=color,
         ).show()
 
@@ -94,13 +93,12 @@ def _open_inbox(stores: Stores, color: bool) -> None:
 def _open_options(home: Path, color: bool) -> None:
     from legion.cli._finished_letters_option import FinishedLettersOption
     from legion.cli._options_page import OptionsPage
-    from legion.core._settings_models import ToolDescriptor
     from legion.core._validate import load_descriptors
     from legion.host._post_client import PostClient, post_http
 
     with post_http(30) as http:
         letters = FinishedLettersOption(home, PostClient(http, home), color=color)
-        OptionsPage(home, load_descriptors(ToolDescriptor, "tool.json"), letters, color=color).show()
+        OptionsPage(home, load_descriptors(), letters, color=color).show()
 
 
 def _guardian_names(report: GuardiansReport) -> Cell:
@@ -129,14 +127,3 @@ def _channels_preview(home: Path) -> Cell:
 
     with post_http(1) as http:
         return preview_cell(ChannelClient(PostClient(http, home)).channels())
-
-
-def _other_channels(stores: Stores, command: str) -> str:
-    # How to manage the channels that the Channels page does not show.
-    from legion.services.status._settings import settings_status
-
-    settings = settings_status(stores.home).parsed_settings
-    if settings is None or not settings.channels:
-        return ""
-    kinds = " and ".join(sorted({channel.kind.title() for channel in settings.channels}))
-    return f"{kinds} channels: {command} channel list, add, remove"

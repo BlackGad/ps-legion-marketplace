@@ -156,7 +156,6 @@ Names inside the run folder are fixed:
   "thread": null,
   "name": "River · shop",
   "arguments": [],
-  "channel": {"arguments": [], "separator": null},
   "prompt": "start overseer",
   "options": {}
 }
@@ -168,7 +167,6 @@ Names inside the run folder are fixed:
 | `thread` | The tool's own ID of the chat to continue, or `null` when there is no chat to continue |
 | `name` | A name for the window, today the Guardian and the folder. A tool that cannot show one ignores it |
 | `arguments` | Words that the owner added to the command |
-| `channel` | What the [channel's skill](channels.md) needs on the command line for this tool |
 | `prompt` | The first message |
 | `options` | The [owner's choices](#options) for overseers of this tool |
 
@@ -180,7 +178,7 @@ Names inside the run folder are fixed:
 
 The chat was continued only when the answer has the same ID. When the old chat cannot be continued, the script answers with another ID or `null`. The owner's session keeps its title and handoff, and Legion says that a new chat starts. Legion replaces the old ID once the window opens with a chosen ID, or when the start hook reports an ID for that window. Waking uses the ID of the open window.
 
-Legion asks after it has checked the channels and before it saves a new Guardian or records the conversation. The step of pairing that still needs a key opens no window and makes no call. Legion adds the words that carry the launch ID in front.
+Legion asks before it saves a new Guardian or records the conversation. Legion adds the words that carry the launch ID in front.
 
 ### Something arrived
 
@@ -219,7 +217,7 @@ sequenceDiagram
     end
 ```
 
-- [Post](post.md#which-session-gets-the-notice) and the [listener of a channel](channels.md#queue-and-wake) call the same `wake`. They choose the window and the message, which only says where to read. They know no file, command or hook of a tool.
+- [Post](post.md#which-session-gets-the-notice) calls `wake` with the window and a pointer to the letter. The tool decides how to deliver the pointer.
 - Legion asks for one registered window of a session at a time, in the order of its conversations, and stops at the first signal. It does not ask for a window whose chat ID it does not know yet.
 - The letter is saved before the call. Legion logs failed wake attempts and skips windows that cannot be woken. It proceeds to the next eligible window and never retries a signal to the same window for that letter.
 - The tool decides when a busy window reads the message: after the present step or at the end of the turn.

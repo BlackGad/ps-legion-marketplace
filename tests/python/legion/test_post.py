@@ -78,7 +78,7 @@ def send(
 
 def default_settings(home: Path) -> None:
     settings_path(home).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+    settings_path(home).write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
 
 
 def test_two_sessions_take_in_one_write_and_holder_can_finish(tmp_path: Path) -> None:

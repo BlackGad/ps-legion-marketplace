@@ -34,7 +34,7 @@ The first three share one view. An interactive page adds a pointer, keys and act
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
-**Built** in colour and plain text for status, limits, account, channel, Guardian and session lists, and the goals and backlog reads. JSON uses the reports and rows directly.
+**Built** in colour and plain text for status, limits, account, Guardian and session lists, and the goals and backlog reads. JSON uses the reports and rows directly.
 
 ## How a view becomes output
 
@@ -69,7 +69,7 @@ Colour is on only when all of these are true:
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-**Built** for status, limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Each tool supplies its account colour. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
+**Built** for status, limits, the account, Guardian and session lists, and the goals and backlog reads. Each tool supplies its account colour. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
 
 There is no way to force colour into a file.
 
@@ -113,7 +113,7 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 **Built** in all three forms. Each subscription gets one set of quota values. In the table, shared accounts begin on the reset row. In the stacked form, they follow the quotas. A subscription or standalone account without a reading shows only `unknown` in the quota fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
 
-**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status displays the default Legion folder as `~/.legion` and shows the path for an alternate home. JSON keeps the original path.
+**Built** for status, detailed limits, the account, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status displays the default Legion folder as `~/.legion` and shows the path for an alternate home. JSON keeps the original path.
 
 The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
 
@@ -137,7 +137,6 @@ Each interactive page that shows something has a command with the same view:
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
 | Status | `legion status` | **Built**, with Legion, accounts, workers and typed issues in `--json` |
-| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md) and for Post channels with their topics |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
@@ -227,7 +226,7 @@ Pages follow the same rules everywhere:
 - What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
 - An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians, duties, channels and orders. The box names what will be deleted and asks for `yes`. Guardian deletion includes any channel links. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
+- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians, duties, channels and orders. The box names what will be deleted and asks for `yes`. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls, with a rule above when there is room. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are grey. Only the caption for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.

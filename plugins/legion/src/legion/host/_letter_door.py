@@ -109,7 +109,7 @@ class LetterDoor:
         raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
 
     def _registered(self, launch: GuardianLaunch) -> bool:
-        if launch.pairing is not None or not launch.session_id or not launch.conversation_id:
+        if not launch.session_id or not launch.conversation_id:
             return False
         session = self.stores.sessions.read(launch.session_id)
         return (

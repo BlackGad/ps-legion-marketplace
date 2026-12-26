@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel program. Their named secrets rest in the system’s safe. Owner messages through [channels](channels.md) use their existing path.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel program. Their named secrets rest in the system’s safe.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -107,7 +107,7 @@ sequenceDiagram
     P->>T: deliver
 ```
 
-The context shows up to five texts, each on one quoted line of up to 120 characters. If it cannot show all of them in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
+The context shows up to five texts, each on one quoted line of up to 120 characters. The list and preview give the channel kind for texts from skill channels. If the context cannot show all texts in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
 
 The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. One version covers all pages of a long list and stands at the end of the last one. A list without any text has a version too.
 
@@ -256,7 +256,7 @@ A channel from a skill gives the provider’s time. If it is ahead of Post, Post
 
 **Built.** How a tool is woken lives in its skill. Post asks the skill to signal the window. See [Something arrived](tool-roles.md#something-arrived).
 
-Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name. A [channel listener](channels.md#queue-and-wake) asks only for the window that received the message.
+Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name.
 
 **Built.** Post records the sending session with each Guardian letter.
 
@@ -527,7 +527,7 @@ What a channel can do is one piece of JSON:
 - Post sends a letter to the topics that can carry it and names each skipped topic with its reason. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
-**Text is just text for Post.** Which formatting and which types of files a channel understands is told to the Guardian in words. For a channel from a skill, the skill says it. For an own program, the owner writes it in the general notes. A message that can go to several channels is written without formatting.
+**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text. The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
 
 ### The mode of a channel
 
@@ -542,7 +542,7 @@ The switch counts in Legion at once, and the channel gets `mode_update`.
 
 ### ID and name of a channel
 
-- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The console and the commands use it.
+- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The Channels page uses it.
 - **The name** is what the pages show. The owner can change it on the page of the channel at any time. It exists only in Legion, and the channel does not learn it. At first it is the same as the ID.
 
 ### Legion decides, the channel follows
@@ -555,7 +555,7 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 ### A channel from a skill
 
-**The general code knows no provider.** Everything that belongs to one, such as Telegram, is in its skill `legion-<kind>`: the texts of its pages, its calls, its limits and its program. Legion finds the installed skills and offers each kind under "Connect a channel". Another provider needs a new skill and no change in Post, in `legion` or in its pages. [Telegram](telegram.md) is the first one.
+**The general code knows no provider.** Everything that belongs to one is in its skill `legion-<kind>`: the texts of its pages, its calls, its limits and its program. Legion finds the installed skills and offers each kind under "Connect a channel". Another provider needs a new skill and no change in Post, in `legion` or in its pages.
 
 | The skill brings | Where | Post and `legion` do |
 | --- | --- | --- |
@@ -569,10 +569,10 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 ```json
 {
-  "id": "telegram",
+  "id": "beacon",
   "program": "channel",
-  "name": "Telegram",
-  "description": "A bot of yours. You talk to Legion from your phone",
+  "name": "Beacon",
+  "description": "Talk to Legion from another device",
   "capabilities": {
     "toLegion": ["text", "files", "menu"],
     "fromLegion": ["text", "files", "emojis"],
@@ -596,7 +596,7 @@ If a new channel needs a package environment, Legion shows a scrollable package 
 
 At the end the program names the account and its address, and the person and place on the other side. With both modes, Legion sends the initial mode after confirmation. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** The program returns the code for Legion to check. If a step fails, the owner sees the reason and can try again.
 
-This is the way for a provider that gives a token, such as [Telegram](telegram.md):
+This is the way for a provider that gives a token.
 
 ```mermaid
 sequenceDiagram
@@ -934,7 +934,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The owner response lists each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |

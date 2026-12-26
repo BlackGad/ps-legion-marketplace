@@ -65,7 +65,6 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     runner = CliRunner()
     message = "Legion members cannot run legion commands"
     paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
-    assert ("channel", "check") in paths
     assert ("account", "signin") in paths
     for words in [*paths, ()]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])
@@ -138,7 +137,7 @@ def test_cli_context_write_returns_receipt_and_warnings(local: Path, pending: bo
     assert output.err == ""
 
 
-@pytest.mark.parametrize("words", [["status"], ["account", "list"], ["channel", "list"]])
+@pytest.mark.parametrize("words", [["status"], ["account", "list"]])
 @pytest.mark.parametrize("selected_by", ["flag", "environment"])
 def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str, words: list[str]) -> None:
     selected = tmp_path / ".legion"
@@ -435,7 +434,7 @@ def test_container_info_projects_current_images_without_writing(tmp_path: Path, 
         {"id": name, "tool": tool, "worker": worker, "configDir": str(home / ".legion/agents" / name)}
         for name, tool, worker in [("codex-a", "codex", "container:analysis"), ("claude-a", "claude", "container:analysis"), ("codex-default", "codex", "container")]
     ]
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
 
     def info(*selector: str) -> str:
         def snapshot() -> dict[Path, bytes]:
@@ -630,7 +629,7 @@ def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: P
     file = settings_path(home)
     file.parent.mkdir(parents=True)
     account = {"id": "member-a", "tool": "codex", "configDir": str(home / "profile")}
-    data = {"schemaVersion": 1, "agents": [account], "channels": []}
+    data = {"schemaVersion": 1, "agents": [account]}
     args = [sys.executable, "-m", "legion.cli", "--home", str(home), "status", "--json"]
 
     file.write_text(json.dumps(data), encoding="utf-8")
@@ -658,7 +657,7 @@ def test_help_does_not_import_command_modules() -> None:
         "    _cli.main(['--help'])\n"
         "except SystemExit:\n"
         "    pass\n"
-        "loaded = [name for name in ('legion.services.channels._listener', 'legion.services.channels._telegram', 'legion.services.channels._queue', "
+        "loaded = [name for name in ("
         "'legion.core._validate', 'legion.core._settings_models', 'legion.host', 'ps.service', 'pydantic', 'asyncio', 'rich') if name in sys.modules]\n"
         "assert not loaded, loaded\n"
     )
@@ -701,7 +700,6 @@ def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
         "account",
         "remote",
         "container",
-        "channel",
         "mcp",
     ]
     section = result.output.partition("Start work:\n")[2]

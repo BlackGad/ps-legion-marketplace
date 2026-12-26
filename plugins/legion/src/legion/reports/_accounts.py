@@ -7,6 +7,7 @@ from legion.console import (
     View,
 )
 from legion.core._output import no_accounts
+from legion.core._validate import RETIRED_CHANNELS, problem_line
 from legion.reports._name_cells import account_cell, account_tools
 from legion.reports._report import Reading, report_errors
 from legion.services.status._accounts import account_status
@@ -28,6 +29,8 @@ class AccountsReport:
         count = len(configuration.problems) + int(not configuration.descriptors_ready)
         count += sum(issue.code == IssueCode.CHECK_FAILED for issue in checks.issues)
         note = f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else ""
+        if RETIRED_CHANNELS in configuration.problems:
+            note = f"{problem_line(RETIRED_CHANNELS)}\n{note}"
         return Reading(rows, note=note)
 
     def view(self, reading: Reading[list[AccountStatus]]) -> View:

@@ -24,6 +24,6 @@ Follow the naming request for current support. [openai/codex#46804](https://gith
 
 ## Keep the session responsive
 
-Once the session hook records the active thread, a pointer can prompt you to read owner messages with `channel` or letters with `inbox`. Check both when connected to a channel. [Owner communication](../../legion-personalisation/SKILL.md#owner-communication) · [Telegram guidance](../../legion-telegram/SKILL.md)
+Once the session hook records the active thread, a pointer can prompt you to read a letter. Check Inbox between waits even if no pointer arrives. [Owner communication](../../legion-personalisation/SKILL.md#owner-communication)
 
 Codex gets no completion notice. Use `legion wait <id> --timeout <seconds>` for dispatches in the overseer's bounded foreground cycle.

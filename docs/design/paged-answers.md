@@ -88,21 +88,10 @@ On attachment, `overseer` gives page one of the base as text. Follow its `contex
 The [tools](commands.md#tools-by-noun) that page their answers are
 `context`, `goals`, `backlog`, `activity` and both `status` views. Activity continuations use the same `since` log cursor and the snapshot `tag` from page 1.
 
-`channel` returns a batch with `more`. Call it again while `more` is true.
-Letter lists from `inbox` return a `next` sequence. Pass it as `after` with the same action.
-`channel` uses the same character budget and includes the first message even if
-it exceeds that budget.
-
-The takeover brief returns up to 50 items per list with `partial` and
-`full_read` and previews each file up to 16 KiB. The `dispatch` tool's `progress` action returns the
-last 64 KiB of member output.
-
 ## Adding a paged tool
 
 A read tool whose text or list can grow accepts optional `page`, `tag` and
-`max_tokens`. A text tool supplies its text directly. A read that marks
-messages read, such as `channel`, accepts only `max_tokens` and returns a
-batch with `more`. It marks only the returned messages read.
+`max_tokens`. A text tool supplies its text directly.
 
 Its own design and the tool table in [AI.md](../../AI.md#mcp-tools) name
 the tool's result fields; the paging fields and their meaning stay here.

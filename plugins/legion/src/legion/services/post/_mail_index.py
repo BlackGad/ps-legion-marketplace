@@ -172,6 +172,8 @@ RESET_LETTER = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken
 _DELETED_HOLDERS = "taken_session IN (SELECT value FROM json_each(?))"
 _RELEASE_DELETED = f"{RESET_LETTER} WHERE state = 'taken' AND {_DELETED_HOLDERS} AND (? IS NULL OR letter_id = ?)"
 _MATCH_REVISION = "letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision"
+_LETTER_COLUMNS = """*, (SELECT json_extract(data, '$.binding.kind') FROM channels
+                         WHERE id = letters.source_channel AND removed = 0) AS source_kind"""
 
 
 class MailIndex:
@@ -283,11 +285,13 @@ class MailIndex:
     def waiting(self, reader: Reader, mailboxes: str, after: int, limit: int, view: MailView) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > :after AND (
+                """SELECT letters.*, json_extract(channel.data, '$.binding.kind') AS source_kind
+                   FROM letters LEFT JOIN channels AS channel ON channel.id = letters.source_channel AND channel.removed = 0
+                   WHERE state IN ('new', 'taken') AND sequence > :after AND (
                        (:view IN ('all', 'taken') AND taken_session = :session)
                     OR (:view IN ('all', 'waiting') AND (:view = 'all' OR state = 'new') AND destination_key IN (SELECT value FROM json_each(:mailboxes)))
                     OR (:view IN ('all', 'others') AND taken_guardian = :guardian AND taken_session <> :session)
-                ) ORDER BY sequence LIMIT :limit""",
+                   ) ORDER BY sequence LIMIT :limit""",
                 {"view": view, "session": reader.session, "guardian": reader.guardian, "mailboxes": mailboxes, "after": after, "limit": limit},
             ).fetchall()
 
@@ -297,22 +301,27 @@ class MailIndex:
 
     def lookup(self, letter_id: str, cutoff: float = float("-inf")) -> sqlite3.Row | None:
         with self.connection() as db:
-            return db.execute("SELECT * FROM letters WHERE letter_id = ? AND (done_at IS NULL OR done_at > ?)", [letter_id, cutoff]).fetchone()
+            return db.execute(
+                """SELECT letters.*, json_extract(channel.data, '$.binding.kind') AS source_kind
+                   FROM letters LEFT JOIN channels AS channel ON channel.id = letters.source_channel AND channel.removed = 0
+                   WHERE letter_id = ? AND (done_at IS NULL OR done_at > ?)""",
+                [letter_id, cutoff],
+            ).fetchone()
 
     def update_letter(self, sql: str, values: list[str | float | None]) -> sqlite3.Row | None:
-        with self.connection() as db, closing(db.execute(sql, values)) as cursor:
+        with self.connection() as db, closing(db.execute(f"{sql} RETURNING {_LETTER_COLUMNS}", values)) as cursor:
             return cursor.fetchone()
 
     def take(self, letter_id: str, guardian: str, session: str, conversation: str, at: float) -> sqlite3.Row | None:
         return self.update_letter(
             """UPDATE letters SET state = 'taken', taken_guardian = ?, taken_session = ?, taken_conversation = ?, taken_at = ?
-               WHERE letter_id = ? AND state = 'new' RETURNING *""",
+               WHERE letter_id = ? AND state = 'new'""",
             [guardian, session, conversation, at, letter_id],
         )
 
     def put_back(self, letter_id: str, guardian: str, taken_at: float, at: float) -> sqlite3.Row | None:
         return self.update_letter(
-            f"{RESET_LETTER}, waiting_since = ? WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ? RETURNING *",
+            f"{RESET_LETTER}, waiting_since = ? WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ?",
             [at, letter_id, guardian, taken_at],
         )
 
@@ -348,14 +357,16 @@ class MailIndex:
     def finish(self, letter_id: str, guardian: str, session: str, at: float, note: str | None) -> sqlite3.Row | None:
         return self.update_letter(
             """UPDATE letters SET state = 'done', done_at = ?, note = ?
-               WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ? RETURNING *""",
+               WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ?""",
             [at, note, letter_id, guardian, session],
         )
 
     def inbox_rows(self, cutoff: float, *, finished: bool, reply_to: str | None) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT * FROM letters WHERE (done_at IS NULL OR done_at > :cutoff)
+                """SELECT letters.*, json_extract(channel.data, '$.binding.kind') AS source_kind
+                   FROM letters LEFT JOIN channels AS channel ON channel.id = letters.source_channel AND channel.removed = 0
+                   WHERE (done_at IS NULL OR done_at > :cutoff)
                    AND ((:reply IS NOT NULL AND reply_to = :reply)
                      OR (:reply IS NULL AND (state = 'done') = :finished))
                    ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",

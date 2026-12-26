@@ -14,7 +14,6 @@ from legion.core._launch_record import GuardianLaunch
 from legion.core._place import find_place
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._settings_models import ToolDescriptor
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -131,7 +130,7 @@ def _check_links(repo: Path, destinations: list[Path], exclude: Optional[Path]) 
 
 
 def rules_files() -> set[tuple[str, str | None]]:
-    return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if (name := tool.hooks.rules_file)}
+    return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors() if (name := tool.hooks.rules_file)}
 
 
 def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:

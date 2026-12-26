@@ -35,7 +35,7 @@ def open_session(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, tool: 
     session = SessionStore(home).create_session("river", tool, "account-a", repo, thread=thread)
     publish_launch(
         home,
-        GuardianLaunch(tool, "account-a", IDENTIFIER, guardian="river", repo=repo, channel="", session_id=session.id, conversation_id=session.conversations[0].id, thread=thread),
+        GuardianLaunch(tool, "account-a", IDENTIFIER, guardian="river", repo=repo, session_id=session.id, conversation_id=session.conversations[0].id, thread=thread),
     )
     monkeypatch.setenv(LAUNCH_ID, IDENTIFIER)
 

@@ -48,10 +48,10 @@ if (process.argv[2] !== "guardian") {
     signal("other", "Wrong chat.", "two");
     onChange();
     session.sessionId = "after-clear";
-    signal("after-clear", "Read the channel.", "three");
+    signal("after-clear", "Read Inbox.", "three");
     onChange();
     assert.deepEqual(delivered, [
         { prompt: "Read Inbox.", mode: "immediate" },
-        { prompt: "Read the channel.", mode: "immediate" },
+        { prompt: "Read Inbox.", mode: "immediate" },
     ]);
 }

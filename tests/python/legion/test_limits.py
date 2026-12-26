@@ -716,7 +716,7 @@ def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
 def write_settings(home: Path, agents: list[dict[str, Any]]) -> None:
     file = home / ".legion" / "configuration" / "personalisation.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
 
 
 ACCOUNTS = [
@@ -1431,10 +1431,20 @@ def test_limits_errors_exit_one(bench: Bench, capsys: pytest.CaptureFixture[str]
     assert bench.calls("claude") == []
 
 
-def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, [{"id": "claude-a"}])
+@pytest.mark.parametrize("retired", [False, True])
+def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.CaptureFixture[str], retired: bool) -> None:
+    if retired:
+        file = bench.home / ".legion/configuration/personalisation.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('{"schemaVersion":1,"agents":[],"channels":[],"private-extra":true}', encoding="utf-8")
+    else:
+        write_settings(bench.home, [{"id": "claude-a"}])
     assert run(["--home", str(bench.home), "limits"]) == 1
-    assert capsys.readouterr().err.startswith("Error: legion settings are not valid: ")
+    error = capsys.readouterr().err
+    assert error.startswith("Error: legion settings are not valid: ")
+    if retired:
+        assert "channels is no longer used. Fix: Delete it from this file." in error
+        assert "private-extra" not in error
 
 
 @pytest.mark.parametrize("fresh", [True, False])
@@ -1468,7 +1478,7 @@ def write_remote_settings(home: Path, identity: str, agents: list[dict[str, Any]
     worker = {"id": "build-box", "identity": identity}
     if deployed:
         worker["os"] = "linux"
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": [], "workers": [worker]}), encoding="utf-8")
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "workers": [worker]}), encoding="utf-8")
 
 
 def test_remote_backoff_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:

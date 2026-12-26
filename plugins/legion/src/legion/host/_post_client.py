@@ -1,3 +1,4 @@
+import mimetypes
 import re
 import stat
 from collections.abc import Iterator
@@ -248,7 +249,8 @@ def attachment_part(path: Path, part_id: str) -> Part:
             raise OSError
         with path.open("rb") as stream:
             digest = file_digest(stream, "sha256").hexdigest()
-            return Part(part_id=part_id, display_name=path.name, size=stream.tell(), digest=digest)
+            mime = "audio/ogg" if path.suffix.lower() == ".ogg" else mimetypes.guess_type(path.name)[0]
+            return Part(part_id=part_id, display_name=path.name, type=mime or "application/octet-stream", size=stream.tell(), digest=digest)
     except OSError:
         raise PostError(f"Post could not open or read file {int(part_id) + 1}") from None
 

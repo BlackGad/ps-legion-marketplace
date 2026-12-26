@@ -23,7 +23,6 @@ def launch_selected(
 ) -> int | None:
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels._channel import ChannelError
     from legion.services.repository._repository import RepositoryError
 
     if selected is not None:
@@ -45,13 +44,12 @@ def launch_selected(
             from legion.services.launch import _start
             from legion.services.launch._session import prepare_continuation
 
-            request.check_channels()
             plan = prepare_continuation(request, session_id, stores)
             return _start.start_launch(plan, after_start=mark_started, stores=stores)
         from legion.cli._new_session import new_session
 
         return new_session(request, stores, owner_command=owner_command, no_color=no_color, first=not interactive_page, after_start=mark_started)
-    except (AccountError, ChannelError, LauncherError, RepositoryError, _settings_io.SettingsError, OverseerError, OSError, ValueError) as error:
+    except (AccountError, LauncherError, RepositoryError, _settings_io.SettingsError, OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")
         if interactive_page and not started:
             accounts = error.accounts if request.session_id is not None and isinstance(error, OverseerError) else None

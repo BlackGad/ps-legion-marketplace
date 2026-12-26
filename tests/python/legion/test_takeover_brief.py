@@ -17,16 +17,12 @@ from dispatch_fakes import reserve
 from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import (
-    GuardianLaunch,
     launch_path,
     read_guardian_launch,
 )
-from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.mcp.server import build
-from legion.services.channels import _channel
 from legion.services.context._pack import build_place_pack
-from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository import _guard
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
@@ -53,8 +49,6 @@ def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) ->
         agent["command"] = str(home / "missing-fixture-agent")
     config.write_text(json.dumps(settings), encoding="utf-8")
     launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper", session=True)
-    receipt = launch_path(home, launch)
-    receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main", "channelKind": "telegram"}), encoding="utf-8")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("LEGION_HOME", str(home))
     read_active(home)
@@ -579,7 +573,7 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
     assert brief["strategy"]["tags"] == {}
     assert brief["strategy"]["interrupted"] == "Legion's tag record is missing or unreadable; run legion repair"
     assert brief["repository"] == {"root": str(repo.resolve()), "mode": mode, "newest_tag": None}
-    assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main", "session": handoff_path(home).parent.name}
+    assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "session": handoff_path(home).parent.name}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
     assert set(brief["files"]) == {"project", "scripts", "handoff"}
@@ -691,37 +685,6 @@ def test_takeover_brief_continuations(launched: tuple[Path, Path], monkeypatch: 
         assert len(brief["dispatches"]["items"]) < 60
     assert run(["--home", str(home), "mcp", "status", "-p", "view", "takeover", "-p", "full", "true"]) == 0
     assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]["items"]) == 60
-
-
-@pytest.mark.integration
-def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = launched
-    for channel in ("other", "main"):
-        new = home / ".legion/messages/keeper" / channel / "new"
-        new.mkdir(parents=True)
-        (new / "001.json").write_text('{"id":"17","from":"owner","text":"hello","at":"now","reply_to":null,"files":[]}', encoding="utf-8")
-        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is (channel == "main")
-    for guardian, expected in (("peer", []), ("keeper", ["17"])):
-        profile = home / ".legion/guardians" / guardian / "profile.md"
-        profile.parent.mkdir(parents=True)
-        profile.write_text(f"# {guardian}\n", encoding="utf-8")
-        removed = "removed: channel main"
-        if guardian == "peer":
-            removed += f" from session {handoff_path(home).parent.name} (active just now). Unread messages stay saved; add the channel again for keeper to read them."
-        assert _channel.remove(SessionStore(home), "main") == removed
-        brief = read_brief(capsys, "-p", "repo", str(repo))
-        assert brief["launch"]["channel"] == ""
-        assert brief["channel_pending"] is False
-        assert _channel.add(GuardianStore(home), "main", "telegram", "123", guardian) == "added: channel main"
-        launch_id = register_launch(home, "claude", "claude-a", repo=repo, guardian=guardian)
-        publish_launch(home, GuardianLaunch("claude", "claude-a", launch_id, guardian=guardian, repo=repo, channel="main", channel_kind="telegram"))
-        monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is bool(expected)
-        assert run(["mcp", "channel"]) == 0
-        assert [message["id"] for message in json.loads(capsys.readouterr().out)["data"]["messages"]] == expected
-        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
-    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper"))
-    assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
 
 
 @pytest.mark.integration

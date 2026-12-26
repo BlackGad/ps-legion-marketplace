@@ -182,6 +182,7 @@ class SkippedTopic(TopicRef):
 class FilterText(PostData):
     id: str
     text: Annotated[str, AfterValidator(one_line)]
+    channel_kind: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FailedMessage(PostData):

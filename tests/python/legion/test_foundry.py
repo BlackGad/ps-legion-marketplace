@@ -19,7 +19,6 @@ from legion.core._settings_models import (
     Agent,
     Deployment,
     Provider,
-    ToolDescriptor,
 )
 from legion.core._settings_io import SettingsError
 from legion.core._validate import load_descriptors
@@ -115,7 +114,6 @@ def test_foundry_repeat_add_never_discovers(tmp_path: Path, monkeypatch: pytest.
                         "provider": {"kind": "foundry", "endpoint": "https://example.test", "default": "gpt-4", "deployments": [{"name": "gpt-4"}]},
                     }
                 ],
-                "channels": [],
             }
         ),
         encoding="utf-8",
@@ -205,14 +203,14 @@ def test_run_forwards_tool_flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_standard_compares_missing_numeric_part_as_zero() -> None:
-    descriptor = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "codex")
+    descriptor = next(item for item in load_descriptors() if item.id == "codex")
     deployments = [DiscoveredDeployment(name="gpt-sol-4", model="gpt-sol"), DiscoveredDeployment(name="gpt-sol-4-0", model="gpt-sol")]
     with pytest.raises(ValueError, match="unresolved"):
         standard(deployments, descriptor)
 
 
 def test_standard_tokens_ignore_case() -> None:
-    descriptor = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "codex")
+    descriptor = next(item for item in load_descriptors() if item.id == "codex")
     deployments = [
         DiscoveredDeployment(name="GPT-SOL-5", model="GPT-SOL"),
         DiscoveredDeployment(name="gpt-other-9", model="gpt-other"),
@@ -222,7 +220,7 @@ def test_standard_tokens_ignore_case() -> None:
 
 
 def test_standard_claude_chooses_aliases_and_sonnet_default() -> None:
-    descriptor = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "claude")
+    descriptor = next(item for item in load_descriptors() if item.id == "claude")
     deployments = [
         DiscoveredDeployment(name="claude-opus-4", model="claude-opus"),
         DiscoveredDeployment(name="claude-sonnet-5", model="claude-sonnet"),
@@ -291,7 +289,7 @@ def test_run_missing_settings_is_one_line(tmp_path: Path, capsys: pytest.Capture
 
 
 def test_discovery_walks_default_then_subscription_and_filters_literal_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    descriptor = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "codex")
+    descriptor = next(item for item in load_descriptors() if item.id == "codex")
     calls: list[list[str]] = []
 
     def az_call(arguments: list[str]) -> str:
@@ -313,7 +311,7 @@ def test_discovery_walks_default_then_subscription_and_filters_literal_prefix(mo
 
 
 def test_discovery_joins_az_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    descriptor = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "codex")
+    descriptor = next(item for item in load_descriptors() if item.id == "codex")
 
     def az_call(arguments: list[str]) -> str:
         if arguments[:2] == ["account", "list"]:
@@ -352,7 +350,7 @@ def test_discovery_uses_fake_az_and_walks_subscriptions(tmp_path: Path, monkeypa
     if sys.platform == "win32":
         monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
     write_executable(bin_folder, "az", {})
-    descriptor = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "codex")
+    descriptor = next(item for item in load_descriptors() if item.id == "codex")
     result = _discovery.discover("https://resource.example.test", descriptor)
     assert [(item.name, item.model) for item in result.deployments] == [("gpt-4", "GPT-4")]
     calls = [json.loads(line)["arguments"] for line in (logs / "az.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -373,7 +371,6 @@ def test_models_uses_fresh_settings_after_discovery(tmp_path: Path, monkeypatch:
                 "provider": {"kind": "foundry", "endpoint": "https://example.test", "default": "claude-a", "deployments": [{"name": "claude-a", "alias": "opus"}]},
             }
         ],
-        "channels": [],
     }
     path.write_text(json.dumps(data), encoding="utf-8")
 
@@ -388,7 +385,7 @@ def test_models_uses_fresh_settings_after_discovery(tmp_path: Path, monkeypatch:
 
 
 def test_tool_without_foundry_support_is_refused_before_az(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fourth = next(item for item in load_descriptors(ToolDescriptor, "tool.json") if item.id == "codex").model_copy(update={"id": "fourth", "foundry": None})
+    fourth = next(item for item in load_descriptors() if item.id == "codex").model_copy(update={"id": "fourth", "foundry": None})
     monkeypatch.setattr(_accounts, "get_tool", lambda _tool_id: fourth)
     monkeypatch.setattr(_discovery, "discover", lambda *_args: pytest.fail("az ran"))
     with pytest.raises(_accounts.AccountError, match="tool 'fourth' does not support Foundry"):

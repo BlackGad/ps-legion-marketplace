@@ -955,7 +955,6 @@ def test_update_reports_an_account_missing_from_the_selected_catalog(lifecycle: 
     settings = {
         "schemaVersion": 1,
         "agents": [{"id": "codex1", "tool": "codex", "configDir": str(lifecycle.account("codex"))}],
-        "channels": [],
         "knowledgeEnabled": True,
     }
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
@@ -985,7 +984,7 @@ def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, mon
     monkeypatch.setattr(_user_path, "persistent_folders", list)
     lifecycle.install()
     lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
-    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"knowledgeEnabled":true}', encoding="utf-8")
     _knowledge_hub.initialize(lifecycle.home, [])
     hub = lifecycle.home / ".legion/knowledge"
     head = hub / ".git/HEAD"
@@ -1040,7 +1039,7 @@ def test_update_repairs_interrupted_hub_initialization(lifecycle: Lifecycle, mon
 def test_update_only_summarizes_a_failed_knowledge_git_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, verb: str) -> None:
     monkeypatch.setattr(_user_path, "persistent_folders", list)
     lifecycle.settings.parent.mkdir(parents=True)
-    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"knowledgeEnabled":true}', encoding="utf-8")
     write_shim(lifecycle.bin_dir, "git", Path(__file__).with_name("fake_cli.py"))
 
     def run_git(_command: str, args: Sequence[str], *, cwd: Path) -> RunResult:
@@ -2064,7 +2063,7 @@ def test_account_command_off_path_does_not_create_an_outlander(lifecycle: Lifecy
     write_shim(private_bin, "claude", Path(__file__).with_name("fake_cli.py"))
     [command] = private_bin.iterdir()
     lifecycle.settings.parent.mkdir(parents=True)
-    settings = {"schemaVersion": 1, "agents": [{"id": "claude1", "tool": "claude", "configDir": str(folder), "command": str(command)}], "channels": []}
+    settings = {"schemaVersion": 1, "agents": [{"id": "claude1", "tool": "claude", "configDir": str(folder), "command": str(command)}]}
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     lifecycle.install()
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
@@ -2104,7 +2103,7 @@ def test_outlander_keeps_a_manually_installed_wiki(lifecycle: Lifecycle) -> None
     root.mkdir(parents=True)
     (root / "plugin.json").write_text('{"name":"wiki","version":"1.0.0"}', encoding="utf-8")
     lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
-    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"knowledgeEnabled":true}', encoding="utf-8")
     lifecycle.invoke("update", "--yes")
     lifecycle.invoke_in_child("uninstall", answer="y\n")
     lifecycle.await_removal()
@@ -2383,7 +2382,7 @@ def test_add_refuses_a_changed_preview_before_installing(lifecycle: Lifecycle) -
     assert approval is not None
     default = lifecycle.home / ".legion/agents/claude-a"
     lifecycle.settings.parent.mkdir(parents=True)
-    lifecycle.settings.write_text(json.dumps({"schemaVersion": 1, "channels": [], "agents": [{"id": "claude-a", "tool": "claude", "configDir": str(default)}]}), encoding="utf-8")
+    lifecycle.settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-a", "tool": "claude", "configDir": str(default)}]}), encoding="utf-8")
     output = lifecycle.invoke(*args, "--approval", approval[1], "--yes", code=1).output
     assert "The add plan changed." in output
     assert not default.exists()
@@ -2397,7 +2396,7 @@ def test_add_finishes_partial_account_with_knowledge_work_scoped_to_its_folder(l
     other.mkdir(parents=True)
     lifecycle.settings.parent.mkdir(parents=True)
     lifecycle.settings.write_text(
-        json.dumps({"schemaVersion": 1, "knowledgeEnabled": True, "channels": [], "agents": [{"id": "claude-other", "tool": "claude", "configDir": str(other)}]}),
+        json.dumps({"schemaVersion": 1, "knowledgeEnabled": True, "agents": [{"id": "claude-other", "tool": "claude", "configDir": str(other)}]}),
         encoding="utf-8",
     )
     args = ["account", "add", "claude", "claude1", "--source", str(lifecycle.source), "--yes"]
@@ -2623,7 +2622,6 @@ def test_container_signin_routes_to_container_service(lifecycle: Lifecycle, monk
             {
                 "schemaVersion": 1,
                 "agents": [{"id": "codex-box", "tool": "codex", "configDir": str(lifecycle.account("codex")), "worker": worker}],
-                "channels": [],
             }
         ),
         encoding="utf-8",
@@ -2732,7 +2730,7 @@ def test_install_checks_linked_ancestors_within_home(lifecycle: Lifecycle, insid
     # Put the lexical path in the saved account so it reaches the profile check.
     folder.mkdir(parents=True)
     lifecycle.settings.parent.mkdir(parents=True)
-    settings = {"schemaVersion": 1, "channels": [], "agents": [{"id": account, "tool": "claude", "configDir": str(folder)}]}
+    settings = {"schemaVersion": 1, "agents": [{"id": account, "tool": "claude", "configDir": str(folder)}]}
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     if inside_home:
         moved = folder.parent.rename(lifecycle.home / "profiles")
@@ -2791,7 +2789,7 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle, capsys: pytest
 
 def test_first_run_preserves_machine_output(lifecycle: Lifecycle) -> None:
     lifecycle.settings.parent.mkdir(parents=True)
-    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
     result = lifecycle.invoke("status", "--json")
@@ -2924,7 +2922,7 @@ def test_install_add_and_first_run_leave_guardian_creation_to_launch(lifecycle: 
 @pytest.mark.integration
 def test_install_preserves_unrelated_settings_validation(lifecycle: Lifecycle) -> None:
     lifecycle.settings.parent.mkdir(parents=True)
-    original = b'{"schemaVersion":1,"agents":[],"channels":[],"unexpected":true}'
+    original = b'{"schemaVersion":1,"agents":[],"unexpected":true}'
     lifecycle.settings.write_bytes(original)
     result = lifecycle.invoke("install", "--yes", code=1)
     assert "Fix invalid settings" in result.stderr
@@ -2982,7 +2980,7 @@ def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: 
 
 @pytest.mark.parametrize("command", [("install", "--yes"), ("update", "--yes"), ("--guardian", "fixture", "--account", "claude1")])
 @pytest.mark.integration
-def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_nothing(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
+def test_removed_settings_field_is_refused_without_changing_the_installation(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
     monkeypatch.chdir(launch_repo)
     lifecycle.enable("claude")
     lifecycle.add("claude")
@@ -2992,11 +2990,11 @@ def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_no
     stamp.write_text("0.0.1\n", encoding="utf-8")
     path = lifecycle.settings
     valid = path.read_bytes()
-    row = {"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}
+    row = {"id": "main", "kind": "example", "target": "1", "guardian": "fixture"}
     path.write_text(json.dumps(json.loads(valid) | {"channels": [row]}), encoding="utf-8")
     before = tree(lifecycle.home / ".legion")
     result = lifecycle.invoke(*command, code=1)
-    assert "personalisation.json channels[0] (channel main): unexpected setting" in result.stderr
+    assert "personalisation.json: channels is no longer used. Fix: Delete it from this file." in result.stderr
     assert "Traceback" not in result.stderr
     assert tree(lifecycle.home / ".legion") == before
     path.write_bytes(valid)
@@ -3158,7 +3156,7 @@ def test_update_ignores_stale_member_registrations(lifecycle: Lifecycle) -> None
 def test_update_warns_about_members_without_a_new_version(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_user_path, "persistent_folders", list)
     lifecycle.install()
-    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[],"knowledgeEnabled":true}', encoding="utf-8")
+    lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"knowledgeEnabled":true}', encoding="utf-8")
     _knowledge_hub.initialize(lifecycle.home, [])
     (lifecycle.home / ".config/llm-wiki/config.json").unlink()
     with _stop_event.registered(lifecycle.home, account=("claude-a", "claude", "member")):

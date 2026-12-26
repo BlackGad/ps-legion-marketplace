@@ -226,7 +226,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 
 #### Settings and Claude permissions
 
-- `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
 - `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
@@ -249,7 +249,7 @@ On Start, open **Options** to choose how long finished letters can be read: 1 to
 
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
-Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
+Use `legion account list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
 
 Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
@@ -267,7 +267,7 @@ For commands with `--json`, read `data` when `ok` is true. A failure exits 1 wit
 
 Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and saves choices that apply to this Guardian across repositories in its `notes.md`. A chat opened outside Legion can start a Guardian on request.
 
-A Guardian has a permanent folder ID, a display name and one or more duties. A duty is one line of free text, up to 120 characters. Guardians can share a duty. The terminal asks for a name and duty when they are missing. Press Enter to accept the suggested name or duty. A start without a terminal reports the Guardian ID and the command to finish setup. If a Guardian's record is unreadable, selecting that Guardian names the file and gives the fix. Status names the same file and keeps the Guardian's channel binding visible when its profile is usable.
+A Guardian has a permanent folder ID, a display name and one or more duties. A duty is one line of free text, up to 120 characters. Guardians can share a duty. The terminal asks for a name and duty when they are missing. Press Enter to accept the suggested name or duty. A start without a terminal reports the Guardian ID and the command to finish setup. If a Guardian's record is unreadable, selecting that Guardian names the file and gives the fix. Status names the same file.
 
 Start a Guardian session with `legion` from any folder. The Guardian reads the base through `overseer` and what the repository adds through `context` with the folder path. Saved repository notes, roadmap writes and dispatch need current reads of both. The takeover brief reads the selected place. A linked worktree brief includes dispatches from the worktree and the main checkout. Several Guardians can work in one repository. Each session has its own handoff.
 
@@ -276,7 +276,7 @@ Start a Guardian session with `legion` from any folder. The Guardian reads the b
 Run `legion --help` for the owner commands. Use `legion <command> --help` for options.
 
 Put `--home <folder>` before the command to select the parent of its `.legion` folder.
-Without that option, every command uses `LEGION_HOME` when set or your login home. When the account or channel list is empty, its suggested command includes `--home` for an alternate home.
+Without that option, every command uses `LEGION_HOME` when set or your login home. When the account list is empty, its suggested command includes `--home` for an alternate home.
 
 #### Install and maintain Legion
 
@@ -350,7 +350,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
-From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes` and shows any channel links it will delete.
+From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
 
 The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 
@@ -374,21 +374,21 @@ Before its first change in a repository without `.legion`, the Guardian offers r
 1. Run `legion` from any folder and choose **New session**, then pick or create a Guardian. Use Up and Down to move the pointer and Enter to choose. Esc goes back and asks whether to leave on the first page. Ctrl+C cancels the launch. To create a Guardian, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
 2. Without the start page, continue with `legion --session <short id>` or start in the current folder with `legion --guardian <id> --account <id>`. Pass `--repo <path>` to start in another existing folder.
 
-The launcher offers only local accounts whose tool's overseer section declares `start`, including for pairing and continuing sessions. It skips ineligible saved accounts and refuses an explicit `--account` or `--tool` that is ineligible. `legion run` is unaffected. A launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
+The launcher offers only local accounts whose tool's overseer section declares `start`, including when continuing sessions. It skips ineligible saved accounts and refuses an explicit `--account` or `--tool` that is ineligible. `legion run` is unaffected. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Claude receives the name for New and Continue. Copilot receives it for every new chat, including when Continue opens a fresh chat. A reopened Copilot chat keeps its name. The name combines the Guardian ID and repository folder, as in `my-guardian · my-project`. Codex has no launch option to set a session name.
 
-Press Enter on a session to continue its newest conversation in that conversation's folder and account. If its folder is unavailable, Legion says so and starts a new conversation in the current folder. If only the chat is unavailable, Legion opens a fresh chat in the same conversation record. The session keeps its ID, title and handoff. The same conversation can open in more than one window. Its connected channel stays with the window that holds it. A default channel with a missing token is skipped. Codex also shows how to approve its hooks. If repository setup is missing, the terminal asks before setting it up as Private. If Legion cannot continue, the page keeps the selected row and gives the next step.
+Press Enter on a session to continue its newest conversation in that conversation's folder and account. If its folder is unavailable, Legion says so and starts a new conversation in the current folder. If only the chat is unavailable, Legion opens a fresh chat in the same conversation record. The session keeps its ID, title and handoff. The same conversation can open in more than one window. Codex also shows how to approve its hooks. If repository setup is missing, the terminal asks before setting it up as Private. If Legion cannot continue, the page keeps the selected row and gives the next step.
 
-Press `A` on a session or run `legion --session <short id> --account <id>` to choose its account. Legion continues the most recent conversation on that account if its folder is available. A new conversation uses the newest conversation's folder when available and the current folder otherwise. Use `--account` or `--tool` to select an account for a new session. Use `--channel <id>`, `--no-channel` or repeated `--argument=<word>` to set options for one launch, including a launch by short session ID. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+Press `A` on a session or run `legion --session <short id> --account <id>` to choose its account. Legion continues the most recent conversation on that account if its folder is available. A new conversation uses the newest conversation's folder when available and the current folder otherwise. Use `--account` or `--tool` to select an account for a new session. Use repeated `--argument=<word>` to set options for one launch, including a launch by short session ID. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
 The tool opens in the current terminal after printing any launch notices. If you have no accounts, the command to add one stays in the terminal after the New session page closes.
 
-In an app with Legion's local MCP server, say “start overseer” to see recent sessions and Guardians. Name a Guardian for a new session here, or choose a short session ID to continue. Choosing a short ID adds a conversation here with a blank account. When there are no Guardians, give a name and one duty. An open chat has no channel and a waiting letter cannot wake it. Legion cannot remind it at the end of a turn. Wait for each run you start and collect it. Guardian tool replies can remind you when you call them again.
+In an app with Legion's local MCP server, say “start overseer” to see recent sessions and Guardians. Name a Guardian for a new session here, or choose a short session ID to continue. Choosing a short ID adds a conversation here with a blank account. When there are no Guardians, give a name and one duty. A waiting letter cannot wake an open chat. Check Inbox when you return. Legion cannot remind it at the end of a turn. Wait for each run you start and collect it. Guardian tool replies can remind you when you call them again.
 
 A console launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian can give its session a title until you set one. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
 
-The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers session continuation, account selection and how the Guardian’s channel connects.
+The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers session continuation and account selection.
 
 #### Member dispatches
 
@@ -427,7 +427,7 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 
 ##### Wait, settle and close
 
-1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check for letters between waits. A connected Codex Guardian also checks its channel.
+1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check for letters between waits.
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. Any Guardian session with current context for the run's repository can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
 3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session for the run's repository. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
@@ -520,37 +520,9 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 
 ### Pairing Telegram
 
-| Command | What it does |
-| --- | --- |
-| `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel using interactive Claude. `--kind` defaults to `telegram`. |
-| `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
-| `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts the same aligned rows shown in text in `data`. |
-| `legion channel list [--json]` | List channel IDs, kinds, Guardians and supported tools, and Post channels with their topics, state and failures. |
-| `legion channel remove --id <id>` | Remove a channel binding. The command applies immediately and names affected sessions from launch notes with their last activity. The session stays open. Legion's listener stops. The result says when the tool's own receiver can keep reading until it closes and when unread messages can be recovered by adding the same channel for the same Guardian. A re-added channel is available as soon as its receiver has stopped. |
+In `legion`, open **Channels**, choose **Connect a channel** and select **Telegram**. The owner enters the bot token on the hidden prompt, sends the pairing code from a private chat with the bot and confirms the person and chat in Legion. The owner chooses a purpose for each topic. Use **Talk with a Guardian** for conversations, **Follow the work** for news or **Leave messages for a repository** for incoming letters. The service connects the bot and takes messages even when the Guardian's window is closed. [Setup and writing guide](../plugins/legion/skills/legion-telegram/SKILL.md)
 
-When creating a Guardian at launch, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion shows the display name. Until a Guardian has one, it uses the profile heading or the ID. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection and account before starting the tool.
-
-To pair explicitly, close the Guardian's session and run `legion --guardian <g> --pair <id>` from a terminal. When the credential file is missing, Legion prepares the folder and prints the channel kind's setup steps and the path where you save the credential privately. In the pairing session, message the bot privately and approve access with `/telegram:access`. At turn end, Legion saves the binding when exactly one chat is approved and that approval is still current. If several chats are approved, use `/telegram:access` to leave only the intended chat approved. This revokes access for the other chats. If Legion reports a retry, another turn will check access again. Once Legion confirms pairing, close the session and relaunch with `--channel <id>`. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
-
-### Telegram command menu
-
-Legion checks the bot's command menu on each Guardian launch with Telegram connected. If the check fails, Legion prints a warning and continues the launch. The launch's channel ID selects the folder under `<session home>/.legion/channels/telegram/`.
-
-Legion reads the bot token from the selected folder's `.env` in-process and keeps it out of the output. It compares the five fixed commands against the bot's default menu and the menu for each chat in `access.json` under `allowFrom`. A chat-specific menu takes precedence over the private-chat menu the Telegram plugin sets on startup. Legion updates only scopes that differ and ends with `set: telegram menu` or `skip: telegram menu (already done)`.
-
-### Check a channel or reconnect
-
-Run `legion channel list` to find bot token files in tool-default channel folders. A second poller can take messages meant for the Guardian. Move the token into the Guardian's channel folder or delete the extra file.
-
-- A launch skips a busy default channel and prints one line. A busy channel named with `--channel` is refused. A channel in use needs its token file. Console-only sessions, members, direct account runs, probes and wake commands use `~/.legion/channels/telegram/.none`. Keep it empty.
-- Codex waits five seconds before retrying a crashed listener, with up to five restarts in any rolling ten minutes. While the session is active, Legion warns in the terminal and tries once to warn the connected Telegram chat if retries run out, the listener refuses the channel, another program is polling, or the bot token is rejected. If the chat send fails, the terminal shows the reason.
-- Claude warns once in the terminal, tries once to send the warning to the connected Telegram chat, and shows the reason on the console if that fails, when the receiver fails to start within 60 seconds or the session stays open three seconds after the receiver exits. Close and reopen the session to reconnect.
-
-Claude sessions can download incoming Telegram attachments through their plugin. The Codex listener queues approved messages for the Guardian and channel, with local file paths or the reason a file was skipped. The Guardian can read that queue with `channel` or `legion mcp channel`, including after reopening on Claude. A different Guardian has its own queue for the same channel. Both can send supported audio as a voice message with `channel_write` or send it as a document. [Claude audio](../plugins/legion/skills/legion-telegram/references/tools/claude.md#receive-and-reply) and [Codex audio](../plugins/legion/skills/legion-telegram/references/tools/codex.md)
-
-For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). For incoming voice messages, the overseer checks for usable audio before asking to set up transcription. When audio is unavailable, it uses a usable caption or asks for text or a caption. The overseer sets up voice with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
-
-The console and each connected channel have equal priority. A Guardian posts each question to the console and sends a copy through each connected channel. Each send uses one channel admitted by the live Guardian launch. [Owner communication rules](../plugins/legion/skills/legion-personalisation/references/communication.md)
+The channel page shows the connection and delivery results. It also lets you send a test message, change the bot key or edit the command menu. Read and answer the resulting letters from the Guardian's Inbox. Telegram plays an attached Ogg audio file as a voice message and receives other audio as a file. For voice transcription or spoken replies, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md).
 
 ## Modes
 
@@ -657,7 +629,7 @@ Use `wait` and the `dispatch` tool's `progress`, `collect` and `close` actions a
 
 ### Member placement
 
-Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Foundry and custom programs use local placement. Claude Code, Codex and Copilot members run locally, in containers or on Windows, Linux and macOS SSH workers.
+Choose placement per account. A repository can use all three. Only local accounts can lead overseers. Foundry and custom programs use local placement. Claude Code, Codex and Copilot members run locally, in containers or on Windows, Linux and macOS SSH workers.
 
 ```mermaid
 flowchart TD

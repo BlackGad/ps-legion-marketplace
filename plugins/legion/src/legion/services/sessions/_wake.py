@@ -28,7 +28,7 @@ class WakeReply(BaseModel, extra="forbid", strict=True):
 
 
 def wake(launch: GuardianLaunch, message: str, home: Path, warn: Callable[[str], None]) -> bool:
-    if not launch.session_id or not launch.thread or launch.pairing is not None or launch.open_chat:
+    if not launch.session_id or not launch.thread or launch.open_chat:
         return False
     try:
         tool = get_tool(launch.tool)

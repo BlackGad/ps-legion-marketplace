@@ -2392,7 +2392,7 @@ def test_an_invalid_account_row_creates_no_folder_and_keeps_its_id_private(lifec
     folder = lifecycle.home / ".legion" / "agents" / "claude-g"
     row = {"id": "Private-Row", "tool": "claude", "configDir": str(folder), "worker": "container"}
     lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
-    lifecycle.settings.write_text(json.dumps({"schemaVersion": 1, "agents": [row], "channels": []}), encoding="utf-8")
+    lifecycle.settings.write_text(json.dumps({"schemaVersion": 1, "agents": [row]}), encoding="utf-8")
     added = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), "--yes", code=1)
     assert not folder.parent.exists()
     reported = lifecycle.invoke("status")

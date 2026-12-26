@@ -28,7 +28,6 @@ from legion.cli._page_builders import start_page
 from legion.core import _plugin, _validate
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
-from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import load_descriptors
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
@@ -98,7 +97,7 @@ def owner(tmp_path: Path, client: TestClient, state: ServiceState) -> Iterator[P
 
 def choose_days(home: Path, days: int) -> None:
     settings_path(home).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "finished_letter_days": days}), encoding="utf-8")
+    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "finished_letter_days": days}), encoding="utf-8")
 
 
 def saved_days(home: Path) -> object:
@@ -116,7 +115,7 @@ def finished(post: PostServices, clock: Clock, message_id: str, *, days_ago: flo
 
 
 def options(owner: PostClient, *, color: bool = False) -> OptionsPage:
-    tools = load_descriptors(ToolDescriptor, "tool.json")
+    tools = load_descriptors()
     return OptionsPage(owner.home, tools, FinishedLettersOption(owner.home, owner, color=color), color=color)
 
 
@@ -144,7 +143,7 @@ def quill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def choose_options(home: Path, chosen: dict[str, object]) -> None:
     settings_path(home).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "tool_options": chosen}), encoding="utf-8")
+    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "tool_options": chosen}), encoding="utf-8")
 
 
 def saved_options(home: Path) -> object:
@@ -480,7 +479,7 @@ def test_a_missing_settings_file_deletes_nothing(tmp_path: Path, clock: Clock) -
         post.maintain()
         assert post.inbox.letter(letter_id)
         # A file without the field means 3 days.
-        settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+        settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
         with pytest.raises(PostError, match="Letter not found"):
             post.inbox.letter(letter_id)
         post.maintain()

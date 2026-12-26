@@ -70,8 +70,8 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare read with no accounts returns an empty array. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
-| `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
-| `account list`, `channel list` | Add `--json` for structured account or channel rows. |
+| `container info` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
+| `account list` | Add `--json` for structured account rows. |
 | `guardian list`, `session list` | Add `--json` for the rows behind the console lists. |
 | `mcp <tool>` | Successful `overseer` calls and help print plain text. Other tool answers are JSON. |
 
@@ -201,16 +201,13 @@ status report and `action` selects what to do. `context`, `limits` and
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
-| `channel` | Returns the launch's channel, receiver state and a batch of unread owner messages. Marks the returned messages read. Read again while `more` is true. |
-| `channel_write` | `send` takes `text` or `files` (`path`, optional `as` of `photo`, `document` or `voice`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
 | `inbox` | List waiting, your taken or others’ taken letters, read one letter or save a file. Read what the owner’s topics want. |
 | `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
 | `inbox_owner` | On the owner’s word, list, open, give, put back or delete a letter across Guardians. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
-`goals_write`, `backlog` and `backlog_write`, `channel` and
-`channel_write`, and `inbox` and `inbox_write`. An owner can approve the
+`goals_write`, `backlog` and `backlog_write`, and `inbox` and `inbox_write`. An owner can approve the
 reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
 notes. `dispatch` is the one exception: its actions, including the
@@ -290,7 +287,6 @@ way, so learning one teaches the rest.
 | See how things are | `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
 | Keep Legion installed | `install`, `update`, `uninstall` | Set up, refresh or remove Legion. |
 | Accounts and machines | `account`, `remote`, `container` | Add, list, sign in to, rename or remove accounts; prepare SSH workers; approve container environments. |
-| Talking to the overseer | `channel` | List, add, remove or check the owner's chat bindings. |
 | Tools from a shell | `mcp` | Call any Legion tool, as described above. |
 
 `--help`, `--version` and `--home` work before any command. `legion
@@ -298,11 +294,7 @@ way, so learning one teaches the rest.
 Commands use the explicit `--home` when given, then `LEGION_HOME`, then
 the login home.
 
-`account list` and `channel list` show what `status` already knows: the
-registered accounts with tool, placement and plugin version, and the
-channel bindings with kind, Guardian and supported tools. They start no
-CLI, open no SSH connection and read no quota or sign-in state; `limits`,
-`account signin` and `channel check` do that.
+`account list` shows the registered accounts with tool, placement and plugin version. It starts no CLI, opens no SSH connection and reads no quota or sign-in state. Use `limits` and `account signin` for those checks.
 
 ### What is hidden and why it still exists
 
@@ -315,8 +307,8 @@ it is the answer, such as a printed recovery hint.
 | `repository setup`, `dismiss` | The overseer's setup skill, at the owner's request | The owner asks in words; the skill runs the plan. |
 | `repair` | The overseer, after an interrupted strategy write | Error messages print it as the fix. |
 | `forget-container` | The owner at the terminal, led by the printed recovery hint | Only a person at the machine can confirm the Docker engine is gone. The name stays. |
-| `tool install` | Skills, after the owner's yes | Installs helper tools such as Git, Bun and the Azure CLI. |
-| `channel listen`, `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The launcher, the dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
+| `tool install` | Skills, after the owner's yes | Installs helper tools such as Git, uv and the Azure CLI. |
+| `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
 
 The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
@@ -331,7 +323,7 @@ after the owner's yes.
 
 ### One look
 
-Status, limits, account and channel lists, and the goals and backlog reads use
+Status, limits, account lists, and the goals and backlog reads use
 the shared drawing engine. The text fits the terminal or a chosen `--width`.
 [Console output](console.md)
 
@@ -340,7 +332,7 @@ the shared drawing engine. The text fits the terminal or a chosen `--width`.
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
 | Shared console lists have aligned columns when space permits and labelled fields at narrow widths. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Run legion account add to see the tools.` |
-| A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
+| A step already done is skipped in the same words everywhere. | `skip: account codex-a (already done)` |
 | Status shows each problem and its fix beside the affected item. | See below. |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
@@ -352,10 +344,6 @@ Account   Tool    Placement  Details                         Folder
 claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
 claude-b  claude  container  login file present
 codex-a   codex   local      legion 0.48.1                   ~/.codex-a
-
-Channels ────────
-Channel      Kind      Guardian    Supports
-my-telegram  telegram  guardian-a  claude, codex
 
 Guardians ────────
 Guardian    Session  Folder       Last activity
@@ -433,7 +421,7 @@ the fix command below the row. A fresh home gets first-account guidance.
 Fix commands and guidance include `--home` when needed to target the selected home.
 
 The takeover brief reads repository and project facts, dispatches and
-the current handoff. The lists for sessions, Guardians, channels,
+the current handoff. The lists for sessions, Guardians,
 goals and backlog have their own commands.
 
 ### Push and author check in skills
@@ -491,6 +479,5 @@ An update shows each failed step's reason on standard error, then gives one fina
 
 ## Channels and command forms
 
-`channel` and `channel_write` find the channel from the live Guardian launch.
 Post checks the caller’s Guardian session for `inbox`, `inbox_write` and `inbox_owner`.
-[Post](post.md) and [Channels](channels.md) hold the details.
+[Post](post.md) holds the details.

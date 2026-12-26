@@ -191,8 +191,6 @@ def test_all_hosts_register_same_installed_command() -> None:
                 "backlog_write",
                 "activity",
                 "dispatch",
-                "channel",
-                "channel_write",
                 "inbox",
                 "inbox_write",
                 "inbox_owner",

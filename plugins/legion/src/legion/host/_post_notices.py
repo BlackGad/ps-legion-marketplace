@@ -26,7 +26,7 @@ class PostNotices:
     def start(self, destination: Mailbox, sender: str, reply_session: str | None) -> bool:
         targets: dict[str, list[GuardianLaunch]] = {}
         for launch in session_launches(self.sessions.home):
-            if launch.session_id == sender or launch.pairing is not None or not launch.conversation_id:
+            if launch.session_id == sender or not launch.conversation_id:
                 continue
             with suppress(OSError, ValueError):
                 if not self.is_open(launch):

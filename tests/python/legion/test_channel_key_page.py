@@ -92,7 +92,7 @@ def test_the_key_leaves_the_screen_with_its_page(
         with terminal(monkeypatch, None, columns=100, rows=60) as output, ThreadPoolExecutor(max_workers=1) as driver:
             driving = driver.submit(act, Screen(output, cast(PipeInput, get_app_session().input)))
             with pytest.raises(KeyboardInterrupt):
-                open_channels(Stores(tmp_path), "legion", color=False)
+                open_channels(Stores(tmp_path), color=False)
             driving.result()
         everything = output.getvalue()
     else:

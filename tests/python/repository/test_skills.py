@@ -29,8 +29,6 @@ OWNED = (
     "legion-codex/SKILL.md",
     "legion-copilot/SKILL.md",
     "legion-overseer/references/setup.md",
-    "legion-telegram/references/connect.md",
-    "legion-telegram/references/install.md",
     "legion-overseer/references/communication.md",
 )
 TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("claude", "codex", "copilot")}
@@ -153,7 +151,7 @@ def test_personalisation_and_launcher_rules() -> None:
 
 def test_personalisation_checks_settings_without_finishing_setup() -> None:
     fields = read("legion-personalisation/references/fields.md")
-    for phrase in ("`legion status --json`", "`ok`", "`data.issues`", "`legion account list`", "`legion channel list`"):
+    for phrase in ("`legion status --json`", "`ok`", "`data.issues`", "`legion account list`"):
         assert phrase in fields
 
 
@@ -556,7 +554,7 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "Next action",
         "owner decision",
         "technical blocker",
-        "connected channel",
+        "topics that ask for it",
         "investigat",
         "approval",
         "session itself is ending",
@@ -565,8 +563,8 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "within about 60 seconds",
         "oldest pending dispatch",
         "every other pending dispatch",
-        "check waiting letters",
-        "answer the owner",
+        "check [Inbox]",
+        "answer any owner letters",
     ):
         assert phrase.lower() in rule.lower()
     assert "report to the overseer" in rule
@@ -821,13 +819,22 @@ def test_maintainers_carry_a_method_change_to_skills_by_intent() -> None:
         assert idea in section, idea
 
 
+@pytest.mark.parametrize("name", ["legion-telegram", "legion-voice"])
+def test_channel_skills_stop_members_before_owner_work(name: str) -> None:
+    _, heading, body = read(f"{name}/SKILL.md").partition("\n## Identity and hard rules\n")
+    assert heading
+    gate = body.strip().split("\n\n", 1)[0]
+    assert "`LEGION_ROLE=member` is set, or `LEGION_TASK` is set" in gate
+    assert "stop before" in gate.lower()
+    assert "overseer" in gate
+
+
 VOICE_FILES = (
     "legion-personalisation/SKILL.md",
     "legion-overseer/SKILL.md",
     "legion-overseer/references/communication.md",
     "legion-overseer/references/terms.md",
     "legion-telegram/references/formats.md",
-    "legion-telegram/references/send.md",
     "legion-voice/SKILL.md",
 )
 
@@ -837,13 +844,12 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
     communication = read("legion-personalisation/references/communication.md")
     for rule in (
         "Read the Guardian's profile with the notes, before the first acknowledgement.",
-        "Every owner-facing message follows it on the console and every channel.",
+        "Follow the profile in the console, in replies to Inbox letters and in news for topics.",
         "Never show the profile path to the owner.",
         "In an ordinary chat, use the notes.",
         "exactly one question per message",
-        "one admitted channel per call",
-        "the console and each connected channel",
-        "first acknowledge it there at once",
+        "answer the talk topic that brought the letter",
+        "letter and order rules",
     ):
         assert rule in communication, rule
     takeover = read("legion-overseer/references/takeover.md")
@@ -879,5 +885,4 @@ def test_terms_keep_guardian_for_the_persona_only() -> None:
     assert "summon a guardian" not in terms
     assert "| minion |" in terms
     assert "Floor Guardian" in terms
-    assert "palantir" in terms
     assert "Albedo, overseer of the guardians" in terms

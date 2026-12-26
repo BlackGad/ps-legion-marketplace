@@ -59,9 +59,6 @@ def overseer_pack(stores: Stores, launch: GuardianLaunch, place: Place | None = 
         if notice := baseline_notice(hub):
             knowledge += f"\n{notice}"
     session = f"Guardian launch: {launch.tool}/{launch.account or 'account unknown'}.\nYou are Guardian {launch.guardian}; profile: {stores.guardians.guardian_profile(launch.guardian)}"
-    if not launch.open_chat:
-        channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
-        session += f"\n{channel}"
     reread = "After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work."
     if launch.open_chat:
         reread += " Pass your call ID as session. Keep it, with your short ID, in any summary of this chat."
@@ -69,7 +66,6 @@ def overseer_pack(stores: Stores, launch: GuardianLaunch, place: Place | None = 
         stores.guardians,
         launch.guardian,
         tool=None if launch.tool in ("shell", "unknown") else launch.tool,
-        channel=launch.channel_kind or None,
         session=session,
         handoff=_handoff_summary(launch, sessions=stores.sessions) if show_extras else "",
         knowledge=knowledge,

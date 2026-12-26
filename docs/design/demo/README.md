@@ -26,7 +26,7 @@ uv run --no-project --python 3.12 --with-requirements requirements.txt python le
 
 ## Plain commands
 
-Use `session list`, `guardian list`, `channel list`, `inbox list`, `status`, or `limits` after `demo.cmd`. For example:
+Use `session list`, `guardian list`, `inbox list`, `status`, or `limits` after `demo.cmd`. For example:
 
 ```powershell
 .\demo.cmd session list --width 70 --no-color

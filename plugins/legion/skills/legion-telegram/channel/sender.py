@@ -39,7 +39,7 @@ def method(item: dict) -> str:
     mime = item["type"].partition(";")[0].lower()
     if mime in {"image/jpeg", "image/png", "image/webp"} and item["size"] <= 10 * MB:
         return "sendPhoto"
-    if item.get("voice") and mime in {"audio/ogg", "audio/mpeg", "audio/mp4", "audio/x-m4a"}:
+    if mime == "audio/ogg":
         return "sendVoice"
     return "sendDocument"
 

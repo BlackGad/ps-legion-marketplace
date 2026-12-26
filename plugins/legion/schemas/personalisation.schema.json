@@ -89,34 +89,6 @@
       },
       "type": "object"
     },
-    "Channel": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "pattern": "^[a-z][a-z0-9-]*$",
-          "type": "string"
-        },
-        "kind": {
-          "pattern": "^[a-z][a-z0-9-]*$",
-          "type": "string"
-        },
-        "target": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "guardian": {
-          "pattern": "^[a-z][a-z0-9-]*$",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "kind",
-        "target",
-        "guardian"
-      ],
-      "type": "object"
-    },
     "Deployment": {
       "additionalProperties": false,
       "properties": {
@@ -221,12 +193,6 @@
       },
       "type": "array"
     },
-    "channels": {
-      "items": {
-        "$ref": "#/$defs/Channel"
-      },
-      "type": "array"
-    },
     "workers": {
       "items": {
         "$ref": "#/$defs/Worker"
@@ -272,8 +238,7 @@
   },
   "required": [
     "schemaVersion",
-    "agents",
-    "channels"
+    "agents"
   ],
   "type": "object"
 }
