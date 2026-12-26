@@ -976,7 +976,7 @@ Channel intake carries a program grant or a skill binding revision through the s
 
 Keep HTTP and process lifetime in `host/` and Post rules in `services/post/`. Use `core/` for shared path and launch checks. Open Post before publishing readiness. At shutdown, stop admitting work, allow a bounded drain and close storage before releasing the host lock. An interrupted upload follows the same recovery rules as a crash.
 
-Keep Claude, Codex and Copilot out of Post's routing and storage.
+Keep the names and ways of single tools out of Post's routing and storage.
 
 ### Add a channel skill
 

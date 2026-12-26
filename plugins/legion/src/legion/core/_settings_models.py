@@ -591,6 +591,7 @@ class IdentityEnvironment(ToolModel):
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
+    mcp_client_aliases: list[Text] = Field(default_factory=list)
     display_name: Text | None = None
     account_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
     account_color_16: Annotated[str, Field(pattern=r"^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$")] | None = None

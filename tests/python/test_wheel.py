@@ -4,12 +4,16 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import ModuleType
 
 import pytest
+import test_tools_index
+from click.testing import CliRunner
 
 from conftest import REPO
 
 PLUGIN = REPO / "plugins/legion"
+generator = test_tools_index.generator
 
 
 @pytest.fixture(scope="session")
@@ -23,9 +27,9 @@ def wheel_uv() -> list[str]:
 
 @pytest.mark.integration
 @pytest.mark.wheel
-def test_wheel_runs_without_its_plugin_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheel_uv: list[str]) -> None:
+@pytest.mark.parametrize("role", ["Overseer only", "Member only"])
+def test_wheel_runs_without_its_plugin_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheel_uv: list[str], generator: ModuleType, role: str) -> None:
     version = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))["version"]
-    tool_ids = [entry["id"] for entry in json.loads((PLUGIN / "tools.json").read_bytes())["tools"]]
     monkeypatch.setenv("PYTHONPATH", str(REPO / "tests/python/socket_fence"))
     monkeypatch.setenv("UV_LINK_MODE", "copy")
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
@@ -35,8 +39,17 @@ def test_wheel_runs_without_its_plugin_tree(tmp_path: Path, monkeypatch: pytest.
     python = scripts / ("python.exe" if sys.platform == "win32" else "python")
     legion = scripts / ("legion.exe" if sys.platform == "win32" else "legion")
     with TemporaryDirectory(dir=tmp_path) as staging:
-        source = Path(staging) / "plugin"
+        source = Path(staging) / "plugins/legion"
         shutil.copytree(PLUGIN, source, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist"))
+        for name in ("install.sh", "install.ps1"):
+            shutil.copyfile(REPO / name, Path(staging) / name)
+        (Path(staging) / "tools").mkdir()
+        test_tools_index.write_page_tool(source, role)
+        monkeypatch.setattr(generator, "PLUGIN_ROOT", source)
+        generated = CliRunner().invoke(generator.main)
+        assert generated.exit_code == 0, generated.output
+        tool_ids = [entry["id"] for entry in json.loads((source / "tools.json").read_bytes())["tools"]]
+        assert "quill" in tool_ids
         build = subprocess.run(
             [*wheel_uv, "build", "--python", sys.executable, "--out-dir", str(dist), str(source)],
             cwd=tmp_path,
@@ -86,8 +99,12 @@ assert (PLUGIN_ROOT / "containment/Dockerfile.base").is_file()
 assert b"\\r\\n" not in (PLUGIN_ROOT / "containment/check.sh").read_bytes()
 for tool in tools:
     skill = PLUGIN_ROOT / f"skills/legion-{tool.id}"
-    for name in ("SKILL.md", "account.py", "limits.py", "member.py", "member.options.json", "overseer.py", "overseer.options.json"):
+    for name in ("SKILL.md", "account.py", "limits.py"):
         assert (skill / name).is_file()
+    for role in (tool.member, tool.overseer):
+        if role is not None:
+            assert (skill / role.script).is_file()
+            assert (skill / role.options).is_file()
     if tool.member and "container" in tool.member.capabilities:
         assert (skill / "Dockerfile").is_file()
 assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()

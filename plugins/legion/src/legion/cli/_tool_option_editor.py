@@ -39,7 +39,7 @@ class ToolOptionEditor:
     def save(self, value: str | bool) -> str:
         with _settings_io.writer(self.home, require_existing=False):
             settings = _settings_io.load_or_empty(self.home)
-            options = {option.name: option for option in read_tool_options(settings, self.tool, self.role)}
+            options = {option.name: option for option in read_tool_options(settings, self.tool, self.role) or []}
             present = options.get(self.option.name)
             if present is None:
                 return ""

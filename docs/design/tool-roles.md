@@ -221,7 +221,7 @@ sequenceDiagram
 
 - [Post](post.md#which-session-gets-the-notice) and the [listener of a channel](channels.md#queue-and-wake) call the same `wake`. They choose the window and the message, which only says where to read. They know no file, command or hook of a tool.
 - Legion asks for one registered window of a session at a time, in the order of its conversations, and stops at the first signal. It does not ask for a window whose chat ID it does not know yet.
-- The letter is saved before the call. A failed wake is logged. Legion proceeds to the next eligible window and never retries a signal to the same window for that letter.
+- The letter is saved before the call. Legion logs failed wake attempts and skips windows that cannot be woken. It proceeds to the next eligible window and never retries a signal to the same window for that letter.
 - The tool decides when a busy window reads the message: after the present step or at the end of the turn.
 
 How a tool is woken is private to its skill, and the design of each tool describes it: [Claude Code](claude-code.md#waking), [Codex](codex.md#waking), [Copilot CLI](copilot-cli.md#waking). This document asks only for the result:
@@ -315,4 +315,4 @@ The rule of JSON only holds for the role scripts. These parts of a skill still r
 - Shared code does not know how a tool is woken or which options it has.
 - A failed or missing `wake` loses no letter.
 - A member gets no new way to reach Legion. The [member boundary](members.md) stays.
-- **Built.** The example tool of the tests has both roles and one option for each. The tests follow each choice from the page to the command line. One more example has only `member`. **Not built.** One more example has only `overseer` with `wake`.
+- **Built.** The example tool of the tests has both roles and one option for each. The tests follow each choice from the page to the command line. The guide also has a member-only example and an overseer-only example with `start` and `wake`.

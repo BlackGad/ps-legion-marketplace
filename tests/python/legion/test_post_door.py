@@ -668,9 +668,13 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         publish_launch(tmp_path, replace(first, launch_id=launch_id * 32, conversation_id=conversation.id, thread=thread))
     tried: list[str] = []
 
-    def wake(launch: GuardianLaunch, _pointer: str, _home: Path, _warn: Callable[[str], None]) -> bool:
+    def wake(launch: GuardianLaunch, _pointer: str, _home: Path, warn: Callable[[str], None]) -> bool:
         tried.append(launch.thread)
-        return len(tried) == 2
+        if launch.thread == "try first":
+            raise ValueError("failed at the wake boundary")
+        if launch.thread == "ready":
+            warn("message saved; wake failed.")
+        return launch.thread == "later"
 
     with (
         open_test_app(
@@ -684,9 +688,10 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as door,
     ):
         assert door.post(LETTERS, data=pack(dst), files=PARTS, headers=proof(sender)).status_code == 200
-        eventually(lambda: len(tried) == 2, "the second wake attempt")
-        assert tried == ["try first", "ready"]
+        eventually(lambda: len(tried) >= 3 and tried[-1] == "later", "the last wake attempt")
+        assert tried == ["try first", "", "ready", "later"]
         assert caplog.messages.count("Letter saved; wake failed.") == 1
+        assert caplog.messages.count("message saved; wake failed.") == 1
 
 
 def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClient) -> None:

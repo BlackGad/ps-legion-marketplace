@@ -10,12 +10,35 @@ import pytest
 from click.testing import CliRunner
 
 from legion.core._plugin import packaged_skills
-from legion.core._settings_models import ToolsCatalog
+from legion.core._settings_models import ToolDescriptor, ToolsCatalog
 
 REPO = Path(__file__).resolve().parents[3]
 PLUGIN = REPO / "plugins" / "legion"
 FOURTH = REPO / "tests" / "fixtures" / "tools" / "legion-fourth"
 PLUGIN_ARGUMENTS = ("marketplaceAdd", "marketplaceRemove", "install", "marketplaceList", "list", "marketplaceUpdate", "update")
+
+
+def page_blocks(section: str) -> dict[str, list[str]]:
+    # Use the guide's code blocks so the checks run the examples as written.
+    guide = (REPO / "docs/design/tools.md").read_text(encoding="utf-8")
+    body = guide.split(f"\n### {section}\n", 1)[1].split("\n### ", 1)[0]
+    blocks: dict[str, list[str]] = {}
+    for language, code in re.findall(r"^```(\w+)\n(.*?)^```$", body, re.MULTILINE | re.DOTALL):
+        blocks.setdefault(language, []).append(code)
+    return blocks
+
+
+def write_page_tool(plugin: Path, section: str) -> Path:
+    shared, path = page_blocks("Shared part (both paths)"), page_blocks(section)
+    skill = plugin / "skills/legion-quill"
+    skill.mkdir()
+    role = json.loads(path["json"][0])
+    (skill / "tool.json").write_text(json.dumps(json.loads(shared["json"][0]) | role), encoding="utf-8")
+    (skill / "limits.py").write_text(shared["python"][0], encoding="utf-8")
+    (skill / "account.py").write_text(path["python"][0], encoding="utf-8")
+    (skill / next(iter(role.values()))["script"]).write_text(path["python"][1], encoding="utf-8")
+    (skill / "SKILL.md").write_text("---\nname: legion-quill\ndescription: Use when running Quill.\n---\n# Quill tool\n", encoding="utf-8")
+    return skill
 
 
 @pytest.fixture(scope="module")
@@ -39,8 +62,10 @@ def plugin(tmp_path: Path) -> Path:
         shutil.copyfile(descriptor, skill / descriptor.name)
         shutil.copyfile(descriptor.parent / "SKILL.md", skill / "SKILL.md")
         if descriptor.name == "tool.json":
-            for role in ("member.py", "overseer.py"):
-                shutil.copyfile(descriptor.parent / role, skill / role)
+            tool = ToolDescriptor.model_validate_json(descriptor.read_bytes())
+            for role in (tool.member, tool.overseer):
+                if role is not None:
+                    shutil.copyfile(descriptor.parent / role.script, skill / role.script)
         if descriptor.name == "channel.json":
             shutil.copytree(descriptor.parent / "references/tools", skill / "references/tools")
         for folder in ("hooks", "extensions"):
@@ -100,8 +125,11 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
         assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
     extension = plugin / "extensions/legion-letters/extension.mjs"
     assert extension.read_bytes() == (PLUGIN / extension.relative_to(plugin)).read_bytes()
-    options = sorted((plugin / "skills").glob("*/*.options.json"))
-    assert len(options) == 6
+    options = []
+    for descriptor in sorted((plugin / "skills").glob("*/tool.json")):
+        tool = ToolDescriptor.model_validate_json(descriptor.read_bytes())
+        options.extend(descriptor.parent / role.options for role in (tool.member, tool.overseer) if role is not None)
+    assert all(path.is_file() for path in options)
     outputs = [index, scripts, *bootstraps, *hooks, extension, *options]
     original = [path.stat().st_mtime_ns for path in outputs]
     skip = runner.invoke(generator.main)
@@ -111,12 +139,11 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     assert runner.invoke(generator.main, ["--check"]).exit_code == 0
     assert [path.stat().st_mtime_ns for path in outputs] == original
 
-    for role in ("overseer", "member"):
-        schema = plugin / "skills" / "legion-claude" / f"{role}.options.json"
+    for schema in options:
         schema.write_bytes(b"{}")
         check = runner.invoke(generator.main, ["--check"])
         assert check.exit_code == 1
-        assert f"{role}.options.json for legion-claude is missing or out of date" in check.output
+        assert f"{schema.name} for {schema.parent.name} is missing or out of date" in check.output
         assert schema.read_bytes() == b"{}"
         assert runner.invoke(generator.main).exit_code == 0
 
@@ -249,6 +276,18 @@ def test_command_keeps_index_when_validation_fails(generator: ModuleType, plugin
         assert result.exit_code == 1
         assert Path(file_name).name in result.output
         assert index.read_bytes() == original
+
+
+def test_generation_refuses_roles_sharing_an_options_output(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    descriptor = plugin / "skills/legion-codex/tool.json"
+    edit_json(descriptor, "overseer.options", "member.options.json")
+    for args in ([], ["--check"]):
+        result = CliRunner().invoke(generator.main, args)
+        assert result.exit_code == 1
+        assert "invalid options schema path:" in result.output
+        assert "member.options.json" in result.output
+    assert not (descriptor.parent / "member.options.json").exists()
 
 
 @pytest.mark.parametrize("arguments", [[], ["--namespace", "", " ", "2026-11-19", "café <tag>"]])
