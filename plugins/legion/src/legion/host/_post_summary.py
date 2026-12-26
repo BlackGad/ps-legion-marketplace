@@ -64,8 +64,8 @@ def topic_summary(topic_post: TopicPost, reader: Reader, repository: Path | None
             lines.append(f"Preview of {len(current.texts)} texts. Read all of `inbox` topics before deciding that none fits.")
         else:
             lines.append(f"Topic list version: {current.version}")
-    if current.failed or current.unconfirmed:
-        line = f"Messages of this Guardian to topics: {current.failed} failed, {current.unconfirmed} unconfirmed (may have arrived)."
+    if current.earlier_failed or current.earlier_unconfirmed:
+        line = f"Messages of this Guardian to topics: {current.earlier_failed} failed, {current.earlier_unconfirmed} unconfirmed (may have arrived)."
         for failed in current.failures or []:
             shown = json.dumps(failed.preview, ensure_ascii=False)
             reason = f": {failed.reason}" if failed.reason else ""
