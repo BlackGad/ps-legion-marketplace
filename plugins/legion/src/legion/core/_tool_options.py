@@ -31,19 +31,16 @@ def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, r
 
     saved = (settings.tool_options or {}).get(role, {}).get(tool.id, {})
     options = []
-    for name, field in properties.items():
-        if not isinstance(field, dict):
-            continue
-        default = field.get("default")
-        choice = saved.get(name, default)
-        if field.get("type") == "boolean" and isinstance(default, bool):
-            choices, known = [], isinstance(choice, bool)
-        elif field.get("type") == "string" and isinstance(default, str) and isinstance(choices := field.get("enum"), list) and default in choices:
-            known = isinstance(choice, str) and choice in choices
-        else:
-            continue
-        value = choice if known and isinstance(choice, str | bool) else default
-        options.append(ToolOption(name, str(field.get("title", name)), str(field.get("description", "")), choices, default, value, not known))
+    try:
+        for name, field in properties.items():
+            default = field["default"]
+            choices = [] if field["type"] == "boolean" else field["enum"]
+            choice = saved.get(name, default)
+            known = isinstance(choice, str) and choice in choices if choices else isinstance(choice, bool)
+            value = choice if known and isinstance(choice, str | bool) else default
+            options.append(ToolOption(name, field["title"], field.get("description", ""), choices, default, value, not known))
+    except (KeyError, TypeError):
+        return []
     return options
 
 

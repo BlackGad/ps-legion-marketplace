@@ -467,7 +467,7 @@ A host and a worker on different protocols refuse each other (`services/workers/
 2. Update the host.
 3. Redeploy the worker. The redeploy keeps the existing accounts.
 
-**Placement eligibility.** Account setup and admission use the packaged skill's `member.capabilities`. Omitted values grant local placement only. SSH admission checks the recorded worker system against the skill before contacting the worker. SSH also requires the tool in the protocol 5 roster. Worker deploy can install every tool in that roster. Foundry and custom commands stay local-only.
+**Placement eligibility.** Account setup and admission use the packaged skill's `member.capabilities`. An empty list grants local placement only. SSH admission checks the recorded worker system against the skill before contacting the worker. SSH also requires the tool in the protocol 5 roster. Worker deploy can install every tool in that roster. Foundry and custom commands stay local-only.
 
 **Foundry.** The selected skill describes the provider format and environment in `account.py`. The descriptor's `foundry.preferredToken` guides the shared deployment selection. Direct launches and local members use the same temporary provider file scope, with exclusive creation and cleanup on exit or failed start.
 

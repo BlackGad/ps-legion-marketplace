@@ -1193,16 +1193,21 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
 
 
 @pytest.mark.parametrize(
-    ("saved", "keys", "args"),
+    ("saved", "keys", "damaged_schema", "args"),
     [
-        ({}, "", []),
-        ({"format": "compact"}, "", ["--compact"]),
-        ({"format": "removed", "old_option": True}, "", []),
+        ({}, "", False, []),
+        ({"format": "compact"}, "", False, ["--compact"]),
+        ({"format": "removed", "old_option": True}, "", False, []),
+        ({"format": "compact"}, "", True, []),
         # On the Options page: open the only option, take the value below, leave.
-        ({}, "\r\x1b[B\r\x1b", ["--compact"]),
+        ({}, "\r\x1b[B\r\x1b", False, ["--compact"]),
     ],
 )
-def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: dict[str, object], keys: str, args: list[str]) -> None:
+def test_fixture_plan_passes_dispatch_admission(
+    sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: dict[str, object], keys: str, damaged_schema: bool, args: list[str]
+) -> None:
+    if damaged_schema:
+        (packaged_fixture / "plugins/legion/skills/legion-fixture/member.options.json").write_text("{", encoding="utf-8")
     program = tmp_path / "bin" / EXECUTABLE
     program.parent.mkdir()
     program.touch()

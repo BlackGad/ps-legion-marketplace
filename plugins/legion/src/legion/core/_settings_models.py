@@ -630,11 +630,11 @@ class ToolDescriptor(ToolModel):
             return None
 
     @model_validator(mode="after")
-    def _overseer_needs_arguments(self) -> Self:
+    def _check_tool_requirements(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
         if self.overseer and "start" in self.overseer.capabilities and "overseer_args" not in self.model_fields_set:
-            raise ValueError("a tool with the overseer role needs overseerArgs")
+            raise ValueError("the overseer start capability needs overseerArgs")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
