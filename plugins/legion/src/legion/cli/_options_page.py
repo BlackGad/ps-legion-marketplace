@@ -1,7 +1,10 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
+from pathlib import Path
+from typing import Literal
 
 from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._tool_option_editor import ToolOptionEditor
 from legion.console import (
     Action,
     Cell,
@@ -10,22 +13,69 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
+from legion.core import _settings_io
+from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
+from legion.core._tool_options import ToolOption, read_tool_options
+
+
+_ROLES: tuple[Literal["overseer", "member"], ...] = ("overseer", "member")
 
 
 class OptionsPage:
-    def __init__(self, options: Sequence[FinishedLettersOption], *, color: bool) -> None:
-        self.options = {option.id: option for option in options}
+    def __init__(self, home: Path, tools: Sequence[ToolDescriptor], finished_letters: FinishedLettersOption, *, color: bool) -> None:
+        self.home = home
+        self.tools = tools
+        self.finished_letters = finished_letters
         self.color = color
 
     def show(self) -> None:
         selected = message = ""
         while True:
-            actions = [
-                Action(option.id, Cell(option.label, role="hint"), partial(str, option.id), [Cell(option.value(), role="side")], enter="Change", detail_rows=[[Cell(option.hint, role="side")]])
-                for option in self.options.values()
-            ]
-            page = Page(View([Section("Options")], note=message), [ActionGroup(actions)], color=self.color)
+            changes: dict[str, Callable[[], str]] = {}
+            page = Page(View([Section("Options")], note=message), self.groups(changes), color=self.color)
             chosen = page.choose(first=False, selected=selected)
             if chosen is None or (selected := chosen()) is None:
                 return
-            message = self.options[selected].change()
+            message = changes[selected]()
+
+    def groups(self, changes: dict[str, Callable[[], str]]) -> list[ActionGroup[str]]:
+        readable = True
+        try:
+            settings = _settings_io.load_or_empty(self.home, references=False)
+        except _settings_io.SettingsError:
+            # The rows stay, and a change explains what is wrong with the settings.
+            readable = False
+            settings = PersonalisationSettings.model_validate_json(_settings_io.EMPTY)
+        found = {f"{role}:{tool.id}": read_tool_options(settings, tool, role) for role in _ROLES for tool in self.tools}
+        # One width, so the values of all groups stand in one column.
+        width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for options in found.values() for option in options)])) + 1
+
+        groups = []
+        for role in _ROLES:
+            rows: list[Action[str]] = []
+            for tool in self.tools:
+                if (tool.member if role == "member" else tool.overseer) is None:
+                    continue
+                name = Cell(tool.title, role="tool", tool_color=tool.account_color, tool_color_16=tool.account_color_16)
+                rows.append(Action(f"{role}:{tool.id}", name, None))
+                if not found[f"{role}:{tool.id}"]:
+                    rows.append(Action(f"{role}:{tool.id}:none", Cell("  No options", role="muted"), None))
+                for option in found[f"{role}:{tool.id}"]:
+                    key = f"{role}:{tool.id}:{option.name}"
+                    changes[key] = ToolOptionEditor(self.home, tool, role, option.name, color=self.color).change
+                    rows.append(self.option_row(key, option, width, readable=readable))
+            if rows:
+                groups.append(ActionGroup(rows, role.title()))
+
+        letters = self.finished_letters
+        changes[letters.id] = letters.change
+        row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), partial(str, letters.id), [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
+        return [*groups, ActionGroup([row], "Letters")]
+
+    def option_row(self, key: str, option: ToolOption, width: int, *, readable: bool) -> Action[str]:
+        value = option.value if option.choices else "on" if option.value else "off"
+        cells = [Cell(str(value) if readable else "unknown", role="low" if option.lost else "side")]
+        if option.lost:
+            cells.append(Cell("Your earlier choice is gone.", role="low"))
+        help_line = f"    {option.help}" if option.help else ""
+        return Action(key, Cell(f"  {option.title}".ljust(width), role="hint"), partial(str, key), cells, enter="Change", help=help_line)

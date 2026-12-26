@@ -16,3 +16,5 @@ class Action[T]:
     shortcuts: Sequence[Action[T]] = ()
     key: str | None = None
     detail_rows: Sequence[list[Cell]] = ()
+    # A line below the row, shown only while the row is the current choice.
+    help: str = ""

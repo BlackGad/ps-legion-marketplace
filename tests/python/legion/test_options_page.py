@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import shutil
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -16,14 +17,18 @@ from unittest.mock import Mock
 import pytest
 import test_post_door
 from cli_runner import terminal
+from conftest import REPO
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._inbox_page import InboxPage
 from legion.cli._options_page import OptionsPage
 from legion.cli._page_builders import start_page
+from legion.core import _plugin, _validate
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
+from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import load_descriptors
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
@@ -109,14 +114,153 @@ def finished(post: PostServices, clock: Clock, message_id: str, *, days_ago: flo
     return letter_id
 
 
-def options(owner: PostClient) -> OptionsPage:
-    return OptionsPage([FinishedLettersOption(owner.home, owner, color=False)], color=False)
+def options(owner: PostClient, *, color: bool = False) -> OptionsPage:
+    tools = load_descriptors(ToolDescriptor, "tool.json")
+    return OptionsPage(owner.home, tools, FinishedLettersOption(owner.home, owner, color=color), color=color)
 
 
 def change(monkeypatch: pytest.MonkeyPatch, owner: PostClient, keys: str) -> str:
     with terminal(monkeypatch, "\r" + keys + ESC, rows=30) as screen:
         options(owner).show()
     return screen.getvalue()
+
+
+DOWN = "\x1b[B"
+RIGHTS = {"type": "string", "enum": ["safer", "full rights"], "default": "safer", "title": "Mode", "description": "What a member may do."}
+QUIET = {"type": "boolean", "default": False, "title": "Quiet", "description": "Says less."}
+
+
+# One packaged tool with both roles: a choice for overseers, a choice and a switch for members.
+@pytest.fixture
+def quill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    skill = tmp_path / "packaged/skills/legion-fixture"
+    shutil.copytree(REPO / "tests/fixtures/tools/legion-fixture", skill)
+    (skill / "overseer.options.json").write_text(json.dumps({"properties": {"mode": RIGHTS}}), encoding="utf-8")
+    (skill / "member.options.json").write_text(json.dumps({"properties": {"mode": RIGHTS, "quiet": QUIET}}), encoding="utf-8")
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", tmp_path / "packaged")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path / "packaged")
+
+
+def choose_options(home: Path, chosen: dict[str, object]) -> None:
+    settings_path(home).parent.mkdir(parents=True, exist_ok=True)
+    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "tool_options": chosen}), encoding="utf-8")
+
+
+def saved_options(home: Path) -> object:
+    return json.loads(settings_path(home).read_text(encoding="utf-8")).get("tool_options")
+
+
+def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, color: bool = False) -> str:
+    with terminal(monkeypatch, keys + ESC, rows=40, color=color) as screen:
+        options(PostClient(Mock(), home), color=color).show()
+    return screen.getvalue()
+
+
+def test_options_page_names_every_tool_below_its_roles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    output = walk_options(monkeypatch, tmp_path, "")
+    for text in ("Overseer", "Member", "Letters", "Claude Code", "Codex", "Copilot CLI", "No options"):
+        assert text in output
+    # No tool has an option of its own yet, so the pointer starts at the letters.
+    assert "❯ Keep finished letters" in output
+
+
+@pytest.mark.usefixtures("quill")
+def test_the_help_line_stands_only_below_the_current_row(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    output = walk_options(monkeypatch, tmp_path, "")
+    assert output.index("Overseer") < output.index("Sample Studio") < output.index("Member") < output.index("Letters")
+    assert "❯   Mode" in output
+    assert "      What a member may do." in output
+    assert "Says less." not in output
+    assert "How long Inbox keeps them." not in output
+    assert not settings_path(tmp_path).exists()
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_switch_turns_with_enter_and_only_differences_are_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    keys = DOWN * 2 + "\r"
+    output = walk_options(monkeypatch, tmp_path, keys)
+    assert "Counts from the next start." in output
+    assert saved_options(tmp_path) == {"member": {"fixture": {"quiet": True}}}
+    walk_options(monkeypatch, tmp_path, keys)
+    assert saved_options(tmp_path) is None
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_choice_shows_its_values_and_escape_keeps_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    choose_options(tmp_path, {"overseer": {"fixture": {"mode": "full rights"}}})
+    with terminal(monkeypatch, None, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def look_at_the_values() -> None:
+            try:
+                pipe.send_text("\r")
+                eventually(lambda: "safer (default)" in screen.getvalue(), "values", timeout=5)
+                pipe.send_text(ESC)
+            finally:
+                pipe.send_text("\x03")
+
+        checking = driver.submit(look_at_the_values)
+        with suppress(KeyboardInterrupt):
+            options(PostClient(Mock(), tmp_path)).show()
+        checking.result()
+    output = screen.getvalue()
+    assert "Options / Overseer / Sample Studio / Mode" in output
+    assert "❯ full rights" in output
+    assert "Counts from the next start." not in output
+    assert saved_options(tmp_path) == {"overseer": {"fixture": {"mode": "full rights"}}}
+    walk_options(monkeypatch, tmp_path, "\r\r")
+    assert saved_options(tmp_path) == {"overseer": {"fixture": {"mode": "full rights"}}}
+    # The list starts at the present value, so one step up is the default.
+    walk_options(monkeypatch, tmp_path, "\r\x1b[A\r")
+    assert saved_options(tmp_path) is None
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_lost_choice_is_explained_until_the_next_change_of_its_tool_and_role(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    overseer = {"fixture": {"mode": "gone"}}
+    choose_options(tmp_path, {"overseer": overseer, "member": {"fixture": {"mode": "gone", "old": True}, "elsewhere": {"old": True}}})
+    output = walk_options(monkeypatch, tmp_path, "", color=True)
+    assert "Your earlier choice is gone." in output
+    # Yellow.
+    assert "38;2;230;193;90" in output
+
+    walk_options(monkeypatch, tmp_path, DOWN * 2 + "\r")
+    assert saved_options(tmp_path) == {"overseer": overseer, "member": {"fixture": {"quiet": True}, "elsewhere": {"old": True}}}
+    # Choosing the shown default clears the lost choice too.
+    walk_options(monkeypatch, tmp_path, "\r\r")
+    assert saved_options(tmp_path) == {"member": {"fixture": {"quiet": True}, "elsewhere": {"old": True}}}
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_choice_keeps_what_another_window_saved_meanwhile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    with terminal(monkeypatch, None, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def walk() -> None:
+            try:
+                pipe.send_text(DOWN + "\r")
+                eventually(lambda: "Options / Member" in screen.getvalue(), "values", timeout=5)
+                choose_options(tmp_path, {"member": {"fixture": {"quiet": True}}})
+                pipe.send_text(DOWN + "\r")
+                eventually(lambda: "Counts from the next start." in screen.getvalue(), "saved", timeout=5)
+            finally:
+                pipe.send_text("\x03")
+
+        checking = driver.submit(walk)
+        with suppress(KeyboardInterrupt):
+            options(PostClient(Mock(), tmp_path)).show()
+        checking.result()
+    assert saved_options(tmp_path) == {"member": {"fixture": {"mode": "full rights", "quiet": True}}}
+
+
+@pytest.mark.usefixtures("quill")
+def test_unreadable_settings_show_no_value_and_save_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    settings_path(tmp_path).parent.mkdir(parents=True)
+    settings_path(tmp_path).write_text("{", encoding="utf-8")
+    output = walk_options(monkeypatch, tmp_path, "\r")
+    assert "unknown" in output
+    assert "personalisation.json" in output
+    assert settings_path(tmp_path).read_text(encoding="utf-8") == "{"
 
 
 def test_options_page_shows_the_default_and_escape_changes_nothing(monkeypatch: pytest.MonkeyPatch, owner: PostClient) -> None:
