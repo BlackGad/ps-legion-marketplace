@@ -72,7 +72,7 @@ def test_an_emoji_reaches_the_program_and_a_newer_one_replaces_it(client: TestCl
     report(client, access, newer["id"], "done")
     assert client.get(_ENTRIES, headers=access).json() == []
     filters = client.post("/post/filters", headers=keeper, content=b"null").json()
-    assert (filters["failed"], filters["unconfirmed"]) == (0, 0)
+    assert (filters["earlier_failed"], filters["earlier_unconfirmed"]) == (0, 0)
 
 
 def test_an_emoji_the_channel_does_not_know_reaches_the_guardian_as_failed(client: TestClient, keeper: dict[str, str]) -> None:
@@ -83,7 +83,7 @@ def test_an_emoji_the_channel_does_not_know_reaches_the_guardian_as_failed(clien
 
     report(client, access, entry["id"], "failed", reason="unsupported")
 
-    assert client.post("/post/filters", headers=keeper, content=b"null").json()["failed"] == 1
+    assert client.post("/post/filters", headers=keeper, content=b"null").json()["earlier_failed"] == 1
     [failed] = client.get(_OWNER).json()[0]["failed"]
     assert failed["failure"] == "The channel does not support this entry"
     assert client.post(f"{_OWNER}/fern/entries/{entry['id']}/resend").status_code == 409

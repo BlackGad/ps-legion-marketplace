@@ -141,7 +141,7 @@ def test_a_session_reads_the_texts_and_sends_one_message_with_a_file(post: PostS
     assert receipt["status"] == "accepted"
     assert names(receipt) == ["broken"]
     assert [(t["name"], t["reason"]) for t in receipt["skipped"]] == [("news", "The channel cannot carry this message.")]
-    assert (receipt["failed"], receipt["unconfirmed"]) == (0, 0)
+    assert (receipt["earlier_failed"], receipt["earlier_unconfirmed"]) == (0, 0)
 
     repeat = session.data("inbox_write", action="tell_topics", version=listing["version"], text="The build failed", files=[str(log)], message_id="build-1")
     assert repeat == receipt
@@ -178,7 +178,7 @@ def test_a_changed_text_is_noticed_and_failures_are_seen(post: PostServices, ses
     post.delivery.record("example", second.id, Result(status="unconfirmed"))
     post.delivery.record("example", third.id, Result(status="failed", reason="too_large"))
     after = session.data("inbox_write", action="tell_topics", version=version, text="Done")
-    assert (after["failed"], after["unconfirmed"]) == (2, 1)
+    assert (after["earlier_failed"], after["earlier_unconfirmed"]) == (2, 1)
     assert "size_limits" not in after
     listing = session.data("inbox", action="topics")
     assert "size_limits" not in listing
@@ -198,11 +198,11 @@ def test_a_changed_text_is_noticed_and_failures_are_seen(post: PostServices, ses
         [entry] = post.queue.ready("example")
         post.delivery.record("example", entry.id, Result(status="failed", reason="rejected"))
     recent = session.data("inbox", action="topics")
-    assert (recent["failed"], recent["unconfirmed"]) == (6, 1)
+    assert (recent["earlier_failed"], recent["earlier_unconfirmed"]) == (6, 1)
     assert [item["preview"] for item in recent["failures"]] == ["Notice 3", "Notice 2", "Notice 1", "Notice 0", "(files only)"]
 
     stale = session.data("inbox_write", action="tell_topics", version="old", text="Done")
-    assert (stale["status"], stale["failed"], stale["unconfirmed"]) == ("current", 6, 1)
+    assert (stale["status"], stale["earlier_failed"], stale["earlier_unconfirmed"]) == ("current", 6, 1)
     assert "failures" not in stale
     assert "failures" not in stale["current"]
 
