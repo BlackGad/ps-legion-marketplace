@@ -11,6 +11,7 @@ class ToolOption:
     name: str
     title: str
     help: str
+    switch: bool
     choices: list[str]  # Empty for a switch.
     default: str | bool
     value: str | bool  # What the next start gets.
@@ -34,11 +35,12 @@ def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, r
     try:
         for name, field in properties.items():
             default = field["default"]
-            choices = [] if field["type"] == "boolean" else field["enum"]
+            switch = field["type"] == "boolean"
+            choices = [] if switch else field["enum"]
             choice = saved.get(name, default)
-            known = isinstance(choice, str) and choice in choices if choices else isinstance(choice, bool)
+            known = isinstance(choice, bool) if switch else isinstance(choice, str) and choice in choices
             value = choice if known and isinstance(choice, str | bool) else default
-            options.append(ToolOption(name, field["title"], field.get("description", ""), choices, default, value, not known))
+            options.append(ToolOption(name, field["title"], field.get("description", ""), switch, choices, default, value, not known))
     except (KeyError, TypeError):
         return []
     return options

@@ -15,7 +15,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core import _settings_io
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
-from legion.core._tool_options import ToolOption, read_tool_options
+from legion.core._tool_options import read_tool_options
 
 
 _ROLES: tuple[Literal["overseer", "member"], ...] = ("overseer", "member")
@@ -27,18 +27,21 @@ class OptionsPage:
         self.tools = tools
         self.finished_letters = finished_letters
         self.color = color
+        self.selected = ""
 
     def show(self) -> None:
-        selected = message = ""
+        message = ""
         while True:
-            changes: dict[str, Callable[[], str]] = {}
-            page = Page(View([Section("Options")], note=message), self.groups(changes), color=self.color)
-            chosen = page.choose(first=False, selected=selected)
-            if chosen is None or (selected := chosen()) is None:
+            page = Page(View([Section("Options")], note=message), self.groups(), color=self.color)
+            chosen = page.choose(first=False, selected=self.selected)
+            if chosen is None or (message := chosen()) is None:
                 return
-            message = changes[selected]()
 
-    def groups(self, changes: dict[str, Callable[[], str]]) -> list[ActionGroup[str]]:
+    def run_row(self, key: str, change: Callable[[], str]) -> str:
+        self.selected = key
+        return change()
+
+    def groups(self) -> list[ActionGroup[str]]:
         readable = True
         try:
             settings = _settings_io.load_or_empty(self.home, references=False)
@@ -61,21 +64,21 @@ class OptionsPage:
                 if not found[f"{role}:{tool.id}"]:
                     rows.append(Action(f"{role}:{tool.id}:none", Cell("  No options", role="muted"), None))
                 for option in found[f"{role}:{tool.id}"]:
-                    key = f"{role}:{tool.id}:{option.name}"
-                    changes[key] = ToolOptionEditor(self.home, tool, role, option.name, color=self.color).change
-                    rows.append(self.option_row(key, option, width, readable=readable))
+                    editor = ToolOptionEditor(self.home, tool, role, option, color=self.color)
+                    rows.append(self.option_row(f"{role}:{tool.id}:{option.name}", editor, width, readable=readable))
             if rows:
                 groups.append(ActionGroup(rows, role.title()))
 
         letters = self.finished_letters
-        changes[letters.id] = letters.change
-        row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), partial(str, letters.id), [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
+        run = partial(self.run_row, letters.id, letters.change)
+        row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), run, [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
         return [*groups, ActionGroup([row], "Letters")]
 
-    def option_row(self, key: str, option: ToolOption, width: int, *, readable: bool) -> Action[str]:
-        value = option.value if option.choices else "on" if option.value else "off"
+    def option_row(self, key: str, editor: ToolOptionEditor, width: int, *, readable: bool) -> Action[str]:
+        option = editor.option
+        value = ("on" if option.value else "off") if option.switch else option.value
         cells = [Cell(str(value) if readable else "unknown", role="low" if option.lost else "side")]
         if option.lost:
             cells.append(Cell("Your earlier choice is gone.", role="low"))
         help_line = f"    {option.help}" if option.help else ""
-        return Action(key, Cell(f"  {option.title}".ljust(width), role="hint"), partial(str, key), cells, enter="Change", help=help_line)
+        return Action(key, Cell(f"  {option.title}".ljust(width), role="hint"), partial(self.run_row, key, editor.change), cells, enter="Change", help=help_line)

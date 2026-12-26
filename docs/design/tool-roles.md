@@ -255,9 +255,9 @@ def start(request: dict, options: MemberOptions) -> dict:
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
 - An option about rights has the most careful choice that works as its default. The first one changes accounts that work without questions today. Before it is built, the owner decides what it does in a container and on a worker, and what happens where a place cannot keep the choice.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
-- On the owner's computer Legion reads the schema file. It does not load the class to check a value. When it cannot read the file, it passes no options. The script then uses its defaults.
+- On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 
-**Not built.** Each overseer script has a pydantic `OverseerOptions` class, even when it is empty. Overseers have empty schemas today. The Options page reads the schema file without loading the class. When Legion cannot read the file, the page shows no options for the tool.
+**Not built.** Each overseer script has a pydantic `OverseerOptions` class, even when it is empty. Overseers have empty schemas today.
 
 ### On the way to the script
 
@@ -269,19 +269,17 @@ flowchart LR
     D --> E["Command line"]
 ```
 
-**Built for members.** Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part. A wrong saved value uses the default, and a wrong `tool_options` structure is reported like any other settings error.
+**Built for members.** Legion takes each option of the schema with the owner's choice, or the default without one. The script checks the JSON with its class. The same choices give the same words for the options on the command line. No model takes part. A wrong `tool_options` structure is reported like any other settings error.
 
-A saved member choice applies to the next start, including a resumed run. Running members keep their choices.
-
-Legion keeps choices in `tool_options` in `personalisation.json`:
+**Built.** The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. Legion keeps the choices in `tool_options` in `personalisation.json`:
 
 ```json
 {"tool_options": {"member": {"quill": {"mode": "full rights"}}}}
 ```
 
-After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries.
+Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
 
-**Built.** The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. Legion saves only choices that differ from the default. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
+After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries.
 
 ### Places
 

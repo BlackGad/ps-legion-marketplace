@@ -54,6 +54,8 @@ class Page[T]:
         self.view = view
         self.groups = groups
         self.color = color
+        # The lines of the current row below its first one.
+        self.lines_below = 0
 
     def choose(
         self,
@@ -116,8 +118,8 @@ class Page[T]:
             control,
             height=Dimension(min=1, preferred=1),
             get_vertical_scroll=lambda window: 0 if at == order[0] else window.vertical_scroll,
-            # Keep the help below the current row in sight.
-            scroll_offsets=ScrollOffsets(bottom=lambda: 2 if actions[at].help else 0),
+            # Keep the whole current row in sight.
+            scroll_offsets=ScrollOffsets(bottom=lambda: self.lines_below),
             always_hide_cursor=True,
             wrap_lines=False,
         )
@@ -213,6 +215,7 @@ class Page[T]:
                     fragments.append(("[SetCursorPosition]", ""))
                     if action.help:
                         lines += self._render(View([Lines([Cell(action.help, role="side")])]), width - 2).split("\n")
+                    self.lines_below = len(lines) - 1
                 background = surface if current else ""
                 for line, value in enumerate(lines):
                     start = pointer if current and line == 0 else [("", "  ")]

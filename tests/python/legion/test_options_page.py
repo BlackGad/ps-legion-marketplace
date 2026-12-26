@@ -3,7 +3,7 @@ import io
 import json
 import shutil
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import datetime
@@ -16,6 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 import test_post_door
+import vt_screen
 from cli_runner import terminal
 from conftest import REPO
 from fastapi import FastAPI
@@ -251,6 +252,75 @@ def test_a_choice_keeps_what_another_window_saved_meanwhile(monkeypatch: pytest.
             options(PostClient(Mock(), tmp_path)).show()
         checking.result()
     assert saved_options(tmp_path) == {"member": {"fixture": {"mode": "full rights", "quiet": True}}}
+
+
+def member_schema(home: Path, properties: dict[str, object]) -> None:
+    path = home / "packaged/skills/legion-fixture/member.options.json"
+    path.write_text(json.dumps({"properties": properties}), encoding="utf-8")
+
+
+def press_after_a_change(monkeypatch: pytest.MonkeyPatch, home: Path, opening: str, shown_then: str, meanwhile: Callable[[], None], keys: str, result: str) -> str:
+    with terminal(monkeypatch, None, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def walk() -> None:
+            try:
+                pipe.send_text(opening)
+                eventually(lambda: shown_then in "\n".join(vt_screen.shown(screen.getvalue(), 100, 40)), shown_then, timeout=5)
+                meanwhile()
+                pipe.send_text(keys)
+                eventually(lambda: result in screen.getvalue(), result, timeout=5)
+            finally:
+                pipe.send_text("\x03")
+
+        checking = driver.submit(walk)
+        with suppress(KeyboardInterrupt):
+            options(PostClient(Mock(), home)).show()
+        checking.result()
+    return screen.getvalue()
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_switch_saves_the_value_the_owner_saw_as_the_other_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    turned_on = partial(choose_options, tmp_path, {"member": {"fixture": {"quiet": True}}})
+    press_after_a_change(monkeypatch, tmp_path, DOWN * 2, "Says less.", turned_on, "\r", "Counts from the next start.")
+    assert saved_options(tmp_path) == {"member": {"fixture": {"quiet": True}}}
+
+
+@pytest.mark.usefixtures("quill")
+def test_an_option_that_is_gone_at_the_save_writes_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    choose_options(tmp_path, {"member": {"fixture": {"quiet": True}}})
+    before = settings_path(tmp_path).read_bytes()
+    removed = partial(member_schema, tmp_path, {})
+    output = press_after_a_change(monkeypatch, tmp_path, DOWN + "\r", "Options / Member", removed, DOWN + "\r", "No options")
+    assert "Counts from the next start." not in output
+    assert settings_path(tmp_path).read_bytes() == before
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_wrapped_help_below_a_stacked_row_stays_in_sight(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    long_help = "What a member may do on this computer and on a worker, to the end."
+    member_schema(tmp_path, {"mode": RIGHTS | {"description": long_help}})
+    with terminal(monkeypatch, None, columns=30, rows=14) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def walk() -> None:
+            try:
+                pipe.send_text(DOWN)
+                eventually(lambda: "the end." in " ".join(" ".join(vt_screen.shown(screen.getvalue(), 30, 14)).split()), "the whole help", timeout=5)
+            finally:
+                pipe.send_text("\x03")
+
+        checking = driver.submit(walk)
+        with suppress(KeyboardInterrupt):
+            options(PostClient(Mock(), tmp_path)).show()
+        checking.result()
+
+
+@pytest.mark.usefixtures("quill")
+def test_a_choice_with_an_empty_list_is_not_read_as_a_switch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    member_schema(tmp_path, {"format": {"type": "string", "enum": [], "default": "plain", "title": "Format"}})
+    assert "plain" in walk_options(monkeypatch, tmp_path, "")
 
 
 @pytest.mark.usefixtures("quill")
