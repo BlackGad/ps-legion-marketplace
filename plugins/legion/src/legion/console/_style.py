@@ -86,15 +86,32 @@ COLORS_16 = {
 }
 
 HTML_WIDTH = 100
-HTML_PAGE = """<!DOCTYPE html>
+_HTML_BODY = "body { background: #080D18; color: #E4EAF2; }"
+_HTML_PRE = 'pre { font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }'
+BROWSER_STYLE = (
+    _HTML_BODY
+    + _HTML_PRE
+    + f"""
+h1, button, #status {{ font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }}
+h1 {{ font-weight: bold; }}
+button {{ color: {COLORS["hint"]}; background: #142334; border: 1px solid {COLORS[BORDER]}; padding: .25em .6em; }}
+:focus-visible {{ outline: 2px solid {COLORS["owner"]}; }}
+a {{ color: inherit; text-decoration: none; }}
+a:hover, a:focus-visible {{ text-decoration: underline; }}
+#status {{ color: {COLORS["low"]}; min-height: 1.2em; }}
+"""
+)
+HTML_PAGE = (
+    """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Legion</title>
 <style>
-body {{ background: #080D18; color: #E4EAF2; }}
-pre {{ font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }}
+"""
+    + (_HTML_BODY + "\n" + _HTML_PRE).replace("{", "{{").replace("}", "}}")
+    + """
 {stylesheet}
 </style>
 </head>
@@ -103,6 +120,7 @@ pre {{ font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }}
 </body>
 </html>
 """
+)
 
 SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"

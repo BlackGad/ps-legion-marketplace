@@ -28,7 +28,7 @@ flowchart LR
 | Text with colour | A person who wants one answer | A command in a terminal, such as `legion limits` |
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
-| HTML | A person in a browser | `legion dashboard --html`. **Not built.** [The live page in a browser](dashboard.md#in-a-browser) |
+| HTML | A person in a browser | `legion dashboard --html` for one file or `legion dashboard --browser` for the [live page](dashboard.md#in-a-browser) |
 
 The first three share one view. An interactive page adds a pointer, keys and actions. A tool label identifies its account when the terminal uses no colour or the tool has no usable colour for it. In a table with a Tool column, that column identifies the account.
 
@@ -43,7 +43,9 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A wide line runs over the empty columns after it, such as the intention of a run. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
-**Built.** An HTML page is the drawing of the terminal with its colours. It is 100 columns wide unless `--width` is given, and `--no-color` takes the colours away.
+**Built.** The saved HTML page is the drawing of the terminal with its colours. It is 100 columns wide unless `--width` is given, and `--no-color` takes the colours away.
+
+**Built.** The live browser dashboard uses the same drawing with the full width of its rows. The renderer uses the row choices to link to projects.
 
 ### When data changes
 
@@ -51,7 +53,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
-**Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine with a two-second pause after each read. The page cancels the timer when it closes.
+**Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine.
 
 ## The pieces
 

@@ -37,7 +37,7 @@ class DashboardReader:
         self.problems: list[DashboardProblem] = []
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
 
-    def read(self, selected: Path | None = None) -> Dashboard:
+    def read(self, selected: Path | None = None, *, project_id: str | None = None) -> Dashboard:
         runs = self._runs()
         conversations = self._conversations()
         # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
@@ -46,7 +46,8 @@ class DashboardReader:
         guardians = self._guardians(conversations, runs or [])
         letters = self._letters()
         projects = self._projects(guardians, runs or [], letters, known=known)
-        details = self._details(selected, letters) if selected is not None else None
+        key = self._selected_id(selected) if selected is not None else project_id
+        details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
         return Dashboard(read_at=self.now, guardians=guardians, projects=projects, runs=runs, problems=self.problems, known=known, project=details)
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
@@ -197,13 +198,17 @@ class DashboardReader:
             )
         return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold()))
 
-    def _details(self, folder: Path, letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+    def _selected_id(self, folder: Path) -> str:
         path = find_place(folder, self.stores.home).main
         key = repo_key(path)
         if not self._sealed(path):
             raise ValueError(MISSING_REPOSITORY_SETUP)
         if key not in self.paths:
             raise ValueError("No Guardian has read this project yet.")
+        return key
+
+    def _details(self, key: str, letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+        path = self.paths[key]
         roadmap, backlog = goals_list(path), backlog_list(path)
         for problem in [*roadmap.problems, *backlog.problems]:
             self._problem("project", problem, key)

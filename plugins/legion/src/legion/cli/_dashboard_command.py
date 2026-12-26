@@ -1,6 +1,8 @@
+import webbrowser
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import click
 
@@ -24,11 +26,41 @@ def dashboard_letters(home: Path) -> "InboxListing":
 @click.option("--by", type=click.Choice(["guardian", "project"]), default="guardian", help="Group the work by Guardian or by project.")
 @click.option("--project", type=click.Path(path_type=Path), help="Show one project, given by its folder.")
 @click.option("--html", "as_html", is_flag=True, help="Print one HTML page.")
+@click.option("--browser", is_flag=True, help="Open the live dashboard in your browser.")
 @report_options("Print the dashboard as JSON.")
-def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None, as_html: bool, as_json: bool, no_color: bool, width: int | None) -> None:
+def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None, as_html: bool, as_json: bool, no_color: bool, width: int | None, browser: bool) -> None:
     from legion.reports._dashboard import DashboardReport
 
+    if browser and (as_html or as_json):
+        raise click.UsageError("--browser cannot be combined with --json or --html")
     select_home(context, as_json=as_json)
     stores = command_stores(context)
+    if browser:
+        from legion.host._host_client import HostClient
+        from legion.host._result import Result
+        from legion.host._service_folder import ServiceFolder
+        from legion.reports._report import ReportError
+        from legion.services.post.letters import InboxListing
+
+        opening: dict[str, str] = {"by": by}
+        if project is not None:
+            report = DashboardReport(stores, lambda: InboxListing(letters=[]), project=project)
+            try:
+                selected = report.read().data.project
+            except ReportError as error:
+                raise click.ClickException(str(error)) from None
+            assert selected is not None
+            opening["project"] = selected.id
+        url = HostClient(ServiceFolder(stores.home)).dashboard_url()
+        if isinstance(url, Result):
+            click.echo(url.message, err=True)
+            context.exit(url.code)
+        try:
+            opened = webbrowser.open(f"{url}&{urlencode(opening)}")
+        except (OSError, webbrowser.Error):
+            opened = False
+        if not opened:
+            raise click.ClickException("Could not open the default browser.")
+        return
     letters = partial(dashboard_letters, stores.home)
     show_report(context, DashboardReport(stores, letters, by=by, project=project), as_json, no_color, width, as_html=as_html)

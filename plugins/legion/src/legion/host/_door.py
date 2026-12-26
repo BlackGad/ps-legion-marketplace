@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from legion.host._channel_door import ChannelDoor
+from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
 from legion.host._inbox_door import InboxDoor
 from legion.host._letter_door import LetterDoor
@@ -76,6 +77,15 @@ def open_app(
         )
         channel_door: ChannelDoor | None = None
 
+        def letters() -> post_letters.InboxListing:
+            if post is None or not post.index.available:
+                raise post_letters.PostError("Post storage is unavailable")
+            return post.inbox.list(post_letters.InboxRequest(action="list"))
+
+        dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock)
+        dashboard.mount(app)
+
         @app.get("/status", response_model=Health)
         async def status() -> Health:
             channels = None
@@ -102,7 +112,7 @@ def open_app(
 
         if post is None:
             unavailable = post_refusal(post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable"))
-            app.add_middleware(LocalGuard, state=state, programs=None)
+            app.add_middleware(LocalGuard, state=state, programs=None, view_key=dashboard.key)
             app.router.routes.append(Route("/channel", unavailable))
             app.mount("/channel", unavailable)
             app.mount("/post", unavailable)
@@ -112,9 +122,6 @@ def open_app(
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             work = partial(post_work, workers)
             file_work = partial(post_work, None)
-
-            def letters() -> post_letters.InboxListing:
-                return services.inbox.list(post_letters.InboxRequest(action="list"))
 
             caller = GuardianCaller(stores.sessions, os.environ)
             letter_door = LetterDoor(stores, caller, work, notices, services.letters, services.orders, services.channels, services.topic_post, services.inbox.ids)
@@ -130,7 +137,7 @@ def open_app(
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
             app.state.stop_events = events.stop
-            app.add_middleware(LocalGuard, state=state, programs=programs)
+            app.add_middleware(LocalGuard, state=state, programs=programs, view_key=dashboard.key)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
             InboxDoor(letter_door.verify, work, notices, stores.guardians, services.inbox, services.queue).mount(app)

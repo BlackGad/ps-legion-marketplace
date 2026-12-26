@@ -1,5 +1,6 @@
 from importlib import import_module
 from pathlib import Path
+from re import fullmatch
 
 import httpx
 from filelock import Timeout as LockTimeout
@@ -11,6 +12,7 @@ from legion.core._service_contract import (
     CHECK_UNAVAILABLE,
     COMMAND_FAILED,
     SHUTDOWN_SECONDS,
+    register_hint,
 )
 from legion.host._health import Health
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
@@ -35,6 +37,24 @@ class HostClient:
                 return Health.model_validate_json(response.content)
         except (OSError, ValueError, httpx.HTTPError):
             return self._unanswered(stopped)
+
+    def dashboard_url(self) -> str | Result:
+        stopped = Result(code=1, message=f"The dashboard needs the Legion service. Run `{register_hint(self.folder.home)}` to start it.")
+        state = self._published_state(stopped)
+        if isinstance(state, Result):
+            return state
+        base = f"http://{state.address}/dashboard"
+        try:
+            with httpx.Client(timeout=1, trust_env=False) as client:
+                response = client.get(f"{base}/code", headers={"Authorization": state.authorization})
+                response.raise_for_status()
+                body = response.json()
+            code = body.get("code") if isinstance(body, dict) else None
+            if isinstance(code, str) and fullmatch(r"dc-[0-9a-f]{64}", code):
+                return f"{base}#code={code}"
+        except (OSError, ValueError, httpx.HTTPError):
+            pass
+        return self._unanswered(stopped)
 
     def status(self) -> Result:
         health = self.health()

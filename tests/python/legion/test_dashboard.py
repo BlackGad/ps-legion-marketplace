@@ -6,14 +6,19 @@ import re
 import shutil
 import subprocess
 import sys
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from threading import Event
-from time import monotonic
+from time import monotonic, sleep
 from typing import cast
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock
 
+import httpx
 import pytest
 from app_fakes import make_link
 from cli_runner import run, terminal
@@ -25,11 +30,21 @@ from dashboard_home import (
     drawn_home,
 )
 from legion.cli._dashboard_page import DashboardPage
-from legion.console import Renderer
+from legion.console import (
+    Action,
+    Cell,
+    Renderer,
+    View,
+)
+from legion.console._action_group import ActionGroup
+from legion.console._page import Page as ConsolePage
 from legion.core._home import dispatch_journal, repository_notes_path
 from legion.core import _place
 from legion.core._run import RunResult
 from legion.host._post_refusal import PostRefusalError
+from legion.host._health import Health
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
@@ -40,6 +55,7 @@ from legion.services.sessions._reads import Reads
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
+from pydantic import SecretStr
 from strategy_fixtures import item, write_json, write_tasks
 from vt_screen import shown
 from waiting import eventually
@@ -139,6 +155,26 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert [letter.first_line for letter in details.letters or []] == ["Which card brands do we accept?"]
 
 
+def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPatch) -> None:
+    shortcut = Action("rename", Cell("Rename"), lambda: "rename", key="r")
+    row = Action("river", Cell("River"), lambda: "open", shortcuts=[shortcut])
+    page = ConsolePage[str](View([]))
+    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def rename() -> None:
+            try:
+                eventually(lambda: "[R] Rename" in screen.getvalue(), "the new row", timeout=5)
+            finally:
+                pipe.send_text("R\x1b")
+
+        typing = driver.submit(rename)
+        action = page.choose(first=False, reload=lambda: ConsolePage(View([]), [ActionGroup([row])]))
+        typing.result()
+        assert action is not None
+        assert action() == "rename"
+
+
 def test_live_dashboard_switches_views_and_returns_to_the_chosen_row(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     place.guardian("River")
     shop = place.project("shop", "Open the shop", "Payment")
@@ -196,7 +232,15 @@ def test_live_dashboard_switches_views_and_returns_to_the_chosen_row(place: Dash
 def test_live_dashboard_shows_the_newest_work_when_work_starts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     place.guardian("River")
     shop = place.project("shop")
-    page = DashboardPage(DashboardReport(place.stores, place.inbox), color=False, interval=0.05)
+    started = []
+
+    def inbox() -> InboxListing:
+        started.append(monotonic())
+        if len(started) == 1:
+            sleep(0.04)  # wait-ok: make the first read slower than the timer's minimum.
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
     with terminal(monkeypatch, None, columns=90, rows=16) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -211,6 +255,7 @@ def test_live_dashboard_shows_the_newest_work_when_work_starts(place: DashboardH
                     place.run(f"run-{number}", "river", shop, f"Task {number}")
                 see(r"^❯ shop +.*Task")
                 see(r"^River ─")
+                assert started[1] - started[0] >= 0.4
             except BaseException:
                 pipe.send_text("\x03")
                 raise
@@ -583,6 +628,18 @@ def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
     assert f"goals/{GOAL}/goal.json: Invalid JSON" in drawn(report(place, project=shop), 160)
 
 
+def test_only_the_full_session_list_warns_about_old_damage(place: DashboardHome) -> None:
+    place.guardian("River")
+    old = place.chat("river", "Yesterday", minutes=1440)
+    store = place.stores.sessions
+    (store.sessions_folder() / old.id / "session.json").write_text("{", encoding="utf-8")
+
+    assert "Quiet: River" in drawn(report(place), 100)
+    warnings = []
+    store.list_sessions(warnings.append)
+    assert old.id in warnings[0]
+
+
 def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -> None:
     place.guardian("River")
     place.guardian("Stone")
@@ -750,6 +807,49 @@ def test_html_is_one_page_that_loads_nothing_and_escapes_values(place: Dashboard
     assert "#00cadd" in page
     assert run([*command, "--no-color"]) == 0
     assert "#00cadd" not in capsys.readouterr().out
+
+
+def test_browser_command_explains_how_to_start_the_stopped_service(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:
+    command = ["--home", str(place.home), "dashboard", "--browser"]
+    assert run(command) == 1
+    assert "service register" in capsys.readouterr().err
+    for option in ("--html", "--json"):
+        assert run([*command, option]) == 2
+        assert "--browser cannot be combined" in capsys.readouterr().err
+
+
+def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    project = place.project("shop")
+    opener = Mock(return_value=True)
+    monkeypatch.setattr(webbrowser, "open", opener)
+    state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+    code, key = "dc-" + "b" * 64, "dv-" + "c" * 64
+    monkeypatch.setattr(ServiceFolder, "held", lambda _: True)
+    monkeypatch.setattr(ServiceFolder, "read", lambda _: state)
+
+    def grant(_transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/dashboard/code"
+        assert request.headers["Authorization"] == state.authorization
+        return httpx.Response(200, json={"code": code, "key": key})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", grant)
+    command = ["--home", str(place.home), "dashboard", "--browser"]
+    project_id = read(place).projects[0].id
+    for options, selection in (
+        ([], {"by": ["guardian"]}),
+        (["--by", "project"], {"by": ["project"]}),
+        (["--project", str(project)], {"by": ["guardian"], "project": [project_id]}),
+    ):
+        assert run([*command, *options]) == 0
+        url = urlsplit(opener.call_args.args[0])
+        assert url.path == "/dashboard"
+        assert not url.query
+        assert parse_qs(url.fragment) == {"code": [code], **selection}
+        assert key not in opener.call_args.args[0]
+        assert capsys.readouterr() == ("", "")
+    opener.return_value = False
+    assert run(command) == 1
+    assert "Could not open the default browser." in capsys.readouterr().err
 
 
 @pytest.mark.integration

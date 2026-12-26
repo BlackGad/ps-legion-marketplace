@@ -17,7 +17,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.services.status._models import Issue, IssueCode, StatusReport as StatusData
+from legion.services.status._models import Issue, IssueCode
 
 
 class StatusPage:
@@ -29,16 +29,11 @@ class StatusPage:
     def show(self) -> None:
         selected = ""
         page: Page[str] = Page(View([Section("Status")]), color=self.color)
-        while True:
-            action = page.choose(first=False, selected=selected, reload=self._reader)
-            if action is None:
-                return
+        while action := page.choose(first=False, selected=selected, reload=self._reader):
             selected = action() or ""
 
     def _reader(self) -> Page[str]:
-        return self._page(self.report.read().data)
-
-    def _page(self, report: StatusData) -> Page[str]:
+        report = self.report.read().data
         groups = []
         for group in status_groups(report):
             rows = []

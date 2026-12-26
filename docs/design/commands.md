@@ -68,7 +68,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | Command after `legion` | How to request the answer |
 | --- | --- |
 | `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare limits read with no accounts returns an empty array. |
-| `dashboard` | Add `--json`. It has the same data for both views. `--project <folder>` adds the details of one project. |
+| `dashboard` | Add `--json`. It has the same data for both views. `--project <folder>` adds the details of one project. Use `--browser` on its own or with the view options to open the live dashboard. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |

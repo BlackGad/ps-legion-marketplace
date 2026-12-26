@@ -195,7 +195,7 @@ class SessionStore:
             raise ValueError(f"session {session_id} is missing or unreadable") from None
 
     # `warn` gets the records that name no session. A session carries its own problems.
-    def list_sessions(self, warn: Callable[[str], None]) -> list[Session]:
+    def list_sessions(self, warn: Callable[[str], None], *, include: Callable[[Path], bool] | None = None) -> list[Session]:
         root = self.sessions_folder()
         sessions = []
         try:
@@ -208,6 +208,8 @@ class SessionStore:
                 try:
                     if not owner_path_safe(path, self.home):
                         raise OSError
+                    if include is not None and not include(path):
+                        continue
                     record.lstat()
                     sessions.append(self.read(path.name))
                 except (FileNotFoundError, NotADirectoryError):
