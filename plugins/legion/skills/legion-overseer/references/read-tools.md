@@ -24,7 +24,7 @@ To look up an account name, read the roster in `data` from `legion account list 
 
 ## Account limits
 
-For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only when scope or consent is unresolved. Run `legion limits`, repeating `--id <id>` for a selected set, and copy the output with its read-time legend from standard output. Use `--no-color` for plain text from a terminal and `--width <columns>` to fit the reader's screen. Use a code block on chat channels. [Owner communication](communication.md)
+For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only when scope or consent is unresolved. Run `legion limits`, repeating `--id <id>` for a selected set, and copy the output with its read-time legend from standard output. Use `--no-color` for plain text from a terminal and `--width <columns>` to fit the reader's screen. When answering a letter, follow the channel's writing rules. Send news for topics in plain text. [Owner communication](communication.md)
 
 Use `legion limits --details` for individual windows, reset times, plans and each account's reason when its check failed. The default table points to this command when a row shows `unknown`. The list rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block. Use `--width <columns>` to stack the fields for a narrow screen. A dash in Status means the window has no additional message. For structured results, pass an explicit nonempty `accounts` list to the MCP `limits` tool.
 

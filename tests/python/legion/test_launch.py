@@ -70,9 +70,9 @@ def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.Captu
     assert "Your parts: profile.md 49 KiB." in output
 
 
-@pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
+@pytest.mark.parametrize("before_callback", [True, False], ids=["before_callback", "between_before_start_and_popen"])
 @pytest.mark.integration
-def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
+def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_callback: bool) -> None:
     record = tmp_path / "started.json"
     tool = recording_cli(tmp_path / "bin", record)
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", str(tool)))
@@ -80,15 +80,15 @@ def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.Capture
     publish_launch(tmp_path, GuardianLaunch("claude", "claude-a", launch_id, guardian="fixture-guardian", repo=tmp_path))
     calls: list[bool] = []
 
-    def start_receivers(_environment: dict[str, str]) -> None:
+    def before_start(_environment: dict[str, str]) -> None:
         calls.append(True)
         _stop_event.raise_stop(tmp_path)
 
-    if before_receivers:
+    if before_callback:
         _stop_event.raise_stop(tmp_path)
-    code = run_account("claude-a", [], tmp_path, guardian="fixture-guardian", launch_id=launch_id, before_start=start_receivers)
+    code = run_account("claude-a", [], tmp_path, guardian="fixture-guardian", launch_id=launch_id, before_start=before_start)
     assert code == 0
-    assert calls == ([] if before_receivers else [True])
+    assert calls == ([] if before_callback else [True])
     assert not record.exists()
     captured = capfd.readouterr()
     assert captured.out == ""
@@ -616,11 +616,11 @@ def test_run_account_result_checks_stop_after_guardian_setup(tmp_path: Path, cap
     python_account(tmp_path)
     launch_id = "a" * 32
 
-    def start_receivers(environment: dict[str, str]) -> None:
+    def before_start(environment: dict[str, str]) -> None:
         assert environment["LEGION_LAUNCH_ID"] == launch_id
         _stop_event.raise_stop(tmp_path)
 
-    result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=start_receivers)
+    result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=before_start)
 
     assert result == _launch.LaunchResult(0, None, UPDATE_STOP)
     captured = capfd.readouterr()

@@ -522,7 +522,7 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 
 In `legion`, open **Channels**, choose **Connect a channel** and select **Telegram**. The owner enters the bot token on the hidden prompt, sends the pairing code from a private chat with the bot and confirms the person and chat in Legion. The owner chooses a purpose for each topic. Use **Talk with a Guardian** for conversations, **Follow the work** for news or **Leave messages for a repository** for incoming letters. The service connects the bot and takes messages even when the Guardian's window is closed. [Setup and writing guide](../plugins/legion/skills/legion-telegram/SKILL.md)
 
-The channel page shows the connection and delivery results. It also lets you send a test message, change the bot key or edit the command menu. Read and answer the resulting letters from the Guardian's Inbox. For voice transcription or spoken replies, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md).
+The channel page shows the connection and delivery results. It also lets you send a test message, change the bot key or edit the command menu. Read and answer the resulting letters from the Guardian's Inbox. Telegram plays an attached Ogg audio file as a voice message and receives other audio as a file. For voice transcription or spoken replies, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md).
 
 ## Modes
 

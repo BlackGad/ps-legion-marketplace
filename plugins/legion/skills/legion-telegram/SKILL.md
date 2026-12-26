@@ -14,7 +14,7 @@ Only the owner enters the bot token and approves the pairing. Keep the token out
 ## Connect a bot
 
 1. Ask the owner to open **Channels** on Legion's start page, then choose **Connect a channel** and **Telegram**.
-2. The owner makes a bot with @BotFather, or chooses one they control. Stop other programs that read that bot before entering its token in Legion's hidden prompt. If the official Telegram plugin is enabled in any Claude Code account that can read this bot, disable it there before opening that account.
+2. The owner makes a bot with @BotFather, or chooses one they control. Follow [before pairing](references/connect.md) before the owner enters its token in Legion's hidden prompt. If the official Telegram plugin is enabled in any Claude Code account that can read this bot, disable it there before opening that account.
 3. The owner sends the code from a private chat with the displayed bot. They confirm the person and chat on Legion's page. They choose the purpose of each topic, such as **Talk with a Guardian**.
 4. Check the connection and use **Send a test message** on the channel page. If pairing fails or another reader uses the bot, have the owner resolve the reason on the page before continuing.
 

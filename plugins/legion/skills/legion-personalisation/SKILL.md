@@ -35,7 +35,7 @@ Use the [account conversation and commands](references/create.md) to preview set
 
 ## When to stop
 
-Stop an account operation if its skill is missing. Stop after two failed validation fixes and report the exact issues. If the owner declines to create missing personalisation, continue without Legion orchestration. Ask about an unclear account purpose, channel target or paid-account approval before acting.
+Stop an account operation if its skill is missing. Stop after two failed validation fixes and report the exact issues. If the owner declines to create missing personalisation, continue without Legion orchestration. Ask about an unclear account purpose, topic choice or paid-account approval before acting.
 
 ## Completion checklist
 

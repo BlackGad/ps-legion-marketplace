@@ -265,7 +265,7 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
 
 @pytest.mark.parametrize(
     "field",
-    ["extra", "row-extra", "tool", "worker", "configDir", "guest", "reserved-worker", "provider.kind", "provider.endpoint", "provider.default", "provider.alias"],
+    ["extra", "channels", "row-extra", "tool", "worker", "configDir", "guest", "reserved-worker", "provider.kind", "provider.endpoint", "provider.default", "provider.alias"],
 )
 def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], field: str) -> None:
     token = "sk-" + "a" * 48
@@ -277,6 +277,10 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     if field == "extra":
         data[token] = token
         expected = "unexpected setting"
+    elif field == "channels":
+        data["channels"] = []
+        data[token] = token
+        expected = "channels is no longer used"
     elif field == "row-extra":
         agent[token] = token
     elif field == "reserved-worker":
@@ -300,6 +304,11 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     stamp = write(tmp_path / ".legion/version", "0.0.0\n") if field == "tool" else None
     args = ["--home", str(tmp_path), "status"]
+    if field == "channels":
+        assert run(["--home", str(tmp_path), "account", "list"]) == 0
+        accounts = capsys.readouterr()
+        assert "channels is no longer used. Fix: Delete it from this file." in accounts.err
+        assert token not in accounts.out + accounts.err
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr()
     assert token not in output.out + output.err

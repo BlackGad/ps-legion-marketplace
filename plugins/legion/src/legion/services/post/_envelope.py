@@ -24,6 +24,7 @@ class LetterSummary(BaseModel):
     first_line: str
     saved_at: float
     source_name: str | None = None
+    source_kind: str | None = Field(default=None, exclude_if=lambda value: value is None)
     topic_name: str | None = None
     state: Literal["new", "taken", "done"]
     taken_guardian: str | None

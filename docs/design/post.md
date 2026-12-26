@@ -107,7 +107,7 @@ sequenceDiagram
     P->>T: deliver
 ```
 
-The context shows up to five texts, each on one quoted line of up to 120 characters. If it cannot show all of them in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
+The context shows up to five texts, each on one quoted line of up to 120 characters. The list and preview give the channel kind for texts from skill channels. If the context cannot show all texts in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
 
 The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. One version covers all pages of a long list and stands at the end of the last one. A list without any text has a version too.
 
@@ -527,7 +527,7 @@ What a channel can do is one piece of JSON:
 - Post sends a letter to the topics that can carry it and names each skipped topic with its reason. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
-**Text is just text for Post.** Which formatting and which types of files a channel understands is told to the Guardian in words. For a channel from a skill, the skill says it. For an own program, the owner writes it in the general notes. A message that can go to several channels is written without formatting.
+**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text. The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
 
 ### The mode of a channel
 
@@ -542,7 +542,7 @@ The switch counts in Legion at once, and the channel gets `mode_update`.
 
 ### ID and name of a channel
 
-- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The console and the commands use it.
+- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The Channels page uses it.
 - **The name** is what the pages show. The owner can change it on the page of the channel at any time. It exists only in Legion, and the channel does not learn it. At first it is the same as the ID.
 
 ### Legion decides, the channel follows

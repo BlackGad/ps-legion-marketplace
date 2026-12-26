@@ -17,7 +17,7 @@ The manifest offers “Telegram” with the description “A bot of yours. You t
 ## Sending
 
 - The bot sends text first as MarkdownV2. It tries plain text once if Telegram cannot parse the formatting. Each piece fits 4,096 UTF-16 units. The program prefers a paragraph break, then a line break, then a space.
-- Each file follows separately without a caption. JPEG, PNG and WebP up to 10 MB go as photos. Ogg, MP3 and M4A voice notes go as voice. Telegram gets a refused photo or voice note as a document. Other files go as documents. A file over 50 MB fails the entire delivery before sending, with the reason `too_large`.
+- Each file follows separately without a caption. JPEG, PNG and WebP up to 10 MB go as photos. Ogg audio goes as a voice message. Other audio goes as a file. If Telegram refuses a photo or voice message, the bot sends it as a document. Other files go as documents. A file over 50 MB fails the entire delivery before sending, with the reason `too_large`.
 - A rate limit pauses the current piece for Telegram's requested delay. A connection failure before the first piece can retry. An uncertain delivery is `unconfirmed`. The program returns known message IDs and does not restart a partial delivery.
 - The bot asks Telegram to set one reaction. Telegram decides whether it is allowed.
 

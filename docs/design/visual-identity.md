@@ -660,20 +660,21 @@ A skill brings [its own steps for pairing](post.md#pairing). For Telegram these 
 ```text
 Connect a channel / Telegram ─────────────────────────────────────────
 
-  Bot             My test bot  @my_test_bot
+My test bot @my_test_bot
 
 Capabilities ─────────────────────────────────────────────────────────
   To Legion       ✓ text      ✓ files     ✓ menu
   From Legion     ✓ text      ✓ files     ✓ emojis
   Modes           ✓ simple    ✓ topics
 
-Is it your bot? ──────────────────────────────────────────────────────
-  Your code       482 913
+Your code ────────────────────────────────────────────────────────────
+482 913
 
-  Send this code to the bot from your phone. It works once,
-  for 10 minutes.
+Send this code to the bot in a private chat. Legion does not read
+other messages to the bot until you finish.
+It works once, for 10 minutes.
 
-  Waiting for the code…
+Waiting for the code…
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -681,8 +682,9 @@ Is it your bot? ─────────────────────�
 ```text
 Connect a channel / Telegram ─────────────────────────────────────────
 
-  Bot             My test bot  @my_test_bot
-  Code sent by    Alex  @alex_example
+  Account         @my_test_bot
+  Code sent by    Alex @alex_example (7)
+  Place           9
 
 Is this you? ─────────────────────────────────────────────────────────
 ❯ Yes, connect      Only this person can write to Legion here

@@ -2,7 +2,7 @@
 
 ## Guardian profile
 
-Read the Guardian's profile with the notes, before the first acknowledgement. The [base context](../../legion-overseer/SKILL.md#follow-pack) supplies both. Every owner-facing message follows it on the console and every channel. The profile takes precedence over notes for persona, tone, how to address the owner, question and acknowledgement style, message length and progress habits, format per medium, and voice. Reread it after an edit. In an ordinary chat, use the notes.
+Read the Guardian's profile with the notes, before the first acknowledgement. The [base context](../../legion-overseer/SKILL.md#follow-pack) supplies both. Follow the profile in the console, in replies to Inbox letters and in news for topics. The profile takes precedence over notes for persona, tone, how to address the owner, question and acknowledgement style, message length and progress habits, format per medium, and voice. Reread it after an edit. In an ordinary chat, use the notes.
 
 Speak in plain words. Show commands only when the owner asks or needs to run them. Never show the profile path to the owner. Legion's fixed texts, including launcher questions and errors, update results and delivery problems, keep their wording. Save communication preferences in the awake Guardian's profile as described in the [remember guide](remember.md).
 

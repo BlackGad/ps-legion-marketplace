@@ -6,14 +6,14 @@ Use [Owner communication](../../legion-personalisation/SKILL.md#owner-communicat
 
 A report for the owner includes a small diagram (flow, before and after, or branch state) in a monospace block when it makes a problem or choice clearer.
 
-A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines in the console and as a quote in chat channels. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
+A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
 
-Put the recorded roadmap listing in a code block on chat channels to preserve its indentation. Split the listing only if the channel requires it, keeping line breaks and order.
+Keep the recorded roadmap listing's indentation, line breaks and order. Send news for topics in plain text.
 
 Use the [account limits readout](read-tools.md#account-limits) for limits replies.
 
-<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson, so it is set apart the same way as the warning: between `----` lines in the console and as a quote in chat channels, one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**, then put bold labels on their own lines, each followed by one or two short plain lines: **Verdict** (new lesson, update of the named lesson, or contradiction with the named lesson, quoting both), **What we learned**, **What changes**, **Why keep it**. Talk to a person about what was learned, not like a diff. The owner's yes files it; anything else leaves it out.
+<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson. Set it apart like the warning, with one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**. Put each label on its own line and follow it with one or two short lines. Use **Verdict** for a new lesson, an update of the named lesson or a contradiction quoting both lessons. Then use **What we learned**, **What changes** and **Why keep it**. Use plain words. The owner's yes files it.
 
 <a id="waiting-gate"></a>When you stop and wait for the owner (a decision, a test bed, anything only the owner can do), set the waiting gate apart like the warning. Head it **⏸️ STOPPED - WAITING FOR YOU**, followed in the same gate by one plain line naming exactly what is needed. Never use it while work continues. The Guardian's profile may reword the waiting heading. Keep the gate and its place.
 

@@ -2994,7 +2994,7 @@ def test_removed_settings_field_is_refused_without_changing_the_installation(lif
     path.write_text(json.dumps(json.loads(valid) | {"channels": [row]}), encoding="utf-8")
     before = tree(lifecycle.home / ".legion")
     result = lifecycle.invoke(*command, code=1)
-    assert "personalisation.json: unexpected setting" in result.stderr
+    assert "personalisation.json: channels is no longer used. Fix: Delete it from this file." in result.stderr
     assert "Traceback" not in result.stderr
     assert tree(lifecycle.home / ".legion") == before
     path.write_bytes(valid)

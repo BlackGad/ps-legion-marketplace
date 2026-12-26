@@ -43,7 +43,7 @@ def load(home: Path) -> PersonalisationSettings:
 
 
 def load_unchecked(home: Path) -> PersonalisationSettings:
-    # Save validates the complete remaining settings.
+    # Check the shape without resolving account and worker references.
     return _load(home, references=False)
 
 

@@ -46,6 +46,7 @@ DESCRIPTOR_PROBLEM = finding(
     "Legion could not load its tool descriptors",
     "Replace this Legion installation with a clean copy from a trusted release and restart the session",
 )
+RETIRED_CHANNELS = finding("personalisation.json: channels is no longer used", "Delete it from this file")
 
 
 class _DuplicateKeyError(ValueError):
@@ -95,6 +96,8 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
     schema = f"the bundled {file.removesuffix('.json')}.schema.json"
     fix = f"Set this field to a value allowed by {schema}"
     if kind == "extra_forbidden":
+        if file == "personalisation.json" and location == ("channels",):
+            return RETIRED_CHANNELS
         # The extra key can be a misplaced secret too.
         location = location[:-1]
         message = "unexpected setting"

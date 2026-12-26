@@ -63,7 +63,11 @@ class TopicPost:
     def current(self, reader: Reader, repository: Path | None, counts: ReceiptCounts, topics: list[SavedTopic], *, failures: list[FailedMessage] | None = None) -> Filters:
         return Filters(
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
-            texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
+            texts=[
+                FilterText(id=item.text_id, text=item.topic.what_to_send, channel_kind=item.channel.binding.kind if item.channel.binding else None)
+                for item in topics
+                if item.text_id is not None and item.topic.what_to_send is not None
+            ],
             failures=failures,
             **counts,
         )

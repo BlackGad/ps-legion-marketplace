@@ -844,7 +844,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
     communication = read("legion-personalisation/references/communication.md")
     for rule in (
         "Read the Guardian's profile with the notes, before the first acknowledgement.",
-        "Every owner-facing message follows it on the console and every channel.",
+        "Follow the profile in the console, in replies to Inbox letters and in news for topics.",
         "Never show the profile path to the owner.",
         "In an ordinary chat, use the notes.",
         "exactly one question per message",

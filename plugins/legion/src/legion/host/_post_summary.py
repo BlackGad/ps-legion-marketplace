@@ -59,7 +59,8 @@ def topic_summary(topic_post: TopicPost, reader: Reader, repository: Path | None
             lines.append("Topics for news of this repository. Pass it as `repo` on both calls.")
         for item in current.texts[:TOPIC_LINES]:
             shown = item.text if len(item.text) <= TEXT_LIMIT else item.text[: TEXT_LIMIT - 1] + "…"
-            lines.append(f"- {item.id} · {json.dumps(shown, ensure_ascii=False)}")
+            kind = f" ({item.channel_kind})" if item.channel_kind else ""
+            lines.append(f"- {item.id}{kind} · {json.dumps(shown, ensure_ascii=False)}")
         if len(current.texts) > TOPIC_LINES or any(len(item.text) > TEXT_LIMIT for item in current.texts):
             lines.append(f"Preview of {len(current.texts)} texts. Read all of `inbox` topics before deciding that none fits.")
         else:
@@ -76,7 +77,8 @@ def topic_summary(topic_post: TopicPost, reader: Reader, repository: Path | None
 
 def preview(letter: Envelope, reader: Reader) -> str:
     source = letter.source.guardian if letter.source else f"channel {letter.source_channel} · {letter.source_name}"
-    line = f"- {letter.letter_id} · {source} · {letter.first_line}"
+    kind = f" · legion-{letter.source_kind}" if letter.source_kind else ""
+    line = f"- {letter.letter_id} · {source}{kind} · {letter.first_line}"
     if letter.topic_name:
         line += f" · topic {json.dumps(short_name(letter.topic_name), ensure_ascii=False)}"
     if letter.authority == "order":
