@@ -518,7 +518,7 @@ def places() -> dict[str, tuple[str, str, str]]:
     empty = [item.name for item in ACCOUNTS if not item.left]
     return {
         "guardians": ("Guardians", ", ".join(Memory.load().guardians) or "none yet", quiet),
-        "channels": ("Channels", ", ".join(post.State.load().pairs) or "none yet, connect Telegram here", quiet),
+        "channels": ("Channels", ", ".join(post.State.load().pairs) or "none yet, connect a channel here", quiet),
         "limits": ("Limits", f"{', '.join(empty)} is empty" if empty else "all accounts have room", attention if empty else quiet),
         "status": ("Status", "everything is running", quiet),
         "inbox": ("Inbox", f"{len(post.State.load().open_letters())} open", quiet),
@@ -759,13 +759,6 @@ def inbox_list(as_json, no_color, width) -> None:
     data = inbox_data(post.State.load())
     look.print_view(data, lambda columns: inbox_view(data, columns), as_json, no_color, width)
 
-
-@legion.group("channel")
-def channel_commands() -> None:
-    """Show demo channels."""
-
-
-channel_commands.add_command(post.status, "list")
 
 
 @legion.command()

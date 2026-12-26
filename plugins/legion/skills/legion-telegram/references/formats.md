@@ -1,7 +1,10 @@
-# Formats
+# Writing to Telegram
 
-Use the tone and format in the [Guardian's profile](../../legion-personalisation/SKILL.md#owner-communication). Default each independently. When the profile leaves the tone unspecified, use a brief businesslike tone. When it leaves the format unspecified, use `markdown`. A format the profile names stays as named. Say what happened and the actual outcome. For pending work, say what happens next. If the profile names an unsupported format such as HTML, explain and obtain a supported choice before sending.
+Follow the Guardian profile’s tone and keep the wording suited to a chat.
 
-When using `markdown`, use short paragraphs, bullets or bold labels where they help the owner scan the update. Escape literal reserved characters outside code with a backslash: `` _ * [ ] ( ) ~ ` > # + - = | { } . ! \ ``. Escape backslash and backtick inside code, and backslash and closing parenthesis in a link URL. If the message is hard to escape, simplify the markup and keep the chosen format. Example JSON text: `"Connection test\\."`.
-
-Keep each formatted chunk independently valid and within Telegram's 4096-character message limit. Keep test text short.
+- The bot tries Telegram MarkdownV2 first. Write plain text or use correct MarkdownV2 for a reply. For literal characters outside code, escape the characters in `` _ * [ ] ( ) ~ ` > # + - = | { } . ! \ `` with a backslash. In code, escape backslash and backtick. In a link URL, escape backslash and the closing parenthesis. A name with underscores can also go inside backticks. If Telegram rejects the markup, the bot retries the same text as plain text, backslashes included. Valid markup in a plain-looking message can consume characters such as underscores and asterisks.
+- Each piece can hold up to 4,096 UTF-16 units. The bot tries a paragraph break first, then a line break or a space. Keep formatting within a piece, or send long content as a file.
+- Files follow the text as separate messages without captions. JPEG, PNG and WebP up to 10 MB go as pictures. Parts marked as voice go as voice for Ogg, MP3 or M4A. Other files go as documents, including pictures or voice that Telegram rejected in their first form. A file over 50 MB fails the whole delivery before any text or file goes out. Post reports that the entry exceeds the channel’s size limit.
+- The owner can send files up to 20 MB. Each item in an album becomes a letter. Telegram edits, stickers, locations and polls get a refusal. The owner can send the content as a new supported message.
+- Use `inbox_write` with `action: react` and one emoji. Telegram only accepts some, such as 👍 👌 🔥 👀 ✍️ 🫡. If the delivery reports an unsupported emoji, pick another or reply in words.
+- If Post says a message may have arrived, ask the owner before you send it again.

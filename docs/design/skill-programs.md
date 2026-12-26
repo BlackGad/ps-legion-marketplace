@@ -2,7 +2,7 @@
 
 This document says how the code of a channel runs, how it talks to Legion and how a skill for a channel or a tool brings its own Python packages.
 
-**Built.** Post runs channels from skills as programs. A channel can declare Python packages. Legion asks before installing them during the first pairing and runs the channel in its own environment. It prepares changed package lists for connected channels as they start. [Telegram](telegram.md) uses the program contract in tests.
+**Built.** Post runs channels from skills as programs. A channel can declare Python packages. Legion asks before installing them during the first pairing and runs the channel in its own environment. It prepares changed package lists for connected channels as they start.
 
 **Not built.** Package declarations, approval and private Python environments for tools.
 
@@ -45,7 +45,7 @@ A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `prog
 
 The program imports nothing from Legion or from another skill. Without `dependencies` it runs with Legion's Python and can use the libraries that are installed there, such as `httpx`, `pydantic` and `truststore`. With `dependencies` it has only its own packages, so it also names `httpx` if it needs it.
 
-The program inherits only `SYSTEMROOT`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` when set. Running the folder as a program gives `__main__.py` no package for relative imports. To use them, add the folder's parent to `sys.path` and import the folder as a package, as Telegram does.
+The program inherits only `SYSTEMROOT`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` when set. Running the folder as a program gives `__main__.py` no package for relative imports. To use them, add the folder's parent to `sys.path` and import the folder as a package.
 
 The version starts with a digit. `uv` checks the version and chooses the packages that each pin needs, so those extra versions can differ between computers.
 

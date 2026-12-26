@@ -413,7 +413,7 @@ New session / Which account should River use? ───────────�
 
 ### The danger box
 
-**Built** for session, Guardian, duty, topic and channel deletion, a new key, the switch to simple mode and orders. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the Guardian box are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
+**Built** for session, Guardian, duty, topic and channel deletion, a new key, the switch to simple mode and orders. The session box shows the title, short ID, Guardian and last activity. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -455,7 +455,7 @@ New session / Which account should River use? ───────────�
 ```
 
 - One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item, a duty, a letter or all finished letters, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
-- The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
+- The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - A box taller than the window scrolls with Up and Down.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -626,7 +626,7 @@ JSON holds data only. Files, logs and chat text have the same words and lines wi
 
 ### Connecting a channel
 
-**Built.** With no installed Post channel program the page starts at the ID and capabilities for an own program. A skill channel needs a system safe. The example shows the planned first provider.
+**Built.** With no installed Post channel program the page starts at the ID and capabilities for an own program. A skill channel needs a system safe.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 

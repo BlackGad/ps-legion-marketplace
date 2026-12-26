@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel program. Their named secrets rest in the system’s safe. Owner messages through [channels](channels.md) use their existing path.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. Installed skills can supply a channel program. Their named secrets rest in the system’s safe.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -256,7 +256,7 @@ A channel from a skill gives the provider’s time. If it is ahead of Post, Post
 
 **Built.** How a tool is woken lives in its skill. Post asks the skill to signal the window. See [Something arrived](tool-roles.md#something-arrived).
 
-Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name. A [channel listener](channels.md#queue-and-wake) asks only for the window that received the message.
+Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name.
 
 **Built.** Post records the sending session with each Guardian letter.
 
@@ -555,7 +555,7 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 ### A channel from a skill
 
-**The general code knows no provider.** Everything that belongs to one, such as Telegram, is in its skill `legion-<kind>`: the texts of its pages, its calls, its limits and its program. Legion finds the installed skills and offers each kind under "Connect a channel". Another provider needs a new skill and no change in Post, in `legion` or in its pages. [Telegram](telegram.md) is the first one.
+**The general code knows no provider.** Everything that belongs to one is in its skill `legion-<kind>`: the texts of its pages, its calls, its limits and its program. Legion finds the installed skills and offers each kind under "Connect a channel". Another provider needs a new skill and no change in Post, in `legion` or in its pages.
 
 | The skill brings | Where | Post and `legion` do |
 | --- | --- | --- |
@@ -569,10 +569,10 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 ```json
 {
-  "id": "telegram",
+  "id": "beacon",
   "program": "channel",
-  "name": "Telegram",
-  "description": "A bot of yours. You talk to Legion from your phone",
+  "name": "Beacon",
+  "description": "Talk to Legion from another device",
   "capabilities": {
     "toLegion": ["text", "files", "menu"],
     "fromLegion": ["text", "files", "emojis"],
@@ -596,7 +596,7 @@ If a new channel needs a package environment, Legion shows a scrollable package 
 
 At the end the program names the account and its address, and the person and place on the other side. With both modes, Legion sends the initial mode after confirmation. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** The program returns the code for Legion to check. If a step fails, the owner sees the reason and can try again.
 
-This is the way for a provider that gives a token, such as [Telegram](telegram.md):
+This is the way for a provider that gives a token.
 
 ```mermaid
 sequenceDiagram
@@ -934,7 +934,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The owner response lists each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |

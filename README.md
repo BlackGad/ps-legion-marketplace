@@ -70,7 +70,7 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Telegram is the first channel and others are coming; just say "use Telegram" and the overseer walks you through it. You can even talk instead of type: send a voice message and Legion learns to understand it, and on request answers back in a voice of its own, all on your own machine.
+Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Connect Telegram from **Channels** in Legion and choose a topic for the Guardian you want to talk to. The Guardian can transcribe voice messages on your machine and send an audio reply when you ask.
 
 ### Lessons that carry over
 

@@ -86,7 +86,7 @@ interactive session then do not apply. See
 | A session-start hook | Both | No | An overseer can attach by calling `overseer({})`. A member follows the staged brief. |
 | A turn-end hook | Overseer | No | The overseer uses foreground waits. |
 | Reopen a saved session | Both | No | A fresh session takes over with the brief. |
-| Session name, Inbox wake, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
+| Session name and Inbox wake | Overseer | No | The overseer reads letters in Inbox. The tool cannot name the session or wake it. |
 | Container or SSH placement | Member | No | The member runs on this machine. |
 
 A quick test: if the tool fails any "Yes" row for a role and you have no
@@ -213,8 +213,8 @@ sequenceDiagram
 ```
 
 The skill's [start script](tool-roles.md#a-window-opens) orders the owner's words,
-the channel arguments, the prompt and any arguments the tool needs.
-Regular windows get `start overseer`. Pairing windows get `finish channel pairing`.
+the prompt and any arguments the tool needs.
+Windows get `start overseer`.
 Legion prepends any `LAUNCH_OVERRIDES` and waits on the process. The receipt
 and Guardian registration last until it exits, and an update stops it.
 
@@ -309,10 +309,10 @@ logins on two subscriptions.
 | SSH worker | No | Yes, on the systems the skill lists |
 
 An account can lead a Guardian from the launcher when it runs on this
-machine and its tool's overseer section declares `start`. Channel owners also need a local account. A
+machine and its tool's overseer section declares `start`. A
 Foundry account is a local account that reaches models through the
 owner's Azure Foundry deployments, paid per use; it has its own sign-in
-check and no channels.
+check.
 
 **Signing in.** The owner signs in, in their own terminal, where the
 account runs. Legion prints the sign-in command: on this machine it
@@ -366,7 +366,6 @@ catalog, accounts and profiles, install and plugin lifecycle, dispatch and
 runs in every placement, deadlines and process cleanup, startup context,
 turn-end reminders and repository rules.
 
-**In each channel skill:** one reference per tool it supports.
 
 Not built: neutral worker and bootstrap code. The SSH worker protocol, its
 deploy step and the install bootstraps list the supported tools by name. A
@@ -571,9 +570,7 @@ if __name__ == "__main__":
         sys.exit("expected a start or wake call")
     OverseerOptions.model_validate(request["options"])
     thread = str(uuid4())
-    channel = request["channel"]
-    separator = [channel["separator"]] if channel["separator"] else []
-    args = [*request["arguments"], *channel["arguments"], *separator, "--session-id", thread, "--prompt", request["prompt"]]
+    args = [*request["arguments"], "--session-id", thread, "--prompt", request["prompt"]]
     print(json.dumps({"args": args, "thread": thread}))
 ```
 
@@ -594,9 +591,6 @@ if __name__ == "__main__":
   when the tool reports its ID at startup.
 - [ ] **Naming** *(optional)*. Use `name` in the script where the tool accepts it.
 - [ ] **Wake for letters** *(optional)*. Declare `wake` in the overseer section when the skill can signal a launched chat. Supply the chat ID in the start reply or through a startup hook with `hooks.threadEvidence`. Follow the [wake contract](tool-roles.md#something-arrived) and check it in the real tool.
-- [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
-  supported channel skill, following the
-  [channel reference format](channels.md). Without it: console only.
 - [ ] **Tests.** Role in the skill descriptor; a launch gets a receipt
   and `LEGION_LAUNCH_ID`; dispatch refuses the tool as a member. See
   [Tests](#tests).
@@ -682,8 +676,7 @@ if __name__ == "__main__":
   reopen, a real report write, and selection refusing the account as an
   overseer. See [Tests](#tests).
 
-Leave out the overseer section, turn end, thread evidence, naming, inbox and
-channels.
+Leave out the overseer section, turn end, thread evidence, naming and Inbox wake.
 
 ### Build and verify
 
@@ -901,6 +894,4 @@ shipped catalog and wheel.
 - How each supported tool does it: [Claude Code](claude-code.md),
   [Codex](codex.md) and [Copilot CLI](copilot-cli.md).
 - [The member boundary](members.md) for what a member may reach.
-- [Channels and Guardian messages](channels.md) for channel references per
-  tool.
 - [Commands and answers](commands.md) for the shell bridge.

@@ -54,7 +54,7 @@ Keep completed steps intact when an operation is interrupted. Test how an incomp
 
 If a watch ends early or a member may need help, check whether the process is live and read its output before intervening. Resume by the recorded session ID in the original account and worktree when supported. If an account limit requires a switch, hand an allowed account the task, saved changes, and remaining checks in a fresh run. [lb-recover-member] [lb-resume-member]
 
-Use responsive waits when channels are connected. Blocking terminal dialogs leave incoming channel messages unanswered. Send one question at a time in the console and on connected channels, accept the answer where it arrives, and confirm it on the other channels. Escape Telegram messages for the selected format and pass it explicitly on every send. [lb-keep-owner-reachable] [lb-format-replies]
+Keep waits responsive. Check Inbox between waits and answer owner letters there. Use plain text when telling topics that may be on different channels. [lb-keep-owner-reachable] [lb-format-replies]
 
 ## Terms
 
