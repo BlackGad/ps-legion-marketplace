@@ -45,6 +45,7 @@ h2 button { font-weight:inherit }
 .milestone-line li:not(:last-child)::after { content:""; position:absolute; left:6px; right:0; top:7px; height:2px; background:var(--line); pointer-events:none }
 .milestone-line li.past::after { background:var(--done) }
 .milestone-line :is(b, span) { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding-right:8px }
+.milestone-line span { white-space:normal; overflow-wrap:anywhere }
 .milestone-line button { border-radius:4px; padding-top:16px }
 .milestone-line li:not(:has(button)) { cursor:default; padding-top:16px }
 .milestone-line b { color:var(--muted) }

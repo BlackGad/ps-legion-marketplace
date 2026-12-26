@@ -177,6 +177,12 @@ class WidgetPage:
         for piece in self.view.pieces:
             if isinstance(piece, BoxGrid):
                 columns = grid_columns(piece, content, width)
+                if len(columns) == 1 and box.timeline and box in columns[0]:
+                    ids = [row.id for row in self._rows()]
+                    row = _move(ids, self.row, step)
+                    if row != self.row or step > 0:
+                        self.row = row
+                        return
                 for index, column in enumerate(columns):
                     if box in column and 0 <= index + step < len(columns):
                         choices = columns[index + step]
@@ -252,6 +258,8 @@ class WidgetPage:
         elif self.focus == "box" and (box := self._box()) and box.target:
             self._choose(box.target)
         elif self._details() is not None:
+            if (row := self._row()) and row.detail is None:
+                self._focus_box(self.box)
             self.opened = True
             self.panel_offset = 0
             self.notice = ""

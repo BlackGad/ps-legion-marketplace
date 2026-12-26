@@ -15,7 +15,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
-from legion.reports._dashboard_roadmap import backlog_box, roadmap_boxes
+from legion.reports._dashboard_roadmap import project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Work,
@@ -221,10 +221,10 @@ def _focus(cells: WorkCells, group: Group) -> View:
         details = data.project
         right = []
         if details and details.id == group.id:
-            goal, milestone = roadmap_boxes(details)
-            top.append(BoxGrid([[goal]]))
-            left.append(backlog_box(group, details))
-            right.append(milestone)
+            display = project_display(group, details)
+            top.append(BoxGrid([[display.goal]]))
+            left.append(display.backlog)
+            right.append(display.milestone)
         else:
             top.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(Cell(roadmap_status(data, group.id), role="muted"))])]]))
     else:

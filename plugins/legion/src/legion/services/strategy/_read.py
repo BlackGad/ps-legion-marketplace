@@ -302,8 +302,14 @@ class _Reader:
         return rows
 
 
+def open_goals(roadmap: GoalList) -> list[Goal]:
+    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
+    goal = in_work(goals)
+    return sorted(goals, key=lambda item: item is not goal)
+
+
 def done_milestones(repo: Path, roadmap: GoalList, problems: list[str]) -> list[str]:
-    goal = in_work(roadmap.goals)
+    goal = next(iter(open_goals(roadmap)), None)
     if not goal:
         return []
     # History keeps the parent title, without its ID.

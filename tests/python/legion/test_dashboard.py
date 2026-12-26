@@ -134,7 +134,7 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     goal = shop / f".legion/state/goals/{GOAL}"
     milestone = goal / f"milestones/{MILESTONE}"
     write_json(goal / "goal.json", item(GOAL, "Open the spring shop", "active", description="Customers order online from March."))
-    write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, description="Customers can pay by card."))
+    write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, description="Customers can pay by card.", waitingOn="Bank approval"))
     write_tasks(
         milestone,
         GOAL,
@@ -142,6 +142,7 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
         [
             ("1", "Card form", "active", None),
             ("2", "Receipts", "planned", None),
+            ("11", "Old checkout", "dropped", None),
             ("3", "Prices", "done", None),
             ("4", "Refunds", "waiting", "Approval"),
             *((str(n), f"Planned {n}", "planned", None) for n in range(5, 11)),
@@ -149,6 +150,13 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     )
     description = "The page where a customer enters a card. " * 4 + "The end of the description."
     write_json(milestone / "tasks/1.json", item("1", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description=description))
+    other = "20260601-100200-a001"
+    other_goal = shop / f".legion/state/goals/{other}"
+    write_json(other_goal / "goal.json", item(other, "Second goal", "planned"))
+    pickup = "20260601-100200-b001"
+    other_milestone = other_goal / f"milestones/{pickup}"
+    write_json(other_milestone / "milestone.json", item(pickup, "Pickup", "planned", goalId=other))
+    write_tasks(other_milestone, other, pickup, [("1", "Pickup desk", "planned", None)])
     write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", item("20260501-100200-c001", "Gift cards", "open", origin="owner", reason="later"))
     write_json(shop / ".legion/state/backlog/20260501-100200-c002.json", item("20260501-100200-c002", "Coupons", "planned", origin="owner", reason="next"))
     place.run("form-2", "stone", shop, None, state="failed", task_key=f"{MILESTONE}/1")
@@ -169,10 +177,11 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "Customers order online from March." in text
     assert "Customers can pay by card." in text
     assert "1 of 10" in text
+    assert "waiting · 1 of 10" in text
     assert re.search(r"1 task +done", text)
     assert re.search(r"Refunds +waiting", text)
     assert text.count("4 more") == 2
-    for hidden in ("Prices", "Planned 7", "Backlog item 4"):
+    for hidden in ("Prices", "Planned 7", "Backlog item 4", "Old checkout"):
         assert hidden not in text
     assert "The page where a customer enters a card." in text
     assert "The end of the description." not in text
@@ -193,8 +202,11 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "7 open items" in panels["Backlog"]
     assert panels["Backlog"].index("Coupons") < panels["Backlog"].index("Gift cards")
     assert re.search(r"^Goal +0 of 1 milestones done$", panels["Goal"], re.MULTILINE)
+    assert re.search(r"\n\nSecond goal +planned\n  Pickup +planned\n    1 Pickup desk +planned", panels["Goal"])
     assert description in " ".join(panels["Current milestone"].split())
     assert "3 Prices" in panels["Current milestone"]
+    assert "11 Old checkout" in panels["Current milestone"]
+    assert "Bank approval" in panels["Current milestone"]
     assert "10 Planned 10" in panels["Current milestone"]
     details = reading.data.project
     assert details is not None
@@ -241,8 +253,11 @@ def test_dashboard_html_keeps_work_titles_bright_inside_borders(tmp_path: Path, 
 def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)
-    write_tasks(tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Prices", "done", None)])
-    page = DashboardPage(report(place), color=False, interval=30)
+    milestone = tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(milestone, GOAL, MILESTONE, [("1", "Prices", "done", None), ("2", "Card form", "active", None)])
+    later = "20260601-100200-b001"
+    write_json(tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{later}/milestone.json", item(later, "Shipping", "planned", goalId=GOAL))
+    page = DashboardPage(report(place), color=False, interval=0.1)
     with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -262,6 +277,12 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\r")
                 see("┃ Goal")
                 pipe.send_text("\x1b")
+                see("❯ Goal")
+                pipe.send_text("\x1b[C")
+                see("❯ Payment")
+                pipe.send_text("\x1b[C\r")
+                see("┃ Shipping")
+                pipe.send_text("\x1b\x1b[D\x1b[D")
                 see("❯ Goal")
                 pipe.send_text("\x1b[B\r")
                 see("adds the form.")
@@ -285,6 +306,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("Goal · Open the spring shop")
                 see("1 Prices")
                 pipe.send_text("\x1b")
+                see("❯ Current milestone")
+                pipe.send_text("\x1b[C")
                 see("❯1 task")
                 pipe.send_text("\x1b[D")
                 see("❯■ Build the card form")
@@ -292,6 +315,11 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("❯⬡ Check the login fix")
                 pipe.send_text("\x1b[C")
                 see("❯1 task")
+                pipe.send_text("\x1b[B\r")
+                see("┃ Milestone")
+                see("2 Card form")
+                write_tasks(milestone, GOAL, MILESTONE, [("2", "Card form", "done", None)])
+                see("2 of 2")
             finally:
                 pipe.send_text("\x03")
 
@@ -313,11 +341,12 @@ def test_taken_letter_names_the_guardian(place: DashboardHome) -> None:
     assert letters[0].reason == "Taken by River, last active yesterday"
 
 
-@pytest.mark.parametrize("closed", [False, True])
-def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, closed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("status", "closed"), [("active", False), ("paused", True), ("planned", True)])
+def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str, closed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     shop = tmp_path / "shop"
     source = report(drawn_home(tmp_path), project=shop)
+    write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Open the spring shop", status))
     history = shop / ".legion/state/history"
     history.mkdir(exist_ok=True)
     (history / "goals-2026.md").write_text(
@@ -647,15 +676,18 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
         visiting.result()
 
 
-@pytest.mark.parametrize("goal", ["", "Open the shop"])
-def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: str) -> None:
+@pytest.mark.parametrize(("goal", "backlog"), [("", "No open items"), ("Open the shop", "No open items"), ("", "Not known")])
+def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: str, backlog: str) -> None:
     shop = place.project("shop", goal)
+    if backlog == "Not known":
+        write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", {})
     text = drawn(report(place, project=shop))
     assert "No work" in text
     assert "No letters need you" in text
-    assert "No open items" in text
+    assert re.search(r"Backlog[^\n]*\n[^\n]*" + backlog, text)
     assert "Goal" in text
     assert "Current milestone" in text
+    assert "0 of 0 milestones done" not in text
     assert re.search(r"│ None +│", text)
     assert (goal in text) if goal else "None planned" in text
 
