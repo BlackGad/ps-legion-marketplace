@@ -23,6 +23,7 @@ from prompt_toolkit.layout import (
     FormattedTextControl,
     HSplit,
     Layout,
+    ScrollOffsets,
     Window,
 )
 from prompt_toolkit.layout.dimension import Dimension
@@ -53,6 +54,8 @@ class Page[T]:
         self.view = view
         self.groups = groups
         self.color = color
+        # The lines of the current row below its first one.
+        self.lines_below = 0
 
     def choose(
         self,
@@ -115,6 +118,8 @@ class Page[T]:
             control,
             height=Dimension(min=1, preferred=1),
             get_vertical_scroll=lambda window: 0 if at == order[0] else window.vertical_scroll,
+            # Keep the whole current row in sight.
+            scroll_offsets=ScrollOffsets(bottom=lambda: self.lines_below),
             always_hide_cursor=True,
             wrap_lines=False,
         )
@@ -205,10 +210,14 @@ class Page[T]:
                 if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
                     fragments.append(("", "\n"))
                 current = action.id == at
+                lines = label.split("\n")
                 if current:
                     fragments.append(("[SetCursorPosition]", ""))
+                    if action.help:
+                        lines += self._render(View([Lines([Cell(action.help, role="side")])]), width - 2).split("\n")
+                    self.lines_below = len(lines) - 1
                 background = surface if current else ""
-                for line, value in enumerate(label.split("\n")):
+                for line, value in enumerate(lines):
                     start = pointer if current and line == 0 else [("", "  ")]
                     cells = [*start, *ANSI(value).__pt_formatted_text__()]
                     fragments.extend((f"{background} {style}", text) for style, text, *_ in cells)

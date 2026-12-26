@@ -14,13 +14,14 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
 from typing import IO
+from unittest.mock import Mock
 
 import psutil
 import pytest
 import test_repository
 import test_tools_index
 from app_fakes import make_link
-from cli_runner import run
+from cli_runner import run, terminal
 from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
@@ -33,6 +34,8 @@ from launch_fakes import (
     seed_guardian,
 )
 from legion.cli import main
+from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._options_page import OptionsPage
 from legion.reports._limits_view import limits_view
 from legion.console import Renderer
 from legion.core import (
@@ -49,10 +52,16 @@ from legion.core._home import (
 )
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
-from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
+from legion.core._settings_models import (
+    Agent,
+    PersonalisationSettings,
+    ToolDescriptor,
+    resolve_worker,
+)
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
+from legion.host._post_client import PostClient
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
@@ -1191,12 +1200,14 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
 
 
 @pytest.mark.parametrize(
-    ("member", "overseer", "damaged_schemas", "member_args", "overseer_args"),
+    ("member", "overseer", "keys", "damaged_schemas", "member_args", "overseer_args"),
     [
-        ({}, {}, False, [], []),
-        ({"format": "compact"}, {"compact": True}, False, ["--compact"], ["--compact"]),
-        ({"format": "removed"}, {"compact": "removed", "old_option": True}, False, [], []),
-        ({"format": "compact"}, {"compact": True}, True, [], []),
+        ({}, {}, "", False, [], []),
+        ({"format": "compact"}, {"compact": True}, "", False, ["--compact"], ["--compact"]),
+        ({"format": "removed"}, {"compact": "removed", "old_option": True}, "", False, [], []),
+        ({"format": "compact"}, {"compact": True}, "", True, [], []),
+        # On the Options page: turn the switch, go down to the choice, open it, take the value below, leave.
+        ({}, {}, "\r\x1b[B\r\x1b[B\r\x1b", False, ["--compact"], ["--compact"]),
     ],
 )
 def test_fixture_plans_use_saved_role_options(
@@ -1206,6 +1217,7 @@ def test_fixture_plans_use_saved_role_options(
     monkeypatch: pytest.MonkeyPatch,
     member: dict[str, object],
     overseer: dict[str, object],
+    keys: str,
     damaged_schemas: bool,
     member_args: list[str],
     overseer_args: list[str],
@@ -1219,6 +1231,10 @@ def test_fixture_plans_use_saved_role_options(
     sample = sample.model_copy(update={"command": str(program)})
     write_settings(tmp_path, sample)
     test_tools_index.edit_json(settings_path(tmp_path), "tool_options", {"member": {sample.tool: member}, "overseer": {sample.tool: overseer}})
+    if keys:
+        with terminal(monkeypatch, keys, rows=40):
+            letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
+            OptionsPage(tmp_path, _validate.load_descriptors(ToolDescriptor, "tool.json"), letters, color=False).show()
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, sample)

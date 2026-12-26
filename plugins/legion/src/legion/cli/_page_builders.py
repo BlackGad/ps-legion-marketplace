@@ -94,10 +94,13 @@ def _open_inbox(stores: Stores, color: bool) -> None:
 def _open_options(home: Path, color: bool) -> None:
     from legion.cli._finished_letters_option import FinishedLettersOption
     from legion.cli._options_page import OptionsPage
+    from legion.core._settings_models import ToolDescriptor
+    from legion.core._validate import load_descriptors
     from legion.host._post_client import PostClient, post_http
 
     with post_http(30) as http:
-        OptionsPage([FinishedLettersOption(home, PostClient(http, home), color=color)], color=color).show()
+        letters = FinishedLettersOption(home, PostClient(http, home), color=color)
+        OptionsPage(home, load_descriptors(ToolDescriptor, "tool.json"), letters, color=color).show()
 
 
 def _guardian_names(report: GuardiansReport) -> Cell:
