@@ -1,6 +1,6 @@
 # Letters, inboxes and the Post store.
 
-from legion.services.post._clean_text import short_name
+from legion.services.post._clean_text import one_line, short_name
 from legion.services.post._envelope import (
     LETTER_ID,
     Envelope,
@@ -78,6 +78,7 @@ __all__ = [
     "read_plugin_format",
     "Reader",
     "REVISION_PATTERN",
+    "one_line",
     "short_name",
     "STORE_FORMAT",
     "store_recovery",

@@ -1,0 +1,176 @@
+import asyncio
+import logging
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from functools import partial
+
+from legion.host._channel_pipe import ChannelPipe, reported_error
+from legion.host._program_data import channel_view, entry_view
+from legion.host._skill_inbox import SkillInbox
+from legion.services.post.channels import Channel, ChannelMailbox, Channels, Delivery, Entry, KeyRefusedError, Kind, Queue, ReportAction, Result, SkillLibrary, SkillStorage, problem
+from legion.services.post.letters import BLOCK_BYTES, PostError, Work
+
+
+type MenuAnswer = Callable[[str, str | None, str | None, ReportAction], None]
+
+
+@dataclass(frozen=True)
+class EntryCall:
+    data: dict[str, object]
+    paths: list[dict[str, str]] = field(default_factory=list)
+
+
+@dataclass(eq=False)
+class SkillRunner:
+    channels: Channels
+    mailbox: ChannelMailbox
+    queue: Queue
+    delivery: Delivery
+    channel: str
+    library: SkillLibrary
+    storage: SkillStorage
+    answer: MenuAnswer
+    work: Work
+    change: Callable[[str], asyncio.Event]
+    state: str = field(default="Connecting", init=False)
+    task: asyncio.Task[None] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.task = asyncio.create_task(self.run())
+
+    def healthy(self) -> None:
+        self.warning = ""
+        self.delay = 1
+        self.state = ""
+
+    async def run(self) -> None:
+        self.delay = 1
+        self.warning = ""
+        while True:
+            secrets: dict[str, str] = {}
+            try:
+                await self.work(partial(self.delivery.interrupted, self.channel))
+                channel = await self.work(partial(self.channels.configuration, self.channel))
+                assert channel.binding
+                kinds = await self.work(self.library.kinds)
+                kind = kinds.get(channel.binding.kind)
+                if kind is None:
+                    self.state = "Install the channel skill"
+                    await asyncio.sleep(2)
+                    continue
+                config = await self.work(partial(self.channels.update_capabilities, self.channel, kind.capabilities))
+                if config.mode not in kind.capabilities.modes:
+                    self.state = "Choose a supported mode"
+                    await asyncio.sleep(2)
+                    continue
+                secrets = await asyncio.to_thread(self.storage.read, channel.binding.reference)
+                await self.connect(kind, secrets, config)
+            except Exception as error:
+                state = problem(error, secrets.values())
+                if self.warning != state:
+                    logging.getLogger("legion.post").warning("Channel %s: %s", self.channel, type(error).__name__)
+                    self.warning = state
+                self.state = state
+                if isinstance(error, KeyRefusedError) or (isinstance(error, PostError) and error.code == "missing"):
+                    return
+            await asyncio.sleep(self.delay)
+            self.delay = min(60, self.delay * 2)
+
+    async def connect(self, kind: Kind, secrets: Mapping[str, str], config: Channel) -> None:
+        folder = await self.work(partial(self.storage.folder, self.channel))
+        inbox = SkillInbox(self.mailbox, config, folder)
+        lost: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
+
+        async def receive(name: str, data: object, paths: object) -> object:
+            if name == "problem" and isinstance(data, dict):
+                if not lost.done():
+                    lost.set_result(reported_error(data))
+                return None
+            if name == "channel":
+                self.healthy()
+                return await self.work(partial(channel_view, self.channels, self.mailbox.topics, self.channel))
+            if name != "letter":
+                raise PostError("Unknown channel call")
+            receipt = await self.work(partial(inbox.bring, data, paths, secrets.values()))
+            self.healthy()
+            if receipt.action and isinstance(data, dict):
+                self.answer(self.channel, data.get("topic"), receipt.epoch, receipt.action)
+            return receipt.model_dump(mode="json", exclude={"action", "epoch"}, exclude_none=True)
+
+        pipe = await ChannelPipe.start(self.library.program(kind), receive)
+        try:
+            opened = await pipe.call("open", {"secrets": dict(secrets), "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)
+            if opened is not None:
+                raise ConnectionError
+            self.state = ""
+            await self.serve(pipe, lost, secrets)
+        finally:
+            await pipe.close()
+            await self.work(partial(self.delivery.interrupted, self.channel))
+
+    async def serve(self, pipe: ChannelPipe, lost: asyncio.Future[Exception], secrets: Mapping[str, str]) -> None:
+        sending: dict[str | None, asyncio.Task[None]] = {}
+        try:
+            while True:
+                # Subscribe before reading so a write during the scan wakes us too.
+                change = self.change(self.channel)
+                entries = await self.work(partial(self.queue.ready, self.channel))
+                for entry in entries:
+                    if entry.topic not in sending:
+                        sending[entry.topic] = asyncio.create_task(self.send(pipe, entry, secrets))
+                wake = asyncio.create_task(change.wait())
+                try:
+                    done, _ = await asyncio.wait([wake, lost, pipe.reading, *sending.values()], return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    wake.cancel()
+                    await asyncio.gather(wake, return_exceptions=True)
+                if lost in done:
+                    raise lost.result()
+                if pipe.reading in done:
+                    raise ConnectionError
+                for task in done - {wake}:
+                    task.result()
+                sending = {topic: task for topic, task in sending.items() if task not in done}
+        except Exception:
+            # Allow deliveries already in flight to report how far they got.
+            if sending:
+                await asyncio.wait(sending.values(), timeout=60)
+            raise
+        finally:
+            for task in sending.values():
+                task.cancel()
+            await asyncio.gather(*sending.values(), return_exceptions=True)
+
+    async def send(self, pipe: ChannelPipe, entry: Entry, secrets: Mapping[str, str]) -> None:
+        sender = self.delivery
+        with ExitStack() as files:
+            try:
+                call = await self.work(partial(self.prepare, entry, files))
+                if entry.kind == "message":
+                    await self.work(partial(sender.hand_over, self.channel, entry.id))
+            except PostError:
+                await self.work(partial(sender.record, self.channel, entry.id, Result(status="retry")))
+                return
+            result = Result.model_validate(await pipe.call("entry", call.data, paths=call.paths, seconds=120))
+        if any(secret in value for value in [*result.message_ids, result.topic_id or "", result.reason or ""] for secret in secrets.values()):
+            raise ConnectionError
+        await self.work(partial(sender.record, self.channel, entry.id, result))
+        if result.status != "retry":
+            self.healthy()
+
+    def prepare(self, entry: Entry, files: ExitStack) -> EntryCall:
+        if entry.kind != "message":
+            return EntryCall(entry_view(entry))
+        pack = self.delivery.pack(self.channel, entry.id, hand_over=False)
+        paths = []
+        for index, item in enumerate(pack.manifest.parts):
+            attachment = pack.open_part(index, item)
+            stream = files.enter_context(attachment.stream)
+            try:
+                for _ in item.checked_chunks(iter(partial(stream.read, BLOCK_BYTES), b"")):
+                    pass
+            except OSError:
+                raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
+            paths.append({"id": item.part_id, "path": str(attachment.path)})
+        return EntryCall(entry_view(entry, pack.manifest), paths)

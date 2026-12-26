@@ -147,7 +147,7 @@ class PackFiles:
         try:
             if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
                 raise OSError
-            return Attachment(part, path.open("rb"))
+            return Attachment(part, path.open("rb"), path)
         except OSError:
             raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
 

@@ -19,6 +19,11 @@ class ProgramMessage(PostData):
     manifest: Manifest
 
 
+class SkillMessage(ProgramMessage):
+    writer: str
+    place: str
+
+
 class NewProgram(PostData):
     id: channels.ChannelId
     name: str | None = None
@@ -40,3 +45,27 @@ class TestMessage(PostData):
 
     topic: str | None  # None is the part outside the topics.
     mode: channels.Mode  # The mode that the owner saw. In simple mode that part is the whole channel.
+
+
+def channel_view(configs: channels.Channels, topics: channels.Topics, channel: str) -> dict[str, object]:
+    config = configs.configuration(channel)
+    menu = {"menu": [item.model_dump(mode="json") for item in config.shown_menu]} if config.has_menu else {}
+    return {
+        **menu,
+        "id": config.id,
+        "mode": config.mode,
+        "capabilities": config.capabilities.model_dump(mode="json", by_alias=True),
+        "topics": [{"id": topic.id, "name": topic.name} for topic in topics.saved_topics(channel)],
+    }
+
+
+def entry_view(item: channels.Entry, manifest: Manifest | None = None) -> dict[str, object]:
+    view = item.model_dump(mode="json", exclude={"command", "result", "failure", "sender_session", "at"}, exclude_none=True)
+    if item.command is not None:
+        view.update(item.command.model_dump(mode="json", exclude={"kind", "topic"}, exclude_none=True), command=item.command.kind)
+    if manifest is not None:
+        view.update(
+            text=manifest.text,
+            files=[{"id": part.part_id, "name": part.display_name, "type": part.type, "size": part.size, **({"voice": True} if part.voice else {})} for part in manifest.parts],
+        )
+    return view

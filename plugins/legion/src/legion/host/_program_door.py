@@ -14,13 +14,12 @@ from legion.host._post_file import PostFile, stream_file
 from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_post_data
 from legion.host._post_zip import PostZip
-from legion.host._program_data import ProgramMessage
+from legion.host._program_data import ProgramMessage, channel_view, entry_view
 from legion.host._program_events import ProgramEvents
 from legion.services.post.channels import (
     ChannelMailbox,
     Channels,
     Delivery,
-    Entry,
     OutsideMessage,
     OutsideReceipt,
     ProgramGrant,
@@ -74,18 +73,7 @@ class ProgramDoor:
     async def state(self, request: Request) -> dict[str, object]:
         channel = self.grant(request).channel
 
-        def wanted() -> dict[str, object]:
-            config = self.channels.configuration(channel)
-            menu = {"menu": config.shown_menu} if config.has_menu else {}
-            return {
-                **menu,
-                "id": config.id,
-                "mode": config.mode,
-                "capabilities": config.capabilities,
-                "topics": [{"id": topic.id, "name": topic.name} for topic in self.topics.saved_topics(channel)],
-            }
-
-        return await self.work(wanted)
+        return await self.work(partial(channel_view, self.channels, self.topics, channel))
 
     async def bring(self, request: Request) -> OutsideReceipt:
         grant = self.grant(request)
@@ -118,14 +106,8 @@ class ProgramDoor:
         def data() -> dict[str, object]:
             item = self.queue.entry(channel, entry, required=True)
             assert item is not None
-            view = entry_view(item)
-            if item.kind == "message":
-                manifest = self.delivery.manifest(channel, entry)
-                view.update(
-                    text=manifest.text,
-                    files=[{"id": part.part_id, "name": part.display_name, "type": part.type, "size": part.size, **({"voice": True} if part.voice else {})} for part in manifest.parts],
-                )
-            return view
+            manifest = self.delivery.manifest(channel, entry) if item.kind == "message" else None
+            return entry_view(item, manifest)
 
         return await self.work(data)
 
@@ -162,13 +144,6 @@ class ProgramDoor:
                 await change.wait()
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
-
-
-def entry_view(item: Entry) -> dict[str, object]:
-    view = item.model_dump(exclude={"command", "result", "failure", "sender_session", "at"}, exclude_none=True)
-    if item.command is not None:
-        view.update(item.command.model_dump(exclude={"kind", "topic"}, exclude_none=True), command=item.command.kind)
-    return view
 
 
 def log_refusal(status: int) -> None:

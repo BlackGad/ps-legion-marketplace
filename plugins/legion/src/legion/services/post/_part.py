@@ -1,5 +1,6 @@
 import hashlib
 import re
+from pathlib import Path
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Annotated, BinaryIO
@@ -51,3 +52,4 @@ class Part(BaseModel):
 class Attachment:
     part: Part
     stream: BinaryIO
+    path: Path

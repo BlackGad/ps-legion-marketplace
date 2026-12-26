@@ -28,7 +28,7 @@ from legion.services.post.letters import (
     Reader,
     Upload,
 )
-from legion.services.post.skill import Command
+from legion.services.post.channels import Command
 from post_fixtures import (
     TEST_BINDING,
     dropped_messages,
