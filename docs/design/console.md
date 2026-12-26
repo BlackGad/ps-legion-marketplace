@@ -19,7 +19,7 @@ flowchart LR
     T --> C["Command text"]
     T --> P["Interactive page"]
     V -.-> H["HTML renderer · Not built"]
-    U["Data changes · Not built"] -.-> R
+    U["Timer, F5 or a fix · Not built"] -.-> R
 ```
 
 | Form | Who reads it | How to get it |
@@ -43,7 +43,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 - A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
-**Not built.** An open [dashboard](dashboard.md#staying-fresh) reads its report again and again. When the data changed, it makes a new view and draws the whole view again. The console and HTML renderers each draw that view from scratch.
+**Not built.** One part of the engine [reads a report again, compares and draws](dashboard.md#staying-fresh). When a shown value changed, it draws the whole view again and keeps the pointer on its row. A page only chooses the trigger: a timer on the dashboard, and `F5`, Refresh or a finished fix on Status. The console and HTML renderers each draw the view from scratch.
 
 ## The pieces
 
@@ -185,7 +185,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
+| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes), and the page reads again. **Not built.** `F5` or Refresh [reads it again](#how-a-view-becomes-output) |
 | Dashboard | **Not built.** [What is being worked on](dashboard.md), by Guardian or by project | `V` switches the view. Enter goes to the project |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |

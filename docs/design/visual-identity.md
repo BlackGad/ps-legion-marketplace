@@ -192,7 +192,7 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here. The [dashboard](dashboard.md) shows them.
+**Built.** Status is mechanical data about Legion: whether it is healthy on this computer. Runs, goals and the backlog are logical work and do not belong here. The [dashboard](dashboard.md) shows them.
 
 ```text
 Status / 2 problems ───────────────────────────────────────────────────
@@ -227,6 +227,7 @@ Workers ────────────────────────
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
+- After a fix the page reads again. **Not built.** `F5` does the same, and so does a small side action Refresh above Back. The page has [no timer](dashboard.md#staying-fresh).
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
 
 ### Dashboard
