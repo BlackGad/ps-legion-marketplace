@@ -65,7 +65,7 @@ class History:
         return db.execute(
             """SELECT entries.*, outgoing_packs.digest, letters.letter_id FROM entries
                LEFT JOIN outgoing_packs ON outgoing_packs.id = entries.pack
-               LEFT JOIN letters ON letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
+               LEFT JOIN letters ON entries.kind = 'reaction' AND letters.source_channel = entries.channel AND letters.message_id = entries.reacts_to
                WHERE entries.guardian = ? AND entries.settled IS NOT NULL AND entries.outcome = 'failed' AND entries.superseded IS NULL
                ORDER BY entries.settled DESC, entries.rowid DESC LIMIT 5""",
             [guardian],
@@ -117,6 +117,7 @@ class History:
                 purpose=row["purpose"],
                 text_id=row["text_id"],
                 message_id=row["message_id"],
+                reacts_to=row["reacts_to"],
                 epoch=row["epoch"],
                 needs_text=bool(row["needs_text"]),
                 needs_files=bool(row["needs_files"]),

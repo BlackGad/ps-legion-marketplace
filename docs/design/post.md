@@ -732,6 +732,12 @@ The event stream sends each entry ID as a JSON string in an SSE `data` field. Po
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
 
+A reply has the same `kind` as news. Only the reply names the message it answers in `message`, using the program's own ID from the incoming letter. A program can use it to put the reply in the right thread. Sending a failed reply again keeps that ID.
+
+```json
+{ "id": "e42", "kind": "message", "topic": "t7", "message": "m812", "text": "Yes", "files": [] }
+```
+
 #### Files for a program
 
 The text of a message is JSON and names its files:

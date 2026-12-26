@@ -282,7 +282,7 @@ class Entry(PostData):
     sender_session: str | None = None
     kind: Literal["message", "command", "reaction"]
     command: Command | None = None
-    message: str | None = None  # The program's own ID of the message that gets the emoji.
+    message: str | None = None  # The program's own ID of the message that gets the reply or emoji.
     emoji: str | None = None
     result: Result | None = None
     failure: str | None = None

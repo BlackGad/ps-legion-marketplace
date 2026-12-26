@@ -100,6 +100,7 @@ class TopicPost:
             topics = self.topics.refresh(db, addresses)
             counts = self.history.counts(db, reader.guardian)
             route = None
+            reacts_to = None
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
                 current = self.current(reader, repository, counts, reachable)
@@ -109,6 +110,7 @@ class TopicPost:
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
             else:
                 original = held_letter(db, reader, message.reply_to)
+                reacts_to = original["message_id"]
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
@@ -140,6 +142,7 @@ class TopicPost:
                             purpose=None if is_reply else item.topic.purpose,
                             text_id=None if is_reply else item.text_id,
                             message_id=message.id,
+                            reacts_to=reacts_to,
                             epoch=item.epoch,
                             needs_text=bool(manifest.text),
                             needs_files=bool(manifest.parts),

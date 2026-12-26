@@ -210,12 +210,14 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
 
         submit(post, _RIVER, "message")
         [message] = [entry for entry in post.queue.pending("chat") if entry.kind == "message"]
+        assert message.message is None
         post.delivery.record("chat", message.id, Result(status="retry", retry_at=clock.now + 10))
         retry = post.queue.entry("chat", message.id)
         assert retry is not None
         assert retry.result == Result(status="retry", retry_at=clock.now + 10)
         assert submit(post, _RIVER, "reply", reply_to=receipt.letter_id).status == "accepted"
         [reply] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
+        assert reply.message == incoming.id
         post.delivery.record("chat", reply.id, Result(status="unconfirmed"))
         post.queue.send_test("chat", "main", "topics")
         [test] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
@@ -237,6 +239,8 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         assert answer.result is None
         filters = post.topic_post.filters(_RIVER, None)
         assert filters.earlier_failed == filters.earlier_unconfirmed == 1
+        assert filters.failures
+        assert filters.failures[0].preview == f"Emoji 🎉 on letter {receipt.letter_id}"
         with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
             saved = {entry: (kind, outcome, superseded) for entry, kind, outcome, superseded in db.execute("SELECT id, kind, outcome, superseded FROM entries")}
         assert saved[command.id] == ("command", "done", None)
@@ -246,6 +250,29 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         assert saved[reply.id] == ("reply", "unconfirmed", None)
         assert saved[test.id] == ("test", "arrived", None)
         assert saved[answer.id] == ("answer", "pending", None)
+
+
+def test_resending_a_failed_reply_keeps_the_channel_message(tmp_path: Path) -> None:
+    clock = Clock()
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "chat")
+        set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        channel = TestChannel(post, "chat")
+        channel.establish_topics()
+        incoming = OutsideMessage(id="question", topic="main", writer="owner", place="paired", written_at=clock.now)
+        receipt = channel.bring(incoming)
+        assert receipt.letter_id is not None
+        post.letters.take(_RIVER, receipt.letter_id)
+        submit(post, _RIVER, "answer", reply_to=receipt.letter_id)
+        [reply] = post.queue.ready("chat")
+        post.delivery.record("chat", reply.id, Result(status="failed", reason="unavailable"))
+        failures = post.topic_post.filters(_RIVER, None).failures
+        assert failures
+        assert [failure.preview for failure in failures] == ["Work"]
+        post.history.resend("chat", reply.id)
+        [resent] = post.queue.ready("chat")
+        assert resent.id != reply.id
+        assert resent.message == incoming.id
 
 
 def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_path: Path) -> None:
