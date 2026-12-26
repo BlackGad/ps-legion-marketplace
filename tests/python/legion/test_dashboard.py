@@ -53,7 +53,12 @@ from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._report import ReportError
 from legion.services.dashboard._models import Dashboard, DashboardProject
-from legion.services.post.letters import InboxListing, InboxReason, Mailbox, PostError
+from legion.services.post.letters import (
+    InboxListing,
+    InboxReason,
+    Mailbox,
+    PostError,
+)
 from legion.services.sessions._reads import Reads
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
@@ -214,7 +219,7 @@ def test_live_dashboard_panel_covers_the_board_and_right_reaches_the_goal(tmp_pa
                 pipe.send_text("\x1b")
                 see("❯ Now")
                 pipe.send_text("\x1b[C")
-                see("❯ ■ Build the card form")
+                see("❯■ Build the card form")
                 before = current()
                 assert next(line.index("Build the card form") for line in board if "Build the card form" in line) == next(
                     line.index("Build the card form") for line in before if "Build the card form" in line
@@ -226,15 +231,15 @@ def test_live_dashboard_panel_covers_the_board_and_right_reaches_the_goal(tmp_pa
                 edge = next(line.index("┃") for line in opened if "┃" in line)
                 assert [line[:edge].replace("❯", " ").rstrip() for line in before[:-2]] == [line[:edge].rstrip() for line in opened[:-2]]
                 pipe.send_text("\x1b")
-                see("❯ ■ Build the card form")
+                see("❯■ Build the card form")
                 pipe.send_text("\x1b[C\r")
                 see("milestones done")
                 pipe.send_text("\x1b")
-                see("❯ 1 Prices")
+                see("❯1 Prices")
                 pipe.send_text("\x1b[D")
-                see("❯ ■ Build the card form")
+                see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
-                see("❯ ⬡ Check the login fix")
+                see("❯⬡ Check the login fix")
                 pipe.send_text("\x1b[C\x1b[B")
                 see("❯ Next milestones")
             finally:
@@ -332,7 +337,7 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
                 see("Given to codex-a")
                 see("會議🐈??")
                 pipe.send_text("\x1b")
-                see("❯ ■")
+                see("❯■")
                 pipe.send_text("\x1b")
                 see("❯ All work")
             finally:
@@ -462,7 +467,7 @@ def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place
                 pipe.send_text("\x1b[B\r")
                 see("❯ Now")
                 pipe.send_text("\x1b[C" + "\x1b[B" * 9)
-                see("❯ ■ Long board entry 04")
+                see("❯■ Long board entry 04")
                 assert "Long board entry 13" not in "\n".join(current())
                 failing.set()
                 see("Read failed.")

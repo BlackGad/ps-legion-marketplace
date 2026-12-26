@@ -3,11 +3,21 @@ from datetime import datetime, timedelta
 
 from pydantic import JsonValue
 
-from legion.console import Cell, Facts, Lines, View
+from legion.console import (
+    Cell,
+    Facts,
+    Lines,
+    View,
+)
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
-from legion.services.dashboard._models import Dashboard, DashboardConversation, DashboardProject, DashboardRun
+from legion.services.dashboard._models import (
+    Dashboard,
+    DashboardConversation,
+    DashboardProject,
+    DashboardRun,
+)
 from legion.services.dispatch._run_state import UNDER_WORK
 from legion.services.dispatch._wait import elapsed_minutes
 from legion.services.sessions._session import activity_text

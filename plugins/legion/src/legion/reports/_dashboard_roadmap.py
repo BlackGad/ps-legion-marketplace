@@ -1,6 +1,11 @@
 from datetime import date
 
-from legion.console import Cell, Lines, ListPiece, View
+from legion.console import (
+    Cell,
+    Lines,
+    ListPiece,
+    View,
+)
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
 from legion.core._strategy_models import Goal, Milestone

@@ -2,17 +2,38 @@ from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from legion.console import Cell, Lines, ListPiece, Piece, Problem, View
+from legion.console import (
+    Cell,
+    Lines,
+    ListPiece,
+    Piece,
+    Problem,
+    View,
+)
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
 from legion.reports._dashboard_roadmap import backlog_box, roadmap_boxes
-from legion.reports._dashboard_work import NO_PROJECT, Work, WorkCells, count, heading, roadmap_status
+from legion.reports._dashboard_work import (
+    NO_PROJECT,
+    Work,
+    WorkCells,
+    count,
+    heading,
+    roadmap_status,
+)
 from legion.reports._inbox_view import count_text
 from legion.reports._name_cells import activity_cell
-from legion.services.dashboard._models import Dashboard, DashboardGuardian, DashboardLetter, DashboardProblem, DashboardProject, DashboardRun
+from legion.services.dashboard._models import (
+    Dashboard,
+    DashboardGuardian,
+    DashboardLetter,
+    DashboardProblem,
+    DashboardProject,
+    DashboardRun,
+)
 from legion.services.dispatch._run_state import UNDER_WORK
 from legion.services.sessions._session import activity_text
 

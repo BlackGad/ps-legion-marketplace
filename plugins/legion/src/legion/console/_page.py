@@ -40,7 +40,12 @@ from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
-from legion.console._page_keys import PageKeys, caption, page_renderer, run_page
+from legion.console._page_keys import (
+    PageKeys,
+    caption,
+    page_renderer,
+    run_page,
+)
 from legion.console._page_reload import PageReload, start_read
 from legion.console._section import Section
 from legion.console._view import View

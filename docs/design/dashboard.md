@@ -33,19 +33,19 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
   shop           2 │ ╭─ shop ───────────────────── 1 letter ─╮  ╭─ blog ───────────────────────────────╮
   blog           2 │ │ Open the spring shop › Payment        │  │ Release 2 › Notes                    │
   garden         1 │ │                                       │  │                                      │
-                   │ │   ■ Build the card form        12 min │  │   ■ Check the links           failed │
+                   │ │ ■ Build the card form          12 min │  │ ■ Check the links             failed │
   Guardians        │ │   Customers cannot pay by card. This… │  │   Customers need it.                 │
   Stone          2 │ │   River · ● codex-a                   │  │   Stone · ● codex-a                  │
   River          3 │ │                                       │  │                                      │
-  Moss           1 │ │   ⬡ Check the login fix         4 min │  │   • Write the release not… 9 min ago │
+  Moss           1 │ │ ⬡ Check the login fix           4 min │  │ • Write the release notes  9 min ago │
   Fern             │ │   Confirms that the login fix can be… │  │   Stone · ● claude-a                 │
                    │ │   River · ● claude-a                  │  ╰──────────────────────────────────────╯
                    │ ╰───────────────────────────────────────╯
                    │                                            ╭─ No project ─────────────────────────╮
-                   │ ╭─ garden ──────────────────────────────╮  │   ■ Compare three hosts   not closed │
+                   │ ╭─ garden ──────────────────────────────╮  │ ■ Compare three hosts     not closed │
                    │ │ Water plan › Sensors                  │  │   The owner chooses a host this wee… │
                    │ │                                       │  │   River · ● codex-a                  │
-                   │ │   • Water sensors        14 hours ago │  ╰──────────────────────────────────────╯
+                   │ │ • Water sensors          14 hours ago │  ╰──────────────────────────────────────╯
                    │ │   Moss · ● claude-a                   │
                    │ ╰───────────────────────────────────────╯
                    │
@@ -61,21 +61,21 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
                    │ Open the spring shop › Payment
   All work       6 │
                    │ ╭─ ❯ Now ───────────────────────────────── 2 ─╮  ╭─ Payment ───────────── 1 of 3 ─╮
-  Projects         │ │   ■ Build the card form      Running 12 min │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+  Projects         │ │ ■ Build the card form        Running 12 min │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
   shop           2 │ │   Customers cannot pay by card. This adds … │  │                                │
-  blog           2 │ │   River · ● codex-a                         │  │   1 Prices                done │
-  garden         1 │ │                                             │  │   2 Card form           active │
-                   │ │   ⬡ Check the login fix   In progress 4 min │  │   3 Receipts           planned │
+  blog           2 │ │   River · ● codex-a                         │  │ 1 Prices                  done │
+  garden         1 │ │                                             │  │ 2 Card form             active │
+                   │ │ ⬡ Check the login fix     In progress 4 min │  │ 3 Receipts             planned │
   Guardians        │ │   Confirms that the login fix can be merge… │  ╰────────────────────────────────╯
   Stone          2 │ │   River · ● claude-a                        │
   River          3 │ ╰─────────────────────────────────────────────╯  ╭─ Next milestones ────────── 2 ─╮
-  Moss           1 │                                                  │   Shipping             planned │
-  Fern             │ ╭─ Inbox ───────────────────────────────── 1 ─╮  │   Spring look          planned │
-                   │ │   • Letter in shop                needs you │  ╰────────────────────────────────╯
+  Moss           1 │                                                  │ Shipping               planned │
+  Fern             │ ╭─ Inbox ───────────────────────────────── 1 ─╮  │ Spring look            planned │
+                   │ │ • Letter in shop                  needs you │  ╰────────────────────────────────╯
                    │ ╰─────────────────────────────────────────────╯
                    │                                                  ╭─ Backlog ────────────────── 2 ─╮
-                   │                                                  │   Second language              │
-                   │                                                  │   Gift cards                   │
+                   │                                                  │ Second language                │
+                   │                                                  │ Gift cards                     │
                    │                                                  ╰────────────────────────────────╯
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓←→] Move  [Enter] Open  [Esc] Back
@@ -88,17 +88,17 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
                    │ Open the spring shop › Payment            ┃ Open the spring shop
   All work       6 │                                           ┃
                    │ ╭─ Now ───────────────────────────────────┃ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Projects         │ │   ■ Build the card form      Running 12 ┃
+  Projects         │ │ ■ Build the card form        Running 12 ┃
   shop           2 │ │   Customers cannot pay by card. This add┃ ◉  Payment                       1 of 3
   blog           2 │ │   River · ● codex-a                     ┃ │  1 Prices                        done
   garden         1 │ │                                         ┃ │  2 Card form                   active
-                   │ │   ⬡ Check the login fix   In progress 4 ┃ │  3 Receipts                   planned
+                   │ │ ⬡ Check the login fix     In progress 4 ┃ │  3 Receipts                   planned
   Guardians        │ │   Confirms that the login fix can be mer┃ │
   Stone          2 │ │   River · ● claude-a                    ┃ ○  Shipping                        next
   River          3 │ ╰─────────────────────────────────────────┃ │
   Moss           1 │                                           ┃ ○  Spring look                    later
   Fern             │ ╭─ Inbox ─────────────────────────────────┃
-                   │ │   • Letter in shop                needs ┃
+                   │ │ • Letter in shop                  needs ┃
                    │ ╰─────────────────────────────────────────┃
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓] Move  [Esc] Close
