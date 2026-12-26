@@ -6,7 +6,8 @@
   "signinArgs": ["login", "--device-auth"], "loginFiles": {"ready": "auth.json"},
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
-  "roles": ["overseer", "member"],
+  "overseer": {"options": "overseer.options.json", "capabilities": ["start", "wake"]},
+  "member": {"script": "member.py", "options": "member.options.json", "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]},
   "overseerArgs": [],
   "inboxQueueArgs": ["queue", "--thread", "{session}", "--message", "{pointer}"],
   "identityEnvironment": {
@@ -42,8 +43,6 @@
     "turnEnd": ["hook_event_name", "Stop"]
   },
   "install": {
-    "container": true,
-    "sshSystems": ["windows", "linux", "macos"],
     "check": ["codex", "--version"], "hint": "irm https://chatgpt.com/codex/install.ps1 | iex",
     "windows": {
       "wingetId": "OpenAI.Codex", "portableCommand": "codex.exe",

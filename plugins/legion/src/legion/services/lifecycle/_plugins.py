@@ -408,7 +408,7 @@ def _marketplace_origin(entry: CatalogTool, folder: Path, item: dict[str, object
         return None
     ref = details.get("ref") or item.get("ref") or source_ref
     if not ref and entry.id in packaged_skills():
-        read_ref = getattr(load_skill(entry.id, "plan.py"), "marketplace_ref", None)
+        read_ref = getattr(load_skill(entry.id, "account.py"), "marketplace_ref", None)
         if read_ref:
             with suppress(OSError, ValueError, TypeError, KeyError):
                 ref = read_ref(folder, marketplace)

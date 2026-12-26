@@ -11,7 +11,7 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | Overseer | Open a window, continue a chat, show a name, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
-**Not built.** The [role sections](tool-roles.md#the-manifest) with `overseer.py` and `member.py`. Today the manifest and `plan.py` hold this.
+**Built.** The [role sections](tool-roles.md#the-manifest) and member start. **Not built.** The overseer start and wake calls.
 
 ## A window
 
@@ -92,7 +92,7 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 
 ## Options
 
-**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing. The [rules for members](members.md) and the rights of its login still apply. A window uses the owner's own Claude Code settings.
+**Built.** The member options are empty. **Not built.** Options for opening a window. The [rules for members](members.md) and the rights of its login still apply. A window uses the owner's own Claude Code settings.
 
 ## In the desktop app
 

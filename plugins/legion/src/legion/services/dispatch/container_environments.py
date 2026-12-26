@@ -439,7 +439,7 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
             except _security.SecurityError:
                 engine = None
     image_status = "unavailable" if engine is None else "not built"
-    labels = {tool.id: load_limits(tool.id, "LABEL").LABEL for tool in load_descriptors(ToolDescriptor, "tool.json") if tool.install.container}
+    labels = {tool.id: load_limits(tool.id, "LABEL").LABEL for tool in load_descriptors(ToolDescriptor, "tool.json") if tool.member and "container" in tool.member.capabilities}
     lines = [
         f"Source: {path}",
         *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in labels.items()),

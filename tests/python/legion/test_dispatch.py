@@ -696,7 +696,7 @@ def test_mcp_cancelled_admission_can_be_retried_with_the_same_id(dispatch: Dispa
         "(temp / 'planner-started').touch()\n"
         "while (temp / 'hold-plan').exists():\n"
         "    time.sleep(0.01)\n"
-        "print(json.dumps(dict(args=[], stdin='brief', fallback=request['report'])))\n",
+        "print(json.dumps(dict(args=[], stdin='brief', fallback='report')))\n",
         encoding="utf-8",
     )
     barrier = dispatch.temp / "hold-plan"
@@ -833,13 +833,13 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert "intent" not in request, "planner received the dispatch intent"\n'
+        'assert set(request) == {"call", "run", "model", "resume", "options"}\n'
+        'assert request["call"] == "start" and request["options"] == {}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'
-        'if Path(request["worktree"]).name != "repo" or Path(request["brief"]).name != "brief.md": raise SystemExit("planner did not receive the member paths")\n'
-        'if Path(request["run"]) != Path(request["brief"]).parent: raise SystemExit("planner did not receive the run folder")\n'
-        f'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback=request["report"], session={SESSION!r}), ensure_ascii=False).encode("utf-8"))\n',
+        'assert Path(request["run"]).is_absolute()\n'
+        f'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback="report", session={SESSION!r}), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("FIXTURE_PARENT_ONLY", "private")
@@ -856,12 +856,14 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         ("copilot", {"session": 13}),
         ("claude", {"session": SESSION}),
         ("codex", {"session": None}),
+        ("codex", {"fallback": "/old/report.md.last.md"}),
     ],
 )
-def test_admission_validates_the_plan_session(dispatch: DispatchBench, tmp_path: Path, tool: str, fields: dict[str, object]) -> None:
+def test_admission_validates_the_member_reply(dispatch: DispatchBench, tmp_path: Path, tool: str, fields: dict[str, object]) -> None:
     plan = tmp_path / "session-plan.py"
+    answer = {"args": [], "stdin": "none", "fallback": "report"} | fields
     plan.write_text(
-        f'import json, sys\nprint(json.dumps(dict(args=[], stdin="none", fallback=json.load(sys.stdin)["report"], **{fields!r})))\n',
+        f"import json\nprint(json.dumps({answer!r}))\n",
         encoding="utf-8",
     )
     result = dispatch.call("session-plan", tool=tool, server=dispatch.fake_server("planner", str(plan)))
@@ -1722,7 +1724,7 @@ def test_second_dispatch_for_same_task_is_refused_through_mcp(dispatch: Dispatch
 @pytest.mark.parametrize("resume", [None, "earlier"])
 def test_a_tool_without_the_member_role_is_refused_before_any_preparation(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, resume: str | None) -> None:
     get_tool = _admit.get_tool
-    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["overseer"]}))
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"member": None}))
     with pytest.raises(DispatchError, match=re.escape("Tool claude cannot run as a member. Choose a member account.")):
         dispatch.admit("fresh", resume=resume)
     assert _journal.get(dispatch.home, "fresh") is None
@@ -1732,10 +1734,10 @@ def test_a_tool_without_the_member_role_is_refused_before_any_preparation(dispat
 
 def test_a_member_only_tool_runs_and_its_repeat_receipt_ignores_the_role(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     get_tool = _admit.get_tool
-    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["member"]}))
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"overseer": None}))
     assert not dispatch.admit("only").skip
     assert dispatch.wait("only").returncode == 0
-    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["overseer"]}))
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"member": None}))
     assert dispatch.admit("only").skip
 
 
@@ -2232,7 +2234,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
 
         def load_before_evidence_changes(home: Path) -> PersonalisationSettings:
             settings = load(home)
-            data["install"]["sshSystems"] = ["windows"]
+            data["member"]["capabilities"] = ["container", "ssh-windows"]
             descriptor.write_text(json.dumps(data), encoding="utf-8")
             return settings
 
@@ -2497,7 +2499,7 @@ def test_resume_refuses_a_plan_without_the_recorded_session_argument(dispatch: D
     assert dispatch.wait("first").returncode == 0
     plan = dispatch.temp / "rival-plan.py"
     plan.write_text(
-        'import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps(dict(args=["--resume", "rival"], stdin="brief", fallback=request["report"] + ".last", session=request["resume"])))\n',
+        'import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps(dict(args=["--resume", "rival"], stdin="brief", fallback="last", session=request["resume"])))\n',
         encoding="utf-8",
     )
     result = dispatch.call("second", resume="first", server=dispatch.fake_server("planner", str(plan)))

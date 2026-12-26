@@ -16,6 +16,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     ModelWrapValidatorHandler,
     PrivateAttr,
     RootModel,
@@ -293,6 +294,7 @@ class PersonalisationSettings(SettingsModel):
     channels: list[Channel]
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
+    tool_options: dict[Literal["overseer", "member"], dict[Name, dict[str, JsonValue]]] | None = Field(None, alias="tool_options")
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
     finished_letter_days: int = Field(DEFAULT_FINISHED_LETTER_DAYS, alias="finished_letter_days", ge=1, le=MAX_FINISHED_LETTER_DAYS, description="Days that finished letters can be read.")
 
@@ -555,8 +557,17 @@ class InstallRecipe(ToolModel):
 
 class Install(InstallRecipe):
     hint: str
-    container: bool = False
-    ssh_systems: UniqueItems[list[WorkerSystem]] = Field(default_factory=list)
+
+
+class OverseerRole(ToolModel):
+    options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
+    capabilities: UniqueItems[list[Literal["start", "wake"]]]
+
+
+class MemberRole(ToolModel):
+    script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")]
+    options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
+    capabilities: UniqueItems[list[Literal["container", "ssh-windows", "ssh-linux", "ssh-macos"]]]
 
 
 class OverseerNameArgs(ToolModel):
@@ -594,7 +605,8 @@ class ToolDescriptor(ToolModel):
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
     foundry: Optional[Foundry]
-    roles: Annotated[UniqueItems[list[Literal["overseer", "member"]]], Field(min_length=1, description="Roles the tool supports. The overseer role also needs overseerArgs.")]
+    overseer: OverseerRole | None = None
+    member: MemberRole | None = None
     overseer_args: list[str] = Field(default_factory=list)
     inbox_queue_args: list[str] = Field(default_factory=list)
     overseer_name_args: Optional[OverseerNameArgs] = None
@@ -618,9 +630,11 @@ class ToolDescriptor(ToolModel):
             return None
 
     @model_validator(mode="after")
-    def _overseer_needs_arguments(self) -> Self:
-        if "overseer" in self.roles and "overseer_args" not in self.model_fields_set:
-            raise ValueError("a tool with the overseer role needs overseerArgs")
+    def _check_tool_requirements(self) -> Self:
+        if self.overseer is None and self.member is None:
+            raise ValueError("a tool needs an overseer or member section")
+        if self.overseer and "start" in self.overseer.capabilities and "overseer_args" not in self.model_fields_set:
+            raise ValueError("the overseer start capability needs overseerArgs")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
@@ -630,7 +644,7 @@ class ToolDescriptor(ToolModel):
         return self.display_name or self.id
 
     def can_lead(self, placement: Placement) -> bool:
-        return placement == "local" and "overseer" in self.roles
+        return placement == "local" and self.overseer is not None and "start" in self.overseer.capabilities
 
     @property
     def presence_only(self) -> bool:

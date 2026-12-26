@@ -195,7 +195,7 @@ def plugin_copy(
     cache = folder.joinpath(*(names.get(part, part) for part in installed_root.split("/"))) if installed_root else None
     if cache is not None and (is_reparse(folder) or not owner_path_safe(cache, folder)):
         raise PluginError("installed plugin root contains a link")
-    plan = load_skill(tool.id, "plan.py") if not pin and tool.id in packaged_skills() else None
+    plan = load_skill(tool.id, "account.py") if not pin and tool.id in packaged_skills() else None
     discover = getattr(plan, "installed_manifests", None)
     candidates = discover(folder, cache, LEGION_PLUGIN, manifest_path) if discover else None
     if candidates is None:

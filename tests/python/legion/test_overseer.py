@@ -2182,10 +2182,7 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     fourth = skills / "legion-fourth"
     fixture = Path(__file__).resolve().parents[2] / "fixtures/tools/legion-fourth"
     shutil.copytree(fixture, fourth)
-    (fourth / "plan.py").write_text("INTERACTIVE_MODES = ()\nNONINTERACTIVE_MODES = set()\n", encoding="utf-8")
-    index = json.loads((_validate.PLUGIN_ROOT / "tools.json").read_bytes())
-    index["tools"].append({"id": "fourth"})
-    (plugin / "tools.json").write_text(json.dumps(index), encoding="utf-8")
+    (fourth / "account.py").write_text("INTERACTIVE_MODES = ()\nNONINTERACTIVE_MODES = set()\n", encoding="utf-8")
     extra = skills / "legion-fixture"
     extra.mkdir()
     literals = ["--channels", "second value", "", "2026-11-19", "semi;literal", "quote'value"]
@@ -2656,7 +2653,7 @@ def test_python_module_listener_needs_no_uv(home: Path, repo: Path) -> None:
 
 def member_only(monkeypatch: pytest.MonkeyPatch, *tools: str) -> None:
     real = _overseer_eligibility.get_tool
-    monkeypatch.setattr(_overseer_eligibility, "get_tool", lambda tool: real(tool).model_copy(update={"roles": ["member"]}) if tool in tools else real(tool))
+    monkeypatch.setattr(_overseer_eligibility, "get_tool", lambda tool: real(tool).model_copy(update={"overseer": None}) if tool in tools else real(tool))
 
 
 REFUSAL = "Tool codex cannot oversee this repository. Choose an overseer account."

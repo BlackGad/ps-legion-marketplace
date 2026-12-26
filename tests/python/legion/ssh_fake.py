@@ -113,7 +113,7 @@ def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, system
     shutil.copyfile(source / "tools.json", plugin / "tools.json")
     descriptor = plugin / "skills/legion-copilot/tool.json"
     data = json.loads(descriptor.read_bytes())
-    data["install"]["sshSystems"] = list(systems)
+    data["member"]["capabilities"] = ["container", *(f"ssh-{system}" for system in systems)]
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
 

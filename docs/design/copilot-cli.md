@@ -11,7 +11,7 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | Overseer | Open a window, continue a chat, show a name in a new session, be woken |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers, with version 1.0.125 or later. Continue a session. Install and update check the same version on this computer |
 
-**Not built.** The [role sections](tool-roles.md#the-manifest) with `overseer.py` and `member.py`. Today the manifest and `plan.py` hold this.
+**Built.** The [role sections](tool-roles.md#the-manifest) and member start. **Not built.** The overseer start and wake calls.
 
 ## A window
 
@@ -78,4 +78,4 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 ## Options
 
-**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing. `git push` from its shell is denied, and it reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.
+**Built.** The member options are empty. **Not built.** Options for opening a window. `git push` from its shell is denied, and it reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.

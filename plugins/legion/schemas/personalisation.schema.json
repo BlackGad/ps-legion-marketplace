@@ -139,6 +139,7 @@
       ],
       "type": "object"
     },
+    "JsonValue": {},
     "Provider": {
       "additionalProperties": false,
       "properties": {
@@ -234,6 +235,26 @@
     },
     "knowledgeEnabled": {
       "type": "boolean"
+    },
+    "tool_options": {
+      "additionalProperties": {
+        "patternProperties": {
+          "^[a-z][a-z0-9-]*$": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "propertyNames": {
+        "enum": [
+          "overseer",
+          "member"
+        ]
+      },
+      "type": "object"
     },
     "reread_hours": {
       "default": 2,

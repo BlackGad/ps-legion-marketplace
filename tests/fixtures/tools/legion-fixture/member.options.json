@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "format": {
+      "default": "plain",
+      "description": "How the sample client prints its answer.",
+      "enum": [
+        "plain",
+        "compact"
+      ],
+      "title": "Format",
+      "type": "string"
+    }
+  },
+  "title": "MemberOptions",
+  "type": "object"
+}

@@ -34,7 +34,7 @@ In a terminal, choosing **New session** with no registered accounts opens a page
 
 In tool descriptors, `displayName` is the full name shown to the owner. It defaults to the tool ID. `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 
-The `roles` field declares whether a tool supports `overseer`, `member` or both. [Tool role contract](docs/design/tools.md#roles)
+The `overseer` and `member` sections declare which roles a tool supports. [Tool role contract](docs/design/tools.md#roles)
 
 For the skill, descriptor and verification steps, see [Tools, roles and accounts](docs/design/tools.md).
 
@@ -218,6 +218,8 @@ Legion adds missing sections and creates repository personal notes in the Legion
 All scopes require the caller's Guardian session and a completed read of its current base. The launch can be for any repository. The `guardian` scope also requires the Guardian profile to exist. For `repo` or `team`, the session must also have read the place named by `repo`, which defaults to the working directory. Legion takes the repository guard and adds an activity entry only for a sealed place. The session's own save keeps the affected context read current if nothing else in that answer changed. Either member marker blocks the write. A refusal is an MCP error or CLI exit 1 with the reason in `error.message`. Legion gives native and shell calls for missing reads and gives a fix for unreadable context files.
 
 ### Dispatch and strategy
+
+Legion discovers tool roles and placement capabilities from the packaged skills. Member dispatch reads the account tool's saved `tool_options.member` choices when it starts or resumes a run. See [Tool roles and options](docs/design/tool-roles.md#options).
 
 Dispatch admission and close wait up to 5 seconds for the repository guard. Manual and automatic collection wait up to 60 seconds. Result transfer and cleanup leave the guard free for strategy writes. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`.
 

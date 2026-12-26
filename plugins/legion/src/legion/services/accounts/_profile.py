@@ -55,7 +55,7 @@ class Profile:
 
 
 def account_profile(home: Path, folder: Path, tool: ToolDescriptor, *, worker: bool = False) -> Profile | None:
-    recipe: tuple[str, str, str | None, str, Describe] | None = load_skill(tool.id, "plan.py", "PROFILE").PROFILE
+    recipe: tuple[str, str, str | None, str, Describe] | None = load_skill(tool.id, "account.py", "PROFILE").PROFILE
     if recipe is None:
         return None
     scope, name, encoding, read_error, describe = recipe

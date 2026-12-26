@@ -1,4 +1,4 @@
-# Plan scripts of the tool skills: request JSON in, argument list out.
+# Member start scripts of the tool skills: request JSON in, launch plan out.
 
 import json
 import os
@@ -15,13 +15,13 @@ from uuid import UUID
 import pytest
 from conftest import REPO
 
-from legion.services.lifecycle._catalog import load_catalog
+from legion.core._plugin import packaged_skills
 from legion.services.runs._entry import run_layout
 
 pytestmark = pytest.mark.integration
 
 SKILLS = REPO / "plugins/legion/skills"
-TOOLS = [tool.id for tool in load_catalog(REPO, "release").tools]
+TOOLS = list(packaged_skills(SKILLS.parent))
 SENTINEL = "LEGION_PLAN_PARENT_SENTINEL"
 
 
@@ -32,7 +32,7 @@ def refused_read(report: object) -> str:
 def run_plan(tool: str, request: object, raw: str | None = None) -> subprocess.CompletedProcess[str]:
     environment = {**os.environ, SENTINEL: "leaked"}
     return subprocess.run(
-        [sys.executable, "-I", str(SKILLS / f"legion-{tool}" / "plan.py")],
+        [sys.executable, "-I", str(SKILLS / f"legion-{tool}" / "member.py")],
         input=raw if raw is not None else json.dumps(request),
         check=False,
         capture_output=True,
@@ -45,9 +45,8 @@ def run_plan(tool: str, request: object, raw: str | None = None) -> subprocess.C
 
 def plan(tool: str, **overrides: str | None) -> dict[str, Any]:
     request = {
-        "brief": "/w/.legion/temp/brief.md",
-        "report": "/w/.legion/temp/report.md",
-        "worktree": "/w",
+        "call": "start",
+        "options": {},
         "run": "/w/.legion/temp",
         "model": None,
         "resume": None,
@@ -73,7 +72,7 @@ def test_claude_new_run():
     assert plan("claude") == {
         "args": ["-p", *CLAUDE_TAIL],
         "stdin": "brief",
-        "fallback": "/w/.legion/temp/report.md.stdout.md",
+        "fallback": "stdout",
     }
 
 
@@ -110,13 +109,13 @@ def test_codex_new_run():
             "exec",
             "--dangerously-bypass-approvals-and-sandbox",
             "-C",
-            "/w",
+            "/w/.legion/temp/repo",
             "-o",
-            "/w/.legion/temp/report.md.last.md",
+            "/w/.legion/temp/out/report.md.last.md",
             "-",
         ],
         "stdin": "brief",
-        "fallback": "/w/.legion/temp/report.md.last.md",
+        "fallback": "last",
     }
 
 
@@ -130,7 +129,7 @@ def test_codex_model_and_resume():
         "gpt-x",
         "--dangerously-bypass-approvals-and-sandbox",
         "-o",
-        "/w/.legion/temp/report.md.last.md",
+        "/w/.legion/temp/out/report.md.last.md",
         "s-1",
         "-",
     ]
@@ -140,7 +139,7 @@ def test_codex_model_and_resume():
 
 
 def test_copilot_new_run_and_resume():
-    words = "Read the staged brief at /w/.legion/temp/brief.md to the end and follow its task." + refused_read("/w/.legion/temp/report.md")
+    words = "Read the staged brief at /w/.legion/temp/brief.md to the end and follow its task." + refused_read("/w/.legion/temp/out/report.md")
     tail = ["-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", "--add-dir=/w/.legion/temp", "--disable-mcp-server", "legion"]
     fresh = plan("copilot")
     session = fresh["session"]
@@ -149,7 +148,7 @@ def test_copilot_new_run_and_resume():
     assert fresh == {
         "args": [f"--session-id={session}", *tail],
         "stdin": "none",
-        "fallback": "/w/.legion/temp/report.md.stdout.md",
+        "fallback": "stdout",
         "session": session,
     }
     reopened = plan("copilot", model="m", resume=session)
@@ -165,19 +164,15 @@ def test_awkward_values_stay_one_argument(tool):
     model = "m\"o 'd;el"
     result = plan(
         tool,
-        brief=f"{folder}/brief file.md",
-        report=f"{folder}/report file.md",
-        worktree=folder,
         run=folder,
         model=model,
         resume="s &1",
     )
     assert model in result["args"]
-    assert result["fallback"].startswith(f"{folder}/report file.md.")
     assert SENTINEL not in json.dumps(result)
     if tool == "copilot":
         assert (
-            f"This reopened session has a new task and a new staged brief. Read the staged brief at {folder}/brief file.md to the end and follow its task." + refused_read(f"{folder}/report file.md")
+            f"This reopened session has a new task and a new staged brief. Read the staged brief at {folder}/brief.md to the end and follow its task." + refused_read(f"{folder}/out/report.md")
             in result["args"]
         )
         assert f"--add-dir={folder}" in result["args"]
@@ -192,11 +187,7 @@ def test_awkward_values_stay_one_argument(tool):
         "not json",
         "[]",
         "{}",
-        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "run": "/", "model": 5, "resume": None}),
-        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "run": "/", "model": "", "resume": None}),
-        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "run": "/"}),
-        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "run": "/", "model": None}),
-        json.dumps({"brief": "/b", "report": "/r", "worktree": "/w", "run": "/", "resume": None}),
+        *(json.dumps({"call": "start", "run": "/", "model": None, "resume": None, "options": {}} | overrides) for overrides in ({"call": "wake"}, {"options": []})),
     ],
 )
 def test_bad_input_exits_with_one_stderr_line(tool, raw):
@@ -208,7 +199,7 @@ def test_bad_input_exits_with_one_stderr_line(tool, raw):
 
 def test_codex_new_run_keeps_awkward_worktree_as_one_argument():
     folder = "/w x/a&b;c/ünï"
-    assert folder in plan("codex", worktree=folder)["args"]
+    assert f"{folder}/repo" in plan("codex", run=folder)["args"]
 
 
 @pytest.mark.parametrize("base", [PureWindowsPath("D:/Worker Home/runs"), PurePosixPath("/work/runs")])
@@ -216,30 +207,22 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
     token = "a" * 32
     root = base / token
     layout = run_layout(base, token)
-    paths = {"brief": str(layout.brief), "report": str(layout.report), "worktree": str(layout.repo), "run": str(layout.directory)}
-    codex = plan("codex", **paths)
+    codex = plan("codex", run=str(layout.directory))
     assert codex["args"][9] == str(root / "repo")
-    assert codex["fallback"] == str(root / "out" / "report.md.last.md")
-    copilot = plan("copilot", **paths)
+    assert codex["fallback"] == "last"
+    assert codex["args"][11] == str(root / "out" / "report.md.last.md")
+    copilot = plan("copilot", run=str(layout.directory))
     assert f"Read the staged brief at {root / 'brief.md'} to the end and follow its task." + refused_read(layout.report) in copilot["args"]
     assert f"--add-dir={root}" in copilot["args"]
-    assert copilot["fallback"] == str(root / "out" / "report.md.stdout.md")
+    assert copilot["fallback"] == "stdout"
 
 
 def test_container_copilot_grants_only_the_run_and_member_skill_folders() -> None:
     skills = ["/opt/legion/plugin/skills/legion-member", "/opt/legion/plugin/skills/legion-copilot"]
-    request = {"brief": "/run/brief.md", "report": "/run/out/report.md", "worktree": "/run/repo", "run": "/run", "model": None, "resume": None, "member_skills": skills}
+    request = {"call": "start", "run": "/run", "model": None, "resume": None, "options": {}, "member_skills": skills}
     result = run_plan("copilot", request)
     assert result.returncode == 0, result.stderr
     assert [arg for arg in json.loads(result.stdout)["args"] if arg.startswith("--add-dir=")] == [
         "--add-dir=/run",
         *(f"--add-dir={path}" for path in skills),
     ]
-
-
-def test_copilot_needs_the_run_folder_and_other_plans_ignore_it() -> None:
-    request = {"brief": "/b", "report": "/r", "worktree": "/w", "model": None, "resume": None}
-    assert run_plan("copilot", request).returncode != 0
-    assert run_plan("claude", request).returncode == 0
-    assert run_plan("codex", request).returncode == 0
-    assert all("/run" not in " ".join(plan(tool, run="/run")["args"]) for tool in ("claude", "codex"))

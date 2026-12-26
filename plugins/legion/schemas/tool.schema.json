@@ -255,22 +255,6 @@
         },
         "hint": {
           "type": "string"
-        },
-        "container": {
-          "default": false,
-          "type": "boolean"
-        },
-        "sshSystems": {
-          "items": {
-            "enum": [
-              "windows",
-              "linux",
-              "macos"
-            ],
-            "type": "string"
-          },
-          "type": "array",
-          "uniqueItems": true
         }
       },
       "required": [
@@ -367,6 +351,38 @@
       ],
       "type": "object"
     },
+    "MemberRole": {
+      "additionalProperties": false,
+      "properties": {
+        "script": {
+          "pattern": "^[a-z][a-z0-9_]*\\.py$",
+          "type": "string"
+        },
+        "options": {
+          "pattern": "^[a-z][a-z0-9.-]*\\.json$",
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "enum": [
+              "container",
+              "ssh-windows",
+              "ssh-linux",
+              "ssh-macos"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "script",
+        "options",
+        "capabilities"
+      ],
+      "type": "object"
+    },
     "NpmInstall": {
       "additionalProperties": false,
       "properties": {
@@ -412,6 +428,31 @@
       },
       "required": [
         "arguments"
+      ],
+      "type": "object"
+    },
+    "OverseerRole": {
+      "additionalProperties": false,
+      "properties": {
+        "options": {
+          "pattern": "^[a-z][a-z0-9.-]*\\.json$",
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "enum": [
+              "start",
+              "wake"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "options",
+        "capabilities"
       ],
       "type": "object"
     },
@@ -706,18 +747,11 @@
         }
       ]
     },
-    "roles": {
-      "description": "Roles the tool supports. The overseer role also needs overseerArgs.",
-      "items": {
-        "enum": [
-          "overseer",
-          "member"
-        ],
-        "type": "string"
-      },
-      "minItems": 1,
-      "type": "array",
-      "uniqueItems": true
+    "overseer": {
+      "$ref": "#/$defs/OverseerRole"
+    },
+    "member": {
+      "$ref": "#/$defs/MemberRole"
     },
     "overseerArgs": {
       "items": {
@@ -790,7 +824,6 @@
     "signinArgs",
     "loginFiles",
     "foundry",
-    "roles",
     "plugin",
     "hooks",
     "install"

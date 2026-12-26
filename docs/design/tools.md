@@ -6,9 +6,9 @@ declared in its own skill, and the design of each tool says how it does it:
 [Claude Code](claude-code.md), [Codex](codex.md) and
 [Copilot CLI](copilot-cli.md).
 
-**Not built.** The manifest gets one section for each role, each role gets
-one script, and the owner chooses options for each tool and role. The
-approved design is in [Tool roles, scripts and options](tool-roles.md).
+**Built.** The manifest describes each role, and member start uses the
+tool's saved options. **Not built.** The overseer calls and the Options
+page described in [Tool roles, scripts and options](tool-roles.md).
 
 ## What a tool is to Legion
 
@@ -26,7 +26,8 @@ A missing optional feature degrades to a plain fallback.
 flowchart LR
     subgraph skill["Tool skill: skills/legion-id/"]
         T["tool.json<br/>descriptor"]
-        P["plan.py<br/>launch plan"]
+        P["account.py<br/>account and launch settings"]
+        B["member.py<br/>member start"]
         L["limits.py<br/>quota reader"]
         H["hooks/name.json<br/>hook template"]
         R["SKILL.md and references/"]
@@ -34,9 +35,10 @@ flowchart LR
     G["tools/generate.py"] -->|validates| T
     G --> C["tools.json<br/>catalog"]
     H -->|copied by the generator| N["plugin hooks/"]
-    A["Accounts, install,<br/>plugin lifecycle"] -->|reads| C
+    I["Plugin lifecycle"] -->|reads| C
+    A["Accounts and launcher"] -->|reads| T
     A -->|imports modes and profile| P
-    D["Dispatch"] -->|runs over stdin| P
+    D["Dispatch"] -->|runs over stdin| B
     Q["Limits"] -->|imports| L
     Tool["The tool"] -->|loads| N
     Tool -->|startup| SS["session_start.py"]
@@ -57,7 +59,7 @@ that role today. See
 form of tool, including a desktop app.
 
 **Not built.** A tool whose chats the owner opens has the overseer role
-without the capability `start`. The rows about starting a process and an
+without an executable or profile. The rows about starting a process and an
 interactive session then do not apply. See
 [desktop apps](tool-roles.md#desktop-apps).
 
@@ -70,11 +72,11 @@ interactive session then do not apply. See
 | The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
 | Legion can put its skills into the account's profile, at its own version, and update and remove them there | Both | Yes | No. Today this needs plugin commands: add, remove and list a marketplace; install, uninstall and list plugins, with JSON listings; a marketplace row that shows its source. Update commands may be absent. Not built: a tool without these commands that loads skills another way, such as from a folder; see [Skills without a plugin](#skills-without-a-plugin). |
 | The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
-| The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the plan adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
+| The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the account code adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
 | An interactive session started in the selected folder, taking a positional first prompt | Overseer | Yes | Legion starts it in that folder and appends `start overseer`, which asks the model to call the `overseer` tool. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
-| The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the plan's fallback. |
+| The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the start reply's fallback. |
 | An exit status that tells failure from success | Member | Yes | No. A tool that exits 0 after a refused action reports success. |
 | A version reply to `--version` | Both | No | Install skips the version check and no minimum version can be enforced. |
 | A quota reply from a process | Both | No | Point the reader at a command that exits without a window, such as the install check, and report `no limit readout`. Capacity shows as unknown, which does not block dispatch. |
@@ -158,9 +160,8 @@ must accept:
 
 ## Roles
 
-A tool lists its roles in `roles` in `tool.json`: a nonempty list of
-distinct values from `overseer` and `member`. The Guardian launcher offers
-only accounts whose tool declares `overseer`, including for pairing.
+Each supported role has a section in `tool.json`. The Guardian launcher
+and pairing offer local accounts whose overseer section declares `start`.
 Dispatch refuses a tool without `member` before it prepares fresh or
 resumed work. Plain `legion run` serves setup and diagnostics whatever the
 roles.
@@ -222,7 +223,7 @@ A launch gets a receipt when it is an overseer launch, or a direct
 `--` drops the receipt and `LAUNCH_OVERRIDES`. Members never get one.
 
 Only `overseer_session` reopens a conversation, by returning the
-arguments. On a fresh start, Legion records an ID the plan chooses before
+arguments. On a fresh start, Legion records an ID the account code chooses before
 starting the tool. `hooks.threadEvidence` lets matching hook events record
 the current ID, which comes back as `saved` on the next launch. A
 `startup` event or an event without a source only fills an empty record.
@@ -242,7 +243,7 @@ supplied.
 
 | Optional | Without it |
 | --- | --- |
-| Separate final-answer file | The plan names the captured output or the report itself as the fallback. |
+| Separate final-answer file | The start reply names the captured output or the report itself as the fallback. |
 | Session-start hook | The staged brief activates member mode. Members need no MCP tool from Legion. |
 | Container or SSH placement | The member runs on this machine. |
 | Resume | Each task starts fresh. |
@@ -253,26 +254,26 @@ supplied.
 sequenceDiagram
     participant C as Overseer
     participant L as Legion
-    participant P as plan.py
+    participant P as member.py
     participant M as Member process
     C->>L: dispatch (MCP)
     L->>L: Role, resume record, local or SSH version checks
-    L->>P: stdin {brief, report, worktree, run, model, resume}
+    L->>P: stdin {call, run, model, resume, options}
     P-->>L: {args, stdin, fallback, session}
     L->>L: Container checks, stage attachments,<br/>check the fallback, start the runner
     L->>L: Runner: sign-in and quota checks, then stage<br/>the brief and private checkout
     L->>M: command + args, cwd = checkout, profile in configEnv,<br/>LEGION_ROLE=member, LEGION_TASK, LEGION_INBOX
     M->>M: Optional startup hook prints member text
     M-->>L: Writes the report, exits
-    L->>L: Session ID from the plan or the output, limit hits from limits.py
+    L->>L: Session ID from the start reply or the output, limit hits from limits.py
     C->>L: wait, then collect
     C->>L: Later: dispatch with resume = that dispatch ID
     L->>P: stdin with resume = its recorded session ID
     P-->>L: args that reopen the session, session echoed
 ```
 
-A plan that cannot serve a request (an unsupported resume or model) exits
-nonzero; dispatch refuses with `<tool> plan failed:` and the first line
+A member script that cannot serve a request (an unsupported resume or model)
+exits nonzero. Dispatch refuses with `<tool> plan failed:` and the first line
 of its error output, up to 200 characters, or `exit <code>` when there is
 none. Resume names a settled earlier dispatch with a recorded UUID
 session, on the same account, worker and checkout, and not a review
@@ -283,9 +284,9 @@ back to a fresh run silently.
 
 | Variation | What Legion does |
 | --- | --- |
-| A member takes its brief on standard input, or from a file its prompt names | The plan chooses; a needed folder grant goes in its arguments. |
-| The final answer lands in a separate file, or in the captured output | Legion collects the plan's fallback. |
-| The session ID is reported in output, or chosen by Legion up front | Legion reads it through `OUTPUT_STREAM` or `reported_session_id`, or records the plan's ID and accepts only that one back. |
+| A member takes its brief on standard input, or from a file its prompt names | The start reply supplies the input mode and any folder grant. |
+| The final answer lands in a separate file, or in the captured output | Legion collects the start reply's fallback. |
+| The session ID is reported in output, or chosen by Legion up front | Legion reads it through `OUTPUT_STREAM` or `reported_session_id`, or records the ID from the start reply and accepts only that one back. |
 | A session can be named at start only, or also on reopen | Legion passes the name where `overseerNameArgs` allows it. |
 | Hooks are approved automatically, or by a one-time owner step | Legion shows `hooks.hint` during setup. |
 | Limits come from a usage request, a server mode or a headless session | Legion runs the skill's reader under its own deadline. |
@@ -356,8 +357,8 @@ and profile and placement mechanics in
 ## The boundary
 
 **In the tool's skill:** facts and formats of one tool. The descriptor,
-the launch plan, the quota reader, hook templates, an optional container
-image recipe and plain-words operations.
+member start, account settings, the quota reader, hook templates, an
+optional container image recipe and plain-words operations.
 
 **In Legion:** everything that behaves the same for every tool: the
 catalog, accounts and profiles, install and plugin lifecycle, dispatch and
@@ -383,7 +384,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Account in another place | A launch or direct run on a container or SSH account is refused, naming where it runs. |
 | Signed out | The detailed limits list shows the reason. For a container or worker account with a live check, the runner stops before staging and names `legion account signin <id>`. |
 | Limit reached | A spent window with a known reset stops the run before the member starts: "limit reached on `<account>`, resets `<time>`". A hit during a run is recorded on that run only, with reset `unknown` when the tool gives none. |
-| Plan refuses | Dispatch refuses with `<tool> plan failed:` and the first line of the plan's error output, as under [Member](#member). |
+| Member script refuses | Dispatch refuses with `<tool> plan failed:` and the first line of the script's error output, as under [Member](#member). |
 
 ## Add a tool
 
@@ -393,7 +394,7 @@ marked *optional* say what happens when you leave them out. Tests build
 the examples below as written (see [Tests](#tests)). Copy the
 offline Sample Studio fixture:
 [descriptor](../../tests/fixtures/tools/legion-fixture/tool.json),
-[plan](../../tests/fixtures/tools/legion-fixture/plan.py),
+[member start](../../tests/fixtures/tools/legion-fixture/member.py),
 [reader](../../tests/fixtures/tools/legion-fixture/limits.py),
 [hook](../../tests/fixtures/tools/legion-fixture/hooks/sample-hooks.json),
 [formats](../../tests/fixtures/tools/legion-fixture/formats.json).
@@ -410,8 +411,8 @@ failing, and make it pass one checklist item at a time.
 
 ### Shared part (both paths)
 
-`tool.json`, with every required field except `roles`, which your path
-adds; replace each value with the tool's own:
+Use the shared fields below in `tool.json`. Add the section for the role
+your tool supports and use values for that tool.
 
 ```json
 {
@@ -504,11 +505,11 @@ Shared checklist:
   format. Add a marketplace or plugin manifest only for another path or
   format, pointing at `skills/`, the generated hooks and `.mcp.json`, and
   set `plugin.manifestPath`.
-- [ ] **Profile** *(optional)*. Export `PROFILE = None` from `plan.py`
+- [ ] **Profile** *(optional)*. Export `PROFILE = None` from `account.py`
   unless setup must edit a file in the profile; see
-  [plan.py exports](#planpy-exports).
+  [account.py exports](#accountpy-exports).
 - [ ] **Launch modes.** Export `INTERACTIVE_MODES` and
-  `NONINTERACTIVE_MODES` from `plan.py`; both may be empty.
+  `NONINTERACTIVE_MODES` from `account.py`; both may be empty.
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
   `{}` when no file proves a sign-in. Not built: a live sign-in check on this
   machine other than the quota check.
@@ -534,10 +535,10 @@ Shared checklist:
 Merge into the shared `tool.json`:
 
 ```json
-{"roles": ["overseer"], "overseerArgs": []}
+{"overseer": {"options": "overseer.options.json", "capabilities": ["start"]}, "overseerArgs": []}
 ```
 
-and to `plan.py`:
+Add `overseer.options.json` with an empty object schema and put these settings in `account.py`:
 
 ```python
 INTERACTIVE_MODES = ()
@@ -556,7 +557,7 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
 - [ ] **Legion's MCP tools.** With a server: the tool's MCP configuration
   passes `LEGION_LAUNCH_ID` through (`.mcp.json` uses
   `${LEGION_LAUNCH_ID:-}`). If the tool does not expand environment
-  variables there, export `LAUNCH_OVERRIDES` from `plan.py`. Without a
+  variables there, export `LAUNCH_OVERRIDES` from `account.py`. Without a
   server: the agent's shell keeps `LEGION_LAUNCH_ID`, finds `legion` on
   `PATH`, and `legion mcp status -p view takeover` answers for this launch;
   say in `references/run.md` that the session uses the shell form.
@@ -566,10 +567,10 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   `hooks.threadEvidence` too when the tool reports its ID at startup.
   Without it: a fresh session each launch.
 - [ ] **Naming** *(optional)*. `overseerNameArgs`. Without it: no name.
-- [ ] **Wake for letters** *(optional)*. A background hook or extension can run `legion _wait-letters`
+- [ ] **Wake for letters** *(optional)*. Declare the `wake` capability when a background hook or extension can run `legion _wait-letters`
   at session start and after the turn ends. Declare `hooks.letterWake` if the tool can wake
   when the command exits 2. Set any flags needed by the extension in `overseerArgs`.
-  A queue command uses `inboxQueueArgs` and the conversation ID
+  For a queue command, declare `wake` and set `inboxQueueArgs`. The command uses the conversation ID
   that `hooks.threadEvidence` records. Without either, the overseer reads letters on its next turn.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
   supported channel skill, following the
@@ -578,7 +579,7 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   and `LEGION_LAUNCH_ID`; dispatch refuses the tool as a member. See
   [Tests](#tests).
 
-Leave out `__main__`, member resume, `stderr_hit`, `unavailable_model`,
+Leave out the member section, member resume, `stderr_hit`, `unavailable_model`,
 `OUTPUT_STREAM`, placement and their tests.
 
 ### Member only
@@ -586,30 +587,51 @@ Leave out `__main__`, member resume, `stderr_hit`, `unavailable_model`,
 Merge into the shared `tool.json`:
 
 ```json
-{"roles": ["member"]}
+{"member": {"script": "member.py", "options": "member.options.json", "capabilities": []}}
 ```
 
-and write a `plan.py` that answers dispatch:
+In `account.py`, set the launch modes and profile:
+
+```python
+INTERACTIVE_MODES = ()
+NONINTERACTIVE_MODES = {"--headless"}
+PROFILE = None
+```
+
+In `member.py`, answer the dispatch:
 
 ```python
 import json
 import sys
+from pathlib import PurePosixPath, PureWindowsPath
 
-INTERACTIVE_MODES = ()
-NONINTERACTIVE_MODES = {"--headless"}
-PROFILE = None
+from pydantic import BaseModel
+
+
+class MemberOptions(BaseModel):
+    pass
+
+
+def start(request: dict, options: MemberOptions) -> dict:
+    if request["resume"] is not None:
+        sys.exit("resume is not supported")
+    run = request["run"]
+    folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
+    prompt = f"Read the task in {folder / 'brief.md'} and write the report to {folder / 'out' / 'report.md'}."
+    return {"args": ["--headless", prompt], "stdin": "none", "fallback": "report"}
+
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    if request["resume"] is not None:
-        sys.exit("resume is not supported")
-    prompt = f"Read the task in {request['brief']} and write the report to {request['report']}."
-    json.dump({"args": ["--headless", prompt], "stdin": "none", "fallback": request["report"]}, sys.stdout)
+    if request["call"] != "start":
+        sys.exit("expected a start call")
+    json.dump(start(request, MemberOptions.model_validate(request["options"])), sys.stdout)
 ```
 
-- [ ] **Plan.** See [The member plan](#the-member-plan). Not built: a plan
-  that chooses the working directory, or one that sees the task kind or
-  attachments; it gets only the listed request fields.
+- [ ] **Start.** Follow [the member start call](tool-roles.md#a-member-starts).
+  The member starts in the staged repository and reads the staged brief
+  for task details and attachments.
+- [ ] **Options.** Follow [Options](tool-roles.md#options) and see [Sample Studio](../../tests/fixtures/tools/legion-fixture/member.py) for a choice used in `start`.
 - [ ] **Report.** A real run writes the report at the given path and
   exits. Not built: turning the tool's own result envelope into the
   report after exit.
@@ -626,12 +648,11 @@ if __name__ == "__main__":
   needs `versionBanner`.
 - [ ] **Placement** *(optional)*. Start local. For containers add a skill
   `Dockerfile` on the shared
-  [base](../../plugins/legion/containment/Dockerfile.base), set
-  `install.container` and `versionBanner`, and export `probe_guest`; for
-  SSH see the [placement rules](../reference.md#member-placement), which
-  also need the worker protocol to list the tool. Both need real guest
-  checks first.
-- [ ] **Tests.** The plan's fresh arguments and resume refusal or
+  [base](../../plugins/legion/containment/Dockerfile.base). Declare
+  `container`, set `versionBanner` and export `probe_guest`. For SSH, see
+  the [placement rules](../reference.md#member-placement). The worker
+  protocol must list the tool. Both placements need real guest checks first.
+- [ ] **Tests.** The fresh arguments and resume refusal or
   reopen, a real report write, and selection refusing the account as an
   overseer. See [Tests](#tests).
 
@@ -645,8 +666,8 @@ Run from the repository root:
 1. Set an absolute `UV_PROJECT_ENVIRONMENT` outside the plugin, such as
    `$env:UV_PROJECT_ENVIRONMENT = Join-Path $PWD '.legion/temp/python/env'`.
 2. `uv run --project plugins/legion python tools/generate.py`, then the
-   same with `--check`. This updates `tools.json`, copies any hook and
-   regenerates the editor schemas; review schema changes when you edit a
+   same with `--check`. This updates `tools.json`, copies hooks and
+   regenerates member options and editor schemas; review schema changes when you edit a
    descriptor model.
 3. `uv run --project plugins/legion --frozen --extra mcp --group dev pytest --no-cov tests/python/legion/test_quill.py`.
 4. `uv run --no-project python tools/check.py`.
@@ -675,11 +696,11 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
-| `roles` | Required | O, M | Nonempty list of distinct roles. |
+| `overseer`, `member` | At least one | O, M | The role sections name the options schema and capabilities. The member section names its start script. |
 | `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
-| `overseerArgs` | Required for `overseer` | O | Arguments that open the interactive session; `[]` for the default. |
+| `overseerArgs` | Required for `start` | O | Arguments that open the interactive session; `[]` for the default. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. Copilot uses GitHub's Bash installer on both systems. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
@@ -710,13 +731,11 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `inboxQueueArgs` | Inbox nudge | O | Arguments with whole-argument `{session}` and `{pointer}`. |
 | `hooks.letterWake` | Background letter notice | O | A hook or extension opens a Post notice line and can wake the session when the command exits 2. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
-| `install.container`, `install.sshSystems` | Placement beyond local | M | Containers allowed with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker each check their packaged list of supported SSH systems. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
+| `member.capabilities` | Placement beyond local | M | Declare `container` with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker check the `ssh-<system>` capabilities. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
 
-### plan.py exports
+### account.py exports
 
-`plan.py` is loaded inside Legion for its constants and functions, and run
-alone (`python -I`) for the member request, so the `__main__` part
-imports nothing from Legion or beside it.
+Legion loads `account.py` for its constants and functions.
 
 | Export | Called | Contract |
 | --- | --- | --- |
@@ -724,42 +743,19 @@ imports nothing from Legion or beside it.
 | `NONINTERACTIVE_MODES: set[str]` | Direct and overseer launches | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
 | `PROFILE: tuple \| None` | Account setup | `None`, or `(scope, filename, encoding, read_error, describe)`. `scope` is `"local"` (this machine only) or `"worker"` (container and SSH only). `filename` is a bare name in the profile, not a login file. `describe(path, text, tool)` gets the decoded text or `None`, and returns `(new_bytes or None, actions, notices)`. |
 | `overseer_session(saved, folder, tool)` | Overseer launch | The only way to reopen. Returns `(conversation_id, args)`. `args` reopen `saved`, or start fresh with a chosen ID; `("", [])` starts plain. Example: `return (saved, ["--resume", saved]) if saved else ("", [])`. |
-| `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins. When the plan supplies no ID, a valid `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
+| `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins. When the start reply supplies no ID, a valid `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
 | `LAUNCH_OVERRIDES: tuple[str, ...]` | Receipt launches | Argument templates put first, formatted with `{LEGION_LAUNCH_ID}` and `{LEGION_HOME}` as JSON strings. Example: `("--mcp-env=LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",)`. |
 | `installed_manifests(folder, cache, plugin_id, manifest)` | Plugin checks | Returns `(root, manifest paths)`, or `None` to search `installedRoot`. |
 | `marketplace_ref(folder, marketplace) -> str` | Plugin checks | The ref the tool recorded, when its marketplace row has none. |
 | `FALLBACK_MANIFEST: str` | Stale-skill check | Another manifest path in the loaded plugin root, used when `manifestPath` is missing. |
 | `FOUNDRY` recipe | Foundry accounts | Only when `foundry` is not `null`. Any of: `environment(provider, aliases)` returns `(variables, names to clear)`; `render_config(provider, text, find_az, resource)` returns text, with `config_file` and `config_error`; `render_temporary(provider, token)` returns bytes, with `temporary_prefix`, `temporary_suffix` and `temporary_env`. |
 
-#### The member plan
+#### The member start call
 
-Legion runs `python -I -X utf8 plan.py` in the requesting checkout, with
-only `SYSTEMROOT` in its environment and a 10 second limit. Standard input:
-
-```json
-{"brief": "/abs/run/brief.md", "report": "/abs/run/out/report.md", "worktree": "/abs/run/repo",
- "run": "/abs/run", "model": null, "resume": null}
-```
-
-For a container, `member_skills` also lists the two absolute skill
-directories in the image. A plan can grant access to them if its tool
-requires it.
-
-Standard output:
-
-```json
-{"args": ["--headless", "Read /abs/run/brief.md ..."], "stdin": "none",
- "fallback": "/abs/run/out/report.md"}
-```
-
-- `args` exclude the executable. The process starts in `worktree`.
-- `stdin` is `"brief"` (pipe the brief) or `"none"`.
-- `fallback` is `report`, `report + ".stdout.md"` (the captured output) or
-  `report + ".last.md"` (a file the tool writes its last answer to).
-- `session`: on resume, echo `resume`, and pass it as an argument (with
-  `memberResume`, as `argumentPrefix + session`). On a fresh run, set it
-  only with `memberResume`, as a new UUID.
-- A nonzero exit is a refusal, worded as under [Member](#member).
+See [A member starts](tool-roles.md#a-member-starts) for the request and
+answer. Legion runs the script in the requesting checkout. With
+`memberResume`, the script returns a new UUID on fresh starts. Legion checks
+that resume arguments use `argumentPrefix + session`.
 
 The member's environment adds `LEGION_ROLE=member`, `LEGION_TASK` (the
 brief), `LEGION_PRIVATE_CHECKOUT=1` and `LEGION_INBOX` when there are
@@ -793,6 +789,7 @@ A small reader for a one-line JSON reply:
 ```python
 import time
 from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
+
 
 def read_pipe(pipe) -> Measurement:
     reply = pipe.receive()
@@ -852,14 +849,14 @@ patches with `pytest.MonkeyPatch.context()`.
 
 | Test | Roles | Model |
 | --- | --- | --- |
-| Account, modes, plan and limits | O, M | `shipped_tool("quill", tmp_path, monkeypatch)` in [launcher_fakes.py](../../tests/python/legion/launcher_fakes.py). For quota, replace `_shared.open_stdio` with a fake yielding `send`, `receive` and `framed`. |
+| Account, modes, member start and limits | O, M | `shipped_tool("quill", tmp_path, monkeypatch)` in [launcher_fakes.py](../../tests/python/legion/launcher_fakes.py). For quota, replace `_shared.open_stdio` with a fake yielding `send`, `receive` and `framed`. |
 | Recorded replies | O, M | `write_shim` from [fake_cli.py](../../tests/python/legion/fake_cli.py) with `FAKE_CLI_LISTING_FORMATS` set to your `formats.json`. |
 | Plugin lifecycle | O, M | `test_discovery` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py). |
 | Catalog and hook round trip | O, M | `test_fixture_generation_round_trip` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py), with the `generator` fixture from [test_tools_index.py](../../tests/python/legion/test_tools_index.py). |
 | The examples on this page | O, M | `test_page_overseer_example` and `test_page_member_example` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py) build Quill from the code blocks above. Both check generation, plugin install with a fake tool, the unknown quota result and refusal of the other role. The overseer test checks the launch arguments and launch ID before the child starts; the member test checks dispatch admission of the fresh arguments, stdin and report, and the resume refusal. Keep them passing when you change an example. |
 | Startup hook process test | O, M, with a hook | [test_hook_commands.py](../../tests/python/legion/test_hook_commands.py). |
 | Turn-end process test | O, with turn end | [test_turn_end_hook.py](../../tests/python/legion/test_turn_end_hook.py). |
-| Member plan process test | M | [test_dispatch_plans.py](../../tests/python/legion/test_dispatch_plans.py): fresh arguments, stdin, fallback, and resume or its refusal. |
+| Member start process test | M | [test_dispatch_plans.py](../../tests/python/legion/test_dispatch_plans.py): fresh arguments, stdin, fallback, and resume or its refusal. |
 
 [`legion-fourth`](../../tests/fixtures/tools/legion-fourth) is a
 descriptor fixture for generator tests. Keep both fixtures out of the

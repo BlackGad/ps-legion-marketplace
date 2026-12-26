@@ -11,7 +11,7 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | Overseer | Open a window, continue a chat, be woken. Legion cannot give the chat a name |
 | Member | Run on this computer, in a container and on Windows, Linux and macOS workers. Continue a session |
 
-**Not built.** The [role sections](tool-roles.md#the-manifest) with `overseer.py` and `member.py`. Today the manifest and `plan.py` hold this.
+**Built.** The [role sections](tool-roles.md#the-manifest) and member start. **Not built.** The overseer start and wake calls.
 
 ## A window
 
@@ -78,7 +78,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Not built.** `OverseerOptions` and `MemberOptions` start empty. Today a member asks nothing and works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
+**Built.** The member options are empty. A member works without Codex's sandbox. **Not built.** Options for opening a window. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
 
 ## In the desktop app
 

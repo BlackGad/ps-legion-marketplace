@@ -103,7 +103,7 @@ def stale_skills(tool: str, environment: Mapping[str, str]) -> tuple[str, str] |
         manifest = root / descriptor.plugin.manifest_path
         if not root.is_absolute() or _home.is_reparse(root):
             return None
-        if not manifest.is_file() and (fallback := getattr(load_skill(tool, "plan.py"), "FALLBACK_MANIFEST", None)):
+        if not manifest.is_file() and (fallback := getattr(load_skill(tool, "account.py"), "FALLBACK_MANIFEST", None)):
             manifest = root / fallback
         if not _home.owner_path_safe(manifest, root):
             return None

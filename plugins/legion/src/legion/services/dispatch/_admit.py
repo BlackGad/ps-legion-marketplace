@@ -42,14 +42,17 @@ from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
+    PersonalisationSettings,
     Placement,
     ResolvedWorker,
+    ToolDescriptor,
     WorkerSystem,
     container_name,
     parse_worker,
     resolve_worker,
 )
 from legion.core._strategy_models import TaskKey
+from legion.core._tool_options import tool_options
 from legion.core._validate import placement_refusal
 from legion.services import workers
 from legion.services.accounts._accounts import AccountError, get_tool
@@ -153,7 +156,7 @@ class Receipt(BaseModel):
 class _Plan(BaseModel, extra="forbid", strict=True):
     args: list[str]
     stdin: Literal["brief", "none"]
-    fallback: str
+    fallback: Literal["report", "stdout", "last"]
     session: str | None = None
 
 
@@ -189,7 +192,10 @@ def selected_account(home: Path, id: str) -> Agent | None:
 
 
 def account_and_worker(home: Path, id: str) -> tuple[Agent, ResolvedWorker] | None:
-    settings = _settings_io.load(home)
+    return _account_and_worker(_settings_io.load(home), id)
+
+
+def _account_and_worker(settings: PersonalisationSettings, id: str) -> tuple[Agent, ResolvedWorker] | None:
     agent = next((agent for agent in settings.agents if agent.id == id), None)
     return (agent, resolve_worker(settings, agent.worker)) if agent is not None else None
 
@@ -230,20 +236,25 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
+def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
+    assert tool.member is not None
     try:
-        script = tool_file(agent.tool, "plan.py")
+        script = tool_file(tool.id, tool.member.script)
     except PackagedToolsError as error:
         raise _RefusalError(str(error)) from None
     environment = {}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-    payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
-    payload.update(brief=str(layout.brief), report=str(layout.report), worktree=str(layout.repo), run=str(layout.directory))
-    payload["resume"] = session
+    payload = {
+        "call": "start",
+        "run": str(layout.directory),
+        "model": request.model,
+        "resume": session,
+        "options": tool_options(settings, tool, "member"),
+    }
     if contained:
-        payload["member_skills"] = [str(path) for path in container_member_skill_dirs(agent.tool)]
-    failure = f"{agent.tool} plan failed"
+        payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
+    failure = f"{tool.id} plan failed"
     try:
         result = subprocess.run(
             [sys.executable, "-I", "-X", "utf8", str(script)],
@@ -265,7 +276,7 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
         raise _RefusalError(f"{failure}: {detail}")
     try:
         plan = _Plan.model_validate_json(result.stdout)
-        resume = get_tool(agent.tool).member_resume
+        resume = tool.member_resume
         if session is not None:
             argument = resume.argument_prefix + session if resume is not None else session
             if plan.session != session or argument not in plan.args:
@@ -412,16 +423,14 @@ def _prepare_review(request: Request, worktree: Path | None) -> Iterator[tuple[R
         raise
 
 
-def _outputs(home: Path, request: Request, plan: _Plan, layout: RunLayout, destination: Placement, root: Path) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+def _outputs(home: Path, request: Request, plan: _Plan, destination: Placement, root: Path) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     temp = root / ".legion" / "temp"
     report = request.report
     stdout, log, last = (report.with_name(report.name + suffix) for suffix in (".stdout.md", ".log", ".last.md"))
-    member_report = str(layout.report)
-    guest_outputs = {member_report: report, member_report + ".stdout.md": stdout, member_report + ".last.md": last}
-    if plan.fallback not in guest_outputs or any("\0" in arg for arg in plan.args):
+    if any("\0" in arg for arg in plan.args):
         label = {"container": "Contained", "ssh": "remote", "local": "local"}[destination]
         raise _RefusalError(f"invalid {label} dispatch plan")
-    fallback = guest_outputs[plan.fallback]
+    fallback = {"report": report, "stdout": stdout, "last": last}[plan.fallback]
     streams = _exchange.stream_destinations(str(log), stdout_fallback=str(fallback) if fallback == stdout else None)
     outputs = (report, stdout, log, fallback, *(Path(path) for path in streams))
     if request.mode == "build":
@@ -591,7 +600,7 @@ def _reserve_and_spawn(
             raise _RefusalError(_home.link_refusal(directory))
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
-    report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination, root)
+    report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root)
     captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request, root=root))
     commit = captured.commit
     launch = {
@@ -845,12 +854,13 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
-                selected = account_and_worker(home, request.account)
+                settings = _settings_io.load(home)
+                selected = _account_and_worker(settings, request.account)
                 if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
                 agent, worker = selected
                 tool = get_tool(agent.tool)
-                if "member" not in tool.roles:
+                if tool.member is None:
                     raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
@@ -874,7 +884,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan = _plan(agent, request, session, layout, contained=destination == "container")
+                plan = _plan(tool, settings, request, session, layout, contained=destination == "container")
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector

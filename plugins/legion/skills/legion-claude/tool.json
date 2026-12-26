@@ -7,7 +7,8 @@
   "localLoginFileOnlyOn": ["windows", "linux"],
   "versionBanner": "{version} \\(Claude Code\\)(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"], "preferredToken": "sonnet"},
-  "roles": ["overseer", "member"],
+  "overseer": {"options": "overseer.options.json", "capabilities": ["start", "wake"]},
+  "member": {"script": "member.py", "options": "member.options.json", "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]},
   "overseerArgs": [],
   "overseerNameArgs": {"arguments": ["--name", "{name}"], "onResume": true},
   "allowRules": ["Bash(LEGION_ROLE=member *)"],
@@ -40,8 +41,6 @@
   },
   "hooks": {"hint": "", "rulesFile": "CLAUDE.md", "importPrefix": "@", "expandsRuleImports": true, "threadEvidence": ["hook_event_name", "SessionStart", "session_id"], "turnEnd": ["hook_event_name", "Stop"], "letterWake": true},
   "install": {
-    "container": true,
-    "sshSystems": ["windows", "linux", "macos"],
     "check": ["claude", "--version"], "hint": "irm https://claude.ai/install.ps1 | iex",
     "windows": {
       "wingetId": "Anthropic.ClaudeCode", "portableCommand": "claude.exe",

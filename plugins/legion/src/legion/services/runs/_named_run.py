@@ -372,7 +372,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         descriptor = load_tool_descriptor(member.tool)
         reader = load_limits(member.tool)
         stream_reader = load_output_stream(member.tool)
-        reported_session_id = getattr(load_skill(member.tool, "plan.py"), "reported_session_id", None)
+        reported_session_id = getattr(load_skill(member.tool, "account.py"), "reported_session_id", None)
     except RunRefusalError as error:
         _seal(root, code=1, failure=str(error))
         return

@@ -109,7 +109,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     child_env.pop(LAUNCH_ID, None)
     if member:
         return arguments, None
-    plan = load_skill(tool, "plan.py", "INTERACTIVE_MODES", "NONINTERACTIVE_MODES")
+    plan = load_skill(tool, "account.py", "INTERACTIVE_MODES", "NONINTERACTIVE_MODES")
     mode = arguments[0].partition("=")[0] if arguments else ""
     options = takewhile(lambda word: word != "--", arguments)
     if not (overseer or not mode or mode in plan.INTERACTIVE_MODES) or plan.NONINTERACTIVE_MODES.intersection(options):
@@ -193,7 +193,7 @@ def run_account_result(
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     reader = load_output_stream(agent.tool) if member else None
     stdout_reader = reader.for_arguments(arguments) if reader else None
-    reported_session_id = getattr(load_skill(agent.tool, "plan.py"), "reported_session_id", None)
+    reported_session_id = getattr(load_skill(agent.tool, "account.py"), "reported_session_id", None)
     ready = threading.Event()
     identity: psutil.Process | None = None
     stop_lock = threading.Lock()

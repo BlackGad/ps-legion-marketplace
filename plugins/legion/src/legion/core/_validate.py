@@ -182,12 +182,13 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
 
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None, *, show_system: bool = True) -> str | None:
-    if placement == "container" and not tool.install.container:
+    capabilities = tool.member.capabilities if tool.member else []
+    if placement == "container" and "container" not in capabilities:
         return f"{tool.title} does not run in a container"
     if placement == "ssh":
         if tool.id not in EXCHANGE_TOOLS:
             return f"{tool.title} does not run on SSH workers."
-        systems = tool.install.ssh_systems
+        systems = [capability.removeprefix("ssh-") for capability in capabilities if capability.startswith("ssh-")]
         if system not in systems and (system is not None or not systems):
             suffix = f" running {system}" if system is not None and show_system else ""
             return f"{tool.title} does not support SSH workers{suffix}; its skill lists: {', '.join(systems) or 'none'}."

@@ -1136,7 +1136,7 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         (plugin / skill / "SKILL.md").touch()
         descriptor = read_json(REPO / "plugins/legion" / skill / "tool.json")
         if tool == "claude":
-            descriptor["roles"] = ["member"]
+            del descriptor["overseer"]
         elif scenario == "hints":
             descriptor["install"]["linux"]["commands"] = []
             descriptor["install"]["linux"]["docs"] = f"Linux instructions for {tool}"

@@ -111,11 +111,13 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. Member starts read saved choices from `tool_options.member` in `personalisation.json`. The three supported tools have empty member options.
+
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
 - `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot): how to find each one, its account folder variable and its plugin and hook commands. It is generated from each tool skill's `tool.json`, never edited by hand.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as Git or the Azure CLI, with their checks and download steps. Skills call it after the owner agrees; it is hidden from `legion --help`.
-- `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
+- `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, member options schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
 - Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output. `--workflow stress.yml` reads only the stress runs and `--since <sha or YYYY-MM-DD>` counts only runs from that commit or date on; a clean scan says "zero failures".
 - When investigating a flaky failure, start the `stress` workflow on demand. It repeats the process tests on Windows, macOS and Linux with six workers per system (`repeats` defaults to 5). Run `uv run --no-project python tools/flaky.py --workflow stress.yml --since <sha>` to review failures and JUnit coverage for runs created on or after that commit’s date.
 
