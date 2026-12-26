@@ -16,6 +16,7 @@ from legion.services.guardians._overseer_error import OverseerError
 from legion.services.launch import _start
 from legion.services.launch._plan import LaunchPlan, prepare_launch
 from legion.services.launch._request import LaunchRequest, launch_folder
+from legion.services.lifecycle._first_run import first_run
 from legion.services.stores import Stores
 
 
@@ -83,8 +84,6 @@ def new_session(
 def _start_prepared(ready: LaunchPlan, stores: Stores, *, explicit_pair: bool, after_start: Callable[[], None] | None) -> int:
     pairing_command = "this again"
     if not explicit_pair:
-        from legion.services.lifecycle._first_run import first_run
-
         first_run(stores.home)
         if ready.pairing is not None:
             pairing_command = f"legion --pair {ready.pairing.channel} --kind {ready.pairing.kind}"

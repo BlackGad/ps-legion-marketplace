@@ -111,13 +111,13 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. Member starts read saved choices from `tool_options.member` in `personalisation.json`. The three supported tools have empty member options.
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. Windows read saved choices from `tool_options.overseer` when they open. Member starts read `tool_options.member`. Both are in `personalisation.json`. The three supported tools have empty options for both roles.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
 - `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot): how to find each one, its account folder variable and its plugin and hook commands. It is generated from each tool skill's `tool.json`, never edited by hand.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as Git or the Azure CLI, with their checks and download steps. Skills call it after the owner agrees; it is hidden from `legion --help`.
-- `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, member options schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
+- `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, role options schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
 - Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output. `--workflow stress.yml` reads only the stress runs and `--since <sha or YYYY-MM-DD>` counts only runs from that commit or date on; a clean scan says "zero failures".
 - When investigating a flaky failure, start the `stress` workflow on demand. It repeats the process tests on Windows, macOS and Linux with six workers per system (`repeats` defaults to 5). Run `uv run --no-project python tools/flaky.py --workflow stress.yml --since <sha>` to review failures and JUnit coverage for runs created on or after that commit’s date.
 
@@ -372,7 +372,7 @@ Before its first change in a repository without `.legion`, the Guardian offers r
 
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. A launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
-Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
+Claude receives the name for New and Continue. Copilot receives it for every new chat, including when Continue opens a fresh chat. A reopened Copilot chat keeps its name. The name combines the Guardian ID and repository folder, as in `my-guardian · my-project`. Codex has no launch option to set a session name.
 
 Press Enter on a session to continue its newest conversation in that conversation's folder and account. If its folder is unavailable, Legion says so and starts a new conversation in the current folder. If only the chat is unavailable, Legion opens a fresh chat in the same conversation record. The session keeps its ID, title and handoff. The same conversation can open in more than one window. Its connected channel stays with the window that holds it. A default channel with a missing token is skipped. Codex also shows how to approve its hooks. If repository setup is missing, the terminal asks before setting it up as Private. If Legion cannot continue, the page keeps the selected row and gives the next step.
 

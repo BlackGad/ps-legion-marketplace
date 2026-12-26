@@ -30,12 +30,12 @@ def admit_session(launch: LaunchPlan, agent: Agent, unstarted: ExitStack, *, ses
     return launch
 
 
-def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool) -> None:
+def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool, new_conversation: bool) -> None:
     if launch.pairing is None:
         click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
     if launch.session_id:
         click.echo(f"session {launch.session_id}", err=True)
-    if launch.new_conversation:
+    if new_conversation:
         hint = get_tool(launch.tool).hooks.hint
         message = f"Session {launch.session_id} is opening a new conversation and keeps its title and handoff."
         click.echo(f"{message} {hint}" if hint else message, err=True)
@@ -77,4 +77,4 @@ def prepare_continuation(request: LaunchRequest, session_id: str, stores: Stores
     if not stores.guardians.guardian_profile(session.guardian).is_file():
         raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
     GuardianLaunchChoice(stores.guardians).require_identity(session.guardian)
-    return build_plan(request, settings, agent, stores.home, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)
+    return build_plan(request, settings, agent, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)

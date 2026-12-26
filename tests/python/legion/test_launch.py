@@ -60,8 +60,9 @@ def guardian_launch(repo: Path, account: str, arguments: list[str], *, tool: str
 
 
 def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
-    launch = guardian_launch(tmp_path, "claude-a", ["-c", "pass"])
+    tool = recording_cli(tmp_path / "bin", tmp_path / "started.json")
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=str(tool)))
+    launch = guardian_launch(tmp_path, "claude-a", [])
     profile = GuardianStore(tmp_path).guardian_profile(launch.guardian)
     profile.write_text("x" * (49 * 1024), encoding="utf-8")
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
@@ -496,8 +497,10 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
     real_popen = subprocess.Popen
 
     def start(words: list[str], **kwargs: Any) -> object:
-        if words[1:] != ["--print", "start overseer"]:
+        if words[-2:] != ["--print", "start overseer"]:
             return real_popen(words, **kwargs)
+        assert words[1] == "--session-id"
+        assert words[3:] == ["--name", f"{launch.guardian} · {tmp_path.name}", "--print", "start overseer"]
         assert "LEGION_LAUNCH_ID" not in kwargs["env"]
         assert not receipt.exists()
         return child
@@ -514,7 +517,9 @@ def test_copilot_guardian_launch_enables_experimental_mode(tmp_path: Path) -> No
     launch = guardian_launch(tmp_path, "copilot-a", [], tool="copilot")
 
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
-    assert json.loads(record.read_bytes())["argv"] == ["--experimental", "-i", "start overseer"]
+    started = json.loads(record.read_bytes())
+    thread = started["receipt"]["thread"]
+    assert started["argv"] == [f"--session-id={thread}", f"--name={launch.guardian} · {tmp_path.name}", "--experimental", "-i", "start overseer"]
 
 
 def test_help_lists_run_but_not_foundry(capsys: pytest.CaptureFixture[str]) -> None:
@@ -564,7 +569,8 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
 @pytest.mark.parametrize("explicit_home", [False, True])
 @pytest.mark.integration
 def test_context_read_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool, capfd: pytest.CaptureFixture[str]) -> None:
-    save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
+    tool = recording_cli(tmp_path / "bin", tmp_path / "unused.json")
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=str(tool)))
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
 import json, os, shlex, subprocess, sys
@@ -573,6 +579,8 @@ launch_id = os.environ['LEGION_LAUNCH_ID']
 receipt = json.loads((Path({str(tmp_path)!r}) / '.legion/run' / f'{{launch_id}}.launch').read_text(encoding='utf-8'))
 session = Path({str(tmp_path)!r}) / '.legion/sessions' / receipt.pop('sessionId')
 assert (session / 'conversations' / (receipt.pop('conversationId') + '.json')).is_file()
+assert sys.argv[1] == '--session-id'
+assert receipt.pop('thread') == sys.argv[2]
 assert receipt == {{'tool': 'claude', 'account': 'codex-a', 'launchId': launch_id, 'guardian': 'fixture-guardian', 'repo': receipt['repo'], 'channel': ''}}, receipt
 assert Path(receipt['repo']) == Path.cwd().resolve(), receipt
 if {explicit_home!r}:
@@ -583,7 +591,8 @@ command = [
 words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
-    launch = guardian_launch(tmp_path, "codex-a", ["-c", code], tool="codex")
+    (tool.parent / "record.py").write_text(code, encoding="utf-8")
+    launch = guardian_launch(tmp_path, "codex-a", [], tool="codex")
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
     context_line, result_line = capfd.readouterr().out.splitlines()
     context = json.loads(context_line)["data"]

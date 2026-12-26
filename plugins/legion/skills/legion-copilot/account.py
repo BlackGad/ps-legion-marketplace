@@ -2,10 +2,9 @@ import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 if TYPE_CHECKING:
-    from legion.core._settings_models import Provider, ToolDescriptor
+    from legion.core._settings_models import Provider
     from legion.services.foundry import FoundryRecipe
 
 INTERACTIVE_MODES = ("--resume", "--continue", "-i", "--interactive")
@@ -43,16 +42,6 @@ def installed_manifests(folder: Path, _cache: Path | None, plugin_id: str, manif
 def reported_session_id(text: str) -> str | None:
     ids = SESSION_ID.findall(text)
     return ids[-1].lower() if ids else None
-
-
-def overseer_session(saved: str, folder: Path, tool: "ToolDescriptor") -> tuple[str, list[str]]:
-    if tool.member_resume is not None and re.fullmatch(UUID, saved, re.IGNORECASE):
-        directory = folder / tool.member_resume.directory
-        session = directory / saved
-        if session.is_dir() and not any(path.is_symlink() or path.is_junction() for path in (directory, session)):
-            return saved, [tool.member_resume.argument_prefix + saved]
-    session = str(uuid4())
-    return session, [f"--session-id={session}"]
 
 
 def foundry_providers(provider: "Provider", bearer: str) -> bytes:

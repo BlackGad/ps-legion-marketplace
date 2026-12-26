@@ -6,8 +6,8 @@ declared in its own skill, and the design of each tool says how it does it:
 [Claude Code](claude-code.md), [Codex](codex.md) and
 [Copilot CLI](copilot-cli.md).
 
-**Built.** The manifest describes each role, and member start uses the
-tool's saved options. **Not built.** The overseer calls and the Options
+**Built.** The manifest describes each role, and both starts use the
+tool's saved options. **Not built.** The wake call and the Options
 page described in [Tool roles, scripts and options](tool-roles.md).
 
 ## What a tool is to Legion
@@ -27,6 +27,7 @@ flowchart LR
     subgraph skill["Tool skill: skills/legion-id/"]
         T["tool.json<br/>descriptor"]
         P["account.py<br/>account and launch settings"]
+        W["overseer.py<br/>window start"]
         B["member.py<br/>member start"]
         L["limits.py<br/>quota reader"]
         H["hooks/name.json<br/>hook template"]
@@ -38,6 +39,7 @@ flowchart LR
     I["Plugin lifecycle"] -->|reads| C
     A["Accounts and launcher"] -->|reads| T
     A -->|imports modes and profile| P
+    A -->|runs over stdin| W
     D["Dispatch"] -->|runs over stdin| B
     Q["Limits"] -->|imports| L
     Tool["The tool"] -->|loads| N
@@ -210,11 +212,10 @@ sequenceDiagram
     L->>L: Remove the receipt
 ```
 
-The arguments, in order: the reopen arguments from `overseer_session`, the
-name arguments from `overseerNameArgs`, the owner's `--argument` words,
-channel arguments, `overseerArgs`, a channel prompt separator if one is
-needed, and the prompt `start overseer`. Pairing launches use `finish channel pairing`. `LAUNCH_OVERRIDES`
-arguments go before all of them. Legion waits on the process; the receipt
+The skill's [start script](tool-roles.md#a-window-opens) orders the owner's words,
+the channel arguments, the prompt and any arguments the tool needs.
+Regular windows get `start overseer`. Pairing windows get `finish channel pairing`.
+Legion prepends any `LAUNCH_OVERRIDES` and waits on the process. The receipt
 and Guardian registration last until it exits, and an update stops it.
 
 A launch gets a receipt when it is an overseer launch, or a direct
@@ -222,10 +223,10 @@ A launch gets a receipt when it is an overseer launch, or a direct
 `INTERACTIVE_MODES`. In both, a token in `NONINTERACTIVE_MODES` before
 `--` drops the receipt and `LAUNCH_OVERRIDES`. Members never get one.
 
-Only `overseer_session` reopens a conversation, by returning the
-arguments. On a fresh start, Legion records an ID the account code chooses before
-starting the tool. `hooks.threadEvidence` lets matching hook events record
-the current ID, which comes back as `saved` on the next launch. A
+The start script checks whether the requested chat can be reopened and returns
+its arguments and chat ID. On a fresh start, Legion records an ID when the
+script chooses one. `hooks.threadEvidence` lets matching hook events record
+the current ID, which comes back as `thread` on the next launch. A
 `startup` event or an event without a source only fills an empty record.
 A continued session that has to open a new chat shows `hooks.hint` if
 supplied.
@@ -287,7 +288,7 @@ back to a fresh run silently.
 | A member takes its brief on standard input, or from a file its prompt names | The start reply supplies the input mode and any folder grant. |
 | The final answer lands in a separate file, or in the captured output | Legion collects the start reply's fallback. |
 | The session ID is reported in output, or chosen by Legion up front | Legion reads it through `OUTPUT_STREAM` or `reported_session_id`, or records the ID from the start reply and accepts only that one back. |
-| A session can be named at start only, or also on reopen | Legion passes the name where `overseerNameArgs` allows it. |
+| A session can be named at start only, or also on reopen | Legion supplies the name and the start script adds it where the tool accepts it. |
 | Hooks are approved automatically, or by a one-time owner step | Legion shows `hooks.hint` during setup. |
 | Limits come from a usage request, a server mode or a headless session | Legion runs the skill's reader under its own deadline. |
 | A limit hit shows on standard output or on error output | `OUTPUT_STREAM` or `stderr_hit` recognizes it. |
@@ -535,10 +536,10 @@ Shared checklist:
 Merge into the shared `tool.json`:
 
 ```json
-{"overseer": {"options": "overseer.options.json", "capabilities": ["start"]}, "overseerArgs": []}
+{"overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start"]}}
 ```
 
-Add `overseer.options.json` with an empty object schema and put these settings in `account.py`:
+Put these settings in `account.py`:
 
 ```python
 INTERACTIVE_MODES = ()
@@ -546,9 +547,30 @@ NONINTERACTIVE_MODES = set()
 PROFILE = None
 ```
 
-`overseerArgs: []` means the default invocation opens the interactive
-session. An overseer launch gets a receipt whatever its first argument,
-so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
+Put the start call in `overseer.py`. The generator writes the options schema from its class.
+This example opens a fresh chat. Keep `NONINTERACTIVE_MODES` tokens out of the returned arguments so the window gets a receipt.
+
+```python
+import json
+import sys
+
+from pydantic import BaseModel
+
+
+class OverseerOptions(BaseModel):
+    pass
+
+
+if __name__ == "__main__":
+    request = json.load(sys.stdin)
+    if request.get("call") != "start":
+        sys.exit("expected a start call")
+    OverseerOptions.model_validate(request["options"])
+    channel = request["channel"]
+    separator = [channel["separator"]] if channel["separator"] else []
+    args = [*request["arguments"], *channel["arguments"], *separator, request["prompt"]]
+    print(json.dumps({"args": args, "thread": None}))
+```
 
 - [ ] **Launch.** A real launch opens a session in the repository that
   reads the prompt `start overseer`, attaches with `overseer`, reads the
@@ -563,13 +585,13 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   say in `references/run.md` that the session uses the shell form.
 - [ ] **Turn end** *(optional)*. Set `hooks.turnEnd` and a stop hook that
   pipes the event to `legion _turn-end`. Without it: foreground waits.
-- [ ] **Reopen** *(optional)*. Export `overseer_session`; declare
-  `hooks.threadEvidence` too when the tool reports its ID at startup.
-  Without it: a fresh session each launch.
-- [ ] **Naming** *(optional)*. `overseerNameArgs`. Without it: no name.
+- [ ] **Reopen** *(optional)*. Check `thread` in the script and return the tool's
+  reopen arguments when the chat is available. Declare `hooks.threadEvidence`
+  when the tool reports its ID at startup.
+- [ ] **Naming** *(optional)*. Use `name` in the script where the tool accepts it.
 - [ ] **Wake for letters** *(optional)*. Declare the `wake` capability when a background hook or extension can run `legion _wait-letters`
   at session start and after the turn ends. Declare `hooks.letterWake` if the tool can wake
-  when the command exits 2. Set any flags needed by the extension in `overseerArgs`.
+  when the command exits 2. Add any flags needed by the extension in the start script.
   For a queue command, declare `wake` and set `inboxQueueArgs`. The command uses the conversation ID
   that `hooks.threadEvidence` records. Without either, the overseer reads letters on its next turn.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
@@ -656,7 +678,7 @@ if __name__ == "__main__":
   reopen, a real report write, and selection refusing the account as an
   overseer. See [Tests](#tests).
 
-Leave out `overseerArgs`, turn end, thread evidence, naming, inbox and
+Leave out the overseer section, turn end, thread evidence, naming, inbox and
 channels.
 
 ### Build and verify
@@ -667,7 +689,7 @@ Run from the repository root:
    `$env:UV_PROJECT_ENVIRONMENT = Join-Path $PWD '.legion/temp/python/env'`.
 2. `uv run --project plugins/legion python tools/generate.py`, then the
    same with `--check`. This updates `tools.json`, copies hooks and
-   regenerates member options and editor schemas; review schema changes when you edit a
+   regenerates role options and editor schemas. Review schema changes when you edit a
    descriptor model.
 3. `uv run --project plugins/legion --frozen --extra mcp --group dev pytest --no-cov tests/python/legion/test_quill.py`.
 4. `uv run --no-project python tools/check.py`.
@@ -696,11 +718,10 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
-| `overseer`, `member` | At least one | O, M | The role sections name the options schema and capabilities. The member section names its start script. |
+| `overseer`, `member` | At least one | O, M | Each role section names its script, options schema and capabilities. |
 | `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
-| `overseerArgs` | Required for `start` | O | Arguments that open the interactive session; `[]` for the default. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. Copilot uses GitHub's Bash installer on both systems. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
@@ -727,7 +748,6 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `localLoginFileOnlyOn` | Local status | M | Host systems where `loginFiles.ready` is the only sign-in store. |
 | `accountSettings`, `allowRules` | `PROFILE` uses them | O, M | Profile settings or permission rules. |
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry | O, M | Deployment prefix, aliases, preferred token. |
-| `overseerNameArgs.arguments`, `overseerNameArgs.onResume` | Naming | O | Template with `{name}`, and whether it applies on reopen. |
 | `inboxQueueArgs` | Inbox nudge | O | Arguments with whole-argument `{session}` and `{pointer}`. |
 | `hooks.letterWake` | Background letter notice | O | A hook or extension opens a Post notice line and can wake the session when the command exits 2. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
@@ -742,7 +762,6 @@ Legion loads `account.py` for its constants and functions.
 | `INTERACTIVE_MODES: tuple[str, ...]` | Every direct run | First arguments that get a receipt. Example: `("chat",)`. |
 | `NONINTERACTIVE_MODES: set[str]` | Direct and overseer launches | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
 | `PROFILE: tuple \| None` | Account setup | `None`, or `(scope, filename, encoding, read_error, describe)`. `scope` is `"local"` (this machine only) or `"worker"` (container and SSH only). `filename` is a bare name in the profile, not a login file. `describe(path, text, tool)` gets the decoded text or `None`, and returns `(new_bytes or None, actions, notices)`. |
-| `overseer_session(saved, folder, tool)` | Overseer launch | The only way to reopen. Returns `(conversation_id, args)`. `args` reopen `saved`, or start fresh with a chosen ID; `("", [])` starts plain. Example: `return (saved, ["--resume", saved]) if saved else ("", [])`. |
 | `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins. When the start reply supplies no ID, a valid `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
 | `LAUNCH_OVERRIDES: tuple[str, ...]` | Receipt launches | Argument templates put first, formatted with `{LEGION_LAUNCH_ID}` and `{LEGION_HOME}` as JSON strings. Example: `("--mcp-env=LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",)`. |
 | `installed_manifests(folder, cache, plugin_id, manifest)` | Plugin checks | Returns `(root, manifest paths)`, or `None` to search `installedRoot`. |

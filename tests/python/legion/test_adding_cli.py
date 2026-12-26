@@ -29,7 +29,6 @@ from foundry_fakes import add_foundry
 from launch_fakes import (
     authorize,
     fixture_caller,
-    read_contexts,
     register_launch,
     seed_guardian,
 )
@@ -81,9 +80,6 @@ from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.installation import _tool_install, _update
 from legion.services.launch import _start
-from legion.services.launch._plan import LaunchPlan
-from legion.services.launch._request import LaunchRequest
-from legion.services.launch._session import prepare_continuation
 from legion.services.lifecycle import _account_add, _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
 from legion.services.limits._pool import enroll_identity
@@ -837,7 +833,7 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("packaged_fixture")
-def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules_repo: Path) -> None:
+def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path
     repo = rules_repo
     for name in REQUIRED_FILES:
@@ -850,10 +846,17 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
     SessionStore(home).save_conversation_thread(stored.id, stored.conversations[0].id, session)
     SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
 
-    launch = prepare_continuation(LaunchRequest(repo), stored.id, Stores(home))
-    assert launch.folder == repo
-    assert launch.session_id == stored.id
-    assert launch.arguments == ["reopen", session]
+    commands: list[list[str]] = []
+
+    def account(agent: Agent, arguments: list[str], _home: Path, *, cwd: Path, **_options: object) -> int:
+        assert agent.id == sample.id
+        assert cwd == repo
+        commands.append(arguments)
+        return 0
+
+    monkeypatch.setattr(_start, "run_account", account)
+    assert run(["--home", str(home), "--session", stored.id, "--no-channel"]) == 0
+    assert commands == [["reopen", session, "studio", "start overseer"]]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
@@ -1040,7 +1043,7 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     if request.param == "Member only":
         (skill / "member.py").write_text(path["python"][1], encoding="utf-8")
     else:
-        (skill / "overseer.options.json").write_text('{"type":"object","properties":{}}', encoding="utf-8")
+        (skill / "overseer.py").write_text(path["python"][1], encoding="utf-8")
     (skill / "SKILL.md").write_text("---\nname: legion-quill\ndescription: Use when running Quill.\n---\n# Quill tool\n", encoding="utf-8")
     result = CliRunner().invoke(generator.main)
     assert result.exit_code == 0, result.output
@@ -1134,11 +1137,15 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    captured: list[LaunchPlan] = []
-    monkeypatch.setattr(_start, "start_launch", lambda launch, **_options: captured.append(launch) or 0)
+    captured: list[list[str]] = []
+
+    def account(_agent: Agent, words: list[str], _home: Path, **_options: object) -> int:
+        captured.append(words)
+        return 0
+
+    monkeypatch.setattr(_start, "run_account", account)
     assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 0
-    (launch,) = captured
-    assert launch.arguments == []
+    assert captured == [["start overseer"]]
 
     class ReachedChildError(Exception):
         pass
@@ -1149,8 +1156,8 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
 
     with pytest.raises(ReachedChildError):
         _launch.run_account_result(page_tool, ["start overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
-    # The first start created the owner's notes, so the base context changed.
-    read_contexts(tmp_path, "a" * 32)
+    # A full start cleans the fake receipt and creates the owner's notes.
+    authorize(repo, monkeypatch, home=tmp_path)
     with pytest.raises(DispatchError, match="cannot run as a member"):
         start(Stores(tmp_path), member_request(repo, worktree, page_tool), fixture_caller(tmp_path))
 
@@ -1184,20 +1191,34 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
 
 
 @pytest.mark.parametrize(
-    ("saved", "damaged_schema", "args"),
-    [({}, False, []), ({"format": "compact"}, False, ["--compact"]), ({"format": "removed", "old_option": True}, False, []), ({"format": "compact"}, True, [])],
+    ("member", "overseer", "damaged_schemas", "member_args", "overseer_args"),
+    [
+        ({}, {}, False, [], []),
+        ({"format": "compact"}, {"compact": True}, False, ["--compact"], ["--compact"]),
+        ({"format": "removed"}, {"compact": "removed", "old_option": True}, False, [], []),
+        ({"format": "compact"}, {"compact": True}, True, [], []),
+    ],
 )
-def test_fixture_plan_passes_dispatch_admission(
-    sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: dict[str, object], damaged_schema: bool, args: list[str]
+def test_fixture_plans_use_saved_role_options(
+    sample: Agent,
+    packaged_fixture: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    member: dict[str, object],
+    overseer: dict[str, object],
+    damaged_schemas: bool,
+    member_args: list[str],
+    overseer_args: list[str],
 ) -> None:
-    if damaged_schema:
-        (packaged_fixture / "plugins/legion/skills/legion-fixture/member.options.json").write_text("{", encoding="utf-8")
+    if damaged_schemas:
+        for role in ("member", "overseer"):
+            (packaged_fixture / f"plugins/legion/skills/legion-fixture/{role}.options.json").write_text("{", encoding="utf-8")
     program = tmp_path / "bin" / EXECUTABLE
     program.parent.mkdir()
     program.touch()
     sample = sample.model_copy(update={"command": str(program)})
     write_settings(tmp_path, sample)
-    test_tools_index.edit_json(settings_path(tmp_path), "tool_options", {"member": {sample.tool: saved}, "overseer": {sample.tool: {"format": "compact"}}})
+    test_tools_index.edit_json(settings_path(tmp_path), "tool_options", {"member": {sample.tool: member}, "overseer": {sample.tool: overseer}})
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, sample)
@@ -1207,4 +1228,14 @@ def test_fixture_plan_passes_dispatch_admission(
     assert json.loads(row["request"])["fallback"] == f"{request.report}.stdout.md"
     launch = json.loads(row["launch"])
     layout = run_layout(_exchange.local_run_base(tmp_path), launch["run_token"])
-    assert launch["args"] == ["work", *args, "--brief", str(layout.brief)]
+    assert launch["args"] == ["work", *member_args, "--brief", str(layout.brief)]
+
+    captured: list[list[str]] = []
+
+    def account(_agent: Agent, words: list[str], _home: Path, **_options: object) -> int:
+        captured.append(words)
+        return 0
+
+    monkeypatch.setattr(_start, "run_account", account)
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", sample.id, "--no-channel"]) == 0
+    assert captured == [["studio", *overseer_args, "start overseer"]]
