@@ -23,7 +23,7 @@ from legion.console._list_piece import ListPiece
 from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
-from legion.console._view import View
+from legion.console._view import Gutter, View
 
 _TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
 _THEME = Theme(_style.COLORS)
@@ -347,6 +347,8 @@ class Renderer:
                 lines.extend(self._draw_list(piece, console))
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
+            elif isinstance(piece, Gutter):
+                lines.extend(self._draw_gutter(piece, console, screen=screen))
             elif isinstance(piece, Facts):
                 lines.extend(self._draw_facts(piece.values, self.width, console, indent=piece.indent))
             elif isinstance(piece, DangerBox):
@@ -364,12 +366,15 @@ class Renderer:
             lines.extend(self._wrap(note, console))
         for line in lines:
             line.rstrip()
+        self._extend_headings(headings, lines)
+        return lines
+
+    def _extend_headings(self, headings: list[Text], lines: list[Text]) -> None:
         edge = self.width if self.width is not None else max((cell_len(line.plain) for line in lines), default=0)
         for heading in headings:
             available = edge - cell_len(heading.plain) - 1
             if available > 0:
                 heading.append(" ").append(_style.RULE * available, _style.BORDER)
-        return lines
 
     def _header(self) -> Text:
         width = self.width or 80
@@ -436,6 +441,14 @@ class Renderer:
         if piece.lines:
             return [line for value in piece.lines for line in self._wrap(_cell_text(value, console, width=self.width) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
+
+    def _draw_gutter(self, piece: Gutter, console: Console, *, screen: bool) -> list[Text]:
+        first, rest = (_cell_text(cell, console) for cell in (piece.first, piece.rest))
+        gutter = max(first.cell_len, rest.cell_len)
+        if self.width is not None and self.width < gutter + 2:
+            return self._draw_view(piece.view, console, screen=screen)
+        inner = Renderer(width=self.width - gutter if self.width is not None else None)
+        return [Text().append(rest if index else first).append(line) for index, line in enumerate(inner._draw_view(piece.view, console, screen=screen))]
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
         if not piece.rows:

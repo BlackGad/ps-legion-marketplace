@@ -12,6 +12,7 @@ from legion.core._strategy_models import (
 )
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
+from legion.services.strategy._read import MilestoneHistory
 
 type ProblemPlace = Literal["runs", "sessions", "guardians", "projects", "letters", "guardian", "project"]
 
@@ -92,6 +93,7 @@ class ProjectDetails(BaseModel):
     backlog_items: list[DashboardBacklogItem]
     done_milestones: list[str]
     history_problems: list[str]
+    milestone_history: dict[str, MilestoneHistory]
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
 
 

@@ -124,6 +124,17 @@ def browser_read(place: DashboardHome, project_id: str | None = None) -> dict:
     return json.loads(bytes(response.body))
 
 
+def goal_panel(place: DashboardHome, shop: Path) -> View:
+    book = DashboardPage(report(place), color=True).read(repo_key(shop))
+    for piece in book.view(f"project:{repo_key(shop)}").pieces:
+        if isinstance(piece, BoxGrid):
+            for column in piece.columns:
+                for box in column:
+                    if box.title.text == "Goal" and box.detail:
+                        return box.detail
+    raise AssertionError("Goal panel missing")
+
+
 def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)
@@ -294,7 +305,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\r")
                 see("┃ Goal")
                 see("card details.")
-                assert any("┃      their card details." in line for line in current())
+                assert any("┃ │" in line and "card details." in line for line in current())
                 pipe.send_text("\x1b")
                 see("❯ Goal")
                 pipe.send_text("\x1b[C")
@@ -394,6 +405,73 @@ def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str
     assert ambiguous is not None
     assert ambiguous.done_milestones == []
     assert "not known" in ambiguous.history_problems[0]
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardHome, damaged: bool, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    state = shop / ".legion/state"
+    archived, empty = "20260501-110000-a001", "20260501-120000-a002"
+    write_json(state / f"goals/{archived}/goal.json", item(archived, "Simplify the shop", "paused"))
+    write_json(state / f"goals/{empty}/goal.json", item(empty, "Open another shop", "planned"))
+    history = state / "history/goals-2026.md"
+    history.parent.mkdir()
+    history.write_text(
+        "| a | milestone | Simplify checkout | Simplify the shop | 2026-01-01 | done | shipped | - |\n"
+        "| b | milestone | One order form | Simplify the shop | 2026-01-02 | done | shipped | - |\n" + ("| damaged |\n" if damaged else ""),
+        encoding="utf-8",
+    )
+    notice = "Earlier milestones · Not known" if damaged else "No milestones yet"
+    reads = []
+    read_text = Path.read_text
+
+    def watch_read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if path == history:
+            reads.append(path)
+        return read_text(path, encoding, errors)
+
+    monkeypatch.setattr(Path, "read_text", watch_read)
+    panel = drawn_view(goal_panel(place, shop), 70)
+    assert reads == [history]
+    assert re.search(r"Simplify the shop +paused\n(?:.*Not known\n)?  Simplify checkout +done\n  One order form +done", panel)
+    assert re.search(rf"Open another shop +planned\n  {re.escape(notice)}", panel)
+    browser = browser_read(place, repo_key(shop))
+    (_, titles, archived_notice), (_, empty_titles, empty_notice) = browser["display"]["project"]["others"]
+    assert titles == ["Simplify checkout", "One order form"]
+    assert bool(archived_notice) is damaged
+    assert (empty_titles, empty_notice) == ([], notice)
+    cli = ["--home", str(place.home), "dashboard", "--json", "--project", str(shop)]
+    assert run(cli) == 0
+    found = answer(capsys.readouterr().out)["project"]["milestone_history"]
+    assert found == browser["data"]["project"]["milestone_history"]
+    assert found[archived]["done"] == ["Simplify checkout", "One order form"]
+    assert found[empty]["done"] == []
+    assert bool(found[empty]["problems"]) is damaged
+
+
+@pytest.mark.parametrize("width", [32, 66])
+def test_goal_panel_timeline_connects_wrapped_rows(place: DashboardHome, width: int) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones"
+    description = "Customers can pay by card and receive their receipt right away."
+    write_json(folder / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, description=description))
+    write_json(
+        folder / MILESTONE / "tasks/1.json",
+        item("1", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description="Enter the card details and confirm the order before leaving the page."),
+    )
+    later = "20260501-110100-b002"
+    write_json(folder / later / "milestone.json", item(later, "Shipping", "planned", goalId=GOAL))
+    lines = Renderer(width=width, color=True).screen_lines(goal_panel(place, shop))
+    start = next(i for i, line in enumerate(lines) if "Payment" in line.plain)
+    end = next(i for i, line in enumerate(lines) if "Shipping" in line.plain)
+    between = lines[start + 1 : end]
+    assert " ".join(line.plain[1:].strip() for line in between).startswith(description)
+    assert between[0].plain.startswith("│  Customers")
+    assert any(line.plain == "│" for line in between)
+    assert all(line.plain.startswith("│") and any(span.start == 0 and span.style == "line" for span in line.spans) for line in between)
+    assert any(re.search(r"^│ +1 Card form +active$", line.plain) for line in between)
+    assert end == len(lines) - 1
+    assert max(line.cell_len for line in lines) <= width
 
 
 def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPatch) -> None:

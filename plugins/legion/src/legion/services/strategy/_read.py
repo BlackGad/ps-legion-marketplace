@@ -10,6 +10,7 @@
 import json
 import os
 import re
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -297,17 +298,31 @@ class _Reader:
         return rows
 
 
-def done_milestones(repo: Path, roadmap: GoalList, goal: Goal | None, problems: list[str]) -> list[str]:
-    if not goal:
-        return []
+@dataclass(frozen=True)
+class MilestoneHistory:
+    done: list[str]
+    problems: list[str]
+
+
+def milestone_history(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
+    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
+    if not goals:
+        return {}
     # History keeps the parent title, without its ID.
     reader = _Reader(repo)
     closed = reader.closed("goals")
-    if sum(other.title == goal.title for other in roadmap.goals) > 1 or any(row.kind == "goal" and row.title == goal.title for row in closed):
-        problems.append("More than one goal has this title. Earlier milestones are not known.")
-        return []
-    problems.extend(reader.problems)
-    return [row.title for row in closed if row.kind == "milestone" and row.parent == goal.title and row.outcome == "done"]
+    titles = Counter(goal.title for goal in roadmap.goals)
+    titles.update(row.title for row in closed if row.kind == "goal")
+    done: dict[str, list[str]] = defaultdict(list)
+    for row in closed:
+        if row.kind == "milestone" and row.outcome == "done":
+            done[row.parent].append(row.title)
+    return {
+        goal.id: MilestoneHistory(done[goal.title], reader.problems)
+        if titles[goal.title] == 1
+        else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *reader.problems])
+        for goal in goals
+    }
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:

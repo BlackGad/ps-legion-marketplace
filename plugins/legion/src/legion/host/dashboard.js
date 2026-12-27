@@ -32,7 +32,7 @@ function find(id) {
 function split(parent, title, value, color, pill = false) {
   const line = element("span", parent, null, "split");
   element(pill ? "b" : "span", line, title);
-  if (value) element("span", line, value, pill ? "pill " + color : color);
+  if (value) element("span", line, value, (pill ? "pill " : "state ") + color);
   return line;
 }
 
@@ -176,6 +176,41 @@ if (!("closedBy" in panel)) {
   };
 }
 
+const panelEdge = $("#panel-edge");
+const panelWidthKey = "legion-dashboard-panel-width";
+try {
+  const width = Number(localStorage.getItem(panelWidthKey));
+  if (Number.isFinite(width) && width > 0) panel.style.setProperty("--preferred-panel-width", width + "px");
+} catch {}
+
+let panelDrag;
+panelEdge.onpointerdown = event => {
+  if (event.button !== 0 || panelDrag) return;
+  event.preventDefault();
+  panelDrag = {id:event.pointerId, x:event.clientX, width:panel.getBoundingClientRect().width};
+  panelEdge.setPointerCapture(event.pointerId);
+  panel.classList.add("resizing");
+};
+panelEdge.onpointermove = event => {
+  if (event.pointerId !== panelDrag?.id || (event.clientX === panelDrag.x && !panelDrag.moved)) return;
+  panelDrag.moved = true;
+  panel.style.setProperty("--preferred-panel-width", (panelDrag.width + panelDrag.x - event.clientX) + "px");
+};
+panelEdge.onlostpointercapture = event => {
+  if (event.pointerId !== panelDrag?.id) return;
+  if (panelDrag.moved && panel.open) {
+    const width = panel.getBoundingClientRect().width;
+    panel.style.setProperty("--preferred-panel-width", width + "px");
+    try { localStorage.setItem(panelWidthKey, String(width)); } catch {}
+  }
+  panelDrag = null;
+  panel.classList.remove("resizing");
+};
+panelEdge.ondblclick = () => {
+  panel.style.removeProperty("--preferred-panel-width");
+  try { localStorage.removeItem(panelWidthKey); } catch {}
+};
+
 function title(label, text) {
   element("h2", details, label);
   element("h3", details, text).id = "title";
@@ -305,17 +340,22 @@ function goalPanel({goal, steps, goal_notes, others}) {
     if (cell.progress != null) progress(details, cell.progress, 1, cell.role);
     else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
   }
-  const line = element("ol", details);
-  for (const {label, value, notes, stage, goal_tasks} of steps) {
-    const row = timeline(line, label.text, value.text, stage, value.role);
-    description(row, notes[0]?.text);
-    for (const task of goal_tasks) taskRow(row, task);
+  if (steps.length) {
+    const line = element("ol", details);
+    for (const {label, value, notes, stage, goal_tasks} of steps) {
+      const row = timeline(line, label.text, value.text, stage, value.role);
+      description(row, notes[0]?.text);
+      for (const task of goal_tasks) taskRow(row, task);
+    }
   }
-  for (const other of others) {
+  for (const [other, done, notice] of others) {
     const fold = element("details", details);
     fold.dataset.goal = other.id;
-    element("summary", fold, other.title + " · " + other.status);
+    const summary = element("summary", fold);
+    split(summary, other.title, other.status, "muted").classList.add("fold-heading");
     description(fold, other.description);
+    if (notice) element("div", fold, notice, "muted");
+    for (const name of done) split(fold, name, "done", "done");
     for (const m of other.milestones || []) {
       split(fold, m.title, m.status, "muted");
       description(fold, m.description);

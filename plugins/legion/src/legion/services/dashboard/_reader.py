@@ -31,9 +31,9 @@ from legion.services.stores import Stores
 from legion.services.strategy._read import (
     backlog_list,
     current_roadmap,
-    done_milestones,
     goals_list,
     headings,
+    milestone_history,
 )
 
 
@@ -264,8 +264,8 @@ class DashboardReader:
         backlog = backlog_list(path)
         for problem in backlog.problems:
             self._problem("project", problem, key)
-        problems: list[str] = []
-        done = done_milestones(path, roadmap, goal, problems)
+        history = milestone_history(path, roadmap)
+        current = history.get(goal.id) if goal else None
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
@@ -274,7 +274,8 @@ class DashboardReader:
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
-            done_milestones=done,
-            history_problems=problems,
+            done_milestones=current.done if current else [],
+            history_problems=current.problems if current else [],
+            milestone_history=history,
             backlog_problems=backlog.problems,
         )

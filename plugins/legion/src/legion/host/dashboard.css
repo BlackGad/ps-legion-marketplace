@@ -45,7 +45,6 @@ h2 button { font-weight:inherit }
 .milestone-line li:not(:last-child)::after { content:""; position:absolute; left:6px; right:0; top:7px; height:2px; background:var(--line); pointer-events:none }
 .milestone-line li.past::after { background:var(--done) }
 .milestone-line :is(b, span) { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding-right:8px }
-.milestone-line span { white-space:normal; overflow-wrap:anywhere }
 .milestone-line button { border-radius:4px; padding-top:16px }
 .milestone-line li:not(:has(button)) { cursor:default; padding-top:16px }
 .milestone-line b { color:var(--muted) }
@@ -63,9 +62,10 @@ section + section { margin-top:14px }
 .counts .attention { border-color:var(--owner) }
 .attention b { color:var(--owner) }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
-.split b { min-width:0 }
+.split > :first-child { min-width:0 }
+.split > .state, .pill { flex:none; white-space:nowrap }
 .group { font-size:17px }
-.pill { border-radius:20px; border:1px solid; font-size:12px; padding:1px 9px; flex:none; max-width:55% }
+.pill { border-radius:20px; border:1px solid; font-size:12px; padding:1px 9px }
 .row, .work { display:block; border-top:1px solid var(--border); padding:7px 0; margin-top:7px }
 .row + .row { margin-top:0 }
 .work { padding:10px 0 2px; margin-top:8px }
@@ -95,10 +95,16 @@ footer { padding:9px 20px; border-top:1px solid var(--border); color:var(--muted
 kbd { color:var(--text); border:1px solid var(--line); border-radius:5px; padding:0 7px; font:inherit; font-weight:600 }
 kbd + kbd { margin-left:16px }
 dialog {
-  margin:0 0 0 auto; height:calc(100% - 38px); max-height:none; width:350px; max-width:100%;
+  --panel-width:clamp(320px,var(--preferred-panel-width,34vw),85vw);
+  margin:0 0 0 auto; height:calc(100% - 38px); max-height:none; width:var(--panel-width); max-width:100%;
   background:var(--panel); color:inherit; border:0; border-left:2px solid var(--hint); padding:18px 20px;
   box-shadow:-24px 0 40px var(--shadow); overflow:auto;
 }
+#panel-edge {
+  position:fixed; inset:0 calc(var(--panel-width) - 14px) 38px auto; width:14px;
+  cursor:ew-resize; touch-action:none; user-select:none;
+}
+body:has(dialog.resizing) { cursor:ew-resize; user-select:none }
 dialog::backdrop { background:transparent }
 body:has(dialog[open]) main { opacity:.45 }
 #close:focus:not(:focus-visible) { outline:none }
@@ -109,6 +115,7 @@ h3 { margin:2px 0; font-size:18px }
 .tile .reason { font-size:13.5px }
 .label, summary { color:var(--muted); font-size:13px; font-weight:600; margin-top:16px }
 summary { cursor:pointer }
+.fold-heading { display:inline-flex; width:calc(100% - 1.25em); vertical-align:top }
 .big { font-size:30px; line-height:1.1; margin-right:8px }
 .total { margin:10px 0 }
 ol { list-style:none; margin:10px 0 0; padding:0 0 0 7px }
@@ -129,5 +136,6 @@ li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
   .grid { grid-template-columns:100% }
   .counts { grid-template-columns:repeat(2,minmax(0,1fr)) }
   dialog { width:100% }
+  #panel-edge { display:none }
   main, footer { padding:10px }
 }
