@@ -1203,7 +1203,7 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
         # A tool that offers no mode gets none.
         ({"format": "compact"}, {"compact": True}, "", True, [], [], "Limited", None),
         # On the Options page: go down to the member choice, pick compact, then turn the overseer switch.
-        ({}, {}, "\x1b[B\r\x1b[B\r\x1b[B\r\x1b", False, ["--compact"], ["--compact"], None, "Full access"),
+        ({}, {}, "\x1b[B\x1b[B\r\x1b[B\r\x1b[B\r\x1b", False, ["--compact"], ["--compact"], None, "Full access"),
     ],
 )
 def test_fixture_plans_use_saved_role_options(
