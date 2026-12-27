@@ -436,10 +436,12 @@ def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardH
     assert re.search(r"Simplify the shop +paused\n(?:.*Not known\n)?  Simplify checkout +done\n  One order form +done", panel)
     assert re.search(rf"Open another shop +planned\n  {re.escape(notice)}", panel)
     browser = browser_read(place, repo_key(shop))
-    (_, titles, archived_notice), (_, empty_titles, empty_notice) = browser["display"]["project"]["others"]
-    assert titles == ["Simplify checkout", "One order form"]
-    assert bool(archived_notice) is damaged
-    assert (empty_titles, empty_notice) == ([], notice)
+    archived_view, empty_view = browser["display"]["project"]["others"]
+    assert archived_view["goal"]["id"] == archived
+    assert archived_view["done"] == ["Simplify checkout", "One order form"]
+    assert bool(archived_view["notice"]) is damaged
+    assert empty_view["goal"]["id"] == empty
+    assert (empty_view["done"], empty_view["notice"]) == ([], notice)
     cli = ["--home", str(place.home), "dashboard", "--json", "--project", str(shop)]
     assert run(cli) == 0
     found = answer(capsys.readouterr().out)["project"]["milestone_history"]
@@ -450,17 +452,20 @@ def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardH
 
 
 @pytest.mark.parametrize("width", [32, 66])
-def test_goal_panel_timeline_connects_wrapped_rows(place: DashboardHome, width: int) -> None:
+@pytest.mark.parametrize("last_is_current", [False, True])
+def test_goal_panel_timeline_connects_wrapped_rows(place: DashboardHome, width: int, last_is_current: bool) -> None:
     shop = place.project("shop", "Shop goal", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones"
     description = "Customers can pay by card and receive their receipt right away."
-    write_json(folder / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, description=description))
+    write_json(folder / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "done" if last_is_current else "active", goalId=GOAL, description=description))
     write_json(
         folder / MILESTONE / "tasks/1.json",
         item("1", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description="Enter the card details and confirm the order before leaving the page."),
     )
     later = "20260501-110100-b002"
-    write_json(folder / later / "milestone.json", item(later, "Shipping", "planned", goalId=GOAL))
+    shipping = "Show the delivery options and let the customer choose a time."
+    write_json(folder / later / "milestone.json", item(later, "Shipping", "active" if last_is_current else "planned", goalId=GOAL, description=shipping))
+    write_tasks(folder / later, GOAL, later, [("1", "Delivery time", "active", None)])
     lines = Renderer(width=width, color=True).screen_lines(goal_panel(place, shop))
     start = next(i for i, line in enumerate(lines) if "Payment" in line.plain)
     end = next(i for i, line in enumerate(lines) if "Shipping" in line.plain)
@@ -469,8 +474,11 @@ def test_goal_panel_timeline_connects_wrapped_rows(place: DashboardHome, width: 
     assert between[0].plain.startswith("│  Customers")
     assert any(line.plain == "│" for line in between)
     assert all(line.plain.startswith("│") and any(span.start == 0 and span.style == "line" for span in line.spans) for line in between)
-    assert any(re.search(r"^│ +1 Card form +active$", line.plain) for line in between)
-    assert end == len(lines) - 1
+    assert any(re.search(r"^│ +1 Card form +active$", line.plain) for line in between) is not last_is_current
+    after = lines[end + 1 :]
+    assert " ".join(line.plain.strip() for line in after).startswith(shipping)
+    assert any(re.search(r"^ +1 Delivery time +active$", line.plain) for line in after) is last_is_current
+    assert all(line.plain.strip() and not line.plain.startswith("│") for line in after)
     assert max(line.cell_len for line in lines) <= width
 
 
@@ -1225,8 +1233,6 @@ def test_guardian_repair_is_local_to_its_entry(place: DashboardHome, missing: bo
     assert "guardian.json" not in text
     assert project(read(place), "shop").under_work is False
     book = DashboardPage(report(place), color=False).read()
-    label = next(entry for entry in book.entries if entry.id == "guardian:stone").label
-    assert Renderer(width=19, color=False).screen_cell(label).plain == "! stone"
     details = drawn_view(book.view("guardian:stone"))
     assert "Finish the repair under Status in Legion." in details
     assert "guardian.json" not in details
@@ -1246,11 +1252,31 @@ def test_guardian_repair_is_local_to_its_entry(place: DashboardHome, missing: bo
 
     browser = browser_read(place)
     assert browser["display"]["known"]
-    assert browser["display"]["guardian_repairs"]["stone"] == {
+    assert browser["display"]["guardian_repairs"] == {
+        "ids": ["stone"],
         "mark": "needs repair",
         "detail": "Finish the repair under Status in Legion.",
     }
     assert not any(problem["about"] == "guardian" for problem in browser["data"]["problems"])
+
+
+@pytest.mark.parametrize(("width", "label"), [(70, "stone needs repair"), (104, "! stone")])
+def test_live_guardian_repair_mark_fits_the_list(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, width: int, label: str) -> None:
+    place.guardian("Stone")
+    (place.home / ".legion/guardians/stone/guardian.json").unlink()
+    with terminal(monkeypatch, None, columns=width, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def visit() -> None:
+            try:
+                eventually(lambda: any(line.strip().startswith(label) for line in shown(screen.getvalue(), width, 24)), label, timeout=5)
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            DashboardPage(report(place), color=False).show()
+        visiting.result()
 
 
 def test_unreadable_guardian_list_leaves_work_visible(place: DashboardHome) -> None:
@@ -1259,11 +1285,14 @@ def test_unreadable_guardian_list_leaves_work_visible(place: DashboardHome) -> N
     roster.parent.mkdir(parents=True, exist_ok=True)
     roster.touch()
     data = read(place)
-    assert [problem.about for problem in data.problems] == ["guardians"]
-    assert "Quiet  shop" in drawn(report(place))
+    (problem,) = data.problems
+    assert problem.about == "guardians"
+    text = drawn(report(place), 200)
+    assert "Quiet  shop" in text
+    assert problem.message.split(": ", 1)[0] in text
     page = browser_read(place)
     assert page["display"]["known"]
-    assert page["data"]["problems"] == []
+    assert page["data"]["problems"] == [problem.model_dump()]
 
 
 @pytest.mark.parametrize(

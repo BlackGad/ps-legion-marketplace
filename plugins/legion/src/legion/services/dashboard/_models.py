@@ -111,4 +111,4 @@ class Dashboard(BaseModel):
 
     @property
     def work_problems(self) -> list[DashboardProblem]:
-        return [problem for problem in self.problems if problem.about not in ("guardian", "guardians")]
+        return [problem for problem in self.problems if problem.about != "guardian"]

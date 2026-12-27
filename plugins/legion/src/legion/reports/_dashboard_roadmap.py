@@ -20,7 +20,12 @@ STAGES: dict[str, tuple[str, CellRole | None]] = {"past": ("●", None), "curren
 NO_MILESTONES = "No milestones yet"
 UNKNOWN_HISTORY = "Earlier milestones · Not known"
 
-type OtherGoal = tuple[Goal, list[str], str]
+
+@dataclass(frozen=True)
+class OtherGoal:
+    goal: Goal
+    done: list[str]
+    notice: str
 
 
 @dataclass(frozen=True)
@@ -80,15 +85,18 @@ def _goal_detail(goal: Goal, others: list[OtherGoal], steps: list[MilestoneStep]
     for index, step in enumerate(steps):
         rows = [step, *(_task_row(task) for task in step.goal_tasks)]
         body = _detail_rows(rows)
-        if index < len(steps) - 1:
+        continues = index < len(steps) - 1
+        if continues:
             body.append(Lines([""], compact=True))
-        pieces.append(Gutter(View(body), step.mark, Cell("│  ", role="line")))
+        rest = Cell("│  ", role="line") if continues else Cell("   ")
+        pieces.append(Gutter(View(body), step.mark, rest))
     rows: list[BoxRow] = []
-    for other, done, notice in others:
+    for entry in others:
+        other = entry.goal
         rows.extend([BoxRow(Cell()), BoxRow(Cell(other.title, role="id"), Cell(other.status, role="muted"), _description(other.description))])
-        if notice:
-            rows.append(BoxRow(Cell("  " + notice, role="muted")))
-        rows.extend(BoxRow(Cell("  " + name), Cell("done", role="done")) for name in done)
+        if entry.notice:
+            rows.append(BoxRow(Cell("  " + entry.notice, role="muted")))
+        rows.extend(BoxRow(Cell("  " + name), Cell("done", role="done")) for name in entry.done)
         for milestone in other.milestones or []:
             rows.append(BoxRow(Cell("  " + milestone.title), Cell(milestone.status, role="muted"), _description(milestone.description, indent="    ")))
             rows.extend(_task_row(task, "    ") for task in milestone.tasks or [])
@@ -123,7 +131,7 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
         history = details.milestone_history[other.id]
         milestones = [item for item in other.milestones or [] if item.status != "dropped"]
         notice = UNKNOWN_HISTORY if history.problems else NO_MILESTONES if not history.done and not milestones else ""
-        others.append((other.model_copy(update={"milestones": milestones}), history.done, notice))
+        others.append(OtherGoal(other.model_copy(update={"milestones": milestones}), history.done, notice))
     steps = [MilestoneStep(Cell(name), Cell("done", role="done"), mark=Cell("●  ", role="done"), stage="past") for name in details.done_milestones]
     next_state = "next"
     for milestone in goal.milestones or []:

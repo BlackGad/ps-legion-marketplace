@@ -216,9 +216,9 @@ class DashboardReader:
         for key, path in self.paths.items():
             linked = task_runs.get(path, [])
             roadmap = goals_list(path) if key == selected or linked else None
-            goals, problems = (roadmap.goals, roadmap.problems) if roadmap else headings(path)
-            goal, milestone = self._current_work(goals, linked)
-            for problem in problems:
+            reading = roadmap or headings(path)
+            goal, milestone = self._current_work(reading.goals, linked)
+            for problem in reading.problems:
                 self._problem("project", problem, key)
             if key == selected and roadmap is not None:
                 details = self._details(key, roadmap, goal, milestone, letters)

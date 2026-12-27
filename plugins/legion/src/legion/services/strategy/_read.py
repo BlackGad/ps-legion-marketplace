@@ -426,6 +426,12 @@ def current_roadmap(goals: list[Goal]) -> tuple[Goal | None, Milestone | None]:
     return goal, in_work(milestones) or next((item for item in milestones if item.status == "paused"), None)
 
 
-def headings(repo: Path) -> tuple[list[Goal], list[str]]:
+@dataclass(frozen=True)
+class StrategyHeadings:
+    goals: list[Goal]
+    problems: list[str]
+
+
+def headings(repo: Path) -> StrategyHeadings:
     reader = _Reader(repo)
-    return [reader.with_children(goal, tasks=False) for goal in reader.goals()[0]], reader.problems
+    return StrategyHeadings([reader.with_children(goal, tasks=False) for goal in reader.goals()[0]], reader.problems)

@@ -57,8 +57,8 @@ function guardian(id) {
 }
 
 function groupName(group) {
-  const repair = !group.path && Object.hasOwn(guardianRepairs, group.id) && guardianRepairs[group.id];
-  return repair ? group.name + " (" + repair.mark + ")" : group.name;
+  const repair = !group.path && guardianRepairs.ids.includes(group.id);
+  return repair ? group.name + " (" + guardianRepairs.mark + ")" : group.name;
 }
 
 function project(path) {
@@ -348,7 +348,7 @@ function goalPanel({goal, steps, goal_notes, others}) {
       for (const task of goal_tasks) taskRow(row, task);
     }
   }
-  for (const [other, done, notice] of others) {
+  for (const {goal:other, done, notice} of others) {
     const fold = element("details", details);
     fold.dataset.goal = other.id;
     const summary = element("summary", fold);
@@ -402,7 +402,7 @@ function projectCard(parent, id, box, render, steps = []) {
       const node = row.id ? opener(slot, "milestone:" + row.id, null, () => milestonePanel(box, row)) : slot;
       if (!row.id) slot.onclick = event => event.stopPropagation();
       element("b", node, row.label.text).title = row.label.text;
-      element("span", node, row.value.text + (row.stage === "current" && row.total ? " tasks" : ""), row.value.role);
+      element("span", node, row.value.text + (row.stage === "current" && row.total ? " tasks" : ""), "state " + row.value.role);
     } else if (row.id) {
       const node = button(card, id + ":" + row.id, null, () => { heading.click(); returnTo = node.dataset.id; }, "row " + (row.label.role || ""));
       split(node, row.label.text, row.value.text, row.value.role);
@@ -457,7 +457,7 @@ function focusView(group) {
     projectCard(left, "backlog", backlog, () => backlogPanel(backlog.detail.pieces));
     projectCard(right, "milestone", milestone, () => milestonePanel(goal, steps[current_index]));
   } else {
-    if (Object.hasOwn(guardianRepairs, group.id)) element("div", head, guardianRepairs[group.id].detail, "muted");
+    if (guardianRepairs.ids.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     const {left, right} = columns();
     const projects = [...data.projects, null].filter(p => items.some(item => inProject(item, p)));
     const closing = items.filter(toClose).length;

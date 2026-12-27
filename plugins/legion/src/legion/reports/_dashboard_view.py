@@ -43,13 +43,12 @@ GUARDIAN_REPAIR_MARK = "needs repair"
 GUARDIAN_REPAIR_DETAIL = "Finish the repair under Status in Legion."
 
 
-def guardian_repairs(data: Dashboard) -> dict[str, dict[str, str]]:
-    return {problem.id: {"mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL} for problem in data.problems if problem.about == "guardian" and problem.id is not None}
+def guardian_repair_ids(data: Dashboard) -> set[str]:
+    return {problem.id for problem in data.problems if problem.about == "guardian" and problem.id is not None}
 
 
-def _group_name(group: Group, repairs: dict[str, dict[str, str]]) -> str:
-    repair = repairs.get(group.id) if isinstance(group, DashboardGuardian) else None
-    return f"{group.name} ({repair['mark']})" if repair else group.name
+def _group_name(group: Group, repairs: set[str]) -> str:
+    return f"{group.name} ({GUARDIAN_REPAIR_MARK})" if isinstance(group, DashboardGuardian) and group.id in repairs else group.name
 
 
 def _box_columns(boxes: list[Box]) -> BoxGrid:
@@ -143,7 +142,7 @@ def _under_work(cells: WorkCells, group: Group, items: list[Work]) -> bool | Non
 
 def _all(cells: WorkCells, by: str) -> View:
     data = cells.data
-    repairs = guardian_repairs(data)
+    repairs = guardian_repair_ids(data)
     inbox = _inbox(cells, data.letters, "Inbox")
     letters = str(len(data.letters)) if data.letters is not None else "Not known"
     needs = BoxRow(Cell(letters, role="owner" if data.letters else "strong"), notes=[Cell("needs you", role="muted")])
@@ -241,8 +240,8 @@ def _focus(cells: WorkCells, group: Group) -> View:
         else:
             top.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(Cell(roadmap_status(data, group.id), role="muted"))])]]))
     else:
-        if repair := guardian_repairs(data).get(group.id):
-            heading_rows.append([Cell(repair["detail"], role="muted"), Cell()])
+        if group.id in guardian_repair_ids(data):
+            heading_rows.append([Cell(GUARDIAN_REPAIR_DETAIL, role="muted"), Cell()])
         projects = [item for item in data.projects if any(cells.in_project(work, item) for work in items)]
         closing = sum(_closing(item) for item in items)
         summary = f"{len(items) - closing} running or open · {closing} to close · {count(len(projects), 'project')}"
@@ -267,7 +266,7 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 
 def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
-    repairs = guardian_repairs(data)
+    repairs = guardian_repair_ids(data)
     entries = [PageEntry("all", Cell("All work"), Cell(str(len(cells.work)) if data.known or cells.work else "?", role="muted"))]
     groups: dict[str, Group] = {}
     sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
@@ -285,9 +284,11 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
             muted = data.known and not active and not letters and not any(_closing(item) for item in items)
             badge = Cell(amount, role="muted" if amount == "?" else "owner" if letters else "running" if active else "muted") if not quiet else Cell()
             name = Cell(group.name, role="muted" if muted else None)
+            compact = None
             if not project and group.id in repairs:
-                name = Cell(parts=[Cell("! ", role="low"), name])
-            entries.append(PageEntry(key, name, badge, context=group.id if project else ""))
+                compact = Cell(parts=[Cell("! ", role="low"), name])
+                name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
+            entries.append(PageEntry(key, name, badge, context=group.id if project else "", compact_label=compact))
 
     def view(selected: str) -> View:
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
