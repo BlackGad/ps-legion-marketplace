@@ -308,7 +308,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             [kind] = client.get("/post/owner/channels/kinds").json()
             assert kind["id"] == "telegram"
             assert kind["name"] == "Telegram"
-            session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
+            pairing = client.post(PAIR, json={"action": "start", "kind": "telegram", "name": " Fern_🪴 "}).raise_for_status().json()
+            assert pairing["id"] == "fern"
+            session = pairing["session"]
             assert poll(client, session, "ask")["secret"]
             client.post(PAIR, json={"action": "answer", "session": session, "answer": bot.key})
             page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)

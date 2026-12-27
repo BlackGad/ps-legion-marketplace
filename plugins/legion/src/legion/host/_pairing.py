@@ -39,6 +39,7 @@ class Pairing:
     def __init__(
         self,
         request: PairRequest,
+        channel: str,
         kind: Kind,
         clock: Callable[[], float],
         library: SkillLibrary,
@@ -49,7 +50,8 @@ class Pairing:
     ) -> None:
         self.kind = kind
         self.request = request.model_copy(update={"answer": None})
-        self.page = PairPage(session=uuid4().hex)
+        self.id = channel
+        self.page = PairPage(session=uuid4().hex, id=channel)
         self.clock = clock
         self.expires = clock() + 600  # A code starts them again. A closed window ends here.
         self.pending: asyncio.Future[str] | None = None
@@ -62,7 +64,7 @@ class Pairing:
         if self.page.step != "packages" or self.approval.done():
             raise PostError("This question has ended")
         self.expires = self.clock() + 600
-        self.page = PairPage(session=self.page.session, text="Installing packages…")
+        self.page = PairPage(session=self.page.session, id=self.id, text="Installing packages…")
         self.approval.set_result(None)
 
     async def ask(self, label: str, help_text: str, *, secret_name: str | None = None) -> str:
@@ -123,7 +125,7 @@ class Pairing:
                 if self.request.replace:
                     self.wait("Installing packages…")
                 else:
-                    self.page = PairPage(session=self.page.session, step="packages", packages=self.kind.dependencies)
+                    self.page = PairPage(session=self.page.session, id=self.id, step="packages", packages=self.kind.dependencies)
                     await self.approval
                 python = await environment.python(self.kind.id, self.kind.dependencies)
                 self.expires = self.clock() + 600
@@ -142,7 +144,7 @@ class Pairing:
             finally:
                 await pipe.close()
             if self.clock() >= self.expires or not self.page.code or proof.code.replace(" ", "") != self.page.code.replace(" ", ""):
-                self.page = PairPage(session=self.page.session, step="error", text="The code is wrong or has expired. Start again.")
+                self.page = PairPage(session=self.page.session, id=self.id, step="error", text="The code is wrong or has expired. Start again.")
                 return
             secrets_used = self.secrets.values()
             fields = [proof.account, proof.writer, proof.place]
@@ -150,17 +152,18 @@ class Pairing:
                 raise ValueError
             binding = Binding(kind=self.kind.id, title=self.kind.name, account=proof.account, address=short_name(plain(proof.address, secrets_used)), reference=uuid4().hex, revision=uuid4().hex)
             self.channel = Channel(
-                id=self.request.id,
-                name=self.request.name or self.request.id,
+                id=self.id,
+                name=self.request.name or self.id,
                 binding=binding,
                 writer=proof.writer,
                 place=proof.place,
                 capabilities=self.kind.capabilities,
                 mode="simple" if "simple" in self.kind.capabilities.modes else "topics",
             )
-            self.page = PairPage(session=self.page.session, step="confirm", address=binding.address, person=f"{short_name(plain(proof.person, secrets_used))} ({proof.writer})", place=proof.place)
+            person = short_name(plain(proof.person, secrets_used))
+            self.page = PairPage(session=self.page.session, id=self.id, step="confirm", address=binding.address, person=f"{person} ({proof.writer})", place=proof.place)
         except Exception as error:
-            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.secrets.values(), pairing=not self.request.replace))
+            self.page = PairPage(session=self.page.session, id=self.id, step="error", text=problem(error, self.secrets.values(), pairing=not self.request.replace))
         finally:
             if self.channel is None:
                 self.secrets.clear()

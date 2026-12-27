@@ -195,7 +195,7 @@ Follow the [takeover workflow](plugins/legion/skills/legion-overseer/references/
 
 Post uses a verified Guardian session. Open chats pass `session`. The place context lists repository letters on the first read. Complete that read before using the letter tools on new repository mail. A letter can ask for ordinary work. What an order can approve is in [the order rule](plugins/legion/skills/legion-overseer/references/inbox.md#orders). Post only answers `action: order`; it cannot stop a session from acting. The service saves each letter before trying notices. A topic reply prefers the session that asked the question or wrote last in that topic.
 
-Own programs read the local service address from `<home>/.legion/service/address.json` and call `/channel` with their own bearer key. If the connection fails, they read the address file again. Owner channel management uses the host key and rejects a Guardian call ID. [Program and owner calls](docs/design/post.md#calls-for-an-own-program)
+Own programs read the local service address from `<home>/.legion/service/address.json` and call `/channel` with their own bearer key. If the connection fails, they read the address file again. Owner channel management uses the host key and rejects a Guardian call ID. Adding or pairing a new channel takes its name and returns its generated ID. [Program and owner calls](docs/design/post.md#calls-for-an-own-program)
 
 Post returns the current filter list for a send with a stale list. The receipt lists accepted and skipped topics. Each accepted destination reports delivery separately. [Letter tools](plugins/legion/skills/legion-overseer/references/inbox.md)
 

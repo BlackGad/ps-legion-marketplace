@@ -49,8 +49,8 @@ _SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["
 _SETTINGS_SIMPLE = {**_SETTINGS, "mode": "simple"}
 
 
-def create(owner: TestClient, config: dict[str, object], channel: str = "bridge") -> str:
-    response = owner.post(_OWNER, json={**config, "id": channel})
+def create(owner: TestClient, config: dict[str, object], name: str | None = None) -> str:
+    response = owner.post(_OWNER, json=config if name is None else {**config, "name": name})
     assert response.status_code == 201
     assert response.headers["cache-control"] == "no-store"
     key = response.json()["key"]
@@ -135,6 +135,28 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     assert [channel["state"] for channel in owner.get("/status").json()["channels"]] == ["Connected", "Key expired"]
 
 
+@pytest.mark.parametrize(
+    ("name", "identifier", "second"),
+    [
+        ("  MY_Bot  42  ", "my-bot-42", "my-bot-42-2"),
+        ("Мій бот", "program", "program-2"),
+        ("🪴", "program", "program-2"),
+        ("-" * 8, "program", "program-2"),
+        ("A" * 140, "a" * 128, "a" * 126 + "-2"),
+    ],
+)
+def test_program_name_makes_an_id_and_removed_ids_stay_taken(door: tuple[TestClient, FastAPI, PostServices], name: str, identifier: str, second: str) -> None:
+    owner, _, store = door
+    settings = {**_SETTINGS_SIMPLE, "name": name}
+    assert owner.post(_OWNER, json={**settings, "id": "manual"}).status_code == 400
+    assert owner.post(_OWNER, json={**settings, "name": "  "}).status_code == 400
+    assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == identifier
+    assert store.channels.configuration(identifier).name == name.strip()
+    assert owner.request("DELETE", f"{_OWNER}/{identifier}", json={"ends": []}).status_code == 204
+    assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == second
+    assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == second.removesuffix("-2") + "-3"
+
+
 def test_service_status_answers_while_channel_read_is_blocked(door: tuple[TestClient, FastAPI, PostServices], monkeypatch: pytest.MonkeyPatch) -> None:
     owner, _, store = door
     reading = Event()
@@ -164,7 +186,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
     now = 1000.1234567890123
     config = Channel(id="bridge", name="Bridge", own_program=True, mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"})))
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: now) as store:
-        first = store.keys.issue(config.id, create=config)
+        first = store.keys.create(config.name, config.mode, config.capabilities, set())
         index = tmp_path / ".legion/service/post/index.sqlite3"
         saved = index.read_bytes()
         if first.value.encode() in saved:
@@ -497,7 +519,7 @@ def test_rotation_ends_blocked_responses(
 
 def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, _ = door
-    settings = {"mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}}
+    settings = {"name": "bridge", "mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}}
     access = auth(create(owner, settings))
     channel = f"{_OWNER}/bridge"
     obsolete = {"incoming": ["text"], "outgoing": ["text"], "modes": ["topics"]}

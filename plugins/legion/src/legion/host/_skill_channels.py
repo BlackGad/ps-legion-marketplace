@@ -45,6 +45,7 @@ class SkillChannels:
     start_runner: Callable[[str, MenuAnswer], SkillRunner]
     clock: Callable[[], float]
     pairings: dict[str, Pairing] = field(default_factory=dict, init=False)
+    reserved_ids: set[str] = field(default_factory=set, init=False)
     runners: dict[str, SkillRunner] = field(default_factory=dict, init=False)
 
     def mount(self, app: FastAPI) -> None:
@@ -84,6 +85,7 @@ class SkillChannels:
         self.runners.clear()
         self.pairings.clear()
         await asyncio.gather(*(stop_task(task) for task in tasks))
+        self.reserved_ids.clear()
 
     async def pause(self, channel: str) -> None:
         # Keep the task visible until its last provider call and close have ended.
@@ -94,7 +96,7 @@ class SkillChannels:
                 if self.runners.get(channel) is runner:
                     del self.runners[channel]
                 continue
-            previous = next((item for item in self.pairings.values() if item.request.id == channel and item.page.step != "error"), None)
+            previous = next((item for item in self.pairings.values() if item.id == channel and item.page.step != "error"), None)
             if previous is None:
                 return
             await self.cancel(previous, resume=False)
@@ -117,31 +119,54 @@ class SkillChannels:
             else:
                 await stop_task(pairing.task)
         pairing.secrets.clear()
-        if self.pairings.pop(pairing.page.session, None) and resume and pairing.request.replace and pairing.page.step != "error":
-            self.launch(pairing.request.id)
+        if self.pairings.pop(pairing.page.session, None) and pairing.page.step != "error":
+            if not pairing.request.replace:
+                self.reserved_ids.discard(pairing.id)
+            elif resume:
+                self.launch(pairing.id)
 
-    def begin(self, data: PairRequest, kind: Kind, secrets: dict[str, str] | None = None) -> PairPage:
+    def begin(self, data: PairRequest, kind: Kind, channel: str, secrets: dict[str, str] | None = None) -> PairPage:
         def failed(session: str) -> None:
-            if data.replace and session in self.pairings:
-                self.launch(data.id)
+            if session in self.pairings:
+                if data.replace:
+                    self.launch(channel)
+                else:
+                    self.reserved_ids.discard(channel)
 
-        pairing = Pairing(data, kind, self.clock, self.library, self.storage.safe, self.environment, failed, secrets)
+        pairing = Pairing(data, channel, kind, self.clock, self.library, self.storage.safe, self.environment, failed, secrets)
         self.pairings[pairing.page.session] = pairing
         return pairing.page
 
+    async def start_pairing(self, data: PairRequest) -> PairPage:
+        kinds = await self.work(self.library.kinds)
+        kind = kinds.get(data.kind)
+        if not kind:
+            raise PostError("Choose a channel kind")
+        if data.replace:
+            name = await self.work(partial(self.channels.replacement_name, data.replace, kind.id))
+            await self.pause(data.replace)
+            return self.begin(data.model_copy(update={"name": name}), kind, data.replace)
+        if not data.name:
+            raise PostError("Enter a name")
+        name = data.name
+        channel = ""
+
+        def reserve() -> None:
+            nonlocal channel
+            channel = self.channels.reserve_id(name, kind.id, self.reserved_ids)
+
+        try:
+            await self.work(reserve)
+            return self.begin(data, kind, channel)
+        except BaseException:
+            self.reserved_ids.discard(channel)
+            raise
+
     async def pair(self, request: Request) -> PairPage:
         data = await read_post_data(request, PairRequest)
-        channels = self.channels
         await self.expire()
         if data.action == "start":
-            kinds = await self.work(self.library.kinds)
-            kind = kinds.get(data.kind)
-            if not kind or not data.id:
-                raise PostError("Choose a channel kind and ID")
-            await self.work(partial(channels.check_pairing, data.id, data.kind, replace_key=data.replace))
-            if data.replace:
-                await self.pause(data.id)
-            return self.begin(data, kind)
+            return await self.start_pairing(data)
         pairing = self.pairings.get(data.session)
         if data.action == "cancel":
             if pairing:
@@ -156,7 +181,7 @@ class SkillChannels:
         elif data.action == "again" and pairing.page.step == "confirm":
             del self.pairings[data.session]
             secrets, pairing.secrets = pairing.secrets, {}
-            return self.begin(pairing.request, pairing.kind, secrets)
+            return self.begin(pairing.request, pairing.kind, pairing.id, secrets)
         elif data.action == "confirm":
             return await self.confirm(pairing)
         return pairing.page
@@ -166,15 +191,15 @@ class SkillChannels:
         if pairing.page.step not in {"confirm", "locked"} or channel is None:
             raise PostError("Wait for the person and place")
         session = pairing.page.session
-        pairing.page = PairPage(session=session)
-        save = partial(self.storage.save, self.channels, channel, pairing.secrets.copy(), pairing.request.replace)
+        pairing.page = PairPage(session=session, id=channel.id)
+        save = partial(self.storage.save, self.channels, channel, pairing.secrets.copy(), bool(pairing.request.replace))
         pairing.task = asyncio.create_task(self.work(save))
-        resume = pairing.request.replace
+        resume = bool(pairing.request.replace)
         try:
             removed = await pairing.task
             resume = True
         except SafeLockedError as error:
-            pairing.page = PairPage(session=session, step="locked", text=problem(error))
+            pairing.page = PairPage(session=session, id=channel.id, step="locked", text=problem(error))
             return pairing.page
         except PostError:
             raise
@@ -183,7 +208,10 @@ class SkillChannels:
         finally:
             if pairing.page.step != "locked":
                 pairing.secrets.clear()
-                if self.pairings.pop(session, None) and resume:
-                    self.launch(channel.id)
+                if self.pairings.pop(session, None):
+                    if not pairing.request.replace:
+                        self.reserved_ids.discard(channel.id)
+                    if resume:
+                        self.launch(channel.id)
         logging.getLogger("legion.post").info("Channel paired")
-        return PairPage(session=session, step="connected", text="" if removed else CLEANUP_WARNING)
+        return PairPage(session=session, id=channel.id, step="connected", text="" if removed else CLEANUP_WARNING)

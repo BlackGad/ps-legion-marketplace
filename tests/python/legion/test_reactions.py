@@ -31,7 +31,7 @@ _ENTRIES = "/channel/entries"
 
 def connect(client: TestClient, *, emojis: bool = True) -> dict[str, str]:
     capabilities = {"toLegion": ["text"], "fromLegion": ["text", *(["emojis"] if emojis else [])], "modes": ["simple"]}
-    created = client.post(_OWNER, json={"id": "fern", "mode": "simple", "capabilities": capabilities})
+    created = client.post(_OWNER, json={"name": "Fern", "mode": "simple", "capabilities": capabilities})
     access = {"Authorization": f"Bearer {created.json()['key']}"}
     assert client.get("/channel", headers=access).status_code == 200
     change: dict[str, object] = {"purpose": "talk", "guardians": {"action": "only", "value": "keeper"}}

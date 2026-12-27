@@ -108,11 +108,11 @@ def program(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
-def add(channels: ChannelClient, client: TestClient, channel: str = "fern", *, name: str = "Fern", mode: Mode = "simple", both: bool = False) -> str:
+def add(channels: ChannelClient, client: TestClient, *, name: str = "Fern", mode: Mode = "simple", both: bool = False) -> str:
     # An own program that has already made its first call. Return its key.
     modes: frozenset[Mode] = frozenset({"simple", "topics"}) if both else frozenset({mode})
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=modes)
-    key = channels.add(NewProgram(id=channel, name=name, mode=mode, capabilities=capabilities)).key.get_secret_value()
+    key = channels.add(NewProgram(name=name, mode=mode, capabilities=capabilities)).key.get_secret_value()
     assert client.get("/channel", headers=program(key)).status_code == 200
     return key
 
@@ -179,8 +179,11 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
     keys: list[str] = []
 
     def connect(screen: Screen) -> None:
-        # Connect a channel, the ID, then down past the name and the capabilities to the key.
-        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
+        screen.step(ENTER, "Make the key")
+        assert "Name" in screen.output.getvalue()
+        assert not re.search(r"\bID\b", screen.output.getvalue())
+        screen.step(ENTER + "  " + ENTER, "Enter a name")
+        screen.press("Fern_🪴" + ENTER + DOWN * 9 + ENTER)
         keys.append(screen.key())
         assert found(channels).state == "waiting"
         connected = client.get("/channel", headers=program(keys[0])).status_code
@@ -189,7 +192,7 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
         screen.press(ENTER)
         screen.see("Which Guardian?")
         screen.press(ENTER)
-        screen.see("Connected fern")
+        screen.see("Connected Fern_🪴")
         screen.press(ESC)
 
     first = drive(monkeypatch, tmp_path, connect)
