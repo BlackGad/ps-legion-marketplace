@@ -2826,7 +2826,12 @@ def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, m
     result = lifecycle.install(answer=f"y\n{answer}")
     question = "Access for local members"
     ordered(
-        result.output, QUESTION, "Full access: Everything works. An agent can change all that you can.", "Limited: Agents write only in their own places, as far as their tool can keep this. Some work may fail.", question, INSTALL_DONE
+        result.output,
+        QUESTION,
+        "Full access: Everything works. An agent can change all that you can.",
+        "Limited: Agents write only in their own places, as far as their tool can keep this. Some work may fail.",
+        question,
+        INSTALL_DONE,
     )
     assert read_json(lifecycle.settings)["member_mode"] == mode
     assert question not in lifecycle.install().output

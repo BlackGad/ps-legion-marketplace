@@ -639,7 +639,7 @@ def test_a_number_saved_by_another_window_is_what_the_entry_is_compared_with(mon
 
         def walk() -> None:
             try:
-                pipe.send_text(UP * 2 + "\r")
+                pipe.send_text("\r")
                 eventually(lambda: "Days, from 1 to 365" in screen.getvalue(), "number prompt", timeout=5)
                 choose_days(owner.home, 30)
                 finished(post, clock, "one", days_ago=8)

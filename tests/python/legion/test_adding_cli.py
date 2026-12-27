@@ -1196,14 +1196,14 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
 @pytest.mark.parametrize(
     ("member", "overseer", "keys", "damaged_schemas", "member_args", "overseer_args", "access", "expected_mode"),
     [
-        ({}, {}, "", False, [], [], "Limited", None),
         ({"mode": "Full access"}, {}, "", False, [], [], "Limited", "Limited"),
         ({"mode": "Limited"}, {}, "", False, [], [], None, "Limited"),
-        ({"format": "compact"}, {"compact": True}, "", False, ["--compact"], ["--compact"], None, None),
-        ({"format": "removed"}, {"compact": "removed", "old_option": True}, "", False, [], [], None, None),
-        ({"format": "compact"}, {"compact": True}, "", True, [], [], None, None),
+        ({"format": "compact"}, {"compact": True}, "", False, ["--compact"], ["--compact"], None, "Full access"),
+        ({"format": "removed"}, {"compact": "removed", "old_option": True}, "", False, [], [], None, "Full access"),
+        # A tool that offers no mode gets none.
+        ({"format": "compact"}, {"compact": True}, "", True, [], [], "Limited", None),
         # On the Options page: go down to the member choice, pick compact, then turn the overseer switch.
-        ({}, {}, "\x1b[B\r\x1b[B\r\x1b[B\r\x1b", False, ["--compact"], ["--compact"], None, None),
+        ({}, {}, "\x1b[B\r\x1b[B\r\x1b[B\r\x1b", False, ["--compact"], ["--compact"], None, "Full access"),
     ],
 )
 def test_fixture_plans_use_saved_role_options(
@@ -1220,11 +1220,6 @@ def test_fixture_plans_use_saved_role_options(
     access: str | None,
     expected_mode: str | None,
 ) -> None:
-    if "mode" in member:
-        schema = packaged_fixture / "plugins/legion/skills/legion-fixture/member.options.json"
-        properties = json.loads(schema.read_text(encoding="utf-8"))["properties"]
-        properties["mode"] = {"type": "string", "enum": ["Full access", "Limited"], "default": "Full access", "title": "Mode"}
-        test_tools_index.edit_json(schema, "properties", properties)
     if damaged_schemas:
         for role in ("member", "overseer"):
             (packaged_fixture / f"plugins/legion/skills/legion-fixture/{role}.options.json").write_text("{", encoding="utf-8")
