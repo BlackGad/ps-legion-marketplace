@@ -4,7 +4,7 @@ const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), 
 const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, data, work, known, display, projectView, previous;
+let by, selection, opened, returnTo, data, work, known, display, projectView, roles, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -150,8 +150,8 @@ function showPanel(node) {
 
 function closePanel() {
   if (panel.open) panel.close();
-  find(opened)?.focus({preventScroll:true});
-  opened = null;
+  (find(returnTo) || find(opened))?.focus({preventScroll:true});
+  opened = returnTo = null;
   details.replaceChildren();
 }
 
@@ -242,21 +242,11 @@ function workPanel(item) {
     element("div", details, "Last activity · " + date(item.last_activity), "label");
     element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
   }
-  if (!item.task_key) return;
-  const [id, number] = item.task_key.split("/");
-  const projectId = project(item.project)?.id;
-  const roadmap = data.project?.id === projectId ? data.project?.roadmap : null;
-  const milestone = roadmap?.goals.flatMap(g => g.milestones || []).find(m => m.id === id);
-  if (milestone) {
-    const position = (milestone.tasks || []).findIndex(task => task.id === number);
-    const task = position < 0 ? "Task " + number + " not found" : "task " + (position + 1) + " of " + milestone.tasks.length;
-    element("div", details, milestone.title + " · " + task, "label");
-    description(details, milestone.description);
-    for (const task of milestone.tasks || []) taskRow(details, task, number);
-  } else {
-    const status = !projectId || (roadmap && !roadmap.problems.length) ? "Not known" : roadmapStatus(projectId);
-    element("div", details, "Task " + number + " · " + status, "label");
-  }
+  const {taskLabel, taskMilestone} = display[item.uid];
+  if (!taskLabel) return;
+  element("div", details, taskLabel, "label");
+  description(details, taskMilestone?.description);
+  for (const task of taskMilestone?.tasks || []) taskRow(details, task, item.task_key.split("/")[1]);
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
   if (others.length) element("div", details, "Other runs for this task", "label");
   for (const other of others) workCard(element("div", details, null, "tile"), other);
@@ -297,25 +287,24 @@ function description(parent, text) {
 
 function taskRow(parent, task, selected) {
   const row = element("div", parent, null, "row");
-  const style = {active:"running", done:"done", waiting:"owner"}[task.status] || "muted";
-  const line = split(row, task.id + " " + task.title, task.status, style);
+  const line = split(row, task.id + " " + task.title, task.status, roles[task.status]);
   if (selected === task.id) line.firstChild.className = "selected";
   description(row, task.description);
   if (task.waitingOn) element("div", row, task.waitingOn, "owner");
 }
 
-function goalPanel({goal, steps, done, others}) {
+function goalPanel({goal, steps, goal_notes, others}) {
   title(goal.badge.text ? "Goal · " + goal.badge.text : "Goal", goal.intro[0].text);
   description(details, goal.intro[1]?.text);
-  const {history_problems, done_milestones} = data.project;
-  if (!history_problems.length) progress(details, done, steps.length);
-  if (history_problems.length || done_milestones.length) element("div", details, "Earlier milestones are found by the goal’s title.", "meta");
-  for (const problem of history_problems) element("div", details, problem, "low");
+  for (const cell of goal_notes) {
+    if (cell.progress != null) progress(details, cell.progress, 1, cell.role);
+    else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
+  }
   const line = element("ol", details);
-  for (const {label, value, notes, stage, milestone} of steps) {
+  for (const {label, value, notes, stage, goal_tasks} of steps) {
     const row = timeline(line, label.text, value.text, stage, value.role);
     description(row, notes[0]?.text);
-    if (stage === "current") for (const task of milestone.tasks || []) taskRow(row, task);
+    for (const task of goal_tasks) taskRow(row, task);
   }
   for (const other of others) {
     const fold = element("details", details);
@@ -370,7 +359,7 @@ function projectCard(parent, id, box, render, steps = []) {
       element("b", node, row.label.text).title = row.label.text;
       element("span", node, row.value.text + (row.stage === "current" && row.total ? " tasks" : ""), row.value.role);
     } else if (row.id) {
-      const node = button(card, id + ":" + row.id, null, () => heading.click(), "row " + (row.label.role || ""));
+      const node = button(card, id + ":" + row.id, null, () => { heading.click(); returnTo = node.dataset.id; }, "row " + (row.label.role || ""));
       split(node, row.label.text, row.value.text, row.value.role);
       description(node, row.notes[0]?.text.trimStart());
     } else element("div", card, row.label.text, row.label.role);
@@ -725,9 +714,7 @@ async function read() {
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    known = answer.display.known;
-    display = answer.display.work;
-    projectView = answer.display.project;
+    ({known, work:display, project:projectView, roles} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

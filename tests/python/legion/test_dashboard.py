@@ -255,6 +255,10 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
     place = drawn_home(tmp_path)
     milestone = tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{MILESTONE}"
     write_tasks(milestone, GOAL, MILESTONE, [("1", "Prices", "done", None), ("2", "Card form", "active", None)])
+    write_json(
+        milestone / "tasks/2.json",
+        item("2", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description="The page where a customer enters their card details."),
+    )
     later = "20260601-100200-b001"
     write_json(tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{later}/milestone.json", item(later, "Shipping", "planned", goalId=GOAL))
     page = DashboardPage(report(place), color=False, interval=0.1)
@@ -276,6 +280,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 board = current()
                 pipe.send_text("\r")
                 see("┃ Goal")
+                see("card details.")
+                assert any("┃      their card details." in line for line in current())
                 pipe.send_text("\x1b")
                 see("❯ Goal")
                 pipe.send_text("\x1b[C")
@@ -306,9 +312,12 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("Goal · Open the spring shop")
                 see("1 Prices")
                 pipe.send_text("\x1b")
-                see("❯ Current milestone")
-                pipe.send_text("\x1b[C")
                 see("❯1 task")
+                pipe.send_text("\x1b[B\r")
+                see("┃ Milestone")
+                pipe.send_text("\x1b")
+                see("❯2 Card form")
+                pipe.send_text("\x1b[A")
                 pipe.send_text("\x1b[D")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
@@ -320,6 +329,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("2 Card form")
                 write_tasks(milestone, GOAL, MILESTONE, [("2", "Card form", "done", None)])
                 see("2 of 2")
+                pipe.send_text("\x1b")
+                see("❯ Current milestone")
             finally:
                 pipe.send_text("\x03")
 

@@ -63,7 +63,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
                    │ │ Customers order and pay online from March.                                 │
   Projects         │ │                                                                            │
   shop           2 │ │ ● ━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━ ○          │
-  blog           2 │ │ Catalogue       Cart            Payment         Shipping       Spring look │
+  blog           2 │ │ Catalogue       Cart            Payment         Shipping        Spring look│
   garden         1 │ │ done            done            now · 5 of 10   next            later      │
                    │ ╰────────────────────────────────────────────────────────────────────────────╯
   Guardians        │
@@ -121,12 +121,12 @@ Every widget opens its details in the same place. The panel covers the widgets i
 
 | Key | What it does |
 | --- | --- |
-| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move to the neighbouring column when there is one |
+| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details |
 | Esc | Close the details, then go back to All work, then leave the page |
 | Page Up, Page Down | Scroll what is longer than the window |
 
-The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. If the item is no longer shown, its details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
+The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. When a task or backlog preview leaves the widget, the widget details stay open and closing them returns to its heading. When an item with its own details disappears, those details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
 
 ### Width
 
@@ -296,7 +296,7 @@ sequenceDiagram
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
-- Choose a project for its Goal, current milestone, Now, Inbox and Backlog. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus. Esc again goes back to All work.
+- Choose a project for its Goal, current milestone, Now, Inbox and Backlog. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
 - The goal panel follows milestones from done to later with current tasks visible and other goals folded. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task or backlog preview opens its widget's panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. Only a missing project or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.

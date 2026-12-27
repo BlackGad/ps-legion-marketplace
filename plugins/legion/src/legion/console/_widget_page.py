@@ -130,6 +130,7 @@ class WidgetPage:
 
     def _publish(self, book: WidgetBook) -> None:
         wanted = self._context()
+        row = self._row()
         if book.context != wanted and self.book.context == wanted:
             return
         self.book = book
@@ -142,8 +143,9 @@ class WidgetPage:
             return
         self.view = book.view(self.entry)
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            self.notice = "The item is no longer shown."
-            self.opened = False
+            if not (self.opened and row and row.detail is None and self._details() is not None):
+                self.notice = "The item is no longer shown."
+                self.opened = False
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""
@@ -258,8 +260,6 @@ class WidgetPage:
         elif self.focus == "box" and (box := self._box()) and box.target:
             self._choose(box.target)
         elif self._details() is not None:
-            if (row := self._row()) and row.detail is None:
-                self._focus_box(self.box)
             self.opened = True
             self.panel_offset = 0
             self.notice = ""
