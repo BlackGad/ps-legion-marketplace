@@ -293,7 +293,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    record["launch_plan"] = json.loads((Path.cwd().parent / "launch.json").read_text(encoding="utf-8"))\n'
         '    record["brief"] = record["stdin"] or Path(record["task"]).read_text(encoding="utf-8")\n'
         'if (temp / "record-environment").exists() or (temp / "write-without-commit").exists():\n'
-        '    record["member_temp"] = [os.environ["TEMP"], os.environ["TMP"], Path(os.environ["TEMP"]).is_dir()]\n'
+        '    record["member_temp"] = [os.environ.get("TEMP"), os.environ.get("TMP"), Path(os.environ.get("TEMP", "")).is_dir()]\n'
         '    record["tmpdir"] = os.environ.get("TMPDIR")\n'
         '    record["dotnet_telemetry"] = os.environ.get("DOTNET_CLI_TELEMETRY_OPTOUT")\n'
         '    record["git_signing_override"] = [os.environ.get(key) for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")]\n'
