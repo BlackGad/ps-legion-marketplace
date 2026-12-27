@@ -24,6 +24,8 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 1. If uv is missing, the bootstrap offers to download it over HTTPS and verifies the published SHA-256 digest. Downloading missing Python through uv has its own approval. POSIX needs no sudo.
 2. After checking prerequisites, the bootstrap prints `Preparing legion (first run can take a minute)...`. Use `-DryRun` (`--dry-run`) to report missing prerequisites without installing them or printing the notice.
 3. The install plan names the marketplace source. See [plan approval and results](#first-run). Use `-Yes` for the PowerShell bootstrap or `sh -s -- --yes` for the piped POSIX bootstrap to approve the questions in advance. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
+
+When install creates your first personalisation file in a terminal, it asks how local members may work after you approve the plan. **Full access** is preselected. Everything works and an agent can change all that you can. With **Limited**, agents write only in their own places and some work may fail. With advance approval or without a terminal, install reports Full access and leaves the global choice unset. Install asks only when creating personalisation. Updates skip the question. Change the choice under **Options → Local members → Access**.
 4. Open a new terminal if the approved PATH change has yet to take effect. Add the uv tool folder named in the result only if Legion is still unavailable. Update leaves PATH alone.
 
 ### Install and update targets
@@ -113,7 +115,9 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open, member starts read `tool_options.member`. The three supported tools have no options.
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open. Member starts read `tool_options.member`.
+
+Under **Local members**, set **Access** to **Full access**, **Limited** or **Per tool**. Full access and Limited mute each member tool's Mode row and mark it “set for all”. Per tool restores the saved tool choices. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
@@ -227,6 +231,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- `member_mode` is the global choice for local members. It accepts `Full access` or `Limited`. Omit it to use each tool's choice. Saved member `mode` values in `tool_options.member` accept the same two words.
 - `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.

@@ -1,6 +1,6 @@
 # Limits for members
 
-**Built** for local Codex members on Windows. Other tools and systems are listed in [Order](#order).
+**Built.** The shared mode choice applies to local members. The limits are built for local Codex members on Windows. Other tools and systems are listed in [Order](#order).
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
@@ -13,7 +13,7 @@ There are two modes. They have the same names for every tool:
 | Full access | Everything the owner's login may do | Everything works |
 | Limited | Write only in its own places and in the package caches, as far as its tool can keep this | A member can meet problems: a build or a program may need more than it gets |
 
-**One mode for all.** The first install asks once and explains both modes as above. It names no tools. An install where nobody can answer uses Full access and says so.
+**Built. One mode for all.** When install creates personalisation in a terminal, it asks once after plan approval and explains both modes as above. It names no tools and preselects Full access. With advance approval or without a terminal it reports Full access and points to Options.
 
 The [Options page](visual-identity.md#options) has the same choice under "Local members":
 
@@ -78,7 +78,7 @@ sequenceDiagram
 
 **The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`. Legion knows these two words and nothing else about a tool's limits. There is no shared class, and no skill imports another. A check fails when a tool's schema lacks the option or spells a value in another way.
 
-Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, every member script gets this value as its `mode`. Without it, the script gets the tool's own choice. A value other than the two names is reported like any wrong setting.
+**Built.** Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, a local member script gets this value if it offers `mode`. In Per tool, the script gets the tool's own choice. An invalid global mode or saved member mode is a settings error.
 
 The start call gets one more field, `writable`: the list of the places above. In a container and on a worker it is `null`, and the script starts the member as today.
 
@@ -87,7 +87,7 @@ The answer gets one more field, `commits`: `member` or `legion`. It says who mak
 ## Order
 
 1. Codex on Windows. [What its limits do](codex.md#limits).
-2. The mode for all, with the question at the first install.
+2. **Built.** The mode for all, with the question at the first install.
 3. Copilot CLI and Claude Code on Windows.
 4. All tools on macOS and Linux.
 

@@ -87,6 +87,7 @@ def _run_lifecycle(
                 ref=ref,
                 dry_run=dry_run,
                 knowledge=knowledge,
+                yes=yes,
             )
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code

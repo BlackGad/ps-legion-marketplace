@@ -259,7 +259,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
         "run": str(layout.directory),
         "model": request.model,
         "resume": session,
-        "options": tool_options(settings, tool, "member"),
+        "options": tool_options(settings, tool, "member", local=placement == "local"),
         "writable": writable_places(directory, caches) if placement == "local" else None,
     }
     if placement == "container":

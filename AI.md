@@ -228,7 +228,7 @@ All scopes require the caller's Guardian session and a completed read of its cur
 
 ### Dispatch and strategy
 
-Legion discovers tool roles and placement capabilities from the packaged skills. Window starts and continuations read `tool_options.overseer` for the account's tool. Member starts and resumes read `tool_options.member`. The owner changes them on the Options page of `legion`. See [Tool roles and options](docs/design/tool-roles.md#options).
+Legion discovers tool roles and placement capabilities from the packaged skills. Window starts and continuations read `tool_options.overseer` for the account's tool. Member starts and resumes read `tool_options.member`. When set, `member_mode` supplies `mode` for local members of tools that declare it. Both settings accept only `Full access` and `Limited` for a member mode. The owner chooses global access at the first interactive install and can change it under Options → Local members → Access. Per tool omits `member_mode`. See [Tool roles and options](docs/design/tool-roles.md#options).
 
 Dispatch admission and close wait up to 5 seconds for the repository guard. Manual and automatic collection wait up to 60 seconds. Result transfer and cleanup leave the guard free for strategy writes. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`.
 

@@ -121,13 +121,16 @@ def options(owner: PostClient, *, color: bool = False) -> OptionsPage:
 
 
 def change(monkeypatch: pytest.MonkeyPatch, owner: PostClient, keys: str) -> str:
+    page = options(owner)
+    page.selected = page.finished_letters.id
     with terminal(monkeypatch, "\r" + keys + ESC, rows=30) as screen:
-        options(owner).show()
+        page.show()
     return screen.getvalue()
 
 
 DOWN = "\x1b[B"
 RIGHTS = {"type": "string", "enum": ["safer", "full rights"], "default": "safer", "title": "Mode", "description": "What a member may do."}
+MEMBER_RIGHTS = RIGHTS | {"enum": ["Full access", "Limited"], "default": "Full access"}
 QUIET = {"type": "boolean", "default": False, "title": "Quiet", "description": "Says less."}
 
 
@@ -137,7 +140,7 @@ def quill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     skill = tmp_path / "packaged/skills/legion-fixture"
     shutil.copytree(REPO / "tests/fixtures/tools/legion-fixture", skill)
     (skill / "overseer.options.json").write_text(json.dumps({"properties": {"mode": RIGHTS}}), encoding="utf-8")
-    (skill / "member.options.json").write_text(json.dumps({"properties": {"mode": RIGHTS, "quiet": QUIET}}), encoding="utf-8")
+    (skill / "member.options.json").write_text(json.dumps({"properties": {"mode": MEMBER_RIGHTS, "quiet": QUIET}}), encoding="utf-8")
     monkeypatch.setattr(_plugin, "PLUGIN_ROOT", tmp_path / "packaged")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path / "packaged")
 
@@ -158,20 +161,46 @@ def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, colo
 
 
 @pytest.mark.usefixtures("quill")
-def test_empty_options_page_starts_at_letters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     skill = tmp_path / "packaged/skills/legion-fixture"
     for role in ("overseer", "member"):
         (skill / f"{role}.options.json").write_text('{"properties": {}}', encoding="utf-8")
     output = walk_options(monkeypatch, tmp_path, "")
     for text in ("Overseer", "Member", "Letters", "Sample Studio", "No options"):
         assert text in output
-    assert "❯ Keep finished letters" in output
+    assert "❯ Access" in output
+
+
+@pytest.mark.usefixtures("quill")
+def test_member_access_mutes_and_skips_tool_mode_until_per_tool_returns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    choose_options(tmp_path, {"member": {"fixture": {"mode": "Limited"}}})
+    access_page = "Options / Local members / Access"
+    press_after_a_change(monkeypatch, tmp_path, "\r", access_page, lambda: None, UP * 2 + "\r", "set for all")
+    settings = settings_path(tmp_path)
+    assert json.loads(settings.read_text(encoding="utf-8"))["member_mode"] == "Full access"
+    member = options(PostClient(Mock(), tmp_path)).groups()[1]
+    mode = next(row for row in member.actions if row.id.endswith(":mode"))
+    assert mode.label.role == "muted"
+    assert mode.run is None
+    assert [(cell.text, cell.role) for cell in mode.cells] == [("Full access", "muted"), ("set for all", "muted")]
+    walk_options(monkeypatch, tmp_path, DOWN + "\r")
+    assert saved_options(tmp_path) == {"member": {"fixture": {"mode": "Limited", "quiet": True}}}
+    press_after_a_change(monkeypatch, tmp_path, "\r", access_page, lambda: None, DOWN * 2 + "\r", "Counts from the next start.")
+    assert "member_mode" not in json.loads(settings.read_text(encoding="utf-8"))
+    member = options(PostClient(Mock(), tmp_path)).groups()[1]
+    mode = next(row for row in member.actions if row.id.endswith(":mode"))
+    assert mode.run is not None
+    assert mode.cells[0].text == "Limited"
 
 
 @pytest.mark.usefixtures("quill")
 def test_the_help_line_stands_only_below_the_current_row(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    output = walk_options(monkeypatch, tmp_path, "")
-    assert output.index("Overseer") < output.index("Sample Studio") < output.index("Member") < output.index("Letters")
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "member:fixture:mode"
+    with terminal(monkeypatch, ESC, rows=40) as screen:
+        page.show()
+    output = screen.getvalue()
+    assert output.index("Local members") < output.index("Member") < output.index("Sample Studio") < output.index("Overseer") < output.index("Letters")
     assert "❯   Mode" in output
     assert "      What a member may do." in output
     assert "Says less." not in output
@@ -197,7 +226,7 @@ def test_a_choice_shows_its_values_and_escape_keeps_it(monkeypatch: pytest.Monke
 
         def look_at_the_values() -> None:
             try:
-                pipe.send_text("\r")
+                pipe.send_text(DOWN * 3 + "\r")
                 eventually(lambda: "safer (default)" in screen.getvalue(), "values", timeout=5)
                 pipe.send_text(ESC)
             finally:
@@ -212,17 +241,17 @@ def test_a_choice_shows_its_values_and_escape_keeps_it(monkeypatch: pytest.Monke
     assert "❯ full rights" in output
     assert "Counts from the next start." not in output
     assert saved_options(tmp_path) == {"overseer": {"fixture": {"mode": "full rights"}}}
-    walk_options(monkeypatch, tmp_path, "\r\r")
+    walk_options(monkeypatch, tmp_path, DOWN * 3 + "\r\r")
     assert saved_options(tmp_path) == {"overseer": {"fixture": {"mode": "full rights"}}}
     # The list starts at the present value, so one step up is the default.
-    walk_options(monkeypatch, tmp_path, "\r\x1b[A\r")
+    walk_options(monkeypatch, tmp_path, DOWN * 3 + "\r" + UP + "\r")
     assert saved_options(tmp_path) is None
 
 
 @pytest.mark.usefixtures("quill")
 def test_a_lost_choice_is_explained_until_the_next_change_of_its_tool_and_role(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     overseer = {"fixture": {"mode": "gone"}}
-    choose_options(tmp_path, {"overseer": overseer, "member": {"fixture": {"mode": "gone", "old": True}, "elsewhere": {"old": True}}})
+    choose_options(tmp_path, {"overseer": overseer, "member": {"fixture": {"quiet": "gone", "old": True}, "elsewhere": {"old": True}}})
     output = walk_options(monkeypatch, tmp_path, "", color=True)
     assert "Your earlier choice is gone." in output
     # Yellow.
@@ -231,7 +260,7 @@ def test_a_lost_choice_is_explained_until_the_next_change_of_its_tool_and_role(m
     walk_options(monkeypatch, tmp_path, DOWN * 2 + "\r")
     assert saved_options(tmp_path) == {"overseer": overseer, "member": {"fixture": {"quiet": True}, "elsewhere": {"old": True}}}
     # Choosing the shown default clears the lost choice too.
-    walk_options(monkeypatch, tmp_path, "\r\r")
+    walk_options(monkeypatch, tmp_path, DOWN * 3 + "\r\r")
     assert saved_options(tmp_path) == {"member": {"fixture": {"quiet": True}, "elsewhere": {"old": True}}}
 
 
@@ -254,7 +283,7 @@ def test_a_choice_keeps_what_another_window_saved_meanwhile(monkeypatch: pytest.
         with suppress(KeyboardInterrupt):
             options(PostClient(Mock(), tmp_path)).show()
         checking.result()
-    assert saved_options(tmp_path) == {"member": {"fixture": {"mode": "full rights", "quiet": True}}}
+    assert saved_options(tmp_path) == {"member": {"fixture": {"mode": "Limited", "quiet": True}}}
 
 
 def member_schema(home: Path, properties: dict[str, object]) -> None:
@@ -303,7 +332,7 @@ def test_an_option_that_is_gone_at_the_save_writes_nothing(monkeypatch: pytest.M
 @pytest.mark.usefixtures("quill")
 def test_a_wrapped_help_below_a_stacked_row_stays_in_sight(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     long_help = "What a member may do on this computer and on a worker, to the end."
-    member_schema(tmp_path, {"mode": RIGHTS | {"description": long_help}})
+    member_schema(tmp_path, {"mode": MEMBER_RIGHTS | {"description": long_help}})
     with terminal(monkeypatch, None, columns=30, rows=14) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -606,7 +635,7 @@ def test_a_number_saved_by_another_window_is_what_the_entry_is_compared_with(mon
 
         def walk() -> None:
             try:
-                pipe.send_text("\r")
+                pipe.send_text(UP * 2 + "\r")
                 eventually(lambda: "Days, from 1 to 365" in screen.getvalue(), "number prompt", timeout=5)
                 choose_days(owner.home, 30)
                 finished(post, clock, "one", days_ago=8)
@@ -635,8 +664,10 @@ def test_a_long_or_padded_entry_is_read_or_explained(monkeypatch: pytest.MonkeyP
 def test_the_hint_fits_a_narrow_window_and_escape_leaves_the_question(monkeypatch: pytest.MonkeyPatch, app: FastAPI, owner: PostClient, clock: Clock) -> None:
     choose_days(owner.home, 3)
     finished(app.state.mail, clock, "one", days_ago=2)
+    page = options(owner)
+    page.selected = page.finished_letters.id
     with terminal(monkeypatch, "\r" + BACKSPACE + "1\r" + ESC + ESC, columns=30, rows=30) as screen:
-        options(owner).show()
+        page.show()
     assert "How long Inbox keeps them." in screen.getvalue()
     assert saved_days(owner.home) == 3
 
