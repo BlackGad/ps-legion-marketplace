@@ -66,6 +66,14 @@ Each result gets a fresh pair of eyes: a separate member reviews it before the w
 
 You and the overseer agree on the goal and the plan; then it breaks the plan into tasks and keeps going until the milestone is done. It brings you only real decisions: a choice of direction, a cost that looks overlooked, a risk worth a yes. You also choose how finished work lands, as a pull request you merge or straight onto your branch.
 
+### See where everything stands
+
+![The dashboard shows a project's goal with its milestones, the work going on now, the Inbox, the backlog and the tasks of the current milestone.](docs/images/dashboard.png)
+
+When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at all your work, one project or one Guardian, and open any part for the details.
+
+Use it in your browser or in the terminal. An open dashboard follows the work as it changes. In the browser you also see how much room each subscription has left and when it resets.
+
 ### Steer from your phone
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
