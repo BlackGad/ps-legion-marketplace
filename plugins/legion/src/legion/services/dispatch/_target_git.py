@@ -79,19 +79,18 @@ def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, inp
 
 def configure_limited_checkout(worktree: Path, checkout: Path) -> None:
     failure = "Git could not prepare ignore rules and line endings for the Limited checkout"
-    excludes_file = _git(worktree, "config", "--null", "--type=path", "--get", "core.excludesFile")
+    default_exclude = f"{os.environ.get('XDG_CONFIG_HOME') or '~/.config'}/git/ignore"
+    global_exclude = _checked(worktree, "config", "--null", "--type=path", "--default", default_exclude, "--get", "core.excludesFile", failure=failure).removesuffix("\0")
     autocrlf = _git(worktree, "config", "--null", "--type=bool-or-str", "--get", "core.autocrlf")
-    if excludes_file.returncode not in (0, 1) or autocrlf.returncode not in (0, 1):
+    if autocrlf.returncode not in (0, 1):
         raise DispatchError(failure)
-    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path(os.environ.get("HOME") or Path.home()) / ".config")
-    global_exclude = excludes_file.stdout.removesuffix("\0") if excludes_file.returncode == 0 else str(config_home / "git" / "ignore")
     info_exclude = _checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude", failure=failure).removesuffix("\n")
     destination = checkout / ".git" / "info" / "exclude"
     destination.parent.mkdir(exist_ok=True)
     with destination.open("wb") as output:
         # The repository's patterns take precedence over the user's patterns.
         for ignore_file in filter(None, (global_exclude, info_exclude)):
-            with suppress(FileNotFoundError):
+            with suppress(FileNotFoundError, NotADirectoryError, PermissionError):
                 output.write((worktree / ignore_file).read_bytes().removeprefix(b"\xef\xbb\xbf") + b"\n")
     _checked(checkout, "config", "--local", "core.excludesFile", os.devnull, failure=failure, isolated=True)
     if autocrlf.returncode == 0:
