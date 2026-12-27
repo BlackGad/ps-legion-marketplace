@@ -11,7 +11,14 @@ from legion.host._program_data import NewProgram
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post.channels import Capabilities, Channel, ChannelChange, Pick, Topic, TopicChange
+from legion.services.post.channels import (
+    Capabilities,
+    Channel,
+    ChannelChange,
+    Pick,
+    Topic,
+    TopicChange,
+)
 from legion.services.post.letters import PostError, PostServices
 from post_fixtures import mailbox, set_test_topic
 from test_channel_pages import (
