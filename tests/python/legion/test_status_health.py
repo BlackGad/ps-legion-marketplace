@@ -46,7 +46,7 @@ def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)["data"]
-    assert set(data) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert set(data) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
     assert data["accounts"] == data["workers"] == []
     assert data["channels"] == []
     assert data["containers"] is None

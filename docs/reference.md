@@ -252,6 +252,16 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 
 On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. If login start is unavailable, the service shows **Not available here**. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
 
+#### Check that Legion works
+
+`legion status --test` uses three parts of Legion and shows one line for each: it works, or what is wrong and what to do.
+
+- **Post.** The running service sends a letter to a mailbox that no session reads, reads it and removes it.
+- **Start hook.** Legion runs its packaged session-start hook with `uv`, as a member, and compares the answer.
+- **Legion's tools.** Legion starts `legion mcp`, lists its tools and calls `status`.
+
+The tests stay on this computer, use no quota, send nothing to anyone and touch no session. Each has a time limit. `legion install` and `legion update` run them as their last step. A failed test leaves the installation or update in place. When the command replaces itself after it ends, as it can on Windows, run `legion status --test` once the replacement is done.
+
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
 On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Use Delete waiting messages to clear the outgoing messages shown on the page. Channel commands stay in the queue. A message the channel already picked up is marked unconfirmed and may still arrive. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read.
@@ -365,7 +375,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion dashboard` | Open the live dashboard in your default browser. All work groups cards by project. Add `--by guardian` for Guardian cards or `--project <folder>` to open a project. Choose any project or Guardian in the list. Use arrows or Tab to move, Enter or a click for details and Esc to go back. A click outside closes the panel. A project without a roadmap still shows its work and Inbox. Read letters in the terminal Inbox. The page warns if a read fails or takes longer than 15 seconds. Run the command again after reloading the page or restarting the service. If the service is stopped, the command shows how to start it. Use `legion dashboard --text` to read the dashboard without the service or a browser. |
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
-| `legion status [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. JSON puts the status report in `data`. |
+| `legion status [--test] [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. `--test` also [shows that Legion works](#check-that-legion-works). JSON puts the status report in `data`. |
 | `legion inbox list [--json]` | List letters that need the owner with their reasons. JSON puts the letters in `data.letters`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.

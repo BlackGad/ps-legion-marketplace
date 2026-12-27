@@ -28,6 +28,7 @@ from legion.services.post._owner_inbox import OwnerInbox, finished_matches
 from legion.services.post._pack_files import POST_FOLDER
 from legion.services.post._part import PART_ID, Attachment, Part
 from legion.services.post._post_services import PostServices, open_post
+from legion.services.post._proof import prove_letters
 from legion.services.post._reader import Reader
 from legion.services.post._store_format import (
     FORMAT_FILE,
@@ -51,6 +52,7 @@ __all__ = [
     "OwnerInbox",
     "PostServices",
     "open_post",
+    "prove_letters",
     "Attachment",
     "BLOCK_BYTES",
     "check_store_format",

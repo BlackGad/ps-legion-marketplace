@@ -153,14 +153,18 @@ A check reads files and states. A proof uses the function and looks at the resul
 
 | Proof | What it does | When | State |
 | --- | --- | --- | --- |
-| Post | Sends a letter to a reserved mailbox, reads it and removes it | After install and update, on request | **Not built** |
-| Start hook | Runs the packaged hook and compares its answer | After install and update, on request | **Not built** |
-| Legion's tools | Starts `legion mcp`, lists the tools and calls `status` | After install and update, on request | **Not built** |
+| Post | Sends a letter to a reserved mailbox, reads it and removes it | After install and update, on request | **Built** |
+| Start hook | Runs the packaged hook and compares its answer | After install and update, on request | **Built** |
+| Legion's tools | Starts `legion mcp`, lists the tools and calls `status` | After install and update, on request | **Built** |
 | Channel message | Sends one visible test message | On request | **Built** on the channel's page |
 | Live sign-in | Reads the account's quota. An unknown reading or a local provider leaves the sign-in unverified | On request | **Built** as a quota reading, `legion limits` |
 | Member run | Gives one tiny task to a member of each chosen account | On request | **Not built** |
 
 The first three stay on this computer, use no quota and send nothing to anyone. They run as the last step of `legion install` and `legion update`, and on request with `legion status --test`. The result is shown there. Nothing runs in the background and nothing is stored. A proof uses a launch of its own and touches no real session.
+
+**Built.** `reports/_proofs.py` holds the three proofs, and `mcp/proof.py` the client for the tools server. Post is proved inside the running service (`services/post/_proof.py`), so a stopped service is a failed proof. The hook and the tools server each start as a process without a launch ID. Where the command replaces itself after it ends, install and update name `legion status --test` and run nothing.
+
+A test in `tests/python/legion/` walks an older home through install, Start, New session and Status. `older_home.py` holds what older releases left, and a later release adds its own there.
 
 The others send a message, contact a provider or use quota, so only the owner starts them.
 

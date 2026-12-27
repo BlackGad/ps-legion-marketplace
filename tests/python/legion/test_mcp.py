@@ -232,7 +232,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)["data"]
-    assert set(expected) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert set(expected) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
     assert expected["channels"] == [{"id": "quill", "name": "Quill", "kind": "own-program", "state": "Unknown"}]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 

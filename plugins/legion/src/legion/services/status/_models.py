@@ -92,6 +92,13 @@ class ContainerStatus(BaseModel, frozen=True):
     state: Literal["running", "not running", "not available"]
 
 
+class Proof(BaseModel, frozen=True):
+    name: str
+    works: bool
+    problem: str | None = None
+    fix: str | None = None
+
+
 class StatusReport(BaseModel, frozen=True):
     legion: LegionStatus
     accounts: list[AccountStatus]
@@ -99,4 +106,5 @@ class StatusReport(BaseModel, frozen=True):
     containers: ContainerStatus | None = None
     workers: list[WorkerStatus]
     issues: list[Issue]
+    proofs: list[Proof] = Field(default_factory=list)
     show_setup: bool = Field(default=False, exclude=True)

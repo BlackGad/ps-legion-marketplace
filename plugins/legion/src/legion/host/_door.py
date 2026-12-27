@@ -147,6 +147,12 @@ def open_app(
             app.add_middleware(LocalGuard, state=state, programs=programs, view_key=dashboard.key)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
+
+            @app.post("/post/proof", status_code=204, response_class=Response)
+            async def proof() -> Response:
+                await work(partial(post_letters.prove_letters, services.letters, services.inbox, stores.home))
+                return Response(status_code=204)
+
             InboxDoor(letter_door.verify, work, notices, stores.guardians, services.inbox, services.queue).mount(app)
             programs.mount(app)
             skills.mount(app)
