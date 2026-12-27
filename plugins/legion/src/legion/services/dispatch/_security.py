@@ -24,7 +24,9 @@ class SecurityError(Exception):
 
 
 # Read from the host repository, never from a worktree.
-def project_settings(repo: Path) -> ProjectSettings:
+def project_settings(repo: Path | None) -> ProjectSettings:
+    if repo is None:
+        return ProjectSettings.model_validate({"schemaVersion": 1})
     path = repo / PROJECT_FILE
     if not _home.owner_path_safe(path, repo):
         raise SecurityError(_home.link_refusal(path))

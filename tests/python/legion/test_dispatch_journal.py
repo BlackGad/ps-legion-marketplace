@@ -343,7 +343,10 @@ def test_a_live_runner_with_the_recorded_start_time_stays_running(tmp_path: Path
     assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 5
 
 
-@pytest.mark.parametrize(("status", "code"), [(psutil.STATUS_ZOMBIE, 4), ("denied", 5)])
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [pytest.param(psutil.STATUS_ZOMBIE, 4, marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no zombies")), ("denied", 5)],
+)
 def test_wait_treats_zombie_runners_as_gone_and_keeps_unreadable_runners_active(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, status: str, code: int) -> None:
     reserve(tmp_path)
     me = psutil.Process()

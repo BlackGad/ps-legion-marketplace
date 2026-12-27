@@ -67,7 +67,8 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare read with no accounts returns an empty array. |
+| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare limits read with no accounts returns an empty array. |
+| `dashboard` | Opens the live dashboard in the default browser. `--by guardian` groups the overview by Guardian. `--project <folder>` opens one project. Choose one of `--text`, `--html` or `--json` to print a single reading. `--by` leaves JSON as it is, and `--project <folder>` adds project details to it. `--width` and `--no-color` require `--text` or `--html`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
@@ -205,6 +206,11 @@ status report and `action` selects what to do. `context`, `limits` and
 | `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
 | `inbox_owner` | On the owner’s word, list, open, give, put back or delete a letter across Guardians. |
 
+`goals_write add` requires `item.description` for every work kind.
+`backlog_write pick_up` requires `target.description` for the new work.
+The action guide lists both fields. Each description is one nonblank line of
+1 to 200 characters and appears in goal reads when present.
+
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
 `goals_write`, `backlog` and `backlog_write`, and `inbox` and `inbox_write`. An owner can approve the
@@ -284,7 +290,7 @@ way, so learning one teaches the rest.
 | Group | Commands | For |
 | --- | --- | --- |
 | Start work | `legion`, `pick`, `run` | Open the overseer, choose which account leads it, or run an account's own CLI. |
-| See how things are | `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
+| See how things are | `dashboard`, `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See who works on what, Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
 | Keep Legion installed | `install`, `update`, `uninstall` | Set up, refresh or remove Legion. |
 | Accounts and machines | `account`, `remote`, `container` | Add, list, sign in to, rename or remove accounts; prepare SSH workers; approve container environments. |
 | Tools from a shell | `mcp` | Call any Legion tool, as described above. |
@@ -294,7 +300,9 @@ way, so learning one teaches the rest.
 Commands use the explicit `--home` when given, then `LEGION_HOME`, then
 the login home.
 
-`account list` shows the registered accounts with tool, placement and plugin version. It starts no CLI, opens no SSH connection and reads no quota or sign-in state. Use `limits` and `account signin` for those checks.
+`account list` shows the registered accounts with tool, placement and plugin
+version. It starts no CLI, opens no SSH connection and reads no quota or
+sign-in state. Use `limits` and `account signin` for those checks.
 
 ### What is hidden and why it still exists
 
@@ -336,31 +344,6 @@ the shared drawing engine. The text fits the terminal or a chosen `--width`.
 | Status shows each problem and its fix beside the affected item. | See below. |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
-
-```text
-$ legion status
-Accounts ────────
-Account   Tool    Placement  Details                         Folder
-claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
-claude-b  claude  container  login file present
-codex-a   codex   local      legion 0.48.1                   ~/.codex-a
-
-Guardians ────────
-Guardian    Session  Folder       Last activity
-guardian-a  a1b2     ~/my-project  active 2 min ago
-
-Knowledge          on
-Repository         Private
-Newest tag         none
-Handoff            saved
-Strategy           no current work
-Backlog            0
-
-Problems ────────
-project.json is reached through a link.
-Fix: Replace the linked file or folder with a real copy at the same path.
-1 problem found.
-```
 
 ```text
 $ legion account list
@@ -409,15 +392,20 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 
-Status reports the health of Legion, its accounts and SSH workers. It checks
+Status reports the health of Legion, its accounts, channel connections, the
+local container engine and SSH workers. It checks
 the home settings and Guardian records. It compares recorded worker releases with
 the installed release without an SSH connection. Status reads local sign-in file
 presence when the tool supports it. Unknown sign-in state is informational.
+The [Status page](visual-identity.md#status) shows channel states from the service
+and checks the engine only when a configured account uses a local container.
+A failed channel read while the service and Post are up adds a Channels
+problem. The text command announces the engine check on stderr.
 
 `legion status --json` and the MCP overview give the same report. Read
 `data.issues` for each problem and fix. Status exits 0 when it builds the
-report. The Status page places fixes beside the affected row. Text prints
-the fix command below the row. A fresh home gets first-account guidance.
+report. The Status page places fixes beside the affected row. Press F5 or choose Refresh to read it again. Text prints
+the fix command or repair instructions below the row. A fresh home gets first-account guidance.
 Fix commands and guidance include `--home` when needed to target the selected home.
 
 The takeover brief reads repository and project facts, dispatches and

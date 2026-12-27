@@ -14,6 +14,7 @@ DANGER_TOP = "╭╮"
 DANGER_BOTTOM = "╰╯"
 DANGER_WIDTH = 64
 POINTER = "❯ "
+POINTER_ROLE = "pointer"
 SEPARATOR = " · "
 ELLIPSIS = "…"
 DIAMOND = "◆"
@@ -25,6 +26,7 @@ MARKS = {
     "pool_member": "↳",
     "current": "◀",
     "running": "■",
+    "review": "⬡",
     "done": "✓",
     "waiting": "⏸",
     "low": "!",
@@ -37,8 +39,10 @@ MARKS = {
 }
 
 COLORS = {
+    POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
     "running": "#00CADD",
+    "review": "#A79BFF",
     SECTION: "bold #00CADD",
     NOTE: "#8C9BAE",
     BORDER: "#3B4D63",
@@ -57,11 +61,16 @@ COLORS = {
     "empty": "#F06474",
     "danger": "#F06474",
     "tool": "",
+    "strong": "bold #E8EEF6",
+    "box_title": "bold #A9B6C6",
+    "selected": "bold on #142334",
 }
 
 COLORS_16 = {
+    POINTER_ROLE: "bold bright_blue",
     "name": "bright_cyan",
     "running": "bright_cyan",
+    "review": "bright_magenta",
     SECTION: "bold bright_cyan",
     NOTE: "bright_black",
     BORDER: "bright_black",
@@ -80,7 +89,48 @@ COLORS_16 = {
     "empty": "bright_red",
     "danger": "bright_red",
     "tool": "",
+    "strong": "bold bright_white",
+    "box_title": "bold white",
+    "selected": "bold reverse",
 }
+
+HTML_WIDTH = 100
+_HTML_BODY = "body { background: #080D18; color: #E4EAF2; }"
+_HTML_PRE = 'pre { font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }'
+DASHBOARD_COLORS = {
+    **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low", "empty", "danger")},
+    "background": "#080C16",
+    "text": "#E8EEF6",
+    "sidebar": "#0B1420",
+    "card": "#0F1A28",
+    "border": "#24364B",
+    "selected": "#142334",
+    "quiet": "#6E7F93",
+    "detail": "#A9B6C6",
+    "panel": "#101D2D",
+    "tile": "#15263A",
+    "shadow": "#000A",
+}
+HTML_PAGE = (
+    """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Legion</title>
+<style>
+"""
+    + (_HTML_BODY + "\n" + _HTML_PRE).replace("{", "{{").replace("}", "}}")
+    + """
+{stylesheet}
+</style>
+</head>
+<body>
+<pre>{code}</pre>
+</body>
+</html>
+"""
+)
 
 SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"

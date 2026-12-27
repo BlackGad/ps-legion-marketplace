@@ -4,6 +4,7 @@ from datetime import datetime, time, timedelta
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event
+from time import monotonic
 from typing import cast
 from unittest.mock import Mock
 
@@ -11,33 +12,44 @@ import click
 import httpx
 import pytest
 from cli_runner import terminal
+from container_fakes import Containers
 from click.testing import CliRunner
 from filelock import FileLock
 from legion.cli import main
+from legion.cli._channel_page import ChannelPage
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
+from legion.core._run import RunResult
+from legion.reports._report import Reading
 from legion.reports._status import StatusReport
 from legion.host import _container
 from legion.host._health import Health
 from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.services.dispatch import _contained
 from legion.services.installation import _tool_install
+from legion.services.post.channels import Capabilities, Channel
+from legion.services.status._models import StatusReport as StatusData
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
+from post_fixtures import open_test_post, set_test_channel
 from ps.di import DI, Priority
 from ps.service import Service, ServiceStatus
 from pydantic import SecretStr
 from waiting import eventually
+from vt_screen import shown
 
 
 def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)["data"]
-    assert set(data) == {"legion", "accounts", "workers", "issues"}
+    assert set(data) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
     assert data["accounts"] == data["workers"] == []
+    assert data["channels"] == []
+    assert data["containers"] is None
     assert not tmp_path.joinpath(".legion").exists()
 
 
@@ -46,6 +58,96 @@ def test_stopped_service_without_login_start_is_not_a_problem(tmp_path: Path) ->
     assert result.exit_code == 0, result.output
     assert "Not available here" in result.output
     assert "problem" not in result.output
+
+
+@pytest.mark.usefixtures("login_available")
+def test_status_lists_configured_channels_as_unknown_when_stopped(tmp_path: Path) -> None:
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    with open_test_post(tmp_path, session_exists=lambda _: False) as post:
+        set_test_channel(post, Channel(id="lantern", name="Lantern", mode="simple", own_program=True, capabilities=caps))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["channels"] == [{"id": "lantern", "name": "Lantern", "kind": "own-program", "state": "Unknown"}]
+    assert [issue["code"] for issue in data["issues"]] == ["service.stopped"]
+
+
+@pytest.mark.parametrize("worker", ["local", "container", "container:quill"])
+def test_status_checks_the_engine_once_only_for_container_accounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker: str) -> None:
+    engine = Containers(tmp_path / "fixture-engine")
+    engine.on_path(monkeypatch)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "engine-config"))
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    write_configuration(tmp_path, worker_os="linux")
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    data = json.loads(settings.read_bytes())
+    data["agents"][0]["worker"] = worker
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    if worker == "local":
+        assert data["containers"] is None
+        assert engine.calls() == []
+        return
+    assert data["containers"] == {"state": "running"}
+    assert result.stderr == ""
+    [call] = engine.calls()
+    assert "info" in call
+    (engine.state / "offline").touch()
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["containers"] == {"state": "not available"}
+    [issue] = [issue for issue in data["issues"] if issue["code"] == "container.engine_unavailable"]
+    assert issue["fix"] == {"command": None, "needs_person": True}
+    assert issue["message"] == "Check that Docker is running and this login can access its socket."
+    [_, call] = engine.calls()
+    assert "info" in call
+
+
+@pytest.mark.parametrize(
+    ("problem", "state", "message", "commands"),
+    [
+        ("missing", "Not available", "Contained members need docker on PATH; ask the owner to install it.", []),
+        ("context", "Not available", "The container engine did not answer in time.", ["context"]),
+        ("info", "Not available", "The container engine did not answer in time.", ["context", "info"]),
+        ("windows", "Not available", "Docker is running Windows containers; switch Docker Desktop to Linux containers.", ["context", "info"]),
+        ("uncertain", "Not available", "Check that Docker is running and this login can access its socket.", ["context", "info"]),
+        ("stopped", "Not running", "Start Docker to make the container engine available.", ["context", "info"]),
+    ],
+)
+def test_status_text_shows_one_engine_message_and_reports_progress(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str, state: str, message: str, commands: list[str]) -> None:
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(_contained, "find_command", lambda _: None if problem == "missing" else tmp_path / "docker")
+    write_configuration(tmp_path, worker_os="linux")
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    data = json.loads(settings.read_bytes())
+    data["agents"][0]["worker"] = "container"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    calls = []
+
+    def run(_program: str, args: list[str], timeout: int, *_: object) -> RunResult:
+        command = args[2] if args[0] == "--host" else args[0]
+        calls.append((command, timeout))
+        if command == problem:
+            return RunResult(exit_code=1, output="", error="", timed_out=True)
+        if command == "context":
+            return RunResult(exit_code=0, output="unix:///var/run/docker.sock", error="", timed_out=False)
+        if problem == "windows":
+            return RunResult(exit_code=0, output="windows amd64 fixture-engine", error="", timed_out=False)
+        error = "This error may indicate that the Docker daemon is not running" if problem == "uncertain" else "The Docker daemon is not running"
+        return RunResult(exit_code=1, output="", error=error, timed_out=False)
+
+    monkeypatch.setattr(_contained, "run_command", run)
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--no-color"])
+    assert result.exit_code == 0, result.output
+    assert result.stderr == "Checking the container engine...\n"
+    assert any("Engine" in line and state in line for line in result.stdout.splitlines())
+    assert message in result.stdout
+    assert "Start the container engine and check" not in result.stdout
+    assert calls == [(command, 3) for command in commands]
 
 
 def test_codex_without_a_login_file_has_unknown_signin(tmp_path: Path) -> None:
@@ -118,7 +220,43 @@ def test_status_uses_recorded_versions_and_compares_releases(tmp_path: Path, mon
 
 def running(_host: HostClient) -> Health:
     yesterday = datetime.now().date() - timedelta(days=1)
-    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version="0.1.0", post_available=True)
+    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version="0.1.0", post_available=True, channels=[])
+
+
+def test_status_reports_a_failed_channel_read_while_post_is_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    with open_test_post(tmp_path, session_exists=lambda _: False) as post:
+        set_test_channel(post, Channel(id="lantern", name="Lantern", mode="simple", own_program=True, capabilities=caps))
+    monkeypatch.setattr(HostClient, "health", lambda client: running(client).model_copy(update={"channels": None}))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["legion"]["service"]["state"] == "running"
+    assert data["legion"]["post"] == "Ready"
+    assert data["channels"] == [{"id": "lantern", "name": "Lantern", "kind": "own-program", "state": "Unknown"}]
+    assert [(issue["code"], issue["item"]) for issue in data["issues"]] == [("check.failed", "Channels")]
+
+
+def test_status_enter_opens_the_faulty_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    channels = [
+        {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": "Connecting"},
+        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Change the key."},
+    ]
+    health = Health.model_validate({**running(HostClient(ServiceFolder(tmp_path))).model_dump(), "channels": channels})
+    monkeypatch.setattr(HostClient, "health", lambda _: health)
+    opened = Mock(return_value="")
+    monkeypatch.setattr(ChannelPage, "show", opened)
+    report = StatusReport(Stores(tmp_path))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["channels"] == channels[::-1]
+    assert [issue["code"] for issue in data["issues"]] == ["channel.connection"]
+    output = select_issue(StatusPage(report, lambda _: pytest.fail("expected a channel page"), color=False), monkeypatch)
+    opened.assert_called_once_with("quill")
+    assert "Status / 1 problem" in output
+    assert output.index("Quill") < output.index("Lantern")
+    assert "Open channel" in output
 
 
 @pytest.mark.parametrize("answer", ["y\n", "n\n", "\x03"])
@@ -165,6 +303,55 @@ def test_status_page_opens_the_existing_deploy_action(tmp_path: Path, monkeypatc
     assert StatusReport(Stores(tmp_path)).read().data.issues == []
 
 
+def test_status_keeps_rows_and_pointer_when_read_after_fix_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, worker_os="linux", tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    monkeypatch.setattr(click, "confirm", lambda _: True)
+    report = StatusReport(Stores(tmp_path))
+    reading = report.read()
+    finish_read = Event()
+    commands: list[list[str]] = []
+
+    def read() -> Reading[StatusData]:
+        if commands:
+            eventually(finish_read.is_set, "permission to fail the read", timeout=10)
+            raise OSError("fixture report failed after sign-in")
+        return reading
+
+    monkeypatch.setattr(report, "read", read)
+    page = StatusPage(report, commands.append, color=False)
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def displays(*parts: str) -> bool:
+            rows = shown(screen.getvalue(), 100, 32)
+            return all(any(part in row for row in rows) for part in parts)
+
+        def check() -> None:
+            def keeps_issue() -> bool:
+                return any(row.startswith("❯") and "claude-a" in row and "Signed out" in row for row in shown(screen.getvalue(), 100, 32))
+
+            try:
+                eventually(keeps_issue, "sign-in issue selected", timeout=8)
+                pipe.send_text("\r")
+                eventually(lambda: displays("Loading…"), "read after sign-in", timeout=8)
+                kept_while_loading = keeps_issue() and displays("build-box")
+                finish_read.set()
+                eventually(lambda: displays("Read failed."), "read after sign-in failed", timeout=8)
+                assert keeps_issue()
+                assert displays("build-box")
+                assert kept_while_loading
+                assert commands == [["account", "signin", "claude-a"]]
+            finally:
+                finish_read.set()
+                pipe.send_text("\x1b")
+
+        driving = driver.submit(check)
+        page.show()
+        driving.result()
+
+
 def test_status_page_retries_an_unknown_check_and_keeps_other_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_configuration(tmp_path, worker_os="linux")
     ready = tmp_path / ".legion/agents/codex-a/auth.json"
@@ -182,7 +369,7 @@ def test_status_page_retries_an_unknown_check_and_keeps_other_sections(tmp_path:
     monkeypatch.setattr(HostClient, "health", health)
     report = StatusReport(Stores(tmp_path))
     page = StatusPage(report, lambda _: pytest.fail("a retry cannot run a repair command"), color=False)
-    output = select_issue(page, monkeypatch, details="Service check failed: fixture read interrupted")
+    output = select_issue(page, monkeypatch, details="Service check failed: fixture read interrupted", refreshed="Running")
     assert "fixture read interrupted" in output
     assert "Check again" in output
     assert "codex-a" in output
@@ -197,20 +384,169 @@ def test_healthy_status_enter_leaves_the_page(tmp_path: Path, monkeypatch: pytes
     ready.touch()
     monkeypatch.setattr(HostClient, "health", running)
     report = StatusReport(Stores(tmp_path))
-    with terminal(monkeypatch, "\r", rows=32) as screen:
-        StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False).show()
-    assert "Back" in screen.getvalue()
-    assert "❯ ● codex-a" not in screen.getvalue()
+    output = read_status_screen(StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False), monkeypatch, key="\r")
+    assert "❯ Back" in output
+    assert "❯ ● codex-a" not in output
 
 
-def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", columns: int = 100) -> str:
+def test_f5_refreshes_status_and_keeps_the_selected_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    ready = tmp_path / ".legion/agents/claude-a/.credentials.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    report = StatusReport(Stores(tmp_path))
+    read = report.read
+    first = True
+
+    def read_after_opening_failure() -> Reading[StatusData]:
+        nonlocal first
+        if first:
+            first = False
+            raise OSError("fixture report failed on open")
+        return read()
+
+    monkeypatch.setattr(report, "read", read_after_opening_failure)
+    page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
+
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def displays(*parts: str) -> bool:
+            frame = "\n".join(shown(screen.getvalue(), 100, 32))
+            return all(part in frame for part in parts)
+
+        def change() -> None:
+            try:
+                eventually(lambda: displays("Read failed.", "❯ Back"), "failed opening read", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: displays("Status / 1 problem", "❯ build-box"), "worker selected", timeout=8)
+                assert displays("[F5] Refresh")
+                ready.unlink()
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: displays("Status / 2 problems", "Signed out", "❯ build-box"), "new issue with worker still selected", timeout=8)
+                write_configuration(tmp_path, worker_os="linux", tool="claude")
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: displays("Status / 1 problem", "❯ Back"), "Back selected when the worker is repaired", timeout=8)
+                pipe.send_text("\r")
+            except BaseException:
+                pipe.send_text("\x1b")
+                raise
+
+        driving = driver.submit(change)
+        page.show()
+        driving.result()
+
+
+def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_while_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    report = StatusReport(Stores(tmp_path))
+    reading = report.read()
+    reads = 0
+    finish_retry = Event()
+    slow_read = Event()
+    finish_read = Event()
+    read_finished = Event()
+    page_closed = Event()
+
+    def read() -> Reading[StatusData]:
+        nonlocal reads
+        reads += 1
+        if reads == 3:
+            raise OSError("fixture report failed")
+        if reads == 4:
+            eventually(finish_retry.is_set, "permission to finish the retry", timeout=10)
+        if reads == 5:
+            slow_read.set()
+            eventually(finish_read.is_set, "permission to finish the read", timeout=10)
+            read_finished.set()
+        return reading
+
+    monkeypatch.setattr(report, "read", read)
+    page = StatusPage(report, lambda _: pytest.fail("no repair expected"), color=False)
+    with terminal(monkeypatch, None, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def check() -> None:
+            def frame() -> str:
+                return "\n".join(shown(screen.getvalue(), 100, 32))
+
+            warning = "Read failed."
+            try:
+                eventually(lambda: "No workers yet." in frame(), "initial report", timeout=8)
+                lines = frame().splitlines()
+                refresh_row = next(index for index, line in enumerate(lines) if line.strip() == "Refresh")
+                assert lines[refresh_row - 1].startswith("──")
+                assert lines[refresh_row + 1].strip() == ""
+                assert lines[refresh_row + 2].strip() == "❯ Back"
+                deadline = monotonic() + 2.2
+
+                def stayed_idle() -> bool:
+                    assert reads == 1
+                    return monotonic() >= deadline
+
+                eventually(stayed_idle, "no read without a trigger", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: reads == 2 and "Loading…" not in frame() and "❯ Back" in frame(), "unchanged report leaves Back selected", timeout=8)
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: warning in frame(), "failed report warning", timeout=8)
+                assert "No workers yet." in frame()
+                assert "fixture report failed" not in frame()
+                pipe.send_text("\x1b[15~")
+                eventually(lambda: "Read failed. Loading…" in frame(), "retry and warning appear on the same line", timeout=8)
+                finish_retry.set()
+                eventually(lambda: warning not in frame() and "❯ Back" in frame(), "F5 retry clears the warning", timeout=8)
+                pipe.send_text("\x1b[A\r")
+                eventually(slow_read.is_set, "slow read started", timeout=8)
+                eventually(lambda: "Loading…" in frame(), "reading indicator", timeout=8)
+                pipe.send_text("\x1b[15~\x1b[B")
+                eventually(lambda: "❯ Back" in frame(), "keys work while reading", timeout=8)
+                assert reads == 5
+                pipe.send_text("\x1b")
+                eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
+            finally:
+                pipe.send_text("\x1b")
+                finish_retry.set()
+                finish_read.set()
+
+            eventually(read_finished.is_set, "the in-flight read finishes", timeout=8)
+            assert reads == 5
+
+        driving = driver.submit(check)
+        try:
+            page.show()
+        finally:
+            page_closed.set()
+        driving.result()
+
+
+def read_status_screen(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, columns: int = 100, color: bool = False, key: str = "\x1b") -> str:
+    with terminal(monkeypatch, None, columns=columns, rows=32, color=color) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def close() -> None:
+            try:
+                eventually(lambda: any(line.startswith("Legion ─") for line in shown(screen.getvalue(), columns, 32)), "Status report loaded", timeout=8)
+            finally:
+                pipe.send_text(key)
+
+        driving = driver.submit(close)
+        page.show()
+        driving.result()
+        return screen.getvalue()
+
+
+def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", refreshed: str = "", columns: int = 100) -> str:
     with terminal(monkeypatch, None, answers, columns=columns, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
         closed = Event()
 
+        def report_visible(output: str) -> bool:
+            return any(line.startswith("Legion ─") for line in shown(output, columns, 32))
+
         def press_keys() -> None:
             try:
-                eventually(lambda: "Legion ─" in screen.getvalue(), "Status rendered")
+                eventually(lambda: report_visible(screen.getvalue()), "Status rendered", timeout=8)
                 before_action = len(screen.getvalue())
                 pipe.send_text("\r")
                 if details:
@@ -219,7 +555,9 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
                     finally:
                         before_action = len(screen.getvalue())
                         pipe.send_text("\r")
-                eventually(lambda: "Legion ─" in screen.getvalue()[before_action:], "Status refreshed", timeout=5)
+                eventually(lambda: report_visible(screen.getvalue()[before_action:]), "Status refreshed", timeout=8)
+                if refreshed:
+                    eventually(lambda: refreshed in screen.getvalue()[before_action:], refreshed, timeout=8)
             finally:
                 # A page that is just opening can miss a key.
                 while not closed.is_set():
@@ -351,9 +689,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
 @pytest.mark.parametrize("columns", [100, 80, 40])
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    with terminal(monkeypatch, "\x1b", columns=columns, rows=32) as screen:
-        page.show()
-    output = screen.getvalue()
+    output = read_status_screen(page, monkeypatch, columns=columns)
     for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
         assert word in output
     assert "fixture failure" not in output
@@ -363,9 +699,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
-    with terminal(monkeypatch, "\x1b", columns=100, rows=32, color=True) as screen:
-        page.show()
-    output = screen.getvalue()
+    output = read_status_screen(page, monkeypatch, color=True)
     for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 

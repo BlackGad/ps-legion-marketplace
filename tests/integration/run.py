@@ -961,6 +961,7 @@ asyncio.run(main())
         expected = [
             "legion",
             "run",
+            "dashboard",
             "status",
             "limits",
             "inbox",

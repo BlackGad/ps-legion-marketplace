@@ -4,10 +4,12 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
+from legion.services.post._channel_overview import ChannelHealth
 from legion.services.post._envelope import Envelope, MailView, inbox_revision
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._inbox_models import ExpiringLetters, InboxSelection
 from legion.services.post._mailbox import Mailbox
+from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
 from legion.services.post._saved_topic import SavedTopic
@@ -64,6 +66,18 @@ _STATEMENTS = (
     _ORDERS_END,
     *SUMMARY_SCHEMA,
 )
+
+
+def offline_channels(home: Path) -> list[ChannelHealth]:
+    try:
+        index = PackFiles.existing_index(home)
+        if index is not None:
+            with closing(sqlite3.connect(f"{index.as_uri()}?mode=ro", uri=True, timeout=0.2)) as db:
+                rows = db.execute("SELECT id, json_extract(data, '$.name'), json_extract(data, '$.binding.kind') FROM channels WHERE removed = 0 ORDER BY id")
+                return [ChannelHealth(id=id, name=name, kind=kind or "own-program") for id, name, kind in rows]
+    except (OSError, ValueError, sqlite3.Error, PostError):
+        pass  # Status reports why the live channel states are unavailable.
+    return []
 
 
 def _initialize(db: sqlite3.Connection) -> None:

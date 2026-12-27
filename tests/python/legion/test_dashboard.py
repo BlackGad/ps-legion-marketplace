@@ -1,0 +1,1253 @@
+# Dashboard facts, widgets, live navigation and command forms.
+import asyncio
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, suppress
+from datetime import UTC, datetime
+from io import StringIO
+from pathlib import Path
+from threading import Event
+from time import monotonic
+from typing import cast
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock
+
+import httpx
+import pytest
+from app_fakes import make_link
+from cli_runner import run, terminal
+from dashboard_home import (
+    GOAL,
+    MILESTONE,
+    DashboardHome,
+    answer,
+    drawn_home,
+)
+from legion.cli._dashboard_page import DashboardPage
+from legion.console import (
+    Action,
+    Cell,
+    Renderer,
+    View,
+)
+from legion.console._action_group import ActionGroup
+from legion.console._box_grid import BoxGrid
+from legion.console._page import Page as ConsolePage
+from legion.console._widget_book import WidgetBook
+from legion.core._home import dispatch_journal, repository_notes_path
+from legion.core import _place
+from legion.core._run import RunResult
+from legion.host._post_refusal import PostRefusalError
+from legion.host._health import Health
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
+from legion.mcp._context_view import read_context
+from legion.mcp._paging import Page
+from legion.reports._dashboard import DashboardGroup, DashboardReport
+from legion.reports._report import ReportError
+from legion.services.dashboard._models import Dashboard, DashboardProject
+from legion.services.post.letters import (
+    InboxListing,
+    InboxReason,
+    Mailbox,
+    PostError,
+)
+from legion.services.sessions._reads import Reads
+from legion.services.takeover.dispatches import dispatch_status
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
+from pydantic import SecretStr
+from rich.cells import cell_len
+from strategy_fixtures import item, write_json, write_tasks
+from vt_screen import shown
+from waiting import eventually
+
+DESIGN = Path(__file__).parents[3] / "docs/design/dashboard.md"
+VIEWS: tuple[DashboardGroup, ...] = ("guardian", "project")
+START_HINT = "Post needs the Legion service. Run `legion service` to start it."
+
+
+@pytest.fixture
+def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DashboardHome:
+    # The invented projects are plain folders, so Git must not find the checkout around them.
+    monkeypatch.setenv("PATH", str(tmp_path))
+    return DashboardHome(tmp_path)
+
+
+def report(place: DashboardHome, *, by: DashboardGroup = "project", project: Path | None = None) -> DashboardReport:
+    return DashboardReport(place.stores, place.inbox, by=by, project=project)
+
+
+def read(place: DashboardHome) -> Dashboard:
+    return report(place).read().data
+
+
+def fake_git(monkeypatch: pytest.MonkeyPatch, worktree: Path, main: Path) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def git(_program: str, arguments: list[str], **_options: object) -> RunResult:
+        calls.append(arguments)
+        return RunResult(exit_code=0, output=f"{worktree}\n{main / '.git'}\n", error="", timed_out=False)
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "git")
+    monkeypatch.setattr(_place, "run_command", git)
+    return calls
+
+
+def project(data: Dashboard, name: str) -> DashboardProject:
+    return next(item for item in data.projects if item.name == name)
+
+
+def drawn(source: DashboardReport, width: int = 104) -> str:
+    output = StringIO()
+    Renderer(width=width, color=True).write(source.view(source.read()), output, screen=True)
+    return re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())
+
+
+def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = drawn_home(tmp_path)
+    shop = tmp_path / "shop"
+    place.launch("river", "Old conversation", shop, minutes=14 * 60)
+    place.run("untitled-run", "river", shop, None, state="lost")
+    place.run("failed-run", "river", None, "Check the server", state="failed")
+    place.letter(shop, "An unassigned project")
+    place.letters[-1].destination = Mailbox(guardian="river")
+
+    text = drawn(report(place, by="project"), 104)
+
+    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter"):
+        assert word in text
+
+
+def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = drawn_home(tmp_path)
+    shop = tmp_path / "shop"
+    goal = shop / f".legion/state/goals/{GOAL}"
+    milestone = goal / f"milestones/{MILESTONE}"
+    write_json(goal / "goal.json", item(GOAL, "Open the spring shop", "active", description="Customers order online from March."))
+    write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, description="Customers can pay by card.", waitingOn="Bank approval"))
+    write_tasks(
+        milestone,
+        GOAL,
+        MILESTONE,
+        [
+            ("1", "Card form", "active", None),
+            ("2", "Receipts", "planned", None),
+            ("11", "Old checkout", "dropped", None),
+            ("3", "Prices", "done", None),
+            ("4", "Refunds", "waiting", "Approval"),
+            *((str(n), f"Planned {n}", "planned", None) for n in range(5, 11)),
+        ],
+    )
+    description = "The page where a customer enters a card. " * 4 + "The end of the description."
+    write_json(milestone / "tasks/1.json", item("1", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description=description))
+    other = "20260601-100200-a001"
+    other_goal = shop / f".legion/state/goals/{other}"
+    write_json(other_goal / "goal.json", item(other, "Second goal", "planned"))
+    pickup = "20260601-100200-b001"
+    other_milestone = other_goal / f"milestones/{pickup}"
+    write_json(other_milestone / "milestone.json", item(pickup, "Pickup", "planned", goalId=other))
+    write_tasks(other_milestone, other, pickup, [("1", "Pickup desk", "planned", None)])
+    write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", item("20260501-100200-c001", "Gift cards", "open", origin="owner", reason="later"))
+    write_json(shop / ".legion/state/backlog/20260501-100200-c002.json", item("20260501-100200-c002", "Coupons", "planned", origin="owner", reason="next"))
+    place.run("form-2", "stone", shop, None, state="failed", task_key=f"{MILESTONE}/1")
+
+    source = report(place, project=shop)
+    for n in range(3, 8):
+        identifier = f"2026050{n}-100200-c001"
+        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, f"Backlog item {n}", "open", origin="owner", reason="later"))
+    write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-c002", "20260501-100200-c001"])
+    text = drawn(source, 72)
+
+    for title in ("Now", "Payment", "Inbox", "Backlog", "Failed, not closed", "active just now", "Card form", "Receipts"):
+        assert title in text
+    assert text.index("Now") < text.index("Inbox") < text.index("Backlog")
+    assert text.index("Goal") < text.index("Now")
+    assert "Current milestone" in text
+    assert "Next milestones" not in text
+    assert "Customers order online from March." in text
+    assert "Customers can pay by card." in text
+    assert "1 of 10" in text
+    assert "waiting · 1 of 10" in text
+    assert re.search(r"1 task +done", text)
+    assert re.search(r"Refunds +waiting", text)
+    assert text.count("4 more") == 2
+    for hidden in ("Prices", "Planned 7", "Backlog item 4", "Old checkout"):
+        assert hidden not in text
+    assert "The page where a customer enters a card." in text
+    assert "The end of the description." not in text
+    assert text.index("Coupons") < text.index("Gift cards")
+    assert "Compare three hosts" not in text
+    reading = source.read()
+    panels = {}
+    for piece in source.view(reading).pieces:
+        if isinstance(piece, BoxGrid):
+            for column in piece.columns:
+                for box in column:
+                    if box.detail:
+                        output = StringIO()
+                        Renderer(width=46).write(box.detail, output)
+                        panels[box.title.text] = output.getvalue()
+    assert "Which card brands do we accept?" in panels["Inbox"]
+    assert "Waiting 2 days" in panels["Inbox"]
+    assert "7 open items" in panels["Backlog"]
+    assert panels["Backlog"].index("Coupons") < panels["Backlog"].index("Gift cards")
+    assert re.search(r"^Goal +0 of 1 milestones done$", panels["Goal"], re.MULTILINE)
+    assert re.search(r"\n\nSecond goal +planned\n  Pickup +planned\n    1 Pickup desk +planned", panels["Goal"])
+    assert description in " ".join(panels["Current milestone"].split())
+    assert "3 Prices" in panels["Current milestone"]
+    assert "11 Old checkout" in panels["Current milestone"]
+    assert "Bank approval" in panels["Current milestone"]
+    assert "10 Planned 10" in panels["Current milestone"]
+    details = reading.data.project
+    assert details is not None
+    assert details.backlog == 7
+    assert [entry.model_dump() for entry in details.backlog_items[:2]] == [
+        {"id": "20260501-100200-c002", "title": "Coupons", "status": "planned", "reason": "next"},
+        {"id": "20260501-100200-c001", "title": "Gift cards", "status": "open", "reason": "later"},
+    ]
+    assert details.done_milestones == []
+    assert [letter.first_line for letter in details.letters or []] == ["Which card brands do we accept?"]
+
+
+def test_widget_borders_fit_long_and_wide_text(place: DashboardHome) -> None:
+    shop = place.project("商店🐈" * 12, "Long names", "A wide milestone " + "商店🐈" * 11)
+    later = "20260601-100200-b001"
+    write_json(shop / f".legion/state/goals/{GOAL}/milestones/{later}/milestone.json", item(later, "Another wide milestone " + "商店🐈" * 11, "planned", goalId=GOAL))
+    place.run("wide", "river", shop, "會議🐈👩‍💻" * 25, "稍後再見 " * 25)
+    source = report(place, project=shop)
+    for width in (160, 104, 90, 72, 50):
+        text = drawn(source, width)
+        assert all(cell_len(line) <= width for line in text.splitlines())
+        assert text.count("╭") == text.count("╮") == text.count("╰") == text.count("╯")
+        assert "會議🐈👩💻" in text
+        if width <= 72:
+            current = next(line for line in text.splitlines() if "A wide milestone" in line and "now" in line)
+            upcoming = next(line for line in text.splitlines() if "Another wide milestone" in line)
+            assert "…" in current
+            assert "…" in upcoming
+            assert "next" in upcoming
+
+
+def test_dashboard_html_keeps_work_titles_bright_inside_borders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    source = report(drawn_home(tmp_path), project=tmp_path / "shop")
+    page = Renderer(width=104, color=True).html(source.view(source.read()))
+    title = re.search(r'<span class="(\w+)">Build the card form</span>', page)
+    assert title is not None
+    style = re.search(rf"\.{title[1]} \{{([^}}]+)\}}", page)
+    assert style is not None
+    assert "#e8eef6" in style[1]
+    assert "font-weight: bold" in style[1]
+
+
+def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = drawn_home(tmp_path)
+    milestone = tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(milestone, GOAL, MILESTONE, [("1", "Prices", "done", None), ("2", "Card form", "active", None)])
+    write_json(
+        milestone / "tasks/2.json",
+        item("2", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description="The page where a customer enters their card details."),
+    )
+    later = "20260601-100200-b001"
+    write_json(tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{later}/milestone.json", item(later, "Shipping", "planned", goalId=GOAL))
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> list[str]:
+            return shown(screen.getvalue(), 104, 34)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(current()), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Build the card form")
+                pipe.send_text("\x1b[B\r")
+                see("Current milestone")
+                see("❯ Goal")
+                board = current()
+                pipe.send_text("\r")
+                see("┃ Goal")
+                see("card details.")
+                assert any("┃      their card details." in line for line in current())
+                pipe.send_text("\x1b")
+                see("❯ Goal")
+                pipe.send_text("\x1b[C")
+                see("❯ Payment")
+                pipe.send_text("\x1b[C\r")
+                see("┃ Shipping")
+                pipe.send_text("\x1b\x1b[D\x1b[D")
+                see("❯ Goal")
+                pipe.send_text("\x1b[B\r")
+                see("adds the form.")
+                pipe.send_text("\x1b")
+                see("❯ Now")
+                pipe.send_text("\x1b[C")
+                see("❯■ Build the card form")
+                before = current()
+                assert next(line.index("Build the card form") for line in board if "Build the card form" in line) == next(
+                    line.index("Build the card form") for line in before if "Build the card form" in line
+                )
+                assert "\n".join(before).count("❯") == 1
+                pipe.send_text("\r")
+                see("Given to codex-a")
+                opened = current()
+                edge = next(line.index("┃") for line in opened if "┃" in line)
+                assert [line[:edge].replace("❯", " ").rstrip() for line in before[:-2]] == [line[:edge].rstrip() for line in opened[:-2]]
+                pipe.send_text("\x1b")
+                see("❯■ Build the card form")
+                pipe.send_text("\x1b[C\r")
+                see("Goal · Open the spring shop")
+                see("1 Prices")
+                pipe.send_text("\x1b")
+                see("❯1 task")
+                pipe.send_text("\x1b[B\r")
+                see("┃ Milestone")
+                pipe.send_text("\x1b")
+                see("❯2 Card form")
+                pipe.send_text("\x1b[A")
+                pipe.send_text("\x1b[D")
+                see("❯■ Build the card form")
+                pipe.send_text("\x1b[B")
+                see("❯⬡ Check the login fix")
+                pipe.send_text("\x1b[C")
+                see("❯1 task")
+                pipe.send_text("\x1b[B\r")
+                see("┃ Milestone")
+                see("2 Card form")
+                write_tasks(milestone, GOAL, MILESTONE, [("2", "Card form", "done", None)])
+                see("2 of 2")
+                pipe.send_text("\x1b")
+                see("❯ Current milestone")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_taken_letter_names_the_guardian(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.letter(place.root / "shop", "Question")
+    row = place.letters[0]
+    row.taken_guardian = "river"
+    row.attention = InboxReason(kind="taken", detail="last active yesterday")
+    row.reason = row.attention.text("river")
+    letters = read(place).letters
+    assert letters
+    assert letters[0].reason == "Taken by River, last active yesterday"
+
+
+@pytest.mark.parametrize(("status", "closed"), [("active", False), ("paused", True), ("planned", True)])
+def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str, closed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    shop = tmp_path / "shop"
+    source = report(drawn_home(tmp_path), project=shop)
+    write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Open the spring shop", status))
+    history = shop / ".legion/state/history"
+    history.mkdir(exist_ok=True)
+    (history / "goals-2026.md").write_text(
+        "| id | kind | title | parent | date | outcome | why | link |\n"
+        "| a | milestone | Catalogue | Open the spring shop | 2026-01-01 | done | private | - |\n"
+        "| b | milestone | Another | Other | 2026-01-02 | done | private | - |\n"
+        "| damaged |\n",
+        encoding="utf-8",
+    )
+    details = source.read().data.project
+    assert details is not None
+    assert details.done_milestones == ["Catalogue"]
+    assert "private" not in details.model_dump_json()
+    assert "line 4" in details.history_problems[0]
+    second = "20260501-100300-a002"
+    if closed:
+        (history / "goals-2025.md").write_text("| c | goal | Open the spring shop | - | 2025-12-01 | done | private | - |\n", encoding="utf-8")
+    else:
+        write_json(shop / f".legion/state/goals/{second}/goal.json", item(second, "Open the spring shop", "planned"))
+    ambiguous = source.read().data.project
+    assert ambiguous is not None
+    assert ambiguous.done_milestones == []
+    assert "not known" in ambiguous.history_problems[0]
+
+
+def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPatch) -> None:
+    shortcut = Action("rename", Cell("Rename"), lambda: "rename", key="r")
+    row = Action("river", Cell("River"), lambda: "open", shortcuts=[shortcut])
+    page = ConsolePage[str](View([]))
+    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def rename() -> None:
+            try:
+                eventually(lambda: "[R] Rename" in screen.getvalue(), "the new row", timeout=5)
+            finally:
+                pipe.send_text("R\x1b")
+
+        typing = driver.submit(rename)
+        action = page.choose(first=False, reload=lambda: ConsolePage(View([]), [ActionGroup([row])]))
+        typing.result()
+        assert action is not None
+        assert action() == "rename"
+
+
+def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    for number in range(40):
+        shop = place.project(f"shop-{number:02}")
+        place.run(f"run-{number}", "river", shop, "會議🐈❤️" * 18, minutes=number)
+    page = DashboardPage(report(place), color=False, interval=30)
+    with terminal(monkeypatch, None, columns=50, rows=20) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(text: str) -> None:
+            eventually(lambda: text in "\n".join(shown(screen.getvalue(), 50, 20)), text, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("❯ All work")
+                pipe.send_text("\x1b[6~" * 4)
+                see("❯ River")
+                pipe.send_text("\x1b[A\r\x1b[B")
+                see("╭─ ❯ Now")
+                see("  shop-39")
+                pipe.send_text("\x1b[C\r")
+                see("Given to codex-a")
+                see("會議🐈??")
+                pipe.send_text("\x1b")
+                see("❯■")
+                pipe.send_text("\x1b")
+                see("❯ All work")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    first = place.chat("river", "Payment page", shop)
+    place.chat("river", "Review notes", shop, minutes=2)
+    place.letter(shop, "A question for you")
+    calls = []
+    unavailable = Event()
+    failed = Event()
+    closing = Event()
+    started = Event()
+    release = Event()
+    finished = Event()
+
+    def inbox() -> InboxListing:
+        calls.append(True)
+        if closing.is_set():
+            started.set()
+            try:
+                assert release.wait(timeout=8)
+            finally:
+                finished.set()
+        if unavailable.is_set():
+            raise PostError("Fixture Inbox unavailable")
+        if failed.is_set():
+            raise OSError("Fixture report failed")
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    try:
+        with terminal(monkeypatch, None, columns=100, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+            pipe = cast(PipeInput, get_app_session().input)
+
+            def current() -> str:
+                return "\n".join(shown(screen.getvalue(), 100, 24))
+
+            def visit() -> None:
+                try:
+                    eventually(lambda: "╭─ shop" in current(), "All work with shop", timeout=5)
+                    pipe.send_text("\x1b[B\r\x1b[B")
+                    eventually(lambda: "╭─ ❯ Now" in current() and "No open items" in current(), "project loaded", timeout=5)
+                    pipe.send_text("\x1b[C\r")
+                    eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
+                    output = len(screen.getvalue())
+                    count = len(calls)
+                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads", timeout=5)
+                    assert not re.sub(r"\x1b\[[?0-9;]*[A-Za-z]", "", screen.getvalue()[output:]).strip()
+                    assert "Conversation" in current()
+                    assert "Payment page" in current()
+                    place.stores.sessions.delete(first.id)
+                    eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
+                    pipe.send_text("x")
+                    eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
+                    unavailable.set()
+                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 letter needs you" not in current(), "partial failure", timeout=5)
+                    assert "Read failed." not in current()
+                    unavailable.clear()
+                    eventually(lambda: "1 letter needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
+                    failed.set()
+                    eventually(lambda: "Read failed." in current(), "whole read failed", timeout=5)
+                    assert "Review notes" in current()
+                    failed.clear()
+                    eventually(lambda: "Read failed." not in current(), "whole read recovered", timeout=5)
+                    closing.set()
+                    eventually(started.is_set, "read blocked in Inbox", timeout=5)
+                    pipe.send_text("\x1b")
+                    eventually(lambda: "❯ All work" in current(), "back during a read", timeout=5)
+                except BaseException:
+                    pipe.send_text("\x03")
+                    raise
+                pipe.send_text("\x1b")
+
+            visiting = driver.submit(visit)
+            with suppress(KeyboardInterrupt):
+                page.show()
+            visiting.result()
+        assert not finished.is_set()
+        count, output = len(calls), len(screen.getvalue())
+    finally:
+        release.set()
+    eventually(finished.is_set, "abandoned read ended", timeout=5)
+    until = monotonic() + 2 * page.interval
+    eventually(lambda: monotonic() >= until, "two timer intervals after close", timeout=5)
+    assert len(calls) == count
+    assert len(screen.getvalue()) == output
+
+
+def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    for number in range(14):
+        place.run(f"run-{number}", "river", shop, f"Long board entry {number:02}", minutes=number)
+    failing = Event()
+
+    def inbox() -> InboxListing:
+        if failing.is_set():
+            raise OSError("Fixture report failed")
+        return place.inbox()
+
+    size = [80, 24]
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    with terminal(monkeypatch, None, size=size) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> list[str]:
+            return shown(screen.getvalue(), *size)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(current()), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("open chats")
+                labels = next(line for line in current() if "open chats" in line)
+                assert all(label in labels for label in ("needs you", "running", "to close"))
+                pipe.send_text("\x1b[B\r\x1b[B")
+                see("❯ Now")
+                pipe.send_text("\x1b[C" + "\x1b[B" * 9)
+                see("❯■ Long board entry 04")
+                assert "Long board entry 13" not in "\n".join(current())
+                failing.set()
+                see("Read failed.")
+                pipe.send_text("\r")
+                see("Given to codex-a")
+                size[0] = 72
+                pipe.send_text("\x1b[B")
+                see("[Esc] Close")
+                eventually(lambda: any(line.startswith("Read failed.") for line in current()), "notice above narrow details", timeout=5)
+                assert "Long board entry 04" in "\n".join(current())
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    garden = place.project("garden", "Grow a garden", "Sensors")
+    milestone = garden / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
+    write_json(milestone, item(MILESTONE, "Sensors", "waiting", goalId=GOAL, waitingOn="Parts"))
+    block = Event()
+    started = Event()
+    release = Event()
+    finished = Event()
+
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    read_book = page.read
+
+    def hold_overview(project_id: str = "") -> WidgetBook:
+        if not project_id and block.is_set():
+            started.set()
+            assert release.wait(timeout=5)
+            finished.set()
+        return read_book(project_id)
+
+    monkeypatch.setattr(page, "read", hold_overview)
+    with terminal(monkeypatch, None, columns=72, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> str:
+            return "\n".join(shown(screen.getvalue(), 72, 24))
+
+        def see(word: str) -> None:
+            eventually(lambda: word in current(), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  garden")
+                pipe.send_text("\x1b[B\r")
+                see("Grow a garden")
+                pipe.send_text("\r")
+                see("◉  Sensors")
+                pipe.send_text("\x1b")
+                see("❯ Goal")
+                pipe.send_text("\x1b[D\x1b[B\r")
+                see("Accounts at work")
+                # Block the overview read after the project has loaded, then reopen the same project.
+                pipe.send_text("\x1b")
+                see("❯ All work")
+                pipe.send_text("\x1b[B\r")
+                see("Grow a garden")
+                block.set()
+                pipe.send_text("\x1b")
+                eventually(started.is_set, "read held in Inbox", timeout=5)
+                see("❯ All work")
+                pipe.send_text("\x1b[B\r\r")
+                see("[Esc] Close")
+                block.clear()
+                next_id = "20260601-100100-b001"
+                write_json(milestone, item(MILESTONE, "Sensors", "done", goalId=GOAL))
+                write_json(milestone.parents[1] / next_id / "milestone.json", item(next_id, "Sensors fitted", "active", goalId=GOAL))
+                release.set()
+                eventually(finished.is_set, "held read returned", timeout=5)
+                see("◉  Sensors fitted")
+                assert "milestones done" in current()
+            finally:
+                release.set()
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form-1", "river", shop, "Build the card form")
+    seen = Event()
+
+    def inbox() -> InboxListing:
+        seen.set()
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    with terminal(monkeypatch, None, columns=104, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 104, 24)), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("╭─ shop")
+                pipe.send_text("\x1b[B\r")
+                see("No open items")
+                pipe.send_text("\x1b[B\x1b[C\r")
+                see("Given to codex-a")
+                with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
+                    connection.execute("BEGIN EXCLUSIVE")
+                    seen.clear()
+                    assert not seen.wait(timeout=0.25)  # wait-ok: hold the journal across a scheduled read, within its one-second limit
+                    connection.rollback()
+                eventually(seen.is_set, "read finished after the journal was released", timeout=5)
+                see("Given to codex-a")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+@pytest.mark.parametrize(("goal", "backlog"), [("", "No open items"), ("Open the shop", "No open items"), ("", "Not known")])
+def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: str, backlog: str) -> None:
+    shop = place.project("shop", goal)
+    if backlog == "Not known":
+        write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", {})
+    text = drawn(report(place, project=shop))
+    assert "No work" in text
+    assert "No letters need you" in text
+    assert re.search(r"Backlog[^\n]*\n[^\n]*" + backlog, text)
+    assert "Goal" in text
+    assert "Current milestone" in text
+    assert "0 of 0 milestones done" not in text
+    assert re.search(r"│ None +│", text)
+    assert (goal in text) if goal else "None planned" in text
+
+
+@pytest.mark.parametrize(
+    ("words", "under_work", "options"),
+    [
+        ("Starting", True, {"state": "starting"}),
+        ("Running 12 min", True, {"minutes": 12}),
+        ("In progress 12 min", True, {"minutes": 12, "mode": "review"}),
+        ("Overdue", True, {"minutes": 12, "expected": 10}),
+        ("Overdue", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
+        ("Did not start", False, {"state": "starting", "minutes": 12}),
+        ("No watcher", False, {"watched": False}),
+        ("Done, not closed", False, {"state": "done"}),
+        ("Failed, not closed", False, {"state": "failed"}),
+        ("Stopped, not closed", False, {"state": "stopped"}),
+        ("Lost, not closed", False, {"state": "lost"}),
+    ],
+)
+def test_the_words_of_a_run_and_whether_it_counts(place: DashboardHome, words: str, under_work: bool, options: dict) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form-1", "river", shop, "Build the card form", **options)
+    before = dispatch_journal(place.home).read_bytes()
+
+    assert project(read(place), "shop").under_work is under_work
+    ended = options.get("state")
+    card_state = "not closed" if ended == "done" else ended if ended in ("failed", "stopped", "lost") else words
+    for by in VIEWS:
+        text = drawn(report(place, by=by))
+        assert "Build the card form" in text
+        assert card_state in text
+    assert words in drawn(report(place, project=shop))
+    assert dispatch_journal(place.home).read_bytes() == before
+
+
+def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop, blog = place.project("shop"), place.project("blog")
+    place.project("garden")
+    place.launch("river", "Payment page", shop, blog)
+
+    data = read(place)
+
+    assert {item.name: item.under_work for item in data.projects} == {"shop": True, "blog": True, "garden": False}
+    text = drawn(report(place))
+    assert "╭─ blog" in text
+    assert "╭─ shop" in text
+    assert text.count("Payment page") == 2
+
+
+def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop, blog = place.project("shop"), place.project("blog")
+    session = place.chat("river", "Payment page", shop, minutes=70)
+    place.chat("river", "Payment page", blog, session=session)
+
+    data = read(place)
+
+    (conversation,) = data.guardians[0].conversations
+    assert conversation.projects == [blog]
+    assert [project(data, name).under_work for name in ("shop", "blog")] == [False, True]
+
+
+def test_a_conversation_is_open_while_its_launcher_runs(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.guardian("Stone")
+    shop = place.project("shop")
+    place.launch("river", "Payment page", shop, minutes=130)
+    place.launch("stone", "Gone", shop, pid=2**30)
+
+    data = read(place)
+
+    assert [item.title for guardian in data.guardians for item in guardian.conversations] == ["Payment page"]
+    assert project(data, "shop").under_work is False
+    text = drawn(report(place))
+    assert "active 2 hours ago" in text
+    assert "Quiet  Stone" in text
+
+
+def test_a_guardian_that_read_a_whole_sealed_place_lists_its_project(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop, plain = place.project("shop", listed=False), place.root / "plain"
+    plain.mkdir()
+    (shop / ".legion/configuration").mkdir()
+    (shop / ".legion/configuration/workflow.md").write_text("Use the checks of this project.\n" * 300, encoding="utf-8")
+    launch = place.launch("river", "Payment page")
+    listed = repository_notes_path(place.home, shop).with_name("path.txt")
+
+    def read_place(page: int, tag: str | None = None) -> Page:
+        answer = asyncio.run(read_context(place.stores, launch, str(shop), page, tag, 1000))
+        assert not isinstance(answer, str)
+        return answer
+
+    first = read_place(1)
+    assert not listed.exists()
+    for page in range(2, first.pages + 1):
+        read_place(page, first.tag)
+    assert listed.read_text(encoding="utf-8") == str(shop)
+    assert [item.path for item in read(place).projects] == [shop]
+
+    os.utime(listed, (1, 1))
+    first = read_place(1)
+    for page in range(2, first.pages + 1):
+        read_place(page, first.tag)
+    assert listed.stat().st_mtime == 1
+
+    asyncio.run(read_context(place.stores, launch, str(plain), 1, None, None))
+    assert not repository_notes_path(place.home, plain).with_name("path.txt").exists()
+
+
+def test_a_project_returns_with_its_folder(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    place.project("blog")
+    (shop / ".legion").rmdir()
+    assert [item.name for item in read(place).projects] == ["blog"]
+    shop.rmdir()
+    assert [item.name for item in read(place).projects] == ["blog"]
+    (shop / ".legion").mkdir(parents=True)
+    assert [item.name for item in read(place).projects] == ["blog", "shop"]
+
+
+def test_projects_of_one_name_show_the_folder_above(place: DashboardHome) -> None:
+    for name in ("work/shop", "home-page/shop", "blog"):
+        place.project(name)
+    assert [item.name for item in read(place).projects] == ["blog", "home-page/shop", "work/shop"]
+
+
+def test_the_first_active_goal_and_milestone_count_before_a_waiting_one(place: DashboardHome) -> None:
+    shop = place.project("shop", "Second", "Payment")
+    first = "20260101-100000-a000"
+    folder = shop / ".legion/state/goals"
+    write_json(folder / first / "goal.json", item(first, "First", "waiting", waitingOn="owner"))
+    assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("Second", "Payment")
+    write_json(folder / GOAL / "goal.json", item(GOAL, "Second", "planned"))
+    assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("First", None)
+
+
+def test_nothing_runs_and_no_projects(place: DashboardHome) -> None:
+    assert "Nothing is running." in drawn(report(place))
+    place.guardian("River")
+    text = drawn(report(place))
+    assert "Nothing is running." in text
+    assert "Quiet  River" in text
+    assert "No projects yet. A project appears when a Guardian has read its whole context or works on it." in " ".join(drawn(report(place, by="project")).split())
+    place.project("shop")
+    assert "Quiet  shop · River" in drawn(report(place))
+
+
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        (PostError(START_HINT, code="unavailable"), "Not available, the Legion service is stopped"),
+        (PostRefusalError("Post did not answer.", code="unavailable"), "Not available, Post did not answer."),
+        (PostError("Post did not answer."), "Not available, Post did not answer."),
+    ],
+)
+def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, words: str) -> None:
+    shop = place.project("shop")
+
+    def stopped() -> InboxListing:
+        raise error
+
+    assert words in drawn(DashboardReport(place.stores, stopped, by="project"))
+    page = DashboardReport(place.stores, stopped, project=shop)
+    text = drawn(page)
+    assert "╭─ Inbox" in text
+    assert "Not known" in text
+    assert words in text
+    data = page.read().data
+    assert data.projects[0].letters is None
+    assert data.letters is None
+    assert (START_HINT in str(data.problems[0].fix)) == (words == "Not available, the Legion service is stopped")
+
+
+def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.guardian("Stone")
+    shop = place.project("shop")
+    place.project("blog")
+    place.chat("river", "Payment page", shop)
+    dispatch_journal(place.home).write_text("not a journal", encoding="utf-8")
+
+    data = read(place)
+    assert data.runs is None
+    assert [project(data, name).under_work for name in ("shop", "blog")] == [True, None]
+    for by in VIEWS:
+        # A long path wraps the line.
+        text = " ".join(drawn(report(place, by=by), 200).split())
+        assert text.index("is not a readable journal") < text.index("Payment page")
+        assert "Fix: Move it aside" in text
+        assert "Quiet" not in text
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE dispatches SET request = '{}' WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = '[]' WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = json_set(request, '$.repo', '') WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = json_set(request, '$.expected_minutes', 'ten') WHERE id = 'form-2'",
+        "UPDATE dispatches SET request = json_set(request, '$.tool', 5) WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'dreaming' WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'starting', requested_at = 'yesterday' WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'starting', closed_at = 1 WHERE id = 'form-2'",
+        "UPDATE dispatches SET started_at = 'yesterday' WHERE id = 'form-2'",
+        "UPDATE dispatches SET state = 'done', ended_at = 1e99 WHERE id = 'form-2'",
+        "UPDATE dispatches SET runner_pid = 'one' WHERE id = 'form-2'",
+    ],
+)
+def test_a_damaged_run_is_named_and_counts_nowhere(place: DashboardHome, statement: str) -> None:
+    for name in ("River", "Stone", "Fern"):
+        place.guardian(name)
+    shop, other = place.project("shop"), place.project("other", listed=False)
+    place.project("blog")
+    place.run("form-1", "river", shop, "Build the card form", minutes=5)
+    place.run("form-2", "stone", other, "Broken")
+    place.change(statement)
+
+    data = read(place)
+
+    assert [item.id for item in data.runs or []] == ["form-1"]
+    assert [problem.message for problem in data.problems] == ["The record of run form-2 is damaged"]
+    assert {item.name: item.under_work for item in data.projects} == {"shop": True, "blog": None}
+    assert [guardian.name for guardian in data.guardians] == ["River", "Fern", "Stone"]
+    assert "Not known  blog · Fern · Stone" in drawn(report(place))
+
+
+def test_a_damaged_run_of_another_project_does_not_reach_the_takeover_brief(place: DashboardHome) -> None:
+    shop, blog = place.project("shop"), place.project("blog")
+    place.run("form-1", "river", shop, "Broken")
+    place.run("notes-1", "stone", blog, "Write the notes")
+    place.change("UPDATE dispatches SET request = json_set(request, '$.task', 5) WHERE id = 'form-1'")
+
+    warnings: list[str] = []
+    assert [item.id for item in dispatch_status(blog, place.home, warnings)] == ["notes-1"]
+    assert warnings == []
+    assert dispatch_status(shop, place.home, warnings) == []
+    assert "is not a readable journal" in warnings[0]
+
+
+def test_a_start_that_waits_ranks_by_the_time_it_was_asked_for(place: DashboardHome) -> None:
+    shop, blog = place.project("shop"), place.project("blog")
+    place.run("form-1", "river", shop, "Build the card form", state="starting", minutes=10, claim_seconds=3600)
+    place.run("notes-1", "stone", blog, "Write the notes", minutes=1)
+    assert [item.name for item in read(place).projects] == ["blog", "shop"]
+
+
+def test_runs_of_one_worktree_ask_git_once(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop, worktree = place.project("shop"), place.root.resolve() / "worktree"
+    worktree.mkdir()
+    (worktree / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+    calls = fake_git(monkeypatch, worktree, shop)
+    for number in range(3):
+        place.run(f"form-{number}", "river", worktree, "Build the card form")
+
+    assert {item.project for item in read(place).runs or []} == {shop}
+    assert len(calls) == 1
+
+
+def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
+    shop, blog = place.project("shop", "Open the shop"), place.project("blog", "Release 2")
+    place.project("garden", "Water plan")
+    (shop / f".legion/state/goals/{GOAL}/goal.json").write_text("{", encoding="utf-8")
+    goals = blog / ".legion/state/goals"
+    write_json(goals / "order.json", ["outside"])
+    shutil.move(goals, place.root / "elsewhere")
+    make_link(goals, place.root / "elsewhere")
+
+    text = drawn(report(place), 160)
+    assert "blog · goals: links are not followed" in text
+    assert "outside" not in text
+    assert f"shop · goals/{GOAL}/goal.json: Invalid JSON" in text
+    assert "Roadmap" in drawn(report(place, project=shop), 160)
+    assert "Quiet" in text
+
+
+def test_only_the_full_session_list_warns_about_old_damage(place: DashboardHome) -> None:
+    place.guardian("River")
+    old = place.chat("river", "Yesterday", minutes=1440)
+    store = place.stores.sessions
+    (store.sessions_folder() / old.id / "session.json").write_text("{", encoding="utf-8")
+
+    assert "Quiet  River" in drawn(report(place), 100)
+    warnings = []
+    store.list_sessions(warnings.append)
+    assert old.id in warnings[0]
+
+
+def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.guardian("Stone")
+    place.guardian("Fern")
+    place.project("blog")
+    place.chat("river", "Payment page")
+    damaged = place.chat("stone", "Release notes")
+    unknown = place.chat("stone", "Lost")
+    folder = place.stores.sessions.sessions_folder()
+    next((folder / damaged.id / "conversations").glob("*.json")).write_text("{", encoding="utf-8")
+    (folder / unknown.id / "session.json").write_text("{", encoding="utf-8")
+
+    data = read(place)
+    assert [item.under_work for item in data.projects] == [None]
+    text = drawn(report(place), 200)
+
+    assert "Quiet" not in text
+    assert "Not known" in text
+    assert f"Session {unknown.id} record is unreadable" in text
+    assert f"Stone · Session {damaged.id} conversation record is unreadable" in text
+    assert "Fix: Check or restore" in text
+    assert "No project" in text
+    assert "Payment page" in text
+
+
+def test_a_damaged_conversation_of_a_deleted_guardian_is_shown(place: DashboardHome) -> None:
+    damaged = place.chat("river", "Payment page")
+    next((place.stores.sessions.sessions_folder() / damaged.id / "conversations").glob("*.json")).write_text("{", encoding="utf-8")
+    text = drawn(report(place), 200)
+    assert f"Session {damaged.id} conversation record is unreadable" in text
+    assert "Nothing is running" not in text
+
+
+@pytest.mark.parametrize("damage", ["entry", "relative", "generation"])
+def test_a_damaged_read_makes_no_project_quiet(place: DashboardHome, damage: str) -> None:
+    place.guardian("River")
+    shop, blog = place.project("shop"), place.project("blog")
+    launch = place.launch("river", "Payment page", shop, blog)
+    reads = Reads(place.stores.sessions, launch)
+    if damage == "generation":
+        reads.reset()
+        place.read_places(launch, shop, blog)
+        (reads.path / "generation").write_text("odd", encoding="utf-8")
+    else:
+        entry = next(path for path in reads.path.glob("*/*.json") if json.loads(path.read_text(encoding="utf-8"))["key"] == str(shop))
+        entry.write_text('{"repository": "shop"}' if damage == "relative" else "{", encoding="utf-8")
+
+    data = read(place)
+
+    assert {item.name: item.under_work for item in data.projects} == {"shop": None, "blog": None if damage == "generation" else True}
+    (problem,) = data.problems
+    assert (problem.about, problem.id) == ("sessions", "river")
+    assert "Repair the session reads file" in problem.message
+
+
+def test_a_damaged_guardian_record_leaves_the_work_known(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.guardian("Stone")
+    place.project("shop")
+    next(place.home.glob(".legion/guardians/stone/*.json")).write_text("{", encoding="utf-8")
+    text = drawn(report(place), 200)
+    assert "Nothing is running." in text
+    assert "Quiet  shop · River" in text
+    assert project(read(place), "shop").under_work is False
+
+
+@pytest.mark.parametrize(
+    ("damage", "words"),
+    [
+        ("bytes", "does not hold the path of its project"),
+        ("relative", "does not hold the path of its project"),
+        ("other", "does not hold the path of its project"),
+        ("folder link", "is or holds a link"),
+        ("list link", "is or holds a link"),
+    ],
+)
+def test_a_damaged_entry_of_the_list_is_named_inside_the_home(place: DashboardHome, damage: str, words: str) -> None:
+    shop, blog = place.project("shop"), place.project("blog")
+    entry = repository_notes_path(place.home, shop).with_name("path.txt")
+    contents = {"bytes": b"\xff", "relative": b"shop", "other": str(blog).encode()}
+    linked = {"folder link": entry.parent, "list link": entry.parent.parent}.get(damage)
+    if linked is None:
+        entry.write_bytes(contents[damage])
+    else:
+        shutil.move(linked, place.root / "elsewhere")
+        make_link(linked, place.root / "elsewhere")
+
+    data = read(place)
+
+    (problem,) = data.problems
+    where = ".legion/repos" if damage == "list link" else f".legion/repos/{entry.parent.name}"
+    assert problem.message.startswith(where)
+    assert words in problem.message
+    assert problem.fix == "Look at it"
+    assert str(place.home) not in problem.message
+    assert [item.name for item in data.projects] == ([] if damage == "list link" else ["blog"])
+
+
+def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: DashboardHome) -> None:
+    shop = place.root.resolve() / "shop"
+    place.run("form-1", "river", shop, "Build the card form")
+
+    assert "╭─ river" in drawn(report(place, by="guardian"))
+    text = drawn(report(place))
+    assert "╭─ shop" in text
+    assert "Under work" not in text
+    assert "shop · Folder has no .legion" in text
+
+
+def test_a_project_must_be_a_sealed_folder_that_was_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ReportError, match="existing folder"):
+        report(place, project=place.root / "missing").read()
+    with pytest.raises(ReportError, match="No Guardian has read this project yet"):
+        report(place, project=place.project("shop", listed=False)).read()
+    # An open run lists its folder, also without `.legion`.
+    unsealed = place.root.resolve() / "unsealed"
+    unsealed.mkdir()
+    place.run("form-1", "river", unsealed, "Build the card form")
+    fake_git(monkeypatch, unsealed, unsealed)
+    with pytest.raises(ReportError, match=r"no usable \.legion setup"):
+        report(place, project=unsealed).read()
+
+
+def keys(value: object) -> object:
+    if isinstance(value, dict):
+        return {name: keys(part) for name, part in value.items()}
+    return [keys(value[0])] if isinstance(value, list) and value else type(value)
+
+
+def test_json_has_the_fields_of_the_design_and_is_the_same_for_both_views(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = drawn_home(tmp_path)
+    goal = tmp_path / f"shop/.legion/state/goals/{GOAL}"
+    milestone = goal / f"milestones/{MILESTONE}"
+    write_json(goal / "goal.json", item(GOAL, "Open the spring shop", "active", description="Customers order online."))
+    write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, description="Take card payments."))
+    write_json(milestone / "tasks/1.json", item("1", "Prices", "done", goalId=GOAL, milestoneId=MILESTONE, description="Prices include tax."))
+    write_json(milestone / "tasks/2.json", item("2", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE))
+    block = re.search(r"```json\n(.*?)```", DESIGN.read_text(encoding="utf-8"), re.DOTALL)
+    assert block is not None
+    expected = json.loads(block[1])
+    data = read(place).model_dump(mode="json")
+    assert keys({**data, "problems": []}) == keys(expected)
+    assert data["runs"][0]["state"] == "running"
+    assert (data["runs"][2]["project"], data["runs"][2]["title"]) == (None, "Compare three hosts")
+    assert [item["conversations"] for item in data["guardians"][2:]] == [[], []]
+
+    command = ["--home", str(place.home), "dashboard", "--json"]
+    answers = []
+    for extra in ([], ["--by", "guardian"], ["--project", str(tmp_path / "shop")]):
+        assert run([*command, *extra]) == 0
+        answers.append(answer(capsys.readouterr().out))
+    for found in answers:
+        del found["read_at"]
+    assert answers[0] == answers[1]
+    details = answers[2].pop("project")
+    assert answers[2] == answers[0]
+    assert (details["roadmap"]["goals"][0]["title"], details["letters"], details["backlog"]) == ("Open the spring shop", None, 0)
+    goal_data = details["roadmap"]["goals"][0]
+    milestone_data = goal_data["milestones"][0]
+    assert goal_data["description"] == "Customers order online."
+    assert milestone_data["description"] == "Take card payments."
+    assert milestone_data["tasks"][0]["description"] == "Prices include tax."
+    assert "description" not in milestone_data["tasks"][1]
+
+
+def test_html_is_one_page_that_loads_nothing_and_escapes_values(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:
+    place.guardian("River")
+    place.run("form-1", "river", None, "<script>alert(1)</script>", "Uses <b>")
+    command = ["--home", str(place.home), "dashboard", "--html"]
+    assert run(command) == 0
+    page = capsys.readouterr().out
+    assert page.startswith("<!DOCTYPE html>")
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert not re.search(r"<script|<b>|<link|https?:|url\(", page)
+    assert "#a79bff" not in page
+    assert "#00cadd" in page
+    assert run([*command, "--no-color"]) == 0
+    assert "#00cadd" not in capsys.readouterr().out
+
+
+def test_browser_command_explains_how_to_start_the_stopped_service(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    opener = Mock()
+    monkeypatch.setattr(webbrowser, "open", opener)
+    command = ["--home", str(place.home), "dashboard"]
+    assert run(command) == 1
+    message = capsys.readouterr().err
+    assert "service register" in message
+    assert "legion dashboard --text" in message
+    opener.assert_not_called()
+
+
+def test_dashboard_rejects_conflicting_output_options(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    opener = Mock()
+    monkeypatch.setattr(webbrowser, "open", opener)
+    command = ["--home", str(place.home), "dashboard"]
+    for options in (["--text", "--html"], ["--text", "--json"], ["--html", "--json"]):
+        assert run([*command, *options]) == 2
+        assert "Choose only one of --text, --html, and --json." in capsys.readouterr().err
+    for form in ([], ["--json"]):
+        for options in (["--no-color"], ["--width", "72"]):
+            assert run([*command, *form, *options]) == 2
+            assert "--no-color and --width require --text or --html." in capsys.readouterr().err
+    opener.assert_not_called()
+
+
+def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    project = place.project("shop")
+    opener = Mock(return_value=True)
+    monkeypatch.setattr(webbrowser, "open", opener)
+    state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+    code, key = "dc-" + "b" * 64, "dv-" + "c" * 64
+    monkeypatch.setattr(ServiceFolder, "held", lambda _: True)
+    monkeypatch.setattr(ServiceFolder, "read", lambda _: state)
+
+    def grant(_transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/dashboard/code"
+        assert request.headers["Authorization"] == state.authorization
+        return httpx.Response(200, json={"code": code, "key": key})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", grant)
+    command = ["--home", str(place.home), "dashboard"]
+    project_id = read(place).projects[0].id
+    for options, selection in (
+        ([], {"by": ["project"]}),
+        (["--by", "guardian"], {"by": ["guardian"]}),
+        (["--by", "project"], {"by": ["project"]}),
+        (["--project", str(project)], {"by": ["project"], "project": [project_id]}),
+    ):
+        assert run([*command, *options]) == 0
+        url = urlsplit(opener.call_args.args[0])
+        assert url.path == "/dashboard"
+        assert not url.query
+        assert parse_qs(url.fragment) == {"code": [code], **selection}
+        assert key not in opener.call_args.args[0]
+        assert capsys.readouterr() == ("", "")
+    opener.return_value = False
+    assert run(command) == 1
+    message = capsys.readouterr().err
+    assert "Could not open the default browser." in message
+    assert "legion dashboard --text" in message
+
+
+@pytest.mark.integration
+def test_the_command_prints_the_dashboard_of_a_home(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop", "Open the spring shop")
+    place.chat("river", "Payment page", shop)
+    place.run("form-1", "river", shop, "Build the card form", minutes=12)
+
+    def legion(*options: str) -> str:
+        command = [sys.executable, "-m", "legion.cli", "--home", str(place.home), "dashboard", *options]
+        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60, check=True).stdout
+
+    text = legion("--text", "--width", "72")
+    assert "╭─ shop" in text
+    assert "Under work" not in text
+    assert "River" in text
+    assert "Not available, the Legion service is stopped" in text
+    # The watching process of this run is the test, which lives.
+    assert answer(legion("--json"))["runs"][0]["state"] == "running"

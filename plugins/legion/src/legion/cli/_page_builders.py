@@ -31,31 +31,43 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Channels", partial(open_channels, stores, color), partial(_channels_preview, stores.home)),
         StartEntry("Limits", ReportPage("Limits", LimitsReport(stores.home, command=command), color=color).show),
         StartEntry("Status", partial(_open_status, stores.home, status, color), partial(_status_problems, status)),
+        StartEntry("Dashboard", partial(_open_dashboard, stores, color)),
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
         StartEntry("Options", partial(_open_options, stores.home, color)),
     ]
     return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, command=command, color=color)
 
 
-def open_channels(stores: Stores, color: bool) -> None:
+def open_channels(stores: Stores, color: bool, *, channel_id: str | None = None) -> None:
     from legion.cli._channel_page import ChannelPage
     from legion.cli._channels_page import ChannelsPage
     from legion.cli._connect_page import ConnectPage
     from legion.cli._key_page import KeyPage
     from legion.cli._menu_item_page import MenuItemPage
+    from legion.cli._page_helpers import show_problem
     from legion.cli._repository_prompt import RepositoryPrompt
     from legion.cli._topic_page import TopicPage
     from legion.host._channel_client import ChannelClient
     from legion.host._post_client import PostClient, post_http
+    from legion.services.post.letters import PostError
 
     with post_http(10) as http:
         client = ChannelClient(PostClient(http, stores.home))
         key = KeyPage(client, color=color)
         topic = TopicPage(client, stores.guardians, RepositoryPrompt(stores.home, color=color), color=color)
+        channel = ChannelPage(client, stores.guardians, topic, MenuItemPage(client, color=color), key, color=color)
+        if channel_id is not None:
+            try:
+                message = channel.show(channel_id)
+            except PostError as error:
+                message = str(error)
+            if message:
+                show_problem("Channels", message, color=color)
+            return
         ChannelsPage(
             client,
             stores.guardians,
-            ChannelPage(client, stores.guardians, topic, MenuItemPage(client, color=color), key, color=color),
+            channel,
             topic,
             ConnectPage(client, key, topic, color=color),
             color=color,
@@ -71,6 +83,14 @@ def _open_status(home: Path, report: StatusReport, color: bool) -> None:
     from legion.cli._status_page import StatusPage
 
     StatusPage(report, partial(run_page_command, home, page="Status"), color=color).show()
+
+
+def _open_dashboard(stores: Stores, color: bool) -> None:
+    from legion.cli._dashboard_command import dashboard_letters
+    from legion.cli._dashboard_page import DashboardPage
+    from legion.reports._dashboard import DashboardReport
+
+    DashboardPage(DashboardReport(stores, partial(dashboard_letters, stores.home)), color=color).show()
 
 
 def _open_inbox(stores: Stores, color: bool) -> None:

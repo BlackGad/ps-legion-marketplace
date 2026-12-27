@@ -1,5 +1,3 @@
-from collections.abc import Callable
-from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,11 +17,8 @@ from legion.services.status._models import (
 )
 
 
-def legion_status(
-    home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks, read_service: Callable[[Path], ServiceReading], *, settings_known: bool
-) -> LegionStatus:
+def legion_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks, reading: ServiceReading | None, *, settings_known: bool) -> LegionStatus:
     installed = checks.read("Version", lambda: _version(home, checks))
-    reading = checks.read("Service", partial(read_service, home))
     service = reading.service if reading else ServiceStatus()
     post = "Unknown"
     if reading and service.state == "running":

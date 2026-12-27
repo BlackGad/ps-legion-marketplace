@@ -78,7 +78,6 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
             "brief": str(worktree / ".legion/temp/brief.md"),
             "report": str(worktree / ".legion/temp/report.md"),
             "account": "claude-a",
-            "mode": "build",
             "intent": JOURNAL_INTENT,
         }
     )

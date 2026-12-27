@@ -101,6 +101,8 @@ The installer shows its plan and asks before it changes anything. Then:
 
 On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 
+Choose **Dashboard** in `legion` or run `legion dashboard` to see who works on what and why as it changes.
+
 Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
 ### Optional: another computer as a worker
@@ -132,7 +134,6 @@ Legion grows with the way I work. Next on the road:
 
 - **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
-- **A dashboard:** running members, pull requests, checks and limits at a glance.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.
 - **A safer default:** members confined to the folders, tools and sites you approve.
 - **One subscription is enough:** the full flow on a single account.

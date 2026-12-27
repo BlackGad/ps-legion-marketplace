@@ -81,7 +81,8 @@ def letter_cells(row: InboxRow, now: datetime, names: dict[str, str]) -> list[Ce
         detail = Cell(holder + note, role="muted")
     elif row.state == "taken" and not row.reason:
         detail = Cell(f"Taken by {holder}", role="muted")
-    return [sender(row, names), address(row.destination, names), Cell(subject(row), below=[detail] if detail.text else [], word_limit=True), Cell(age, role="muted")]
+    letter = Cell(subject(row), below=[detail] if detail.text else [], word_limit=True)
+    return [sender(row, names), address(row.destination, names), letter, Cell(age, role="muted")]
 
 
 def inbox_view(data: InboxListing, now: datetime, names: dict[str, str]) -> View:

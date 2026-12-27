@@ -4,10 +4,11 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Literal, get_args
 
-from legion.console import Action, Cell, CellRole
+from legion.console import Action, Cell
 from legion.console._action_group import ActionGroup
 from legion.reports._inbox_view import guardian_name
 from legion.services.post.channels import (
+    CHANNEL_STATES,
     Capabilities,
     CapabilitySwitch,
     ChannelOverview,
@@ -125,16 +126,7 @@ def state_cell(channel: ChannelOverview) -> Cell:
         return Cell(_count(len(changes), "change failed", "changes failed"), role="empty")
     if channel.unconfirmed:
         return Cell(f"{len(channel.unconfirmed)} may have arrived", role="low")
-    states: dict[str, tuple[str, CellRole]] = {
-        "connected": ("Connected", "done"),
-        "waiting": ("Waiting for the program", "low"),
-        "expired": ("Key expired", "low"),
-        "off": ("No key", "low"),
-    }
-    if channel.detail:
-        return Cell(channel.detail, role="low")
-    text, role = states[channel.state]
-    return Cell(text, role=role)
+    return Cell(channel.detail or CHANNEL_STATES[channel.state], role="done" if channel.state == "connected" else "low")
 
 
 def preview_cell(channels: list[ChannelOverview]) -> Cell:

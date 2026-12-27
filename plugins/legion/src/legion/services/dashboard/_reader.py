@@ -1,0 +1,248 @@
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import cache, partial
+from pathlib import Path
+
+from legion.core._home import repo_key, resolve_directory, same_path
+from legion.core._place import Place, find_place
+from legion.services.dashboard._models import (
+    Dashboard,
+    DashboardBacklogItem,
+    DashboardConversation,
+    DashboardLetter,
+    DashboardGuardian,
+    DashboardProblem,
+    DashboardProject,
+    DashboardRun,
+    ProblemPlace,
+    ProjectDetails,
+)
+from legion.services.dispatch import DispatchError, read_dispatches
+from legion.services.dispatch._run_state import UNDER_WORK, run_state
+from legion.services.post.letters import InboxListing, InboxRow, PostError
+from legion.services.repository._project_list import ProjectList
+from legion.services.repository._repository import MISSING_REPOSITORY_SETUP
+from legion.services.sessions._open_conversations import open_conversations
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session import RECENT
+from legion.services.stores import Stores
+from legion.services.strategy._read import (
+    backlog_list,
+    done_milestones,
+    goals_list,
+    headings,
+)
+
+
+class DashboardReader:
+    # Reads the facts once without repairing them, allowing a short wait for a busy journal.
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing]) -> None:
+        self.stores = stores
+        self.letters = letters  # The letters that need the owner.
+        self.now = datetime.now(UTC)
+        self.problems: list[DashboardProblem] = []
+        self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
+
+    def read(self, selected: Path | None = None, *, project_id: str | None = None) -> Dashboard:
+        runs = self._runs()
+        conversations = self._conversations()
+        # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
+        known = not self.problems
+        self._find_projects(runs or [], [item for items in conversations.values() for item in items])
+        guardians = self._guardians(conversations, runs or [])
+        inbox = self._letters()
+        letters: dict[str, list[InboxRow]] | None = None
+        summaries = None
+        if inbox is not None:
+            names = {guardian.id: guardian.name for guardian in guardians}
+            letters = defaultdict(list)
+            summaries = []
+            for row in inbox.letters:
+                project = repo_key(row.destination.repository) if row.destination.repository else None
+                if project:
+                    letters[project].append(row)
+                sender = row.source_name or row.topic_name or ""
+                if row.source and row.source.guardian:
+                    sender = names.get(row.source.guardian, row.source.guardian)
+                elif row.source and row.source.repository:
+                    sender = row.source.repository.name
+                reason = row.reason
+                if row.attention and row.attention.kind == "taken" and row.taken_guardian:
+                    reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
+                summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
+        projects = self._projects(guardians, runs or [], letters, known=known)
+        key = self._selected_id(selected) if selected is not None else project_id
+        details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
+        previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
+        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews)
+
+    def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
+        problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix)
+        if problem not in self.problems:
+            self.problems.append(problem)
+
+    def _error(self, about: ProblemPlace, text: str, identifier: str | None = None) -> None:
+        # Legion's own messages give the repair after a semicolon.
+        message, _, fix = (part[:1].upper() + part[1:] for part in text.partition("; "))
+        self._problem(about, message, identifier, fix or None)
+
+    def _sealed(self, path: Path) -> bool:
+        return Place(path, path, at_home=same_path(path, resolve_directory(self.stores.home))).sealed
+
+    def _runs(self) -> list[DashboardRun] | None:
+        damaged: list[str] = []
+        try:
+            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=1, damaged=damaged)
+        except (DispatchError, OSError, ValueError) as error:
+            self._error("runs", str(error))
+            return None
+        # Only a linked worktree needs Git to find its main checkout.
+        main_checkout = cache(lambda repo: find_place(repo, self.stores.home).main if (repo / ".git").is_file() else resolve_directory(repo))
+        runs = []
+        for run in dispatches:
+            try:
+                if run.closed_at is not None or (run.repo is not None and not run.repo.is_absolute()):
+                    raise ValueError("a run that is open and closed, or a project without its full path")
+                runs.append(
+                    DashboardRun(
+                        id=run.id,
+                        guardian=run.caller,
+                        project=main_checkout(run.repo) if run.repo is not None else None,
+                        task_key=run.task_key,
+                        title=run.task or run.id,
+                        intent=run.intent,
+                        account=run.account,
+                        tool=run.tool,
+                        review=run.mode == "review",
+                        state=run_state(run, self.now.timestamp()),
+                        requested=datetime.fromtimestamp(run.requested_at, UTC),
+                        started=datetime.fromtimestamp(run.started_at, UTC) if run.started_at is not None else None,
+                        ended=datetime.fromtimestamp(run.ended_at, UTC) if run.ended_at is not None else None,
+                        expected_minutes=run.expected_minutes,
+                    )
+                )
+            except (OSError, OverflowError, TypeError, ValueError):
+                damaged.append(run.id)
+        for identifier in damaged:
+            self._problem("runs", f"The record of run {identifier} is damaged")
+        return runs
+
+    def _find_projects(self, runs: list[DashboardRun], conversations: list[DashboardConversation]) -> None:
+        listed = ProjectList(self.stores.home).paths(lambda message: self._error("projects", message))
+        for path in [*listed, *(path for item in conversations for path in item.projects)]:
+            if self._sealed(path):
+                self.paths.setdefault(repo_key(path), path)
+        for run in runs:
+            if run.project is not None:
+                key = repo_key(run.project)
+                if key not in self.paths and not self._sealed(run.project):
+                    self._problem("project", "Folder has no .legion", key)
+                run.project = self.paths.setdefault(key, run.project)
+        for item in conversations:
+            item.projects = sorted({self.paths[key] for key in map(repo_key, item.projects) if key in self.paths})
+
+    def _conversations(self) -> dict[str, list[DashboardConversation]]:
+        found: dict[str, list[DashboardConversation]] = {}
+        for item in open_conversations(self.stores.sessions, self.now, partial(self._error, "sessions")):
+            projects: list[Path] = []
+            damaged: list[str] = []
+            try:
+                projects = list(Reads(self.stores.sessions, item.launch).repositories(damaged))
+            except (OSError, ValueError) as error:
+                damaged.append(str(error))
+            for message in damaged:
+                self._error("sessions", message, item.session.guardian)
+            found.setdefault(item.session.guardian, []).append(
+                DashboardConversation(
+                    id=item.conversation.id,
+                    session=item.session.id,
+                    title=item.session.title,
+                    account=item.conversation.account,
+                    tool=item.conversation.tool,
+                    last_activity=item.conversation.last_activity,
+                    projects=projects,
+                )
+            )
+        return found
+
+    def _guardians(self, conversations: dict[str, list[DashboardConversation]], runs: list[DashboardRun]) -> list[DashboardGuardian]:
+        names: dict[str, str] = {}
+        try:
+            listing = self.stores.guardians.list_guardians()
+        except (OSError, ValueError) as error:
+            self._error("guardians", str(error))
+        else:
+            names = {identifier: guardian.name if guardian else identifier for identifier, guardian in listing.guardians.items()}
+            for identifier, problem in listing.problems.items():
+                self._problem("guardian", problem["problem"], identifier, problem["fix"])
+        newest: dict[str, float] = {}
+        active = [(run.guardian, run.ended or run.started or run.requested) for run in runs]
+        for identifier, at in [*active, *((identifier, item.last_activity) for identifier, items in conversations.items() for item in items)]:
+            newest[identifier] = max(newest.get(identifier, 0), at.timestamp())
+        # The ID stands in for a Guardian that is deleted.
+        damaged = {problem.id for problem in self.problems if problem.about in ("guardian", "sessions") and problem.id}
+        order = sorted(names.keys() | newest.keys() | damaged, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
+        return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier), conversations=conversations.get(identifier, [])) for identifier in order]
+
+    def _letters(self) -> InboxListing | None:
+        try:
+            return self.letters()
+        except PostError as error:
+            # A refusal has its own class. It is an answer, so the service is not stopped.
+            stopped = error.code == "unavailable" and type(error) is PostError
+            self._problem("letters", f"Not available, {'the Legion service is stopped' if stopped else error}", fix=str(error) if stopped else None)
+            return None
+
+    def _projects(self, guardians: list[DashboardGuardian], runs: list[DashboardRun], letters: dict[str, list[InboxRow]] | None, *, known: bool) -> list[DashboardProject]:
+        # The projects under work and their newest activity.
+        busy: dict[Path, datetime] = {}
+        active = [(path, item.last_activity) for guardian in guardians for item in guardian.conversations if self.now - item.last_activity < RECENT for path in item.projects]
+        active += [(run.project, run.started or run.requested) for run in runs if run.project and run.state in UNDER_WORK]
+        for path, at in active:
+            busy[path] = max(busy.get(path, at), at)
+        same_name = Counter(path.name.casefold() for path in self.paths.values())
+        projects = []
+        for key, path in self.paths.items():
+            heading = headings(path)
+            for problem in heading.problems:
+                self._problem("project", problem, key)
+            projects.append(
+                DashboardProject(
+                    id=key,
+                    path=path,
+                    name=f"{path.parent.name}/{path.name}" if same_name[path.name.casefold()] > 1 else path.name,
+                    under_work=True if path in busy else False if known else None,
+                    goal=heading.goal,
+                    milestone=heading.milestone,
+                    letters=len(letters[key]) if letters is not None else None,
+                )
+            )
+        return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold()))
+
+    def _selected_id(self, folder: Path) -> str:
+        path = find_place(folder, self.stores.home).main
+        key = repo_key(path)
+        if not self._sealed(path):
+            raise ValueError(MISSING_REPOSITORY_SETUP)
+        if key not in self.paths:
+            raise ValueError("No Guardian has read this project yet.")
+        return key
+
+    def _details(self, key: str, letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+        path = self.paths[key]
+        roadmap, backlog = goals_list(path), backlog_list(path)
+        for problem in [*roadmap.problems, *backlog.problems]:
+            self._problem("project", problem, key)
+        problems: list[str] = []
+        done = done_milestones(path, roadmap, problems)
+        return ProjectDetails(
+            id=key,
+            roadmap=roadmap,
+            letters=letters[key] if letters is not None else None,
+            backlog=len(backlog.items),
+            backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
+            done_milestones=done,
+            history_problems=problems,
+            backlog_problems=backlog.problems,
+        )

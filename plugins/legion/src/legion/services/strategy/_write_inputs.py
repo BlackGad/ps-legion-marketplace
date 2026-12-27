@@ -12,11 +12,13 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    field_validator,
 )
 from pydantic.alias_generators import to_camel
 
 from legion.core._strategy_models import (
     BacklogStatus,
+    Description,
     External,
     MilestoneStage,
     Revision,
@@ -59,6 +61,7 @@ class Item(BaseModel):
     id: ItemId | None = None
     revision: Revision | None = None
     title: Title | None = None
+    description: Description | None = None
     external: External | None = None
     status: WorkStatus | BacklogStatus | None = None
     goal_id: TimestampId | None = None
@@ -69,6 +72,13 @@ class Item(BaseModel):
     origin: Words | None = None
     reason: Words | None = None
 
+    @field_validator("description")
+    @classmethod
+    def _description_text(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("send a description or omit this field")
+        return value
+
 
 class Target(BaseModel):
     model_config = FIELDS
@@ -77,20 +87,21 @@ class Target(BaseModel):
     milestone_id: TimestampId | None = None
     number: TaskNumber | None = None
     title: Title | None = None
+    description: Description | None = None
     order: list[ItemId] | None = None
     history_file: Nonblank | None = None
 
 
-WORK = "title? external? fromBacklog? waitingOn? stage? goalId? milestoneId?"
+WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId?"
 PARKED = "title? external? origin? reason?"
 SOURCE = "kind? goalId? milestoneId?"
 # Each row lists item, target and other keys. A trailing ? marks optional keys.
 _WRITE_FIELDS = {
     "goals": {
         "add": {
-            "goal": ("title external?", "kind", "intent why?"),
-            "milestone": ("title external?", "kind goalId", "intent why?"),
-            "task": ("title", "kind goalId milestoneId number", ""),
+            "goal": ("title description external?", "kind", "intent why?"),
+            "milestone": ("title description external?", "kind goalId", "intent why?"),
+            "task": ("title description", "kind goalId milestoneId number", ""),
         },
         "set": {"": (f"id revision status? {WORK}", SOURCE, "")},
         "move": {
@@ -114,9 +125,9 @@ _WRITE_FIELDS = {
         "close": {"": (f"id revision status? {PARKED}", "", "why")},
         "reorder": {"": ("", "order", "")},
         "pick_up": {
-            "goal": (f"id revision status? {PARKED}", "kind title?", "why?"),
-            "milestone": (f"id revision status? {PARKED}", "kind goalId title?", "why?"),
-            "task": (f"id revision status? {PARKED}", "kind goalId milestoneId number title?", "why?"),
+            "goal": (f"id revision status? {PARKED}", "kind description title?", "why?"),
+            "milestone": (f"id revision status? {PARKED}", "kind goalId description title?", "why?"),
+            "task": (f"id revision status? {PARKED}", "kind goalId milestoneId number description title?", "why?"),
         },
     },
 }

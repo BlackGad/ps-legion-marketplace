@@ -26,13 +26,13 @@ class Attention:
 
 
 # A Guardian hears about its own runs in every repository, and about every run in the given one.
-def attention(home: Path, repo: Path, *, guardian: str = "", budget_seconds: float = 3.0) -> Attention:
+def attention(home: Path, repo: Path | None, *, guardian: str = "", budget_seconds: float = 3.0) -> Attention:
     if budget_seconds <= 0:
         return Attention((), (), TIMEOUT)
     deadline = time.monotonic() + budget_seconds
     try:
         busy_seconds = min(JOURNAL_BUSY_SECONDS, budget_seconds)
-        rows = read_dispatches(home, repo=repo, include_finished=True, busy_seconds=busy_seconds)
+        rows = read_dispatches(home, repo=repo, include_finished=True, busy_seconds=busy_seconds) if repo is not None else []
         if guardian:
             listed = {row.id for row in rows}
             rows += [row for row in read_dispatches(home, include_finished=True, busy_seconds=busy_seconds) if row.caller == guardian and row.id not in listed]
