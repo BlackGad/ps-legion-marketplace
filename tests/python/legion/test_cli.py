@@ -99,6 +99,22 @@ def hold_activity_log(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "replace", held)
 
 
+@pytest.mark.parametrize("command", ["_turn-end", "mcp"])
+def test_background_entry_leaves_retired_settings_for_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[]}'
+    path.write_bytes(original)
+    monkeypatch.setattr("legion.mcp.server.main", lambda _home: 0)
+
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), command], input="{}")
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert path.read_bytes() == original
+    assert not (tmp_path / ".legion/backup").exists()
+
+
 @pytest.mark.parametrize("pending", [False, True])
 def test_dispatch_close_returns_one_activity_warning(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = memory_authority(local, monkeypatch)

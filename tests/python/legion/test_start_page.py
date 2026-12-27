@@ -103,28 +103,23 @@ def test_failed_channels_removal_is_visible_in_status_and_retried(monkeypatch: p
             raise PermissionError("fixture write denied")
         return replace_path(source, target)
 
+    backup = tmp_path / ".legion/backup"
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", blocked)
-        assert run(["--home", str(tmp_path), "status", "--json"]) == 0
-    output = capsys.readouterr()
-    [issue] = json.loads(output.out)["data"]["issues"]
-    assert issue["message"] == "An old setting is still in the file"
-    assert output.err == ""
-    assert path.read_bytes() == original
-    backup = tmp_path / ".legion/backup"
-    [copy] = backup.iterdir()
-    assert copy.read_bytes() == original
-    saved = copy.stat().st_mtime_ns
+        for _ in range(2):
+            assert run(["--home", str(tmp_path), "status", "--json"]) == 0
+            output = capsys.readouterr()
+            [issue] = json.loads(output.out)["data"]["issues"]
+            assert issue["message"] == "An old setting is still in the file"
+            assert output.err == ""
+            assert path.read_bytes() == original
+        assert list(backup.iterdir()) == []
 
-    newer = original.replace(b"[]", b"null", 1)
-    path.write_bytes(newer)
     with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
         assert run(["--home", str(tmp_path)]) == 0
     assert CHANNELS_REMOVED in screen.getvalue()
+    [copy] = backup.iterdir()
     assert copy.read_bytes() == original
-    assert copy.stat().st_mtime_ns == saved
-    [new_copy] = set(backup.iterdir()) - {copy}
-    assert new_copy.read_bytes() == newer
 
 
 def test_member_start_leaves_retired_channels_for_owner_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

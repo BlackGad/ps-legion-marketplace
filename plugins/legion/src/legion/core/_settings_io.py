@@ -3,17 +3,16 @@
 import json
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from filelock import FileLock, Timeout
 
 from legion.core import _validate
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
-from legion.core._backup import copy_for_backup
+from legion.core._backup import backup_path
 from legion.core._home import owner_path_safe, settings_path
 from legion.core._settings_models import PersonalisationSettings
-from legion.core._text import decode_text
 
 SCHEMA_URL = "https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json"
 EMPTY = '{"schemaVersion":1,"agents":[]}'
@@ -72,17 +71,27 @@ def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSett
     return _load(home, references=references)
 
 
-def _retired_document(path: Path) -> tuple[bytes, dict[str, object], dict[str, object]] | None:
+def _retired_document(path: Path) -> _validate.PersonalisationDocument | None:
     try:
         if not path.is_file():
             return None
-        original = path.read_bytes()
-        data, retired = _validate.personalisation_data(decode_text(original)[0])
+        document = _validate.personalisation_data(path.read_bytes())
     except _validate.DuplicateKeyError:
         raise SettingsError("personalisation.json: duplicate key in a JSON object") from None
     except (FileNotFoundError, ValueError, RecursionError):
         return None
-    return (original, data, retired) if retired and isinstance(data, dict) else None
+    return document if document.retired else None
+
+
+def _copy_for_backup(home: Path, path: Path, original: bytes) -> Path | None:
+    try:
+        if not owner_path_safe(path, home) or path.stat().st_nlink != 1:
+            return None
+        destination = backup_path(home, path.name)
+        atomic_write_bytes(destination, original, keep_mode=False)
+        return destination
+    except OSError:
+        return None
 
 
 def repair_home(home: Path) -> tuple[str, ...]:
@@ -91,7 +100,13 @@ def repair_home(home: Path) -> tuple[str, ...]:
         if not owner_path_safe(path, home) or _retired_document(path) is None:
             return ()
         with writer(home, wait=False):
-            return _write_locked(home, None, verify=None)
+            if (document := _retired_document(path)) is None:
+                return ()
+            text = json.dumps(document.data, indent=2) + "\n"
+            if (backup := _copy_for_backup(home, path, document.original)) is None:
+                return ()
+            _replace(path, text, lambda: owner_path_safe(path, home) and path.read_bytes() == document.original, backup=backup, keep_mode=True)
+            return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
     except (SettingsError, OSError, RuntimeError):
         return ()
 
@@ -105,46 +120,35 @@ def finished_letter_days(home: Path) -> int | None:
 
 
 # Checks first, then a temp file beside the settings replaces them, so a failed write leaves the old file.
-def save_locked(home: Path, settings: PersonalisationSettings, *, verify: Callable[[], bool] | None = None) -> None:
+def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     if settings.schema_uri is not None:
         settings = settings.model_copy(update={"schema_uri": SCHEMA_URL})
     issues = _validate.settings_issues(settings)
     if issues:
         raise SettingsError("; ".join(issues))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
-    for message in _write_locked(home, text, verify=verify):
-        print(message, file=sys.stderr)
-
-
-def _write_locked(home: Path, text: str | None, *, verify: Callable[[], bool] | None) -> tuple[str, ...]:
     source = settings_path(home)
-    document = _retired_document(source)
-    messages: tuple[str, ...] = ()
-    if document is not None:
-        original, cleaned, retired = document
-        try:
-            if owner_path_safe(source, home) and source.stat().st_nlink == 1:
-                copy_for_backup(home, source, original)
-                messages = tuple(_validate.RETIRED_SETTINGS[path] for path in retired)
-        except OSError:
-            pass
-        if text is None and messages:
-            text = json.dumps(cleaned, indent=2) + "\n"
-        elif text is not None and not messages:
-            text = json.dumps(json.loads(text) | retired, indent=2) + "\n"
+    if (document := _retired_document(source)) is None:
+        _replace(source.resolve(), text)
+        return
+    if (backup := _copy_for_backup(home, source, document.original)) is None:
+        text = json.dumps(json.loads(text) | document.retired, indent=2) + "\n"
+        _replace(source.resolve(), text, lambda: source.read_bytes() == document.original)
+        return
+    _replace(source, text, lambda: owner_path_safe(source, home) and source.read_bytes() == document.original, backup=backup, keep_mode=True)
+    for name in document.retired:
+        print(_validate.RETIRED_SETTINGS[name], file=sys.stderr)
 
-        def unchanged() -> bool:
-            return (verify is None or verify()) and (not messages or owner_path_safe(source, home)) and source.read_bytes() == original
 
-        check = unchanged
-    else:
-        check = verify
-    if text is None:
-        return ()
-    path = source if messages else source.resolve()
+def _replace(path: Path, text: str, verify: Callable[[], bool] | None = None, *, backup: Path | None = None, keep_mode: bool = False) -> None:
     try:
-        atomic_write_bytes(path, text.encode("utf-8"), keep_mode=bool(messages), verify=check)
-    except AtomicWriteError as error:
+        atomic_write_bytes(path, text.encode("utf-8"), keep_mode=keep_mode, verify=verify)
+    except BaseException as error:
+        if backup is not None:
+            with suppress(OSError):
+                backup.unlink(missing_ok=True)
+        if not isinstance(error, AtomicWriteError):
+            raise
         if error.replacing and getattr(error.failure, "winerror", None) in (5, 32):
             message = "legion settings are in use by another program; close it and run the command again"
         else:
@@ -153,4 +157,3 @@ def _write_locked(home: Path, text: str | None, *, verify: Callable[[], bool] | 
             detail = " ".join(str(error.cleanup_failure).split())
             message = f"{message}; cleanup failed: {detail}" if message else f"cleanup failed: {detail}"
         raise SettingsError(message) from None
-    return messages

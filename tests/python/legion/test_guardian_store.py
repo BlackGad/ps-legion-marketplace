@@ -13,6 +13,16 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
 
+@pytest.mark.parametrize(("later_heading", "name"), [("", "river"), ("# River Keeper\n", "River Keeper")])
+def test_guardian_name_skips_an_invalid_profile_heading(tmp_path: Path, later_heading: str, name: str) -> None:
+    store = GuardianStore(tmp_path)
+    profile = store.guardian_profile("river")
+    profile.parent.mkdir(parents=True)
+    profile.write_text("# River\tKeeper\n" + later_heading, encoding="utf-8")
+
+    assert store.guardian_name("river") == name
+
+
 def test_edit_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:
     guardian = Guardian("river", "River", ["Build the shop"])
     GuardianStore(tmp_path).create_guardian(guardian, "Character")

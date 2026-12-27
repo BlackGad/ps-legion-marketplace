@@ -7,6 +7,7 @@ from legion.core._validate import (
     Problem,
     check_text,
     finding,
+    has_retired_settings,
     read_text,
     settings_reference_problems,
     validation_descriptors,
@@ -47,9 +48,8 @@ def read_settings_state(home: Path) -> SettingsReading:
     except UnicodeError:
         problem = finding("personalisation.json has an unreadable text encoding", "Open the file with its original encoding and save it as UTF-8")
         return SettingsReading(SettingsState(state="invalid", path=str(file)), None, [problem])
-    retired_paths: list[str] = []
-    settings, problems = check_text(PersonalisationSettings, text, references=False, retired_paths=retired_paths)
-    return SettingsReading(SettingsState(state="invalid" if problems else "ok", path=str(file)), settings, problems, bool(retired_paths))
+    settings, problems = check_text(PersonalisationSettings, text, references=False)
+    return SettingsReading(SettingsState(state="invalid" if problems else "ok", path=str(file)), settings, problems, has_retired_settings(text))
 
 
 def settings_status(home: Path) -> SettingsStatus:

@@ -18,7 +18,7 @@ from legion.core._home import (
 )
 from legion.core._text import TextFormat, encode_text, text_tag
 from legion.core._validate import Problem, finding
-from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian import Guardian, validate_name
 from legion.services.guardians._guardian_text import GuardianText, GuardianTextField
 
 GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
@@ -294,8 +294,12 @@ class GuardianStore:
                 return identity.name
             profile = self.guardian_profile(guardian)
             if profile.is_file():
-                for line in profile.read_text(encoding="utf-8-sig").splitlines():
+                for line in profile.read_text(encoding="utf-8-sig").split("\n"):
                     if line.startswith("# ") and (name := line[2:].strip()):
+                        try:
+                            validate_name(name)
+                        except ValueError:
+                            continue
                         return name
         except (OSError, ValueError):
             pass
