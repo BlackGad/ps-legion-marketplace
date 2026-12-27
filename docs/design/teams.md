@@ -50,9 +50,13 @@ The program records a message as brought after Post answers. It checks IDs befor
 
 ## Live evidence
 
-A trial on one Mac connected in all three regions. Posts arrived without a mention in 0.7 to 1.4 seconds.
-Replies carried the thread ID, including in a thread started by the bot. The bot created and renamed channels and heard a new channel immediately.
-History contained posts made while the bot was off. The phone worked after a search for the channel.
+Tried with a real bot in a private team, on one Mac and a phone:
 
-The trial did not verify the complete Legion pairing and recovery flow, the member check, reactions, files, overnight connections, two computers, Windows or Linux.
+- Pairing, the member check and the owner's words worked through Legion. An update kept the pairing.
+- Posts arrived without a mention in about a second. Replies reached the session that wrote in the thread.
+- Emoji, lists and Markdown answers with code kept their layout. Reactions appeared. A picture and an edit got their answers.
+- A new topic made a channel, a topic took over an existing channel, and a rename followed in Teams.
+- Posts written while Legion was stopped arrived once and in order after the start. The connection came back after the Mac slept.
+
+Not tried: files, a mention of the bot, two computers, Windows or Linux.
 The [program tests](../../tests/python/legion/test_teams_part.py) use a fake network.
