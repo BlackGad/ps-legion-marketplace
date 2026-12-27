@@ -12,7 +12,7 @@
   <a href="https://github.com/BlackGad/ps-legion-marketplace/releases"><img alt="release" src="https://img.shields.io/github/v/release/BlackGad/ps-legion-marketplace"></a>
 </p>
 
-Your AI coding agent is fast until it hits a limit, forgets the plan or quietly approves its own mistakes. In Legion, an **overseer** keeps the plan and the record, **members** do the tasks, and you step in for the decisions that are yours. One subscription is enough to start, with more subscriptions for extra room and another provider for a second opinion.
+Your AI coding agent is fast until it hits a limit, forgets the plan or quietly approves its own mistakes. Legion turns it into a team that finishes real work on its own: an **overseer** keeps the plan and the record, **members** do the tasks, and you step in only for the decisions that are yours. One subscription is enough. Add more, and the team gets more room and a second opinion from another provider.
 
 **Built for professionals.** If you are an experienced developer, Legion multiplies you. It is not a factory that builds projects for you: you keep the ideas, the direction and the architecture, and Legion takes the mechanical work off your hands and keeps it moving. Your experience is what keeps the product sound; without it, quality drifts no matter how many agents run. With it, you get a team that brings your ideas to life at your pace, not theirs.
 
@@ -28,11 +28,11 @@ I did not want a machine that writes software instead of me. I wanted my experie
 
 ## What Legion gives you
 
-![In this three-tool example, the owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
+![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
 
-### More room when limits run low
+### Work keeps moving across subscriptions
 
-Start with Claude Code, Codex CLI or Copilot CLI. If you add accounts, the overseer can move tasks to another eligible account with room. It picks by task fit, capacity and cost.
+Start with one subscription of a supported tool: today Claude Code, Codex CLI or Copilot CLI, with more on the way. When you have others, bring them too. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
 
 Each account on this machine also stays an ordinary CLI you can open yourself, outside the overseer and its members, for example to sign in or add a plugin to that one account. [Run an account's tool directly](docs/reference.md#run-an-accounts-tool-directly)
 
@@ -56,9 +56,9 @@ Several Guardians can oversee one repository.
 
 The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
 
-### A fresh review
+### A second opinion on every result
 
-A fresh member session reviews the work before it lands. By default the overseer prefers another provider, then another account. With one eligible account, the review uses that same account in a fresh session.
+Each result gets a fresh pair of eyes: a separate member reviews it before the work lands. With one account, that is a new session that did not do the work. By default, when you have an eligible account with another provider, the review goes there, so the blind spots of one model are caught by another.
 
 ![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
 
