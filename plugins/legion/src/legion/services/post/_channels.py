@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from collections.abc import Callable
 from uuid import uuid4
@@ -7,6 +8,7 @@ from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders, read_channel
 from legion.services.post._topic_data import (
+    CHANNEL_ID_LIMIT,
     Binding,
     Capabilities,
     Channel,
@@ -14,6 +16,19 @@ from legion.services.post._topic_data import (
     Command,
 )
 from legion.services.post._topics import Topics
+
+
+def new_channel_id(db: sqlite3.Connection, name: str, kind: str, reserved: set[str]) -> str:
+    # The write transaction covers choosing the ID and saving or reserving it.
+    base = re.sub(r"[^a-zA-Z0-9-]+", "-", name).lower().strip("-") or kind
+    suffix = ""
+    number = 1
+    while True:
+        candidate = base[: CHANNEL_ID_LIMIT - len(suffix)].rstrip("-") + suffix
+        if candidate not in reserved and not db.execute("SELECT 1 FROM channels WHERE id = ?", [candidate]).fetchone():
+            return candidate
+        number += 1
+        suffix = f"-{number}"
 
 
 class Channels:
@@ -39,14 +54,18 @@ class Channels:
         if db.execute("SELECT 1 FROM channels WHERE id = ?", [channel]).fetchone():
             raise PostError("Choose a new channel ID", code="conflict")
 
-    def check_pairing(self, channel: str, kind: str, *, replace_key: bool) -> None:
+    def reserve_id(self, name: str, kind: str, reserved: set[str]) -> str:
+        with self.index.transaction() as db:
+            channel = new_channel_id(db, name, kind, reserved)
+            reserved.add(channel)
+        return channel
+
+    def replacement_name(self, channel: str, kind: str) -> str:
         with self.index.connection() as db:
-            if not replace_key:
-                self._unused(db, channel)
-                return
             previous = read_channel(db, channel)
             if previous is None or previous.binding is None or previous.binding.kind != kind:
                 raise PostError("Choose a channel of this kind")
+            return previous.name
 
     def connect(self, channel: Channel, *, replace_key: bool) -> Binding | None:
         binding = channel.binding

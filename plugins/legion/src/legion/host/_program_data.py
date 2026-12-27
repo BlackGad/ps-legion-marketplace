@@ -25,8 +25,7 @@ class SkillMessage(ProgramMessage):
 
 
 class NewProgram(PostData):
-    id: channels.ChannelId
-    name: str | None = None
+    name: channels.ChannelName
     mode: channels.Mode
     capabilities: channels.Capabilities
 

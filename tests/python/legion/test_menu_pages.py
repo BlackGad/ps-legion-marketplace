@@ -37,7 +37,7 @@ _OPEN = ENTER + DOWN * 2 + ENTER
 
 def connect(channels: ChannelClient, client: TestClient, *, menu: bool = True) -> str:
     capabilities = Capabilities(incoming=frozenset({"text", "menu"} if menu else {"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
-    key = channels.add(NewProgram(id="fern", name="Fern", mode="simple", capabilities=capabilities)).key.get_secret_value()
+    key = channels.add(NewProgram(name="Fern", mode="simple", capabilities=capabilities)).key.get_secret_value()
     assert client.get("/channel", headers=program(key)).status_code == 200
     return key
 

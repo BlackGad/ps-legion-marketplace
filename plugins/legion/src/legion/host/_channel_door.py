@@ -11,7 +11,6 @@ from legion.host._program_data import NewProgram, TestMessage
 from legion.host._program_door import ProgramDoor
 from legion.host._skill_channels import SkillChannels
 from legion.services.post.channels import (
-    Channel,
     ChannelChange,
     ChannelHealth,
     ChannelOverview,
@@ -92,9 +91,8 @@ class ChannelDoor:
 
     async def add(self, request: Request) -> JSONResponse:
         data = await read_post_data(request, NewProgram)
-        config = Channel(id=data.id, name=data.name if data.name is not None else data.id, mode=data.mode, capabilities=data.capabilities, own_program=True)
-        key = await self.door.work(partial(self.keys.issue, config.id, create=config))
-        return self.access(config.id, key, 201)
+        key = await self.door.work(partial(self.keys.create, data.name, data.mode, data.capabilities, self.skills.reserved_ids))
+        return self.access(key, 201)
 
     async def change(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, ChannelChange)
@@ -111,10 +109,10 @@ class ChannelDoor:
                 loop.call_soon_threadsafe(partial(self.door.revoke, channel, grant=issued.revoked))
             return issued
 
-        return self.access(channel, await self.door.work(change_key), 200)
+        return self.access(await self.door.work(change_key), 200)
 
-    def access(self, channel: str, key: IssuedKey, status: int) -> JSONResponse:
-        body = {"id": channel, "address": self.address, "key": key.value, "issued": key.issued}
+    def access(self, key: IssuedKey, status: int) -> JSONResponse:
+        body = {"id": key.id, "address": self.address, "key": key.value, "issued": key.issued}
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
     async def remove(self, request: Request, channel: str) -> Response:

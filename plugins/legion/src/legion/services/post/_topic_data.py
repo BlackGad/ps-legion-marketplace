@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -30,8 +31,10 @@ MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
 CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
-CHANNEL_ID = r"[a-z0-9-]{1,128}"
+CHANNEL_ID_LIMIT = 128
+CHANNEL_ID = rf"[a-z0-9-]{{1,{CHANNEL_ID_LIMIT}}}"
 ChannelId = Annotated[str, Field(pattern=rf"^{CHANNEL_ID}$")]
+ChannelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 def orders_cutoff(allowed_at: float) -> float:

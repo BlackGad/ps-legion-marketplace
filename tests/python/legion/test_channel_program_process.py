@@ -165,7 +165,7 @@ def lantern(tmp_path: Path) -> Lantern:
 
 def test_program_pairs_exchanges_files_restarts_and_stops(client: TestClient, app: FastAPI, lantern: Lantern, tmp_path: Path) -> None:
     program = tmp_path / "skills/legion-lantern/lamp"
-    session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": "fern"}).json()["session"]
+    session = client.post(PAIR, json={"action": "start", "kind": "lantern", "name": "fern"}).raise_for_status().json()["session"]
     assert poll(client, session, "ask")["secret"]
     client.post(PAIR, json={"action": "answer", "session": session, "answer": lantern.key}).raise_for_status()
     assert poll(client, session, "confirm")["person"] == "Alex (one)"

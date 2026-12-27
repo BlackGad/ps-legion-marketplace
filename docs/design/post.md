@@ -542,8 +542,9 @@ The switch counts in Legion at once, and the channel gets `mode_update`.
 
 ### ID and name of a channel
 
-- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The console and the commands use it.
-- **The name** is what the pages show. The owner can change it on the page of the channel at any time. It exists only in Legion, and the channel does not learn it. At first it is the same as the ID.
+- **The name** is what the owner enters and the pages show. Legion trims surrounding blanks and asks again if the name is empty. The owner can change it on the channel page at any time. It exists only in Legion, and the channel does not learn it.
+- **The ID** is made by Legion when it saves an own program or starts pairing a skill channel. It uses small letters, digits and `-`. Each run of other characters becomes one dash. Legion drops dashes at the ends and uses the kind's ID, such as `telegram` or `program`, if the result is empty.
+- An ID that is taken, even by a removed channel or a pairing in progress, gets a suffix such as `-2` or `-3`. The ID fits in 128 characters with its suffix. The console and commands use it. It is shown below the name on the channel page and stays the same after a rename.
 
 ### Legion decides, the channel follows
 
@@ -605,7 +606,8 @@ sequenceDiagram
     participant K as Skill program
     participant V as Provider
     participant P as Post
-    O->>L: connect a channel: kind, ID
+    O->>L: connect a channel: kind, name
+    L->>P: reserve an ID from the name
     L->>K: pair
     K->>L: ask for the token
     L->>O: field, hidden
@@ -936,14 +938,14 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 The service status includes each channel's ID, name, kind and connection state. It uses the connection words from Channels and a general failure message for provider details. When live state is unavailable, Status reads the saved channel identities and shows Unknown.
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the channel's `id`, address and key. The key is shown only in that answer. The answer includes `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |
 | `GET /post/owner/channels/kinds` | List installed skill manifests without loading their code |
-| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `id`, optional `name` and `replace`. Send the returned `session` with `poll`, `answer` (with `answer` in the body), `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. A `connected` page carries a warning in `text` if the old key could not be removed |
+| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind` and `name`. To change a key, send the existing channel's ID as `replace` in place of `name`. The answer gives the channel's `id`. Send the returned `session` with `poll`, `answer` (with `answer` in the body), `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. A `connected` page carries a warning in `text` if the old key could not be removed |
 | `GET /post/owner/channels` | List channels and their state |
-| `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
+| `POST /post/owner/channels` | Add an own program with `name`, `mode` and `capabilities`. The answer gives the generated `id` |
 | `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
 | `POST /post/owner/channels/{channel}/key` | Replace an own program key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409. Success returns 204, or 200 with a `warning` if the key or folder could not be removed |

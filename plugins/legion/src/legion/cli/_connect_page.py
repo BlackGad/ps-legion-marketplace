@@ -1,4 +1,3 @@
-import re
 from functools import partial
 
 from legion.cli._key_page import KEY_CHANGED, KeyPage
@@ -23,7 +22,6 @@ from legion.reports._channel_view import (
     purpose_actions,
 )
 from legion.services.post.channels import (
-    CHANNEL_ID,
     Capabilities,
     CapabilitySwitch,
     Kind,
@@ -31,7 +29,6 @@ from legion.services.post.channels import (
 )
 from legion.services.post.letters import PostError
 
-_ID = re.compile(CHANNEL_ID)
 _TITLE = "Connect a channel / "
 _DELETED = "This channel was deleted."
 
@@ -54,10 +51,9 @@ class ConnectPage:
 
     def identity(self, kind: Kind | None) -> str:
         self.kind = kind
-        self.channel_id = ""
         self.name = ""
         self.capabilities = Capabilities(incoming=frozenset({"text", "files"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
-        selected = "id"
+        selected = "name"
         message = ""
         while True:
             title = View([Section(f"{_TITLE}{kind.name if kind else 'Own program'}")], note=Cell(message, role="danger") if message else "")
@@ -71,35 +67,21 @@ class ConnectPage:
             selected, message = step.selected or row_of(groups, action), step.message
 
     def _groups(self) -> list[ActionGroup[PageStep]]:
-        chosen = Cell(self.channel_id) if self.channel_id else Cell("choose one", role="muted")
-        fields = [
-            Action("id", field("ID"), self.ask_id, [chosen], enter="Change"),
-            Action("name", field("Name"), self.ask_name, [Cell(self.name or self.channel_id, role="channel")], enter="Change"),
-        ]
+        fields = [Action("name", field("Name"), self.ask_name, [Cell(self.name, role="channel")], enter="Change")]
         if self.kind:
-            hint = Action("hint", Cell("The ID stays forever. The name can be changed at any time.", role="side"), None)
-            return [ActionGroup(fields), ActionGroup([hint]), ActionGroup([Action("continue", Cell("Continue", role="hint"), self.pair)], "Actions")]
-        hint = Action("hint", Cell("The ID stays forever. Everything else can be changed at any time.", role="side"), None)
+            return [ActionGroup(fields), ActionGroup([Action("continue", Cell("Continue", role="hint"), self.pair)], "Actions")]
         return [
             ActionGroup(fields),
-            ActionGroup([hint]),
             capability_group(self.capabilities, self.toggle),
             ActionGroup([Action("make", Cell("Make the key", role="hint"), self.make_key, enter="Make")], "Actions"),
         ]
 
-    def ask_id(self) -> PageStep:
-        def validate(value: str) -> None:
-            if not _ID.fullmatch(value):
-                raise ValueError("Use small letters, digits and -")
-
-        view = View([Section("ID"), Lines([Cell("  Up to 128 small letters, digits and -, such as my-program. It stays forever.", role="muted")])])
-        entered = Page(view, color=self.color).read(self.channel_id, prefill=True, validate=validate)
-        if entered:
-            self.channel_id = entered
-        return PageStep(selected="name" if entered else "")
-
     def ask_name(self) -> PageStep:
-        entered = Page(View([Section("Name")]), color=self.color).read(self.name or self.channel_id, prefill=True)
+        def validate(value: str) -> None:
+            if not value.strip():
+                raise ValueError("Enter a name")
+
+        entered = Page(View([Section("Name")]), color=self.color).read(self.name, prefill=True, validate=validate)
         if entered is not None:
             self.name = entered.strip()
         return PageStep()
@@ -109,30 +91,30 @@ class ConnectPage:
         return PageStep()
 
     def pair(self) -> PageStep:
-        if not self.channel_id:
-            return PageStep("Enter the ID first.", selected="id")
+        if not self.name:
+            return self.ask_name()
         assert self.kind
-        name = self.name or self.channel_id
         try:
-            if PairPageFlow(self.client, self.kind, color=self.color).show(self.channel_id, name):
-                return PageStep(self.ask_purpose(self.channel_id, name, None), left=True)
+            paired = PairPageFlow(self.client, self.kind, color=self.color).show(self.name)
+            if paired:
+                assert paired.id is not None
+                return PageStep(self.ask_purpose(paired.id, self.name, None), left=True)
         except PostError as error:
             return PageStep(str(error))
         return PageStep(left=True)
 
     def make_key(self) -> PageStep:
-        if not self.channel_id:
-            return PageStep("Enter the ID first.", selected="id")
-        name = self.name or self.channel_id
+        if not self.name:
+            return self.ask_name()
         mode = "simple" if "simple" in self.capabilities.modes else "topics"
         try:
-            access = self.client.add(NewProgram(id=self.channel_id, name=name, mode=mode, capabilities=self.capabilities))
+            access = self.client.add(NewProgram(name=self.name, mode=mode, capabilities=self.capabilities))
         except PostError as error:
             return PageStep(str(error))
-        waited = self.key.show(Cell(f"{_TITLE}Own program"), name, access)
+        waited = self.key.show(Cell(f"{_TITLE}Own program"), self.name, access)
         if not waited.connected:
             return PageStep(waited.message, left=True)
-        return PageStep(self.ask_purpose(access.id, name, access.issued), left=True)
+        return PageStep(self.ask_purpose(access.id, self.name, access.issued), left=True)
 
     def ask_purpose(self, channel_id: str, name: str, issued: float | None) -> str:
         channel = self.client.find(channel_id)

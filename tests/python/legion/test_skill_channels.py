@@ -451,7 +451,8 @@ def poll(client: TestClient, session: str, step: str) -> dict:
 
 
 def begin(client: TestClient, lantern: Lantern, *, replace: bool = False, channel: str = "fern") -> dict:
-    session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": channel, "replace": replace}).json()["session"]
+    identity = {"replace": channel} if replace else {"name": channel}
+    session = client.post(PAIR, json={"action": "start", "kind": "lantern", **identity}).json()["session"]
     assert poll(client, session, "ask")["secret"]
     client.post(PAIR, json={"action": "answer", "session": session, "answer": lantern.key})
     if lantern.fault in {"pair", "pair-key", "busy"}:
@@ -475,7 +476,8 @@ def connect(client: TestClient, lantern: Lantern) -> None:
     session = confirm(client, lantern)
     assert client.get(BASE).json() == []
     assert not lantern.safe.saved
-    assert client.post(PAIR, json={"action": "confirm", "session": session}).json()["step"] == "connected"
+    page = client.post(PAIR, json={"action": "confirm", "session": session}).json()
+    assert (page["step"], page["id"]) == ("connected", "fern")
 
 
 def test_missing_safe_and_old_skill(tmp_path: Path, state: ServiceState, lantern: Lantern) -> None:
@@ -493,7 +495,7 @@ def test_missing_safe_and_old_skill(tmp_path: Path, state: ServiceState, lantern
     ):
         assert client.get(BASE + "/kinds", headers={"legion-call-id": "guardian"}).status_code == 403
         assert client.post(PAIR, headers={"legion-call-id": "guardian"}, json={"action": "start"}).status_code == 403
-        session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": "fern"}).json()["session"]
+        session = client.post(PAIR, json={"action": "start", "kind": "lantern", "name": "fern"}).json()["session"]
         assert "no safe" in poll(client, session, "error")["text"]
 
 
@@ -642,7 +644,11 @@ def test_pages(
 
     def act(screen: pages.Screen) -> None:
         screen.step(pages.ENTER, "Lantern")
-        screen.press(pages.ENTER + pages.ENTER + "fern" + pages.ENTER + pages.DOWN + pages.ENTER)
+        screen.step(pages.ENTER, "Continue")
+        assert "Name" in screen.output.getvalue()
+        assert not re.search(r"\bID\b", screen.output.getvalue())
+        screen.step(pages.ENTER + "  " + pages.ENTER, "Enter a name")
+        screen.press("Fern_🪴" + pages.ENTER + pages.DOWN + pages.ENTER)
         if packages != "none":
             screen.see("lamp-core==1.0")
             assert not (tmp_path / ".legion" / "packages").exists()
@@ -676,7 +682,7 @@ def test_pages(
         lantern.reply(re.findall(r"[0-9]{3} [0-9]{3}", screen.output.getvalue())[-1])
         screen.see("Is this you?")
         screen.step(pages.ENTER, "What is it for?")
-        screen.step(pages.ESC, "Connected fern")
+        screen.step(pages.ESC, "Connected Fern_🪴")
         screen.press(pages.ESC)
 
     screen = pages.drive(monkeypatch, tmp_path, act, size=[80, 24] if packages == "many" else [120, 60])
@@ -685,6 +691,7 @@ def test_pages(
     assert "private-diagnostic" not in caplog.text
     if packages in {"none", "yes"}:
         assert pages.found(channels).kind == "lantern"
+        assert pages.found(channels).channel.name == "Fern_🪴"
     else:
         assert not channels.channels()
         assert not lantern.safe.saved
@@ -756,7 +763,8 @@ def test_two_secrets_pair_and_change_together(client: TestClient, lantern: Lante
     lantern.second = token_hex(16)
 
     def start(*, replace: bool, second: str | None) -> str:
-        session = client.post(PAIR, json={"action": "start", "kind": "lantern", "id": "fern", "replace": replace}).json()["session"]
+        identity = {"replace": "fern"} if replace else {"name": "fern"}
+        session = client.post(PAIR, json={"action": "start", "kind": "lantern", **identity}).json()["session"]
         for label, help_text, answer in (
             ("Lantern key", "Paste the key", lantern.key),
             ("Lantern signing key", "Paste the signing key", second),
@@ -1194,17 +1202,28 @@ def test_again_rotates_session(client: TestClient, lantern: Lantern, monkeypatch
     assert not lantern.safe.saved
 
 
-def test_used_id_refused_before_key(client: TestClient, lantern: Lantern) -> None:
+@pytest.mark.parametrize("second_kind", ["lantern", "program"])
+def test_simultaneous_connects_get_different_ids(client: TestClient, lantern: Lantern, second_kind: str) -> None:
     connect(client, lantern)
-    for removed in (False, True):
-        if removed:
-            assert client.request("DELETE", BASE + "/fern", json={"ends": []}).is_success
-        assert client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern"}).status_code == 409
+    assert client.request("DELETE", BASE + "/fern", json={"ends": []}).is_success
+    pair = {"action": "start", "name": "Fern", "kind": "lantern"}
+    assert client.post(PAIR, json={**pair, "id": "manual"}).status_code == 400
+    program = {"name": "Fern", "mode": "simple", "capabilities": {"toLegion": ["text"], "modes": ["simple"]}}
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(client.post, PAIR, json=pair)
+        second = workers.submit(client.post, PAIR if second_kind == "lantern" else BASE, json=pair if second_kind == "lantern" else program)
+        pages = [result.result().raise_for_status().json() for result in (first, second)]
+    assert {page["id"] for page in pages} == {"fern-2", "fern-3"}
+    for page in pages:
+        if "session" in page:
+            client.post(PAIR, json={"action": "cancel", "session": page["session"]}).raise_for_status()
+    fallback = client.post(PAIR, json={**pair, "name": "🪴"}).raise_for_status().json()
+    assert fallback["id"] == "lantern"
 
 
 def test_names_and_code_lifetime(client: TestClient, lantern: Lantern) -> None:
     lantern.person = "  Alex  Smith " + "a" * 300
-    session = client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern"}).json()["session"]
+    session = client.post(PAIR, json={"action": "start", "name": "fern", "kind": "lantern"}).json()["session"]
     poll(client, session, "ask")
     lantern.now += 599
     response = client.post(PAIR, json={"action": "answer", "session": session, "answer": lantern.key})
@@ -1230,7 +1249,7 @@ def test_cancel_change_resumes_same_folder(client: TestClient, lantern: Lantern)
 def test_a_change_whose_window_died_resumes(client: TestClient, lantern: Lantern) -> None:
     connect(client, lantern)
     eventually(lambda: lantern.opened == 1, "opened", timeout=4)
-    session = client.post(PAIR, json={"action": "start", "id": "fern", "kind": "lantern", "replace": True}).json()["session"]
+    session = client.post(PAIR, json={"action": "start", "kind": "lantern", "replace": "fern"}).json()["session"]
     poll(client, session, "ask")
     lantern.now += 600
     eventually(lambda: lantern.opened == 2, "old key resumed", timeout=8)
@@ -1314,7 +1333,7 @@ def test_saving_leaves_service_and_database_free(client: TestClient, lantern: La
             assert lantern.safe.saving.wait(3)
             assert workers.submit(client.get, "/status").result(timeout=2).is_success
             assert workers.submit(client.post, PAIR, json={"action": "confirm", "session": session}).result(timeout=2).is_error
-            created = workers.submit(client.post, BASE, json={"id": "other", "mode": "simple", "capabilities": {"toLegion": ["text"], "modes": ["simple"]}})
+            created = workers.submit(client.post, BASE, json={"name": "Other", "mode": "simple", "capabilities": {"toLegion": ["text"], "modes": ["simple"]}})
             assert created.result(timeout=2).is_success
         finally:
             lantern.safe.release.set()
@@ -1372,7 +1391,7 @@ def test_replacement_waits_for_close(client: TestClient, lantern: Lantern) -> No
     eventually(lambda: lantern.folder, "running", timeout=4)
     lantern.fault = "delayed-close"
     with ThreadPoolExecutor(max_workers=2) as workers:
-        request = {"action": "start", "id": "fern", "kind": "lantern", "replace": True}
+        request = {"action": "start", "kind": "lantern", "replace": "fern"}
         first = workers.submit(client.post, PAIR, json=request)
         try:
             assert lantern.closing.wait(3)

@@ -651,7 +651,7 @@ JSON holds data only. Files, logs and chat text have the same words and lines wi
 
 ### Connecting a channel
 
-**Built.** With no installed Post channel program the page starts at the ID and capabilities for an own program. A skill channel needs a system safe. The example shows the planned first provider.
+**Built.** With no installed Post channel program the page starts at the name and capabilities for an own program. A skill channel needs a system safe. The example shows Telegram.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 
@@ -664,15 +664,12 @@ Connect a channel ────────────────────�
   Back
 ```
 
-Then the ID and the name, the same for every kind:
+Then the name, the same for every kind:
 
 ```text
 Connect a channel / Telegram ─────────────────────────────────────────
 
-❯ ID              my-test-bot
-  Name            My test bot
-
-  The ID stays forever. The name can be changed at any time.
+❯ Name            My test bot
 
 Actions ──────────────────────────────────────────────────────────────
   Continue
@@ -721,10 +718,7 @@ For an own program the owner ticks what it can do, and then makes the key:
 ```text
 Connect a channel / Own program ──────────────────────────────────────
 
-  ID              fern
   Name            Fern
-
-  The ID stays forever. Everything else can be changed at any time.
 
 Capabilities ─────────────────────────────────────────────────────────
   To Legion       ✓ text

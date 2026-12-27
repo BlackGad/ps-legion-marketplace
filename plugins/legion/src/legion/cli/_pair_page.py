@@ -22,8 +22,9 @@ class PairPageFlow:
         self.kind = kind
         self.color = color
 
-    def show(self, channel: str, name: str, *, replace: bool = False) -> PairPage | None:
-        page = self.client.pair(action="start", id=channel, name=name, kind=self.kind.id, replace=replace)
+    def show(self, name: str = "", *, replace: str | None = None) -> PairPage | None:
+        identity = {"name": name} if replace is None else {"replace": replace}
+        page = self.client.pair(action="start", kind=self.kind.id, **identity)
         title = Section(("Change the key / " if replace else "Connect a channel / ") + self.kind.name)
         pause = ["The channel pauses while you change the key."] if replace else []
         try:
