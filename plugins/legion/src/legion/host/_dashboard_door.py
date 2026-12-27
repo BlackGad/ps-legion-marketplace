@@ -8,11 +8,13 @@ from importlib.resources import files
 from secrets import token_hex
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
+from legion.reports._dashboard_roadmap import ROLES, project_display
 from legion.reports._dashboard_work import browser_work
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
@@ -145,5 +147,8 @@ class DashboardDoor:
             return Response(status_code=404, headers=NO_STORE)
         data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters"}})
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
-        display = {"known": reading.data.known, "work": browser_work(reading.data)}
+        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES}
+        if (details := reading.data.project) is not None:
+            project = next(project for project in reading.data.projects if project.id == details.id)
+            display["project"] = jsonable_encoder(project_display(project, details, terminal=False))
         return JSONResponse({**answer.model_dump(), "display": display}, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})

@@ -130,6 +130,7 @@ class WidgetPage:
 
     def _publish(self, book: WidgetBook) -> None:
         wanted = self._context()
+        row = self._row()
         if book.context != wanted and self.book.context == wanted:
             return
         self.book = book
@@ -142,8 +143,9 @@ class WidgetPage:
             return
         self.view = book.view(self.entry)
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            self.notice = "The item is no longer shown."
-            self.opened = False
+            if not (self.opened and row and row.detail is None and self._details() is not None):
+                self.notice = "The item is no longer shown."
+                self.opened = False
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""
@@ -177,6 +179,12 @@ class WidgetPage:
         for piece in self.view.pieces:
             if isinstance(piece, BoxGrid):
                 columns = grid_columns(piece, content, width)
+                if len(columns) == 1 and box.timeline and box in columns[0]:
+                    ids = [row.id for row in self._rows()]
+                    row = _move(ids, self.row, step)
+                    if row != self.row or step > 0:
+                        self.row = row
+                        return
                 for index, column in enumerate(columns):
                     if box in column and 0 <= index + step < len(columns):
                         choices = columns[index + step]

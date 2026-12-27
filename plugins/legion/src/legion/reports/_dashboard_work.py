@@ -11,6 +11,7 @@ from legion.console import (
 )
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
+from legion.core._strategy_models import Milestone
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
 from legion.services.dashboard._models import (
     Dashboard,
@@ -85,6 +86,7 @@ def plain_label(label: Cell) -> str:
 
 def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     display: dict[str, JsonValue] = {}
+    projects = {project.path: project for project in data.projects}
     for run in data.runs or []:
         value = state(run, data.read_at)
         labels: dict[str, JsonValue] = {
@@ -97,6 +99,9 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
         if run.ended:
             short = _short_state(run, value)
             labels.update(endLabel=short.text, endColor=short.role)
+        if run.task_key:
+            label, milestone = _task_detail(data, run.task_key, projects.get(run.project) if run.project else None)
+            labels.update(taskLabel=label.text, taskMilestone=milestone.model_dump(mode="json", by_alias=True) if milestone else None)
         display[f"run:{run.id}"] = labels
     for guardian in data.guardians:
         for chat in guardian.conversations:
@@ -112,28 +117,37 @@ def roadmap_status(data: Dashboard, project_id: str) -> str:
     return "Roadmap not available" if any(problem.about == "project" and problem.id == project_id for problem in data.problems) else "Loading…"
 
 
-def task_rows(data: Dashboard, run: DashboardRun, project: DashboardProject | None) -> list[Cell]:
-    if not run.task_key:
-        return []
-    milestone_id, _, task_id = run.task_key.partition("/")
+def _task_detail(data: Dashboard, task_key: str, project: DashboardProject | None) -> tuple[Cell, Milestone | None]:
+    milestone_id, _, task_id = task_key.partition("/")
     details = data.project if project and data.project and data.project.id == project.id else None
-    milestone = (
-        next(
-            (milestone for goal in details.roadmap.goals for milestone in goal.milestones or [] if milestone.id == milestone_id),
-            None,
-        )
-        if details
-        else None
-    )
+    milestone = next((milestone for goal in details.roadmap.goals for milestone in goal.milestones or [] if milestone.id == milestone_id), None) if details else None
     if milestone is None:
         word = roadmap_status(data, project.id) if project and (details is None or details.roadmap.problems) else "Not known"
-        return [Cell(f"Task {task_id} · {word}", role="muted")]
+        return Cell(f"Task {task_id} · {word}", role="muted"), None
     tasks = milestone.tasks or []
     position = next((index for index, task in enumerate(tasks, 1) if task.id == task_id), 0)
     label = f"task {position} of {len(tasks)}" if position else f"Task {task_id} not found"
+    return Cell(f"{milestone.title} · {label}", role="id"), milestone
+
+
+def task_rows(data: Dashboard, run: DashboardRun, project: DashboardProject | None) -> list[Cell]:
+    if not run.task_key:
+        return []
+    label, milestone = _task_detail(data, run.task_key, project)
+    if milestone is None:
+        return [label]
+    task_id = run.task_key.partition("/")[2]
     return [
-        Cell(f"{milestone.title} · {label}", role="id"),
-        *(Cell(f"{'•' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}") for task in tasks),
+        label,
+        *([Cell(milestone.description, role="muted")] if milestone.description else []),
+        *(
+            line
+            for task in milestone.tasks or []
+            for line in (
+                Cell(f"{'•' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}"),
+                *([Cell(task.description, role="muted")] if task.description else []),
+            )
+        ),
     ]
 
 

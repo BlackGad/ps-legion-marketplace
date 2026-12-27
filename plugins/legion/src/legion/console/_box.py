@@ -21,3 +21,4 @@ class Box:
     separate: bool = False
     attention: bool = False
     intro: list[Cell] = field(default_factory=list)
+    timeline: bool = False

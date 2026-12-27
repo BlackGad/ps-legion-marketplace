@@ -19,3 +19,4 @@ class BoxRow:
     context: str = ""
     compact_value: Cell | None = None
     fit_notes: bool = False
+    mark: Cell = field(default_factory=Cell)

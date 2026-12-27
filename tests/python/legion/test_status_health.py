@@ -370,7 +370,7 @@ def test_status_page_retries_an_unknown_check_and_keeps_other_sections(tmp_path:
     monkeypatch.setattr(HostClient, "health", health)
     report = StatusReport(Stores(tmp_path))
     page = StatusPage(report, lambda _: pytest.fail("a retry cannot run a repair command"), color=False)
-    output = select_issue(page, monkeypatch, details="Service check failed: fixture read interrupted")
+    output = select_issue(page, monkeypatch, details="Service check failed: fixture read interrupted", refreshed="Running")
     assert "fixture read interrupted" in output
     assert "Check again" in output
     assert "codex-a" in output
@@ -537,7 +537,7 @@ def read_status_screen(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, col
         return screen.getvalue()
 
 
-def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", columns: int = 100) -> str:
+def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", refreshed: str = "", columns: int = 100) -> str:
     with terminal(monkeypatch, None, answers, columns=columns, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
         closed = Event()
@@ -557,6 +557,8 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
                         before_action = len(screen.getvalue())
                         pipe.send_text("\r")
                 eventually(lambda: report_visible(screen.getvalue()[before_action:]), "Status refreshed", timeout=8)
+                if refreshed:
+                    eventually(lambda: refreshed in screen.getvalue()[before_action:], refreshed, timeout=8)
             finally:
                 # A page that is just opening can miss a key.
                 while not closed.is_set():

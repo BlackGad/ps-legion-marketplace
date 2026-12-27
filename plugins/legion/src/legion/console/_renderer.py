@@ -45,7 +45,11 @@ ScreenColors = Literal["truecolor", "256", "standard"]
 
 
 def _separate(piece: object, previous: object) -> bool:
-    return isinstance(piece, (Section, Facts, BoxGrid)) or (isinstance(piece, Problem) and isinstance(previous, Problem)) or (isinstance(piece, Lines) and isinstance(previous, (ListPiece, BoxGrid)))
+    return (
+        isinstance(piece, (Section, Facts, BoxGrid))
+        or (isinstance(piece, Problem) and isinstance(previous, Problem))
+        or (isinstance(piece, Lines) and not piece.compact and isinstance(previous, (ListPiece, BoxGrid)))
+    )
 
 
 def _text(value: str, style: str = "") -> Text:

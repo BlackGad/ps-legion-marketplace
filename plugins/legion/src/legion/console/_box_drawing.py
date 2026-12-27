@@ -31,6 +31,53 @@ def right_aligned(label: Text, value: Text, width: int) -> Text:
     return padded(fitted(label, room - 1), room).append(value)
 
 
+def _wrapped(cell: Cell, width: int, draw: DrawCell, console: Console) -> list[Text]:
+    text = draw(cell, width)
+    indent = min(len(text.plain) - len(text.plain.lstrip(" ")), width - 1)
+    lines = [Text(" " * indent).append(line) for line in text[indent:].wrap(console, width - indent, overflow="fold")]
+    if cell.line_limit is not None and len(lines) > cell.line_limit:
+        lines = lines[: cell.line_limit]
+        lines[-1] = fitted(lines[-1].append("…"), width)
+    return lines
+
+
+def _timeline(box: Box, width: int, selected: str, draw: DrawCell) -> list[Text]:
+    strip, names, states = Text(), Text(), Text()
+    step = width // len(box.rows)
+    for index, row in enumerate(box.rows):
+        strip.append(draw(row.mark, step)[:1])
+        if index < len(box.rows) - 1:
+            strip.append(" ").append("━" * (step - 3), "done" if row.value.role == "done" else "line").append(" ")
+        label = draw(row.label, step)
+        if row.id and selected == f"{box.id}/{row.id}":
+            label = Text().append(_style.POINTER, _style.POINTER_ROLE).append(label)
+        names.append(padded(fitted(label, step - 1), step))
+        states.append(padded(fitted(draw(row.value, step), step - 1), step))
+    return [strip, names, states]
+
+
+def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
+    if box.timeline and box.rows and inner >= max(74, 15 * len(box.rows), len(box.rows) * (max(len(row.value.text) for row in box.rows) + 1)):
+        return _timeline(box, inner, selected, draw), -1
+    lines: list[Text] = []
+    pointed = -1
+    for index, row in enumerate(box.rows):
+        if index and box.separate:
+            lines.append(Text())
+        label = draw(row.label, inner)
+        if box.timeline:
+            label = draw(row.mark, inner).append(label)
+        if box.attention:
+            label.stylize("bold")
+        if row.id and selected == f"{box.id}/{row.id}":
+            pointed = len(lines)
+        value = row.compact_value if inner < 40 and row.compact_value is not None else row.value
+        lines.append(right_aligned(label, draw(value, inner), inner))
+        for note in () if box.timeline else row.notes:
+            lines.extend([fitted(draw(note, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
+    return lines, pointed
+
+
 def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
     if width < 8:
         cells = [box.title, box.badge, *box.intro, *(cell for row in box.rows for cell in [row.label, row.value, *row.notes])]
@@ -44,7 +91,7 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
         title.stylize("hint")
     if active and selected == box.id:
         title = Text().append(_style.POINTER, _style.POINTER_ROLE).append(title)
-    badge = fitted(draw(box.badge, inner), inner // 2)
+    badge = fitted(draw(box.badge, inner), inner - 12 if box.timeline else inner // 2)
     if box.badge.role is None:
         badge.stylize("box_title")
     title = fitted(title, width - (8 + badge.cell_len if badge.plain else 5))
@@ -56,23 +103,13 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     if badge.plain:
         top.append(" ").append(badge).append(" " + _style.RULE, role)
     top.append(_style.DANGER_TOP[1], role)
-    body = [line for cell in box.intro for line in draw(cell, inner).wrap(console, inner, overflow="fold")]
+    body = [line for cell in box.intro for line in _wrapped(cell, inner, draw, console)]
     if box.intro and box.rows:
         body.append(Text())
-    pointed = -1
-    for index, row in enumerate(box.rows):
-        if index and box.separate:
-            body.append(Text())
-        label = draw(row.label, inner)
-        if box.attention:
-            label.stylize("bold")
-        if row.id and selected == f"{box.id}/{row.id}":
-            pointed = len(body)
-        value = row.compact_value if inner < 40 and row.compact_value is not None else row.value
-        body.append(right_aligned(label, draw(value, inner), inner))
-        for note in row.notes:
-            text = draw(note, inner)
-            body.extend([fitted(text, inner)] if row.fit_notes else text.wrap(console, inner, overflow="fold"))
+    rows, pointed = _rows(box, inner, selected, draw, console)
+    if pointed >= 0:
+        pointed += len(body)
+    body.extend(rows)
     lines = [top]
     for index, line in enumerate(body):
         # The pointer stands in the padding, so a row keeps its place.

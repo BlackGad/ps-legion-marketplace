@@ -19,7 +19,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 | Entry in the list | Its widgets |
 | --- | --- |
 | All work | Four counts: needs you, running, to close, open chats. Then one card for each project with work, and one for work without a project |
-| A project | Now, Inbox, the current milestone with its tasks, next milestones, backlog |
+| A project | Goal and milestone timeline above Now, Inbox, Backlog and the current milestone |
 | A Guardian | Its work by project, Inbox, its accounts |
 
 ### All work
@@ -57,52 +57,63 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 ### One project
 
 ```text
- Legion            │ shop                                                             1 letter needs you
-                   │ Open the spring shop › Payment
-  All work       6 │
-                   │ ╭─ ❯ Now ───────────────────────────────── 2 ─╮  ╭─ Payment ───────────── 1 of 3 ─╮
-  Projects         │ │ ■ Build the card form        Running 12 min │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-  shop           2 │ │   Customers cannot pay by card. This adds … │  │                                │
-  blog           2 │ │   River · ● codex-a                         │  │ 1 Prices                  done │
-  garden         1 │ │                                             │  │ 2 Card form             active │
-                   │ │ ⬡ Check the login fix     In progress 4 min │  │ 3 Receipts             planned │
-  Guardians        │ │   Confirms that the login fix can be merge… │  ╰────────────────────────────────╯
-  Stone          2 │ │   River · ● claude-a                        │
-  River          3 │ ╰─────────────────────────────────────────────╯  ╭─ Next milestones ────────── 2 ─╮
-  Moss           1 │                                                  │ Shipping               planned │
-  Fern             │ ╭─ Inbox ───────────────────────────────── 1 ─╮  │ Spring look            planned │
-                   │ │ • Letter in shop                  needs you │  ╰────────────────────────────────╯
-                   │ ╰─────────────────────────────────────────────╯
-                   │                                                  ╭─ Backlog ────────────────── 2 ─╮
-                   │                                                  │ Second language                │
-                   │                                                  │ Gift cards                     │
-                   │                                                  ╰────────────────────────────────╯
-────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓←→] Move  [Enter] Open  [Esc] Back
+ Legion            │ shop                                                        1 letter needs you
+                   │ ╭─ ❯ Goal ────────────────────────────────────────── 2 of 5 milestones done ─╮
+  All work       6 │ │ Open the spring shop                                                       │
+                   │ │ Customers order and pay online from March.                                 │
+  Projects         │ │                                                                            │
+  shop           2 │ │ ● ━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━ ○          │
+  blog           2 │ │ Catalogue       Cart            Payment         Shipping        Spring look│
+  garden         1 │ │ done            done            now · 5 of 10   next            later      │
+                   │ ╰────────────────────────────────────────────────────────────────────────────╯
+  Guardians        │
+  River          3 │ ╭─ Now ───────────────────────────────────╮  ╭─ Current milestone ─ 5 of 10 ─╮
+  Stone          2 │ │ ■ Build the card form                   │  │ Payment                       │
+                   │ ╰─────────────────────────────────────────╯  │ Customers can pay by card.    │
+                   │                                              │                               │
+                   │ ╭─ Inbox ─────────────────────────────────╮  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │ │ • Letter in shop                        │  │ 5 tasks                  done │
+                   │ ╰─────────────────────────────────────────╯  │ 6 Card form            active │
+                   │                                              │   Customers enter a card.     │
+                   │ ╭─ Backlog ─────────────────────────── 7 ─╮  │ 7 Refunds             waiting │
+                   │ │ Second language                  18 Dec │  │ 8 Receipts            planned │
+                   │ │ Gift cards                       20 Dec │  │ 9 Bank transfer       planned │
+                   │ │ Print the receipt                22 Dec │  │ 10 Test with a card   planned │
+                   │ │ 4 more                                  │  ╰───────────────────────────────╯
+                   │ ╰─────────────────────────────────────────╯
 ```
+
+```mermaid
+flowchart TD
+    Project["Project name and Inbox count"] --> Goal["Goal name, description, progress and milestones"]
+    Goal --> Now["Now"]
+    Now --> Inbox["Inbox"]
+    Inbox --> Backlog["Backlog count, first three items and more"]
+    Goal --> Current["Current milestone name, description, progress and task preview"]
+```
+
+The Goal spans the page. It shows the goal in work or the first open goal. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. The first planned milestone is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. The browser wraps the timeline. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
+
+Now, Inbox and Backlog stand on the left. The backlog preview shows the first three items in the project's order with their dates. An unreadable backlog with no known items says “Not known”. The current milestone stands on the right. It groups finished tasks into one row, then shows each active or waiting task with its description and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
 
 ### The details of a widget
 
 ```text
- Legion            │ shop                                      ┃ Goal             0 of 3 milestones done
-                   │ Open the spring shop › Payment            ┃ Open the spring shop
-  All work       6 │                                           ┃
-                   │ ╭─ Now ───────────────────────────────────┃ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Projects         │ │ ■ Build the card form        Running 12 ┃
-  shop           2 │ │   Customers cannot pay by card. This add┃ ◉  Payment                       1 of 3
-  blog           2 │ │   River · ● codex-a                     ┃ │  1 Prices                        done
-  garden         1 │ │                                         ┃ │  2 Card form                   active
-                   │ │ ⬡ Check the login fix     In progress 4 ┃ │  3 Receipts                   planned
-  Guardians        │ │   Confirms that the login fix can be mer┃ │
-  Stone          2 │ │   River · ● claude-a                    ┃ ○  Shipping                        next
-  River          3 │ ╰─────────────────────────────────────────┃ │
-  Moss           1 │                                           ┃ ○  Spring look                    later
-  Fern             │ ╭─ Inbox ─────────────────────────────────┃
-                   │ │ • Letter in shop                  needs ┃
-                   │ ╰─────────────────────────────────────────┃
-────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓] Move  [Esc] Close
+ shop                                      ┃ Milestone
+                                           ┃ Payment
+ ╭─ Goal ──────────────────────────────────┃ Customers pay by card and get a receipt
+ │ Open the spring shop                    ┃ by mail. Bank transfer comes later.
+ │ Customers order and pay online from Marc┃
+ │                                         ┃ Goal · Open the spring shop       5 of 10
+ │ ● ━━━━━━━━━━ ● ━━━━━━━━━━ ◉             ┃ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ │ Catalogue    Cart         Payment       ┃ 1 Prices                             done
+ │ done         done         now · 5 of 10 ┃ Prices with and without tax.
+ ╰─────────────────────────────────────────┃ 2 Order number                       done
+                                           ┃ Every order gets a number customers can
+ ╭─ Now ───────────────────────────────────┃ quote.
 ```
+
+The Goal panel includes descriptions, the milestones and their states, the current tasks and the other open goals. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Archived titles appear as text. Details show descriptions in full.
 
 Every widget opens its details in the same place. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
 
@@ -110,12 +121,12 @@ Every widget opens its details in the same place. The panel covers the widgets i
 
 | Key | What it does |
 | --- | --- |
-| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move to the neighbouring column when there is one |
+| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details |
 | Esc | Close the details, then go back to All work, then leave the page |
 | Page Up, Page Down | Scroll what is longer than the window |
 
-The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. If the item is no longer shown, its details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
+The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. When a task or backlog preview leaves the widget, the widget details stay open and closing them returns to its heading. When an item with its own details disappears, those details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
 
 ### Width
 
@@ -221,7 +232,7 @@ flowchart LR
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
 
-JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The ID starts with the UTC date. `done_milestones` lists archived titles for the current goal. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
+JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `done_milestones` lists archived titles for the goal in work or the first open goal. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
 ```json
 {
@@ -278,16 +289,16 @@ sequenceDiagram
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
 - The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
-- The browser receives the command's dashboard data without `project.letters`. It also receives the report's display words and colours for work. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
+- The browser receives the command's dashboard data without `project.letters`. In `display` it receives the report's work labels, roadmap steps, counts and project previews. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
 - Limits sits below the four counts in All work. It shows the age of the reading and fits as many subscriptions on each row as space allows. Each subscription uses the tool's account colour and shows the available windows with their remaining capacity. Below each bar, the brighter countdown precedes the local reset time, or the window says `not started` when its reset time is missing. The widget and panel use the Limits page wording. Paid appears on one line when a percentage or amount is known. The panel also shows the other accounts sharing the subscription and reasons for unknown limits. Without accounts the widget is hidden. The terminal dashboard and the text, HTML and JSON command output omit limits.
 - If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
-- Choose a project for Now, Inbox, current tasks, next milestones and backlog. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus. Esc again goes back to All work.
+- Choose a project for its Goal, current milestone, Now, Inbox and Backlog. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
 - The goal panel follows milestones from done to later with current tasks visible and other goals folded. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
-- An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll. The milestone widget follows the current milestone. A missing row closes its panel with an explanation. Only a missing project or Guardian returns to All work.
+- An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task or backlog preview opens its widget's panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. Only a missing project or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
 - Partial readings count the work found and flag the problem above. Empty counts for uncertain work say Not known.
 - After a reload or a refused opening code or view key, the page asks the owner to run the command again. Each request has a 15-second limit. If the service stops answering, the page marks the last view out of date and asks the owner to run the command again.
