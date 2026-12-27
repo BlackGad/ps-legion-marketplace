@@ -72,7 +72,13 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at all your work, one project or one Guardian, and open any part for the details.
 
-Use it in your browser or in the terminal. An open dashboard follows the work as it changes. In the browser you also see how much room each subscription has left and when it resets.
+Open it in your browser:
+
+```sh
+legion dashboard
+```
+
+It follows the work as it changes and also shows how much room each subscription has left and when it resets. To stay in the terminal, run `legion` and choose **Dashboard**.
 
 ### Steer from your phone
 
@@ -109,8 +115,6 @@ The installer shows its plan and asks before it changes anything. Then:
 
 On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 
-Choose **Dashboard** in `legion` or run `legion dashboard` to see who works on what and why as it changes.
-
 Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
 ### Optional: another computer as a worker
@@ -140,15 +144,14 @@ These are things you can run into. Your flow may go differently from what you ex
 
 Legion grows with the way I work. Next on the road:
 
-- **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
-- **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
-- **Work around the clock:** tasks queued for the moment a subscription's limit resets.
-- **A safer default:** members confined to the folders, tools and sites you approve.
-- **Beyond GitHub:** GitLab and Azure DevOps.
+- **Work around the clock:** tasks that start at a time you choose, or at the moment a subscription's limit resets.
+- **More channels:** Microsoft Teams and Slack next to Telegram.
+- **More tools and models:** Google's Antigravity CLI, OpenCode and models that run on your own computer.
+- **Finer limits for members:** you choose the folders and sites they may use, on top of the two modes that exist today.
 
 ## Security
 
-Choose where each member account runs. A local member has your full user rights. Its instructions ask it to stay in its checkout, and it can still access other files your login can reach. A container account uses a dedicated login in a local container. An SSH account uses the tools and permissions of its remote login. [Member placement](docs/reference.md#member-placement)
+Choose where each member account runs. You choose how local members may work. With **Full access**, a member has your full user rights. Its instructions ask it to stay in its checkout, and it can still access other files your login can reach. With **Limited**, the tool keeps it to writing in its checkout and a few folders it needs, as far as that tool and your system support it. A container account uses a dedicated login in a local container. An SSH account uses the tools and permissions of its remote login. [Member placement](docs/reference.md#member-placement)
 
 ## Learn more
 
