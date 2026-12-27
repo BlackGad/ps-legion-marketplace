@@ -98,6 +98,7 @@ def test_unsafe_cache_values_are_missing(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("ignored", ["ignored.txt\n", "ignored.txt\n.legion/\n"])
 @pytest.mark.parametrize(
     ("mode", "changed", "message", "expected"),
     [
@@ -110,14 +111,14 @@ def test_unsafe_cache_values_are_missing(tmp_path: Path) -> None:
         ("review", True, None, None),
     ],
 )
-def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes | None, expected: str | None) -> None:
+def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes | None, expected: str | None, ignored: str) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     git = _exchange_archive.git
     git(repo, "init", "--quiet", "--template=")
     git(repo, "config", "user.name", "Fixture")
     git(repo, "config", "user.email", "fixture@example.invalid")
-    (repo / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(ignored, encoding="utf-8")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "--quiet", "-m", "Initial")
     hooks = repo / ".git" / "hooks"
