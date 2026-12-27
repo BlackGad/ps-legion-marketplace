@@ -45,7 +45,7 @@ def start(request: dict, options: MemberOptions) -> dict:
     args = [session_arg, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", *limits, *directories, "--disable-mcp-server", "legion"]
     answer = {"args": args, "stdin": "none", "fallback": "stdout", "session": session}
     if writable is not None:
-        answer.update(limited=True, commits="member")
+        answer["limited"] = True
     return answer
 
 

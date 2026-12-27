@@ -238,7 +238,7 @@ supplied.
 | Headless execution | The process runs one task and exits without prompts, and the supervisor can stop it. |
 | Staged brief, role variables and attachments | They give the member its task and boundaries. |
 | Read Legion skills and repository rules | The member follows the task workflow within its scope. |
-| Work in the private checkout with the selected account | Reviews preserve the checkout; builds write and commit within scope. |
+| Work in the private checkout with the selected account | Reviews preserve the checkout. Builds change files within scope. |
 | Write the staged report | Legion collects the report from the assigned path. |
 | Exit status | Legion uses it with the stop and quota results to settle the run. |
 
@@ -654,7 +654,7 @@ if __name__ == "__main__":
   The member starts in the staged repository and reads the staged brief
   for task details and attachments.
 - [ ] **Options.** Follow [Options](tool-roles.md#options). Every member tool declares `mode` with exactly `Full access` and `Limited`, defaulting to `Full access`.
-- [ ] **Local limits.** Apply the tool's limits only when `mode` is `Limited` and `writable` is present. Return `limited: true` and say who commits. Check fresh and continued starts and try real builds on each supported system before release. [Member limits](safety.md)
+- [ ] **Local limits.** Apply the tool's limits only when `mode` is `Limited` and `writable` is present. Return `limited: true` when the limits apply. Check fresh and continued starts and try real builds on each supported system before release. [Member limits](safety.md)
 - [ ] **Report.** A real run writes the report at the given path and
   exits. Not built: turning the tool's own result envelope into the
   report after exit.

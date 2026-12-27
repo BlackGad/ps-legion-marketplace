@@ -19,7 +19,6 @@ from functools import partial
 from pathlib import Path
 from typing import (
     IO,
-    Literal,
     NotRequired,
     TypedDict,
 )
@@ -111,7 +110,6 @@ class Launch(TypedDict):
     fingerprint: list[str | None]
     resume: NotRequired[str | None]
     session: NotRequired[str]
-    commits: NotRequired[Literal["member", "legion"]]
     environment: NotRequired[dict[str, str | None]]
     commit_title: NotRequired[str]
     attachment_directory: NotRequired[str]
@@ -207,7 +205,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
         if "environment" in launch:
             header += "This is a Limited run. If a write is refused, name the path and the reason in your report. Leave that write alone and continue where you can.\n\n"
-        if launch.get("commits") == "legion" and request["mode"] == "build":
+        if "commit_title" in launch and request["mode"] == "build":
             header += "Legion makes the commit after the build stops writing. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
         cue = "Read this staged brief to the end and follow its task."
         if launch.get("resume"):
@@ -222,8 +220,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             spec_data["check"] = launch["check"]
         if "environment" in launch:
             spec_data["environment"] = launch["environment"]
-        if launch.get("commits") == "legion":
-            spec_data.update(commits="legion", commit_title=launch.get("commit_title", "Member build"))
+        if "commit_title" in launch:
+            spec_data["commit_title"] = launch["commit_title"]
         spec.write_text(json.dumps(spec_data), encoding="utf-8")
         objects = directory / INPUT_PACK
         pack_objects(target, objects)

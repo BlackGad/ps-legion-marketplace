@@ -29,6 +29,7 @@ from legion.services.dispatch import (
     _journal,
     _local_run,
     _remote_run,
+    _target_git,
 )
 from legion.services.dispatch._admit import (
     account_and_worker,
@@ -198,6 +199,8 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
     try:
         with _exchange.input_archive(home, request, launch, contained=isinstance(placement, _contained_run.ContainedRun)) as archive:
             placement.stage(home, launch["commit"], archive)
+        if isinstance(placement, _local_run.LocalRun) and "environment" in launch:
+            _target_git.configure_limited_checkout(Path(request["worktree"]), _exchange.local_run_base(home) / placement.token / "repo")
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
         if isinstance(placement, _contained_run.ContainedRun):

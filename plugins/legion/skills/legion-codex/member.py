@@ -70,7 +70,6 @@ def start(request: dict, options: MemberOptions) -> dict:
             command = [str(system / "cmd.exe"), "/d", "/c", "exit", "0"]
         answer["check"] = [*without_legion, "sandbox", "--", *command]
         answer["limited"] = True
-        answer["commits"] = "legion"
     return answer
 
 

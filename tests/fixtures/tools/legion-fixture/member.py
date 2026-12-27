@@ -20,7 +20,7 @@ def start(request: dict, options: MemberOptions) -> dict:
         args.append("--compact")
     answer = {"args": [*args, "--brief", str(folder / "brief.md")], "stdin": "none", "fallback": "stdout", **({"session": session} if session else {})}
     if options.mode == "Limited" and request["writable"] is not None:
-        answer.update(limited=True, commits="member")
+        answer["limited"] = True
     return answer
 
 

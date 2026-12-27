@@ -133,7 +133,7 @@ Names inside the run folder are fixed:
 | `brief.md` | The task |
 | `repo` | The member's own copy of the repository. The program starts here |
 | `out/report.md` | The report |
-| `out/commit.md` | The commit message from a build that asks Legion to commit |
+| `out/commit.md` | The commit message from a Limited build |
 
 `run` is written for the computer where the member works, which can be a container or a worker with another system. The script joins the names in the form of that path: a path that starts with `/` uses `/`, any other is a Windows path. It opens none of them.
 
@@ -147,9 +147,8 @@ Names inside the run folder are fixed:
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
 | `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
-| `limited` | `true` tells Legion to provide the cache and run temp environment and the Limited instructions for a local run. Defaults to `false` |
+| `limited` | `true` tells Legion to provide the cache and run temp environment, add the Limited instructions to the brief and commit build changes after the process tree stops. Defaults to `false` |
 | `minimum_version` | Optional minimum version for a Limited local start. Legion checks the selected executable using the tool's `versionBanner` |
-| `commits` | `legion` asks Legion to commit a build after its process tree is confirmed gone. Omission and `member` leave commits to the member |
 | `check` | Optional argument list for the tool's own program on a local start. It runs a harmless command with the same limits, checkout and environment, with a 30-second timeout. If it fails, its reason is reported and the member never starts |
 
 ### A window opens
