@@ -146,7 +146,8 @@ Names inside the run folder are fixed:
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
 | `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
-| `commits` | `legion` asks Legion to commit a successful build. Omission and `member` leave commits to the member |
+| `commits` | `legion` asks Legion to commit a build after its process tree is confirmed gone. Omission and `member` leave commits to the member |
+| `check` | Optional argument list for the tool's own program on a local start. It runs a harmless command with the same limits, checkout and environment, with a 30-second timeout. If it fails, its reason is reported and the member never starts |
 
 ### A window opens
 
@@ -246,11 +247,11 @@ Options belong to a tool and a role. They are the same for every account of that
 
 ```python
 class MemberOptions(BaseModel):
-    mode: Literal["full rights", "limited"] = Field("full rights", title="Mode", description="What a member may do on this computer.")
+    mode: Literal["Full rights", "Limited"] = Field("Full rights", title="Mode", description="What a member may do on this computer.")
 
 
 def start(request: dict, options: MemberOptions) -> dict:
-    rights = LIMITS if options.mode == "limited" else FULL_RIGHTS
+    rights = LIMITS if options.mode == "Limited" else FULL_RIGHTS
     ...
 ```
 
@@ -276,7 +277,7 @@ flowchart LR
 The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. Legion keeps the choices in `tool_options` in `personalisation.json`:
 
 ```json
-{"tool_options": {"member": {"quill": {"mode": "full rights"}}, "overseer": {"quill": {"compact": true}}}}
+{"tool_options": {"member": {"quill": {"mode": "Full rights"}}, "overseer": {"quill": {"compact": true}}}}
 ```
 
 Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.

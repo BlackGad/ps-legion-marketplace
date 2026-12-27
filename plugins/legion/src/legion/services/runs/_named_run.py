@@ -27,6 +27,7 @@ from legion.core._conversation_id import valid_conversation_id
 from legion.core._limit_hit import Hit
 from legion.core._line_stream import LineStream
 from legion.core._plugin import PackagedToolsError
+from legion.core._run import run_command
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import load_limits, load_output_stream, load_skill
 from legion.core._validate import load_tool_descriptor
@@ -38,6 +39,7 @@ HEARTBEAT = "heartbeat"
 STOP = "stop"
 RESULT = "result"
 PROGRESS = "progress.log"
+KEEP_CHECKOUT = "keep-checkout"
 POLL_SECONDS = 0.1
 _BEAT_SECONDS = 60
 _UNKNOWN = "unknown"
@@ -54,6 +56,7 @@ class Launch(BaseModel):
     commits: Literal["member", "legion"] = "member"
     environment: dict[str, str | None] = {}
     commit_title: str = "Member build"
+    check: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,7 @@ class MemberCommand:
     # Provider-backed accounts print no subscription limits. The zone is the member's own clock for stated times.
     eligible: bool = True
     zone: tzinfo | None = UTC
+    check: list[str] | None = None
 
 
 class RunRefusalError(Exception):
@@ -215,7 +219,7 @@ def _read_launch(root: Path) -> Launch:
     if len(data) > _LIMIT:
         raise ValueError("launch exceeds the exchange limit")
     launch = Launch.model_validate_json(data)
-    if any("\0" in argument for argument in launch.args):
+    if any("\0" in argument for argument in [*launch.args, *(launch.check or [])]):
         raise ValueError("invalid launch argument")
     if launch.session is not None and not valid_conversation_id(launch.session):
         raise ValueError("invalid launch session")
@@ -297,37 +301,37 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
         raise ValueError("result bundle exceeds the exchange limit")
 
 
-def commit_changes(root: Path, launch: Launch) -> None:
+def commit_changes(root: Path, launch: Launch) -> str | None:
     if launch.commits != "legion" or launch.mode != "build":
-        return
+        return None
     repo = root / "repo"
-    exchange.git(repo, "add", "--all", stderr=subprocess.DEVNULL)
-    if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout:
-        return
-    message = root / "out" / "commit.md"
-    has_message = _regular(root, message) and message.read_text(encoding="utf-8", errors="replace").strip()
-    words = ["-F", str(message)] if has_message else ["-m", launch.commit_title]
-    exchange.git(repo, "commit", "--quiet", "--no-gpg-sign", *words, stderr=subprocess.DEVNULL)
+    try:
+        exchange.git(repo, "add", "--all", "--", ".", ":(exclude,icase).legion", stderr=subprocess.PIPE)
+        if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout:
+            return None
+        message = root / "out" / "commit.md"
+        data = message.read_bytes() if _regular(root, message) else b""
+        has_message = b"\0" not in data and not data.startswith((b"\xff\xfe", b"\xfe\xff")) and data.decode("utf-8-sig", errors="replace").strip()
+        words = ["-F", str(message)] if has_message else ["-m", launch.commit_title]
+        exchange.git(repo, "commit", "--quiet", "--no-gpg-sign", *words, stderr=subprocess.PIPE)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        detail = error.stderr.decode("utf-8", errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+        (root / KEEP_CHECKOUT).touch(mode=0o600)
+        return f"could not commit the member's changes. Work kept at {repo}. {detail}"
+    return None
 
 
-def _finish_exit(root: Path, launch: Launch, code: int | None, *, stopped: bool, hit: Hit | None, start_failure: str | None) -> int | None:
-    if stopped:
-        return code
-    if start_failure:
-        with (root / exchange.RESULT_STDERR).open("ab") as errors:
-            errors.write(f"\n{start_failure}\n".encode())
-        return code or 1
-    if code == 0 and hit is None:
-        try:
-            commit_changes(root, launch)
-        except (OSError, ValueError, subprocess.CalledProcessError):
-            with (root / exchange.RESULT_STDERR).open("ab") as errors:
-                errors.write(b"could not commit the member's changes\n")
-            return 1
-    return code
-
-
-def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str | None = None, hit: str | None = None, admitted: str | None = None, failure: str | None = None) -> None:
+def _seal(
+    root: Path,
+    *,
+    code: int | None,
+    stopped: bool = False,
+    session: str | None = None,
+    hit: str | None = None,
+    admitted: str | None = None,
+    failure: str | None = None,
+    supervisor_error: str | None = None,
+) -> None:
     partial = root / "result.partial"
     partial.mkdir(0o700)
     if failure:
@@ -341,6 +345,8 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
             source = root / name
             if _regular(root, source):
                 (partial / name).write_bytes(_tail(source, exchange.RESULT_LIMITS[name])[1])
+    if supervisor_error:
+        (partial / exchange.RESULT_SUPERVISOR_ERROR).write_bytes(supervisor_error.encode()[:_LIMIT])
     if admitted is not None:
         try:
             _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE)
@@ -389,6 +395,27 @@ def _watch(root: Path, owned: _lifetime.OwnedProcess, out: LineStream, err: Line
     return code, (root / STOP).exists()
 
 
+def _check_member(member: MemberCommand, root: Path) -> bool:
+    if not member.check:
+        return True
+    try:
+        check = run_command(member.check[0], member.check[1:], timeout=30, env=member.env, cwd=root / "repo")
+    except (OSError, ValueError) as error:
+        reason = f"could not run the member's limits check: {error}"
+    else:
+        if check.timed_out:
+            reason = "the member's limits check timed out after 30 seconds"
+        elif check.exit_code:
+            reason = (check.error or check.output).strip() or f"the member's limits check exited with code {check.exit_code}"
+        elif (root / STOP).exists():
+            _seal(root, code=None, stopped=True)
+            return False
+        else:
+            return True
+    _seal(root, code=1, failure=reason[: _LIMIT // 4], supervisor_error=reason)
+    return False
+
+
 def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     atomic_write_bytes(root / SUPERVISOR, json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii"))
     if (root / STOP).exists():
@@ -415,10 +442,11 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     except (OSError, ValueError):
         _seal(root, code=1, failure="could not prepare the member")
         return
+    if not _check_member(member, root):
+        return
     uses_admitted_session = descriptor is not None and descriptor.member_resume is not None
     session = launch.session if uses_admitted_session else None
     hit: Hit | None = None
-    start_failure: str | None = None
 
     def on_hit(value: Hit) -> None:
         nonlocal hit
@@ -427,10 +455,9 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
 
     stdout_reader = stream_reader(on_hit if member.eligible else None) if stream_reader else None
     stderr_hit = getattr(reader, "stderr_hit", None) if member.eligible else None
-    limited_start_failure = getattr(reader, "limited_start_failure", None) if launch.commits == "legion" else None
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
-        nonlocal hit, session, start_failure
+        nonlocal hit, session
         text = line.removesuffix(b"\n").decode("utf-8", errors="replace")
         if reported_session_id and not uses_admitted_session:
             session = session or reported_session_id(text)
@@ -438,8 +465,6 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             stdout_reader.read((line,))
         if stderr and stderr_hit is not None and ((candidate := stderr_hit(text, datetime.now(UTC), member.zone, hit)) is None or candidate.terminal):
             hit = candidate
-        if stderr and limited_start_failure is not None:
-            start_failure = start_failure or limited_start_failure(text)
 
     with (
         (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,
@@ -462,5 +487,6 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         session = stdout_reader.session_id
     session = session if session and valid_conversation_id(session) else None
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
-    code = _finish_exit(root, launch, code, stopped=stopped, hit=hit, start_failure=start_failure)
-    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)
+    reason = commit_changes(root, launch)
+    code = (code or 1) if reason else code
+    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None, supervisor_error=reason)

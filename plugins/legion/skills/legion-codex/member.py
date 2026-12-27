@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal
@@ -6,12 +7,12 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 
-LEGION_SERVER = [
+LEGION_SERVER = (
     "-c",
     'mcp_servers.legion.command="legion"',
     "-c",
     'mcp_servers.legion.args=["mcp"]',
-]
+)
 
 
 class MemberOptions(BaseModel):
@@ -35,7 +36,7 @@ def start(request: dict, options: MemberOptions) -> dict:
     folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
     last = str(folder / "out" / "report.md.last.md")
     model = ["-m", request["model"]] if request["model"] else []
-    writable = request.get("writable") if options.mode == "Limited" else None
+    writable = request["writable"] if options.mode == "Limited" else None
     rights = ["--dangerously-bypass-approvals-and-sandbox"]
     if writable is not None:
         roots = json.dumps([PureWindowsPath(place).as_posix() for place in writable], ensure_ascii=False)
@@ -62,6 +63,8 @@ def start(request: dict, options: MemberOptions) -> dict:
     if request["resume"]:
         answer["session"] = request["resume"]
     if writable is not None:
+        system = PureWindowsPath(os.environ.get("SYSTEMROOT") or r"C:\Windows") / "System32"
+        answer["check"] = [*without_legion, "sandbox", "--", str(system / "cmd.exe"), "/d", "/c", "exit", "0"]
         answer["commits"] = "legion"
     return answer
 

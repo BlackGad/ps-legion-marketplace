@@ -26,7 +26,12 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand, require_session
+from legion.services.runs._named_run import (
+    KEEP_CHECKOUT,
+    Launch,
+    MemberCommand,
+    require_session,
+)
 
 
 @dataclass(frozen=True)
@@ -78,7 +83,8 @@ class LocalRun:
         self._send("result", target=archive)
 
     def discard(self) -> None:
-        self._send("discard")
+        if not (local_run_base(self.home) / self.token / KEEP_CHECKOUT).is_file():
+            self._send("discard")
 
     def progress(self) -> str:
         return self._send("progress").decode("utf-8")
@@ -125,7 +131,8 @@ def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callabl
                 environment.update({name: value for name, value in launch.environment.items() if value is not None})
             scope.enter_context(provider_file(command.provider_file))
             words = command.words(launch.args)
-            return MemberCommand(agent.tool, native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
+            check = command.words(launch.check) if launch.check else None
+            return MemberCommand(agent.tool, native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None, check=check)
 
         yield prepare
 

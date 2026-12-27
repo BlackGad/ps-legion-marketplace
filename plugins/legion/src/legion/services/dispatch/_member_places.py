@@ -1,40 +1,39 @@
-import sys
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
-from legion.core._home import resolve_directory
+from legion.core._home import resolve_directory, same_path
 
 
-def limited_environment(run: Path, home: Path, environment: Mapping[str, str]) -> dict[str, str | None]:
-    if sys.platform == "win32":
-        local = Path(environment.get("LOCALAPPDATA") or home / "AppData" / "Local")
-        npm = local / "npm-cache"
-        uv = local / "uv" / "cache"
-        nuget = local / "NuGet"
-    else:
-        cache = Path(environment.get("XDG_CACHE_HOME") or home / ".cache")
-        npm = home / ".npm"
-        uv = cache / "uv"
-        nuget = home / ".local" / "share" / "NuGet"
+def package_caches(home: Path, environment: Mapping[str, str], *, protected: list[Path]) -> dict[str, str | None]:
+    local = Path(environment.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    nuget = local / "NuGet"
     defaults = {
         "NUGET_PACKAGES": home / ".nuget" / "packages",
         "NUGET_HTTP_CACHE_PATH": nuget / "v3-cache",
         "NUGET_PLUGINS_CACHE_PATH": nuget / "plugins-cache",
-        "npm_config_cache": npm,
-        "UV_CACHE_DIR": uv,
+        "npm_config_cache": local / "npm-cache",
+        "UV_CACHE_DIR": local / "uv" / "cache",
     }
-    values: dict[str, str | None] = {"TEMP": str(run / "tmp"), "TMP": str(run / "tmp"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    values: dict[str, str | None] = dict.fromkeys(defaults)
+    try:
+        boundaries = [resolve_directory(path) for path in [home, *protected]]
+    except (OSError, RuntimeError):
+        return values
     for name, default in defaults.items():
         path = Path(environment.get(name) or default)
-        values[name] = None
+        if not path.is_absolute() or path == Path(path.anchor):
+            continue
         with suppress(OSError, RuntimeError):
+            path = resolve_directory(path)
+            if path == Path(path.anchor) or any(same_path(path, parent) for boundary in boundaries for parent in [boundary, *boundary.parents]):
+                continue
             if path.is_dir():
-                values[name] = str(resolve_directory(path))
+                values[name] = str(path)
     return values
 
 
-def writable_places(run: Path, environment: Mapping[str, str | None]) -> list[str]:
-    roots = [str(run / "repo"), str(run / "out")]
-    roots.extend(value for key, value in environment.items() if value is not None and key not in {"TMP", "DOTNET_CLI_TELEMETRY_OPTOUT"})
+def writable_places(run: Path, caches: Mapping[str, str | None]) -> list[str]:
+    roots = [str(run / "repo"), str(run / "out"), str(run / "tmp")]
+    roots.extend(value for value in caches.values() if value is not None)
     return list(dict.fromkeys(roots))

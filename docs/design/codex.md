@@ -98,10 +98,12 @@ codex <settings without Legion's server> -c sandbox_mode="workspace-write"
 | Builds with the installed .NET, node and uv, with new packages | Work, with the owner's caches open |
 | A normal .NET build at the same time | Works |
 | Writes outside, by commands and by Codex's own edits | Refused |
-| The Git folder | Closed, so Legion makes the commit |
+| Protected top-level folders | `.git`, `.agents`, `.codex` and `.aws` are closed to writes |
 | Links to files and folders | Refused. uv copies packages instead |
 | The unit tests of Legion itself | 4,558 pass, 33 fail, nearly all because they link files |
 | Codex's own MCP servers | Outside the limits, from its source |
+
+Before starting the member, Legion runs `codex` with the same `-c` settings and `sandbox -- <system cmd.exe> /d /c exit 0` to check that the limits start.
 
 A limited program sees another folder for its own data, so the caches of NuGet, npm and uv must be named in its environment.
 

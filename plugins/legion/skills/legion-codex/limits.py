@@ -160,18 +160,6 @@ def unavailable_model(stderr: bytes) -> bool:
     return UNAVAILABLE_MODEL.match(stderr.rstrip().rsplit(b"\n", 1)[-1]) is not None
 
 
-def limited_start_failure(line: str) -> str | None:
-    text = line.strip().removeprefix("ERROR: ").removeprefix("Error: ")
-    detail = text.partition(": ")[2] if text.startswith("exec-server ") else text
-    if detail.startswith(("MXC launcher:", "failed to prepare MXC sandbox:", "failed to prepare process sandbox:")) or detail in {
-        "native MXC is unavailable on this Windows build",
-        "native MXC is unavailable on this executor",
-        "sandbox runtime paths are not configured",
-    }:
-        return text
-    return None
-
-
 # The next time the clock shows this time in the emitting process's zone (None: the local zone), or that time on the stated day.
 # A clock that is missing, ambiguous or nonexistent in that zone gives no instant.
 def next_clock(hour: int, minute: int, meridiem: str, now: datetime, zone: tzinfo | None, stated_day: date | None = None) -> datetime | None:

@@ -18,7 +18,7 @@ A review starts at the requested commit. Write its findings or evidence into the
 
 ## Machine and folder safeguards
 
-Local runs use the owner's host rights. Container runs use a private checkout and a dedicated account profile that other runs on that account may share. SSH runs use the worker login's rights.
+Local runs use the owner's host rights unless the staged brief says the run is Limited. Container runs use a private checkout and a dedicated account profile that other runs on that account may share. SSH runs use the worker login's rights.
 
 - Read installed skills and plugin files in place, including those under the current account.
 - Replace external tools in tests with the repository's fakes. Point every tool configuration environment variable at a temporary home.
@@ -41,7 +41,7 @@ Every member runs in a private checkout. In Private mode members receive no `.le
 - Put essential guidance where readers already look for it and use words they understand. Create AI consumer docs only on explicit request (Documentation Stratification).
 - Before committing, search the repository's docs for each name the change adds or changes. Update every affected description of the current contract in the same change so readers can trust it. Preserve accurate wording and remove stale claims. Include affected docs even if the brief leaves them out, unless it explicitly excludes them (Documentation Stratification).
 
-Before committing, inspect `git diff --check` and the changed-file list against task scope. Check the Git identity before committing and [check the resulting commits](#check-commit-attribution) before reporting. Record exact commands and results using [report-format.md](report-format.md).
+Before committing, inspect `git diff --check` and the changed-file list against task scope. If you are making the commit, check the Git identity before committing and [check the resulting commits](#check-commit-attribution) before reporting. Record exact commands and results using [report-format.md](report-format.md).
 
 ## Check commit attribution
 

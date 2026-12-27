@@ -47,6 +47,7 @@ from legion.core._exchange_archive import (
     RESULT_REPORTS,
     RESULT_STDERR,
     RESULT_STDOUT,
+    RESULT_SUPERVISOR_ERROR,
 )
 from legion.core._run import native_command, hidden_creation_flags
 from legion.core._skill_limits import load_limits
@@ -207,7 +208,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         if launch.get("commits") == "legion":
             header += "This is a Limited run. If a write is refused, name the path and the reason in your report. Leave that write alone and continue where you can.\n\n"
             if request["mode"] == "build":
-                header += "Legion makes the commit after a successful build. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
+                header += "Legion makes the commit after the build stops writing. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
         cue = "Read this staged brief to the end and follow its task."
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
@@ -217,6 +218,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
             spec_data["session"] = launch["session"]
+        if "check" in launch:
+            spec_data["check"] = launch["check"]
         if launch.get("commits") == "legion":
             spec_data.update(commits="legion", environment=launch.get("environment", {}), commit_title=launch.get("commit_title", "Member build"))
         spec.write_text(json.dumps(spec_data), encoding="utf-8")
@@ -494,28 +497,27 @@ def _read_outcome(result: Result) -> Outcome:
         reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
     except (OSError, OverflowError, TypeError, ValueError):
         raise DispatchError("the result has invalid outcome timestamps") from None
-    return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset)
+    error = result.folder / RESULT_SUPERVISOR_ERROR
+    reason = error.read_text(encoding="utf-8", errors="replace") if error.is_file() else None
+    return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset, reason)
 
 
-def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str], limited: bool = False) -> str | None:
+def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:
     stderr = result.folder / RESULT_STDERR
     has_stderr = stderr.is_file()
     reader = load_limits(tool) if has_stderr else None
     unavailable_model = getattr(reader, "unavailable_model", None)
-    limited_start_failure = getattr(reader, "limited_start_failure", None) if limited else None
-    if has_stderr and (unavailable_model or limited_start_failure):
+    if has_stderr and unavailable_model:
         with stderr.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - _MEMBER_ERROR_BYTES))
             tail = stream.read(_MEMBER_ERROR_BYTES)
         if size > _MEMBER_ERROR_BYTES:
             tail = tail.partition(b"\n")[2]
-        if limited_start_failure and (reason := limited_start_failure(tail.decode("utf-8", errors="replace").rstrip().rsplit("\n", 1)[-1])):
-            return reason
-        if unavailable_model and unavailable_model(tail):
+        if unavailable_model(tail):
             label = f"model {model}" if model and model.isprintable() else "the selected model"
             return f"{label} is not available for {account}; pick another model"
-    if not limited and (result.folder / RESULT_REPORTS[0]).is_file():
+    if (result.folder / RESULT_REPORTS[0]).is_file():
         return None
     if has_stderr:
         for path, artifact in streams.items():
@@ -595,7 +597,7 @@ def settle(
                             publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=file_root, id=id)
                     if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
                         outcome = replace(outcome, session=None)
-                    if outcome.exit_code and not (stopped or outcome.stopped):
+                    if outcome.exit_code and not (stopped or outcome.stopped or outcome.failure_reason):
                         reason = _failure_reason(
                             result,
                             tool=request["tool"],
@@ -603,7 +605,6 @@ def settle(
                             account=request["account"],
                             log=request["log"],
                             streams=streams,
-                            limited=launch.get("commits") == "legion",
                         )
                         outcome = replace(outcome, failure_reason=reason)
                     if not record(outcome, stopped, note):
