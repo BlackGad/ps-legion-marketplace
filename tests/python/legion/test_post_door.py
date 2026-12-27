@@ -88,7 +88,7 @@ def notices() -> list[GuardianLaunch]:
 
 
 @pytest.fixture
-def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, notices: list[GuardianLaunch]) -> Iterator[FastAPI]:
+def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, notices: list[GuardianLaunch], answer_commands: bool) -> Iterator[FastAPI]:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     stores = Stores(tmp_path)
 
@@ -99,8 +99,17 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         return True
 
     post_notices = PostNotices(stores.sessions, wake, lambda _: True)
+
+    def program_ready(channel: str) -> None:
+        if not answer_commands:
+            return
+        for entry in mail.queue.ready(channel):
+            if entry.command is not None:
+                topic_id = f"fixture-{entry.topic}" if entry.command.kind == "topic_add" else None
+                mail.delivery.record(channel, entry.id, Result(status="done", topic_id=topic_id))
+
     with (
-        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
+        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, entries_ready=program_ready) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
     ):
         app.state.mail = mail

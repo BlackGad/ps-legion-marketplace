@@ -54,7 +54,10 @@ class Queue:
             self.entries.fail(db, row["id"], row["created"] + RECEIPT_SECONDS, "expired")
             return False
         if row["kind"] == "command":
-            if self.command_allowed(config, Command.model_validate_json(row["command"]), target):
+            command = Command.model_validate_json(row["command"])
+            if command.kind == "topic_delete" and config is not None and config.mode == "simple" and "topics" in config.capabilities.modes:
+                return False
+            if self.command_allowed(config, command, target):
                 return True
             self.entries.fail(db, row["id"], at, "command_unsupported")
             return False

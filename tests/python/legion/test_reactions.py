@@ -89,6 +89,29 @@ def test_an_emoji_reaches_the_program_and_a_newer_one_replaces_it(client: TestCl
     assert (filters["earlier_failed"], filters["earlier_unconfirmed"]) == (0, 0)
 
 
+@pytest.mark.parametrize(("reaction_status", "edited", "own_on_edit"), [("failed", False, False), ("done", True, False), ("done", True, True)])
+def test_a_first_sign_is_for_the_letter_version(client: TestClient, keeper: dict[str, str], reaction_status: str, edited: bool, own_on_edit: bool) -> None:
+    access = connect(client)
+    original = arrive(client, access)
+    assert react(client, keeper, original, "✅").status_code == 204
+    [own] = client.get(_ENTRIES, headers=access).json()
+    report(client, access, own["id"], reaction_status)
+    letter = original
+    if edited:
+        fields = {"id": "edit-1", "edits": "m812", "written_at": time.time(), "manifest": {"text": "Changed"}}
+        letter = client.post("/channel/letters", files={"metadata": (None, json.dumps(fields))}, headers=access).json()["letter_id"]
+    if own_on_edit:
+        assert react(client, keeper, letter, "👍").status_code == 204
+
+    assert client.post(f"{LETTERS}/{letter}/take", headers=keeper).is_success
+
+    [entry] = client.get(_ENTRIES, headers=access).json()
+    assert (entry["message"], entry["emoji"]) == ("m812", "👍" if own_on_edit else "👀")
+    if edited:
+        assert client.post(f"{LETTERS}/{original}/take", headers=keeper).is_success
+        assert client.get(_ENTRIES, headers=access).json() == [entry]
+
+
 def test_an_emoji_the_channel_does_not_know_reaches_the_guardian_as_failed(client: TestClient, keeper: dict[str, str]) -> None:
     access = connect(client)
     letter = arrive(client, access)

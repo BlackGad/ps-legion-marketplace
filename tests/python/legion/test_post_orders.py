@@ -135,6 +135,44 @@ def test_the_session_that_holds_an_open_order_is_allowed(post: PostServices, clo
     assert not orders.allowed(order, reader=_OTHER)
 
 
+@pytest.mark.parametrize("text", ["Do not merge", "ℹ️", "①", "/status"])
+def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, clock: Clock, text: str) -> None:
+    orders = Orders(post, clock)
+    config = post.channels.configuration(orders.id)
+    post.channels.update_capabilities(config.id, config.capabilities.model_copy(update={"incoming": frozenset({"text", "menu"})}))
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    edit = orders.message(edits=original.id)
+    receipt = orders.channel.bring(edit, Manifest(text=text))
+
+    assert orders.level(letter) == "information"
+    result = post.orders.check(_RIVER, letter, None)
+    assert not result.allowed
+    assert "a newer version" in (result.answer or "")
+    if text == "/status":
+        assert receipt.action == "status"
+    else:
+        assert receipt.letter_id is not None
+        assert orders.level(receipt.letter_id) == ("order" if text == "Do not merge" else "information")
+
+
+def test_an_unchanged_edit_does_not_need_room_in_the_inbox(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.waiting_per_topic = 1
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Merge it"))
+
+    assert receipt.status == "dropped"
+    assert orders.level(letter) == "order"
+
+
 def test_a_topic_of_one_repository_covers_only_that_one(post: PostServices, clock: Clock, tmp_path: Path) -> None:
     shop, blog = folder(tmp_path, "shop"), folder(tmp_path, "blog")
     orders = Orders(post, clock, repositories=frozenset({shop}))

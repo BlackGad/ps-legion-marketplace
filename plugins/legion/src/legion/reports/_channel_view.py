@@ -55,7 +55,7 @@ def topic_label(channel: ChannelOverview, topic: Topic) -> str:
 def places(channel: ChannelOverview) -> list[TopicStatus]:
     # The places of a channel as the owner sees them: the part outside the topics first.
     outside = next((topic for topic in channel.topics if topic.id is None), None)
-    outside = outside or TopicStatus(name=channel.channel.name, stopped=False, reason=None, command_waiting=False)
+    outside = outside or TopicStatus(name=channel.channel.name, stopped=False, reason=None)
     named = [topic for topic in channel.topics if topic.id is not None] if channel.channel.mode == "topics" else []
     return [outside, *named]
 

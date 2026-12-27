@@ -112,7 +112,11 @@ class TopicPost:
                 resting = [
                     SkippedTopic(**item.ref.model_dump(), reason="This topic rests in simple mode.")
                     for item in topics
-                    if item.resting and item.topic.purpose in {"talk", "follow"} and item.topic.allows(reader.guardian, repository) and item.usable(addresses, reader.guardian, repository)
+                    if item.resting
+                    and item.topic.purpose in {"talk", "follow"}
+                    and (item.text_id is None or item.text_id in message.text_ids)
+                    and item.topic.allows(reader.guardian, repository)
+                    and item.usable(addresses, reader.guardian, repository)
                 ]
             else:
                 original = held_letter(db, reader, message.reply_to)

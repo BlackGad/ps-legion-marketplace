@@ -488,7 +488,7 @@ Post stores capabilities, mode and topics and checks what the channel may carry.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
-A page sends only what the owner changed, and Post applies it to the channel or topic as it is then. So two windows keep each other's changes, and the last change of the same thing wins. A red box names every topic that goes. If more would go at the time of the yes, nothing changes and the box shows the present list.
+A page sends only what the owner changed, and Post applies it to the channel or topic as it is then. So two windows keep each other's changes, and the last change of the same thing wins. A red box names every topic that goes, including topics that rest. If more would go at the time of the yes, nothing changes and the box shows the present list.
 
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
@@ -527,7 +527,7 @@ What a channel can do is one piece of JSON:
 - The pages in `legion` show the full list, also what the channel cannot do.
 - An own program does not report what it can do. It reads what it may do with `GET /channel`, and Post refuses anything else.
 - A change counts at once. If a purpose needs what the owner takes away, that topic stops and the page says so. Taking away the mode that is on is [a switch to the other mode](#the-mode-of-a-channel).
-- Post sends a letter to the topics that can carry it and names each skipped topic with its reason. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
+- Post sends a letter to the topics that can carry it and names each skipped topic with its reason. A resting topic with its own text is named only if the news was meant for it. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
 **Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text. The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
@@ -536,7 +536,7 @@ What a channel can do is one piece of JSON:
 
 With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
-- **To simple mode** puts named topics to rest. Legion keeps their settings, channel topic IDs and letters already received. While they rest, Post sends no messages or topic commands to them and accepts no new letters from them. The part outside the topics is used for all messages.
+- **To simple mode** puts named topics to rest. Legion keeps their settings, channel topic IDs and letters already received. While they rest, Post sends no messages or topic commands to them and accepts no new letters from them. The part outside the topics is used for all messages. A topic deletion waits until topics mode returns.
 - **To topics mode** brings back the named topics and applies changes such as a removed Guardian. What was used for all messages stays for the part outside the topics. A letter from there is labelled with the channel name and “outside topics”.
 - A mode change ends the right to orders outside the topics. Putting named topics to rest also ends their rights. The page asks first when rights will end.
 - If a skill loses its current mode, the channel stops until the owner chooses a supported mode. When the owner switches off the current mode for an own program, the change selects the other mode.
@@ -706,7 +706,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 3. Ask for a typed `yes`. Anything else leaves it off. If the topic is different by then, also in its mode, pairing, capabilities or the channel's name, nothing is switched on and Post asks again. Switching off asks nothing.
 4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. It also ends when a named topic goes to rest or the part outside the topics changes mode. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
-Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them.
+Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them. When Post accepts an edit, any unfinished order from an earlier version becomes information and the order check names the newer version.
 
 **A message is an order only when it was surely written under the present right.** The right that Post finds when the message begins to arrive must still be the right when Post accepts it. Clocks differ, so for every program Post counts the stated time a minute earlier, or the time of arrival a minute earlier when that comes first. The counted time must be:
 
@@ -732,7 +732,7 @@ The owner is told on the computer when a right changes. **Built** on the page of
 
 ## Carrying messages out
 
-**Built** in Post. The service sends ready entries to skill programs. Own programs can read their ready entries and receive a signal when more are ready. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. Maintenance signals retries when they become due. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
+**Built** in Post. The service sends ready entries to skill programs. Own programs can read their ready entries and receive a signal when more are ready. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. Maintenance signals retries when they become due. The transport comes with the channel. The host waits for a ready or active mode change before starting entries for named topics in a skill channel. A channel can send any ready entry independently of the other entries.
 
 **Built** for own-program HTTP, the channel pages, menu actions and emojis.
 
@@ -796,7 +796,7 @@ A retry takes the entry off the list until its retry time. By ID, the entry and 
 
 **Built.**
 
-When a session takes a letter from a talk topic with a way back and `emojis`, Post queues 👀 to show that the Guardian has it. A repeated take adds nothing. A reaction from the Guardian replaces the sign, and an earlier reaction from the Guardian stays. Post leaves failures of its own sign out of delivery reports.
+When a session takes a letter from a talk topic with a way back and `emojis`, Post queues 👀 to show that the Guardian has it. Taking the same letter again while it is held adds nothing. The sign is for the current version. A Guardian's own reaction for that version takes precedence when it is waiting or has arrived. Post leaves failures of its own sign out of delivery reports. A retake after reactions expire can put 👀 over the Guardian’s emoji.
 
 A Guardian can put an emoji on a message instead of writing one. It comes as its own kind of entry and names the program's own message ID:
 
@@ -809,7 +809,7 @@ A Guardian can put an emoji on a message instead of writing one. It comes as its
 - A new emoji of the same Guardian on the same message replaces a waiting one.
 - The Guardian uses `react` of `inbox_write` on a letter it can read. An emoji goes back the [way a reply goes](#the-way-back), so only a letter from a talk topic can get one. A channel without `emojis` gets one sentence that tells the Guardian to write instead.
 - `done` ends the entry. A failed one counts among the failed messages of the Guardian, and the Guardian's [context](guardians.md#what-is-in-it) names the letter and the reason. Its page does not send it again.
-With `emojis` under `toLegion`, a program brings a reaction using `POST /channel/emojis`. Send `message` with the delivered message ID, and `emoji` with the new emoji or `null` to remove it. Include `topic` when the message ID alone is ambiguous. Use `null` for the part outside the topics. Post accepts reactions only on messages it still knows were sent by a Guardian. It keeps the newest emoji with that message. When the Guardian next reads or takes a letter from that topic, the letter includes the emoji and the start of the message in `owner_emojis`. The reaction counts as no letter or approval and wakes nobody.
+With `emojis` under `toLegion`, a program brings a reaction using `POST /channel/emojis`. Send `message` with the delivered message ID, and `emoji` with the new emoji or `null` to remove it. Include `topic` when the message ID alone is ambiguous. Use `null` for the part outside the topics. Post accepts reactions only on messages it still knows were sent by a Guardian. It keeps the newest emoji with that message. When the Guardian next reads or takes a letter from that topic, the letter includes the emoji and the start of the message in `owner_emojis`. The reaction counts as no letter or approval and wakes nobody. For a message sent in pieces, Post can miss an emoji before delivery ends or clear it when the owner removes an emoji from another piece.
 
 #### Commands for a channel
 
@@ -862,13 +862,13 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
 - `status`, `limits` and `inbox` are reserved words. They always mean their own action.
-- A typed command alone in a message, such as `/status`, is the same as a choice. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
+- A typed command alone in a message, such as `/status`, is the same as a choice, including when it arrives as an edit. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
 - A choice written before its item last got another command, action or text is answered as for a changed topic, also when the item changes while the message arrives. A new description changes nothing.
 - Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
 - A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
 - Status, Limits and Inbox answer with short Markdown for chat. The answer leaves out paths, commands to type and technical errors.
-- The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text unless the owner wrote a description.
+- The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
 - Legion reads the answers one after another. Those that still wait when the service stops are dropped.
 - A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
 - For a Guardian, a message counts the same as text that the owner types in that topic, not more.
@@ -980,7 +980,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 The service status includes each channel's ID, name, kind and connection state. It uses the connection words from Channels and a general failure message for provider details. When live state is unavailable, Status reads the saved channel identities and shows Unknown.
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the channel's `id`, address and key. The key is shown only in that answer. The answer includes `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `orders` and `revision`. For own programs, add and replace-key calls return the channel's `id`, address and key. The key is shown only in that answer. The answer includes `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |

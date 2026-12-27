@@ -60,10 +60,11 @@ class Capabilities(PostData):
 
 
 class MenuItem(PostData):
+    model_config = ConfigDict(extra="ignore")
+
     id: str = Field(min_length=1)  # Stays when the command changes. A program never sees it.
     command: str = Field(pattern=f"^{COMMAND_PATTERN}$")
     description: Annotated[str, AfterValidator(one_line), Field(min_length=1)]
-    custom_description: bool = Field(default=True, exclude_if=lambda value: value)
     action: MenuAction = "message"
     text: str = ""  # What the owner prepared for the action "message".
     changed_at: float = 0  # When the command, action or text last changed.
@@ -327,7 +328,6 @@ class ReadyEntry:
 class TopicStatus(Topic):
     stopped: bool
     reason: str | None
-    command_waiting: bool
     orders: bool = False  # The owner can give orders here.
     orders_at: float | None = None  # When the owner allowed it.
     revision: str = ""  # Changes with anything that the owner is shown before allowing orders.

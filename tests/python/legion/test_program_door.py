@@ -530,7 +530,7 @@ def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastA
     assert owner.get(_OWNER).json()[0]["channel"]["name"] == "bridge"
     assert save_topic(owner, "old", "Old") == 204
     [topic] = owner.get(_OWNER).json()[0]["topics"]
-    assert (topic["id"], topic["stopped"], topic["reason"], topic["command_waiting"]) == ("old", True, "Nobody reads this topic", True)
+    assert (topic["id"], topic["stopped"], topic["reason"]) == ("old", True, "Nobody reads this topic")
     [old] = owner.get("/channel/entries", headers=access).json()
     # Without the topics capability the mode follows. The channel sees no named topics until it returns.
     assert switch(owner, "modes", "topics") == 204

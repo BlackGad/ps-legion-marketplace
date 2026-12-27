@@ -39,7 +39,7 @@ type LetterNotice = Callable[[Mailbox, str, str | None], bool]  # Whether a sess
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
-_KEYCAP = re.compile(r"[0-9#*]\ufe0f?\u20e3")
+_EMOJI = re.compile(r"[0-9#*]\ufe0f?\u20e3|.\ufe0f|ℹ|[①-⒛⓪-⓿❶-➓]")
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,9 @@ class ChannelMailbox:
                 if isinstance(source, SkillSource):
                     return self._repeat(prior, content)
             else:
-                self._check_message(db, config, message, manifest, self.clock(), item, choice)
+                self._check_message(db, config, message, manifest, self.clock(), choice)
+                if message.edits is None:
+                    self._check_waiting(db, item, choice)
             return Intake(prepared, content, item, choice)
 
     def _repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
@@ -165,7 +167,7 @@ class ChannelMailbox:
             self.topics.refresh(db, addresses, channel=channel)
             item = self.topics.topic(db, channel, message.topic)
             current = MenuChoice.read(config, message, manifest)
-            self._check_message(db, config, message, manifest, at, item, current)
+            self._check_message(db, config, message, manifest, at, current)
             written = message.written_at
             if written > at:
                 written = at - CLOCK_SECONDS if config.own_program else at
@@ -180,18 +182,26 @@ class ChannelMailbox:
                 receipt = _UNREAD
             elif (starting.epoch if starting is not None else None) != epoch or moved:
                 receipt = _CHANGED
-            elif current.report is not None:
-                receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
-            elif item is None:
-                receipt = _UNREAD
             else:
-                previous = previous_version(db, channel, message.topic, item.epoch, message.edits, cutoff) if message.edits is not None else None
+                previous = previous_version(db, channel, message.topic, epoch, message.edits, cutoff) if epoch is not None and message.edits is not None else None
                 if previous is not None and previous["manifest_digest"] == pack.digest:
                     receipt = OutsideReceipt(status="dropped")
+                elif current.report is not None:
+                    receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
+                elif item is None:
+                    receipt = _UNREAD
                 else:
+                    self._check_waiting(db, item, current)
                     missing = message.answers is not None and quoted is None
                     seen_right = starting.orders_id if starting is not None else None
                     receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
+                if message.edits is not None and receipt.status == "accepted":
+                    db.execute(
+                        """UPDATE letters SET authority = 'edited', order_right = NULL
+                           WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
+                             AND (message_id = ? OR reply_to = ?) AND state <> 'done' AND letter_id IS NOT ?""",
+                        [channel, message.topic, epoch, message.edits, message.edits, receipt.letter_id],
+                    )
             # A repeated menu choice returns its receipt without starting another answer.
             saved = receipt.model_dump_json(exclude={"action", "epoch"})
             self.index.receipts.save(db, "channel", channel, message.id, content, saved)
@@ -208,7 +218,7 @@ class ChannelMailbox:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt
 
-    def _check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, item: SavedTopic | None, choice: MenuChoice) -> None:
+    def _check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, choice: MenuChoice) -> None:
         if config.own_program and message.written_at > at + CLOCK_SECONDS:
             raise PostError("The message time or topic is invalid")
         if (
@@ -223,10 +233,12 @@ class ChannelMailbox:
         recent = self.index.receipts.count_since(db, "channel", config.id, at - 60)
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
+
+    def _check_waiting(self, db: sqlite3.Connection, item: SavedTopic | None, choice: MenuChoice) -> None:
         if item is not None and choice.report is None and item.active and (item.topic.purpose != "follow" or choice.item_message):
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",
-                [config.id, item.topic.id],
+                [item.channel.id, item.topic.id],
             ).fetchone()[0]
             if waiting >= self.waiting_per_topic:
                 raise PostError("Wait for existing messages to be handled", code="backlog")
@@ -270,7 +282,7 @@ class ChannelMailbox:
         guardian = next(iter(item.topic.guardians or ()), None) if talk else None
         destination = Mailbox(guardian=guardian, repository=repository)
         self.files.publish(pack.folder, pack.id)
-        has_words = any(character.isalnum() for character in _KEYCAP.sub("", manifest.text))
+        has_words = any(character.isalnum() for character in _EMOJI.sub("", manifest.text))
         owner_word = talk and message.own_word and (has_words or any(part.voice for part in manifest.parts))
         insert_letter(
             db,

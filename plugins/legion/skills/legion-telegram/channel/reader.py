@@ -97,7 +97,8 @@ class Reader:
                     manifest["parts"] = [await self.download(item, path)]
                     paths.append({"id": manifest["parts"][0]["part_id"], "path": str(path)})
             except (KeyError, TypeError, ValueError):
-                await self.answer(message, "Legion cannot carry this kind of message.")
+                if edit is None:
+                    await self.answer(message, "Legion cannot carry this kind of message.")
                 return
             except FileUnavailableError as error:
                 await self.answer(message, str(error) or "This file is no longer available.")

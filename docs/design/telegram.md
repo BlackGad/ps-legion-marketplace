@@ -15,16 +15,16 @@ The manifest offers “Telegram” with the description “A bot of yours. You t
 - The program brings text, the largest photo, documents, audio, video, video notes, animations and voice. A caption supplies the text. Each album item arrives separately. The program saves files from the paired writer and chat before bringing the letter, using stable file IDs. It removes each staged file after the reply. A repeat may require another download.
 
 - The bot brings the paired person’s newest emoji on a Guardian message. It also brings removals. Post shows the emoji when the Guardian next reads or takes a letter from the same topic.
-- A sticker appears as text such as “Sticker: 😉”. A still sticker also brings its WebP picture. An animated or video sticker brings its emoji as text. A sticker without a usable picture or emoji gets a refusal. Location, contact and poll messages get a refusal. Stickers and emoji alone carry no approval.
+- A sticker appears as text such as “Sticker: 😉”. A still sticker also brings its WebP picture. An animated or video sticker brings its emoji as text. A sticker without a usable picture or emoji gets a refusal. Location, contact and poll messages get a refusal when first sent. Edits of unsupported messages are quiet. Stickers and emoji alone carry no approval.
 
 **Built.** The Bot token field in Options accepts a replacement for the same bot without a new code. To use another bot, connect a new channel.
 
 ## Sending
 
-- The bot sends text first as MarkdownV2. It converts ordinary Markdown bold and escapes punctuation in that text. It tries plain text once if Telegram cannot parse the formatting. Each piece fits 4,096 UTF-16 units. The program prefers a paragraph break, then a line break, then a space.
+- The bot sends text first as MarkdownV2. When a piece uses ordinary Markdown bold, the bot converts the bold and escapes unescaped punctuation outside code and links. It keeps code, links and existing escapes as written. The bot splits text at 4,096 UTF-16 units and cuts again if escaping makes a piece too long. It prefers a paragraph break, then a line break, then a space. It tries plain text once if Telegram cannot parse the formatting.
 - Each file follows separately without a caption. JPEG, PNG and WebP up to 10 MB go as photos. Ogg audio goes as a voice message. Other audio goes as a file. If Telegram refuses a photo or voice message, the bot sends it as a document. Other files go as documents. A file over 50 MB fails the entire delivery before sending, with the reason `too_large`.
 - A rate limit pauses the current piece for Telegram's requested delay. A connection failure before the first piece can retry. An uncertain delivery is `unconfirmed`. The program returns known message IDs and does not restart a partial delivery.
-- The bot asks Telegram to set one reaction. Post uses 👀 when a Guardian takes a talk letter. The Guardian can replace it. Telegram decides whether the emoji is allowed.
+- The bot asks Telegram to set one reaction. Post uses 👀 when a Guardian takes the current version of a talk letter. The Guardian's emoji for that version takes precedence. Telegram decides whether the emoji is allowed.
 
 ## Commands
 

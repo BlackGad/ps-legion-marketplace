@@ -49,18 +49,14 @@ class Topics:
     def topic_statuses(self, channel: str) -> list[TopicStatus]:
         addresses = self.addresses(channel)
         with self.index.connection() as db:
-            waiting = {
-                row["topic"] for row in db.execute("SELECT topic FROM entries WHERE channel = ? AND kind = 'command' AND json_extract(command, '$.topic') IS NOT NULL AND settled IS NULL", [channel])
-            }
             statuses = []
             for item in self.saved(db, channel=channel):
                 reason = item.stopped_reason
                 if reason is None and not item.usable(addresses):
                     reason = "The Guardian or repository is unavailable"
-                command_waiting = (item.topic.id or "") in waiting
                 orders = item.orders_id is not None
                 allowed_at = item.orders_at if orders else None
-                status = TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=command_waiting, orders=orders, orders_at=allowed_at, revision=item.revision)
+                status = TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, orders=orders, orders_at=allowed_at, revision=item.revision)
                 statuses.append(status)
             return statuses
 
@@ -141,16 +137,13 @@ class Topics:
         return self.entries.queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
 
     def remove_topic(self, channel: str, topic: str) -> str | None:
-        command = None
         with self.index.transaction() as db:
             item = self.topic(db, channel, topic)
             if item is None:
                 return None
-            if not item.resting:
-                command = self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
+            command = self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
             db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
-        if command:
-            self.entries.signal(channel)
+        self.entries.signal(channel)
         return command
 
     def way_back(self, db: sqlite3.Connection, letter: sqlite3.Row, guardian: str, addresses: Addresses) -> SavedTopic | None:

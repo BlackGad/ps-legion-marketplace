@@ -22,6 +22,7 @@ from test_channel_pages import (
     program,
 )
 
+answer_commands = test_channel_pages.answer_commands
 app = test_channel_pages.app
 channels = test_channel_pages.channels
 client = test_channel_pages.client

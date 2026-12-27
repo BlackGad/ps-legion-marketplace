@@ -617,6 +617,48 @@ def test_topic_deleted_during_add_and_another_topic_rests_in_simple_mode(tmp_pat
         assert post.channels.connect(channel_setup(paired)).id == "example-2"
 
 
+@pytest.mark.parametrize("delete_while_resting", [False, True])
+def test_a_topic_deletion_waits_through_simple_mode(tmp_path: Path, delete_while_resting: bool) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        add_channel(post, "example")
+        set_test_topic(post, "example", Topic(id="shop", name="Shop", purpose="follow"))
+        TestChannel(post, "example").establish_topics()
+        if delete_while_resting:
+            post.channels.change_channel("example", ChannelChange(mode="simple"))
+        command = post.topics.remove_topic("example", "shop")
+        if not delete_while_resting:
+            post.channels.change_channel("example", ChannelChange(mode="simple"))
+
+        assert command is not None
+        assert all(entry.id != command for entry in post.queue.ready("example"))
+        assert any(entry.id == command for entry in post.queue.pending("example"))
+        post.channels.change_channel("example", ChannelChange(mode="topics"))
+        [delete] = [entry for entry in post.queue.ready("example") if entry.topic == "shop"]
+        assert delete.id == command
+        assert delete.command == Command(kind="topic_delete", topic="shop")
+        assert delete.provider_topic == "remote-shop"
+
+
+@pytest.mark.parametrize("stale_choice", [False, True])
+def test_news_leaves_out_a_resting_topic_with_its_own_text(tmp_path: Path, stale_choice: bool) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        add_channel(post, "example")
+        set_test_topic(post, "example", Topic(id="shop", name="Shop", purpose="follow", what_to_send="Only releases"))
+        set_test_topic(post, "example", Topic(name="Outer", purpose="follow"))
+        TestChannel(post, "example").establish_topics()
+        [shop] = post.topic_post.filters(_RIVER, None).texts
+        post.channels.change_channel("example", ChannelChange(mode="simple"))
+
+        filters = post.topic_post.filters(_RIVER, None)
+        news = Message(id="news", version=filters.version, text_ids=frozenset({shop.id} if stale_choice else ()))
+        with post.topic_post.send(_RIVER, news, Manifest(text="Work")) as sent:
+            pass
+
+        assert sent.receipt is not None
+        assert sent.receipt.status == ("current" if stale_choice else "accepted")
+        assert sent.receipt.skipped == []
+
+
 def test_old_messages_stay_out_of_a_changed_topic(tmp_path: Path) -> None:
     clock = Clock()
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:

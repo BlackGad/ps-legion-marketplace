@@ -160,12 +160,18 @@ class SkillRunner:
 
     async def serve(self, pipe: ChannelPipe, lost: asyncio.Future[Exception], secrets: Mapping[str, str]) -> None:
         sending: dict[str | None, asyncio.Task[None]] = {}
+        mode_change: asyncio.Task[None] | None = None
         try:
             while True:
                 # Subscribe before reading so a write during the scan wakes us too.
                 change = self.change(self.channel)
                 entries = await self.work(partial(self.queue.ready, self.channel))
+                mode = next((entry for entry in entries if entry.command and entry.command.kind == "mode_update"), None)
+                if mode is not None and None not in sending:
+                    mode_change = sending[None] = asyncio.create_task(self.send(pipe, mode, secrets))
                 for entry in entries:
+                    if entry.topic is not None and (mode is not None or mode_change is not None):
+                        continue
                     if entry.topic not in sending:
                         sending[entry.topic] = asyncio.create_task(self.send(pipe, entry, secrets))
                 wake = asyncio.create_task(change.wait())
@@ -181,6 +187,8 @@ class SkillRunner:
                 for task in done - {wake}:
                     task.result()
                 sending = {topic: task for topic, task in sending.items() if task not in done}
+                if mode_change in done:
+                    mode_change = None
         except Exception:
             # Allow deliveries already in flight to report how far they got.
             if sending:

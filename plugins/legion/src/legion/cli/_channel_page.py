@@ -292,7 +292,7 @@ class ChannelPage:
             channel = self.client.find(channel_id)
             if channel is None:
                 return PageStep("This channel was deleted.", left=True)
-            used = [topic for topic in places(channel) if topic.purpose or topic.id is not None]
+            used = [topic for topic in channel.topics if topic.purpose or topic.id is not None]
             box = DangerBox(
                 "Delete this channel?",
                 {"Channel": Cell(channel.channel.name, role="channel")},

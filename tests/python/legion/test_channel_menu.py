@@ -102,7 +102,7 @@ def test_a_tapped_or_typed_command_is_answered_in_its_place(door: Door, tmp_path
     access = connect(owner)
     places(owner, tmp_path, access)
 
-    choices: list[tuple[str, dict[str, str]]] = [("tapped", {"menu": action}), ("typed", {"text": f" /{action} "})]
+    choices = [("tapped", {"menu": action}), ("typed", {"text": f" /{action} "}), ("edited", {"text": f"/{action}", "edits": "typed"})]
     for identifier, extra in choices:
         receipt = send(owner, access, identifier, topic=topic, **extra)
         assert receipt == {"status": "accepted", "letter_id": None, "answer": None}
@@ -257,9 +257,17 @@ def test_the_whole_menu_reaches_the_program_and_can_be_sent_again(door: Door) ->
     items = [{"name": "status", "text": "How Legion is doing"}, {"name": "review", "text": "Check the pull requests. Then close the old ones."}]
     assert (waiting["command"], waiting["items"]) == ("menu_update", items)
     assert owner.get("/channel", headers=access).json()["menu"] == items
-    # An owner description stays when the prepared text changes.
+    # A description that equals the default follows the prepared text.
     assert change_menu(owner, "review", description=items[1]["text"]) == 204
     assert change_menu(owner, "review", text="other") == 204
+    [waiting] = owner.get(_ENTRIES, headers=access).json()
+    assert waiting["items"][1]["text"] == "other"
+
+    # A different description stays when the prepared text changes.
+    assert change_menu(owner, "review", description="Review open requests") == 204
+    [waiting] = owner.get(_ENTRIES, headers=access).json()
+    items[1]["text"] = "Review open requests"
+    assert change_menu(owner, "review", text="new text") == 204
     assert owner.get(_ENTRIES, headers=access).json() == [waiting]
 
     assert owner.post(f"{_ENTRIES}/{waiting['id']}/result", headers=access, json={"status": "failed", "reason": "rejected"}).status_code == 204
@@ -435,6 +443,27 @@ def test_a_chat_gets_no_paths_commands_or_errors(door: Door, tmp_path: Path, cap
     assert limits["text"] == "Legion could not read Limits. Try again."
     assert tmp_path.name not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+def test_limits_explain_problems_and_wrap_account_names(door: Door, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner, _, _ = door
+    access = connect(owner)
+    prefix = "team_with_a_very_long_account_"
+    reports = [
+        limit_service.AccountLimits(account=prefix + "one", tool="codex", running=0, state="unknown", rows=[], reason="account login expired"),
+        limit_service.AccountLimits(account=prefix + "two", tool="codex", running=0, state="unknown", rows=[], reason="check offline"),
+    ]
+    monkeypatch.setattr(limit_service, "configured_accounts", lambda _home: [SimpleNamespace(id=report.account) for report in reports])
+    monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
+
+    send(owner, access, "limits", text="/limits")
+    [entry] = answers(owner, access)
+
+    lines = str(entry["text"]).splitlines()
+    assert max(map(len, lines)) <= 34
+    assert lines.count(f"**{prefix}**") == 2
+    assert lines[3:5] == ["**one**", "- account login expired"]
+    assert lines[7:9] == ["**two**", "- check offline"]
 
 
 def change_topic_guardian(owner: TestClient) -> None:

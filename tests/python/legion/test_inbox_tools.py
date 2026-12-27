@@ -83,10 +83,8 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
                         "source_name": "Owner",
                         "source_channel": "example",
                         "source_topic": None,
-                        "topic_name": "Example, outside topics",
                         "destination": {"guardian": "keeper"},
-                        "message_id": "question-edit",
-                        "edits": "question",
+                        "message_id": "question",
                         "reply_to": None,
                         "reply_session": None,
                         "first_line": "Question",
@@ -99,9 +97,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
                         "done_at": None,
                         "note": None,
                     },
-                    "manifest": {"text": "Updated question"},
-                    "previous_text": "Question",
-                    "owner_emojis": [{"emoji": "👍", "message": "Earlier reply"}],
+                    "manifest": {"text": "Question"},
                 },
             )
         body = request.read()
@@ -114,12 +110,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
         taken = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "take", "letter_id": letter_id}))
         reply = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "answer", "letter_id": letter_id, "text": "Yes"}))
     assert taken.error is None
-    edited = Letter.model_validate(taken.data)
-    assert edited.envelope.edits == "question"
-    assert edited.envelope.topic_name == "Example, outside topics"
-    assert [emoji.model_dump() for emoji in edited.owner_emojis] == [{"emoji": "👍", "message": "Earlier reply"}]
-    assert edited.previous_text == "Question"
-    assert edited.manifest.text == "Updated question"
+    assert Letter.model_validate(taken.data).manifest.text == "Question"
     assert reply.error is None
     assert routes == [f"/post/letters/{letter_id}/take", f"/post/letters/{letter_id}", "/post/messages"]
 

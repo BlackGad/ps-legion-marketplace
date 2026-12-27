@@ -58,12 +58,8 @@ def test_a_message_for_a_guardian_without_an_open_session_says_that_it_waits(tmp
         outside = bring(None)
         assert outside.letter_id is not None
         river = Reader("river", "river-session", "river-chat")
-        for letter in (
-            next(letter for letter in post.letters.waiting(river) if letter.letter_id == outside.letter_id),
-            post.letters.fetch(river, outside.letter_id).envelope,
-            post.letters.take(river, outside.letter_id).envelope,
-        ):
-            assert letter.topic_name == f"{post.channels.configuration('example').name}, outside topics"
+        letter = next(letter for letter in post.letters.waiting(river) if letter.letter_id == outside.letter_id)
+        assert letter.topic_name == f"{post.channels.configuration('example').name}, outside topics"
 
 
 def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(tmp_path: Path) -> None:

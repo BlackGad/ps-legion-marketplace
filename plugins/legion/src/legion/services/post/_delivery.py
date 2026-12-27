@@ -150,7 +150,7 @@ class Delivery:
                                WHERE channel = ? AND topic = ? AND settled IS NULL AND kind = 'command' AND json_extract(command, '$.kind') = 'topic_add'""",
                             [result.topic_id, channel, topic],
                         )
-                    if result.topic_id is not None and config.mode == "topics" and self.topics.topic(db, channel, topic) is None:
+                    if result.topic_id is not None and "topics" in config.capabilities.modes and self.topics.topic(db, channel, topic) is None:
                         self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), at, provider_id=result.topic_id)
                 db.executemany(
                     """INSERT INTO message_ids(channel, topic, id, entry) VALUES (?, ?, ?, ?)

@@ -50,6 +50,11 @@ state = test_post_door.state
 
 
 @pytest.fixture
+def answer_commands() -> bool:
+    return True
+
+
+@pytest.fixture
 def service(tmp_path: Path, state: ServiceState) -> Iterator[Callable[[], None]]:
     # The service runs until the test calls this.
     folder = ServiceFolder(tmp_path)
@@ -312,6 +317,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
     assert found(channels).channel.capabilities.outgoing == frozenset()
 
 
+@pytest.mark.parametrize("answer_commands", [False])
 def test_both_switches_of_the_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     access = program(add(channels, client, mode="topics", both=True))
     save_topic(tmp_path, Topic(id="shop", name="shop", purpose="follow"))

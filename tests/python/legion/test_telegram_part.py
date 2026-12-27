@@ -94,6 +94,7 @@ class Telegram(httpx.AsyncBaseTransport):
         self.polls: list[dict] = []
         self.attempts: list[dict] = []
         self.pause_download = False
+        self.delay_mode = False
         self.downloading = Event()
 
     async def wait(self, seconds: float) -> None:
@@ -160,6 +161,8 @@ class Telegram(httpx.AsyncBaseTransport):
             if not self.updates and data["timeout"]:
                 await asyncio.sleep(0.01)  # wait-ok: simulate an idle long poll
             return success(self.updates[:100])
+        if method == "setMySettings" and self.delay_mode:
+            await asyncio.sleep(0.1)  # wait-ok: simulate a slow mode change while topic commands are ready
         return self.dispatch(method, data)
 
     def dispatch(self, method: str, data: dict) -> httpx.Response:
@@ -335,6 +338,13 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             eventually(lambda: bot.enabled, "topics", timeout=5)
             talk(mail, "t")
             eventually(lambda: bot.topics, "created", timeout=5)
+            if check == "kind":
+                assert client.patch(BASE + "/fern", json={"mode": "simple"}, headers={"Prefer": "wait=2"}).is_success
+                assert not bot.enabled
+                bot.delay_mode = True
+                assert client.patch(BASE + "/fern", json={"mode": "topics"}, headers={"Prefer": "wait=2"}).is_success
+                assert bot.enabled
+                assert mail.queue.pending("fern") == []
             bot.add(6, text="hello", message_thread_id=20)
             [letter] = eventually(mail.inbox.envelopes, "letter", timeout=5)
             assert dropped_messages(mail, "fern") == 1
@@ -585,8 +595,9 @@ async def test_refusals_and_notes(bot: Telegram) -> None:
     bot.add(6, poll={})
     bot.add(7, document={"file_name": "odd"})
     bot.add(8, contact={})
+    bot.add(5, update_id=109, edit_date=124, location={"latitude": 1, "longitude": 2})
     bot.faults.extend([429] * 6)
-    await until(lambda: bot.offset == 109)
+    await until(lambda: bot.offset == 110)
     assert [call["reply_parameters"]["message_id"] for call in bot.attempts] == list(range(3, 9))
     assert bot.attempts[0]["text"] == "Legion cannot carry this kind of message."
     assert bot.attempts[1]["text"] == "This file is too big. Telegram gives a bot files up to 20 MB."
@@ -693,9 +704,27 @@ async def test_blank_pieces(opened: TelegramSession) -> None:
     assert await opened.send(message("a" * 4096 + "\n")) == Result(status="arrived", message_ids=["1"])
 
 
-async def test_bold_and_list_text(opened: TelegramSession, bot: Telegram) -> None:
-    await opened.send(message("**Legion is running**\n\n- River is ready."))
-    assert bot.sent[-1]["text"] == r"*Legion is running*" + "\n\n" + r"\- River is ready\."
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("**Legion is running**\n\n- River is ready.", "*Legion is running*\n\n" + r"\- River is ready\."),
+        ("**Limits**\n```python\ndef f(**a, **b):\n    pass\n```", "*Limits*\n```python\ndef f(**a, **b):\n    pass\n```"),
+        ("**Done.** See `shop_api`", r"*Done\.* See " + "`shop_api`"),
+        (r"**a_b** 1\.5 done\.", r"*a\_b* 1\.5 done\."),
+        ("**See** [docs](https://example.test/a_b)", "*See* [docs](https://example.test/a_b)"),
+        ("```\ndef f(**a, **b):\n    pass\n```", "```\ndef f(**a, **b):\n    pass\n```"),
+    ],
+)
+async def test_markdown_in_chat(opened: TelegramSession, bot: Telegram, text: str, expected: str) -> None:
+    await opened.send(message(text))
+    assert bot.sent[-1]["text"] == expected
+    assert bot.sent[-1]["parse_mode"] == "MarkdownV2"
+
+
+async def test_a_long_answer_keeps_its_bold_headings(opened: TelegramSession, bot: Telegram) -> None:
+    await opened.send(message(("**Account**\n" + "- row.\n" * 8 + "\n") * 65))
+    assert all(entry["parse_mode"] == "MarkdownV2" and "**" not in entry["text"] for entry in bot.sent)
+    assert sum(entry["text"].count("*Account*") for entry in bot.sent) == 65
 
 
 async def test_reaction(opened: TelegramSession, bot: Telegram) -> None:

@@ -183,6 +183,9 @@ def previous_version(db: sqlite3.Connection, channel: str, topic: str | None, ep
 
 def envelope(row: sqlite3.Row) -> Envelope:
     data = dict(row)
+    # Keep the reason for an order check while showing the older letter as information.
+    if data["authority"] == "edited":
+        data["authority"] = "information"
     data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
     if row["source_channel"] is not None:
         data["edits"] = row["reply_to"]

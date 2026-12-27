@@ -16,30 +16,41 @@ from .state import Storage
 from .upload import Upload
 
 
-_BOLD = re.compile(r"\*\*([^*\n]+)\*\*")
-_SPECIAL = re.compile(r"([_*\[\]()~`>#+\-=|{}.!\\])")
+_MARKUP = re.compile(
+    r"```[\s\S]*?```|`(?:\\.|[^`\\\n])*`"
+    r"|\[(?:\\.|[^\]\\\n])*\]\((?:\\.|[^)\\\n])*\)"
+    r"|\\.|(?:\*\*(?P<bold>(?:\\.|[^*\\\n])+)\*\*)"
+)
+_SPECIAL = re.compile(r"\\[!-~]|([_*\[\]()~`>#+\-=|{}.!\\])")
+
+
+def escape(text: str) -> str:
+    return _SPECIAL.sub(lambda match: "\\" + match[0] if match[1] else match[0], text)
 
 
 def markdown(text: str) -> str:
-    # Translate ordinary bold and escape its surrounding text for MarkdownV2.
-    parts = _BOLD.split(text)
-    if len(parts) == 1:
+    matches = list(_MARKUP.finditer(text))
+    if not any(match["bold"] is not None for match in matches):
         return text
     converted = []
-    for index, part in enumerate(parts):
-        escaped = _SPECIAL.sub(lambda match: "\\" + match[0], part)
-        converted.append(f"*{escaped}*" if index % 2 else escaped)
+    start = 0
+    for match in matches:
+        converted.append(escape(text[start : match.start()]))
+        bold = match["bold"]
+        converted.append(f"*{escape(bold)}*" if bold is not None else match[0])
+        start = match.end()
+    converted.append(escape(text[start:]))
     return "".join(converted)
 
 
-def pieces(text: str) -> Iterator[str]:
+def pieces(text: str, limit: int = 4096) -> Iterator[str]:
     start = 0
     while start < len(text):
         units = 0
         end = start
         while end < len(text):
             units += 2 if ord(text[end]) > 65535 else 1
-            if units > 4096:
+            if units > limit:
                 break
             end += 1
         if end < len(text):
@@ -104,16 +115,17 @@ class Sender:
                 return {"status": "retry"}
             fields["message_thread_id"] = thread
         for text in pieces(entry["text"]):
-            if not text.strip():
-                continue
             formatted = markdown(text)
-            try:
-                if len(formatted.encode("utf-16-le")) > 8192:
-                    raise FormattingError
-                sent = await self.client.call("sendMessage", {**fields, "text": formatted, "parse_mode": "MarkdownV2"})
-            except FormattingError:
-                sent = await self.client.call("sendMessage", {**fields, "text": text})
-            ids.append(str(int(sent["message_id"])))
+            # Each source unit can grow by at most one unit when escaped.
+            smaller = pieces(text, 2048) if len(formatted.encode("utf-16-le")) > 8192 else [text]
+            for piece in smaller:
+                if not piece.strip():
+                    continue
+                try:
+                    sent = await self.client.call("sendMessage", {**fields, "text": formatted if piece == text else markdown(piece), "parse_mode": "MarkdownV2"})
+                except FormattingError:
+                    sent = await self.client.call("sendMessage", {**fields, "text": piece})
+                ids.append(str(int(sent["message_id"])))
         for item in files:
             upload = Upload(item, paths[item["id"]])
             action = method(item)

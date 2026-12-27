@@ -19,16 +19,15 @@ from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
 
 PHONE_WIDTH = 34
-_MARKDOWN = str.maketrans({"*": "＊", "_": "＿", "`": "｀", "[": "［", "]": "］", "<": "‹", ">": "›", "~": "～", "\\": "＼"})
 
 
 def heading(text: str) -> str:
-    return f"**{text.translate(_MARKDOWN)[: PHONE_WIDTH - 4]}**"
+    return "\n".join(f"**{line}**" for line in wrap(text, width=PHONE_WIDTH - 4))
 
 
 def point(text: str) -> str:
-    # Keep line lengths small. Treat names and subjects as text in Markdown.
-    text = text.translate(_MARKDOWN)
+    if "](" in text or "://" in text:
+        return f"- {text}"
     return "\n".join(wrap(text, width=PHONE_WIDTH, initial_indent="- ", subsequent_indent="  "))
 
 
@@ -50,7 +49,7 @@ class MenuAnswers:
         report = StatusReport(self.stores).read().data
         state = {"running": "is running", "stopped": "is stopped"}.get(report.legion.service.state, "status")
         lines = [f"**Legion {state}**"]
-        groups = status_groups(report, chat=True)
+        groups = status_groups(report)
         problems = [point(f"{row.cells[0].text or row.id} · {row.cells[-1].text}") for group in groups for row in group.rows if row.issue]
         if problems:
             lines.extend(["", "**Problems**", *problems])
@@ -74,12 +73,12 @@ class MenuAnswers:
             lines.extend(["", heading(account.name)])
             if account.blocked:
                 lines.append(point(account.blocked.out + account.blocked.until.rstrip(" ·")))
-            if account.status:
-                lines.append(point(account.status))
+            if detail := account.reason or account.status:
+                lines.append(point(detail))
             if account.mates:
                 lines.append(point(f"Shared with {', '.join(account.mates)}"))
             for window in [*account.windows, *([account.paid] if account.paid else [])]:
-                if window.text.strip() in {"", "-"}:
+                if window.text.strip().lower() in {"", "-", "unknown"}:
                     continue
                 reset = f" · {window.reset}" if window.reset else ""
                 lines.append(point(f"{window.label} · {window.text}{reset}"))

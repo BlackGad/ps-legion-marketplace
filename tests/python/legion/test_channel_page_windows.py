@@ -20,6 +20,7 @@ from test_channel_pages import (
     UP,
     Screen,
     add,
+    answer_commands,
     app,
     channels,
     client,
@@ -33,7 +34,7 @@ from test_channel_pages import (
     store,
 )
 
-__all__ = ["app", "channels", "client", "notices", "service", "state", "store"]
+__all__ = ["answer_commands", "app", "channels", "client", "notices", "service", "state", "store"]
 
 _FILTERED = {"purpose": "follow", "guardians": frozenset({"stone"}), "what_to_send": "only releases"}
 # Name, all messages, then the settings of the channel.
@@ -172,13 +173,18 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
     assert {"files", "emojis"} <= config(store).capabilities.outgoing
 
 
-def test_delete_names_all_topics_even_when_another_window_adds_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
+@pytest.mark.parametrize("resting", [False, True])
+def test_delete_names_all_topics_even_when_another_window_adds_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices, resting: bool
+) -> None:
     add(channels, client, mode="topics", both=True)
     set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
 
     def act(screen: Screen) -> None:
         screen.step(ENTER + UP * 2 + ENTER, "Delete this channel?")
         set_test_topic(store, "fern", Topic(id="late", name="added-later", purpose="follow"))
+        if resting:
+            store.channels.change_channel("fern", ChannelChange(mode="simple"))
         screen.step("yes" + ENTER, "added-later")
         screen.see("Another window added to what this ends.")
         assert set(topics(store)) == {"shop", "late"}
@@ -330,6 +336,7 @@ def test_the_folder_field_comes_back_filled(monkeypatch: pytest.MonkeyPatch, tmp
     assert topics(store)[None].repositories == frozenset({blog.resolve()})
 
 
+@pytest.mark.parametrize("answer_commands", [False])
 def test_the_mode_row_and_failed_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
     key = add(channels, client, mode="topics")
     set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))

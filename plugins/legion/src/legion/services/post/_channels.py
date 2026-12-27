@@ -131,7 +131,8 @@ class Channels:
             if channel.mode == "simple":
                 db.execute(
                     """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
-                       WHERE channel = ? AND topic != '' AND settled IS NULL AND kind = 'command'""",
+                       WHERE channel = ? AND settled IS NULL AND kind = 'command'
+                         AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
                     [at, channel.id],
                 )
         if previous.mode != channel.mode and len(caps.modes) == 2:
