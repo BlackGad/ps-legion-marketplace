@@ -15,6 +15,8 @@ from legion.console._page import Page
 from legion.core._text import safe_text
 from legion.services.post.letters import PostError
 
+CHANNEL_REFRESH = 2.0  # Seconds between two readings of an open channel page.
+
 
 @dataclass(frozen=True)
 class PageStep:

@@ -6,9 +6,10 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
-from threading import Event
-from typing import cast
+from threading import Event, RLock
+from typing import Any, cast
 
+import httpx
 import pytest
 import test_post_door
 from cli_runner import terminal
@@ -64,12 +65,32 @@ def service(tmp_path: Path, state: ServiceState) -> Iterator[Callable[[], None]]
         yield held.close
 
 
+class PageClient(TestClient):
+    # An open page reads from its own thread, and the test client serves one thread at a time.
+
+    def __init__(self, app: FastAPI) -> None:
+        super().__init__(app)
+        self.lock = RLock()
+        self.left = False
+
+    def request(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        with self.lock:
+            if self.left:
+                raise RuntimeError("The client has been closed.")
+            return super().request(*args, **kwargs)
+
+    def __exit__(self, *args: object) -> None:
+        with self.lock:
+            self.left = True
+            super().__exit__(*args)
+
+
 @pytest.fixture
 def channels(tmp_path: Path, client: TestClient, service: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> ChannelClient:
     # The owner's calls, with the service running.
     del service  # asked for only to be running
     # The pages open their own connection to the same service.
-    monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(client.app))
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: PageClient(cast(FastAPI, client.app)))
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Review work"]), "# Stone")
     return ChannelClient(PostClient(client, tmp_path))
 

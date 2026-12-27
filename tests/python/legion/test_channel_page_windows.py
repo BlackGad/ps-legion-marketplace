@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from legion.host._program_data import NewProgram
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post.channels import Channel, ChannelChange, Topic
+from legion.services.post.channels import Capabilities, Channel, ChannelChange, Pick, Topic, TopicChange
 from legion.services.post.letters import PostError, PostServices
 from post_fixtures import mailbox, set_test_topic
 from test_channel_pages import (
@@ -356,3 +357,23 @@ def test_the_mode_row_and_failed_changes(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert re.search(r"Mode\b", output) is None
     [retry] = client.get("/channel/entries", headers=program(key)).json()
     assert retry["id"] != command["id"]
+
+
+def test_open_channel_pages_show_changes_by_themselves(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
+
+    def act(screen: Screen) -> None:
+        screen.see("Connect a channel")
+        key = channels.add(NewProgram(name="Fern", mode="simple", capabilities=capabilities)).key.get_secret_value()
+        screen.see("Waiting for the program")
+        screen.step(UP * 2 + ENTER, "Connection")
+        assert client.get("/channel", headers=program(key)).status_code == 200
+        screen.see("Connected")
+        channels.change_topic("fern", None, TopicChange(purpose="talk", guardians=Pick(action="only", value="stone")))
+        screen.see("Stone")
+        channels.remove("fern", frozenset({None}))
+        screen.see("This channel was deleted.")
+        screen.step(ESC, "No channels are connected yet.")
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, act)

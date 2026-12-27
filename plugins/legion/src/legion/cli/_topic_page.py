@@ -19,6 +19,7 @@ from legion.reports._channel_view import (
 )
 from legion.reports._inbox_view import guardian_names
 from legion.cli._page_helpers import (
+    CHANNEL_REFRESH,
     PageStep,
     attempt,
     choose_option,
@@ -67,25 +68,31 @@ class TopicPage:
         selected = message = ""
         orders = False
         while True:
-            channel = self.client.find(channel_id)
-            if channel is None:
-                return "This channel was deleted."
-            topic = self._place(channel, topic_id)
-            if topic is None:
-                return "This topic was deleted."
-            if orders and not topic.orders and not message:
+            topic = self._find(channel_id, topic_id)
+            allowed = topic is not None and topic.orders
+            if orders and not allowed and not message:
                 message = "Orders are off."
-            orders = topic.orders
-            title = [Cell(channel.channel.name, role="channel"), Cell(" / "), Cell(topic_label(channel, topic))]
-            groups = self._groups(channel, topic)
-            page = Page(View([Section(Cell(parts=title))], note=message), groups, color=self.color)
-            action = page.choose(first=False, selected=selected)
+            orders = allowed
+            page = self._page(channel_id, topic_id, message)
+            if not page.groups:
+                return str(page.view.note)
+            action = page.choose(first=False, selected=selected, reload=partial(self._page, channel_id, topic_id, message), every=CHANNEL_REFRESH)
             if action is None:
                 return ""
             step = action() or PageStep()
             if step.left:
                 return step.message
-            selected, message = step.selected or row_of(groups, action), step.message
+            selected, message = step.selected or row_of(page.groups, action), step.message
+
+    def _page(self, channel_id: str, topic_id: str | None, message: str) -> Page[PageStep]:
+        channel = self.client.find(channel_id)
+        if channel is None:
+            return Page(View([Section("Channel")], note="This channel was deleted."), color=self.color)
+        topic = self._place(channel, topic_id)
+        if topic is None:
+            return Page(View([Section(channel.channel.name)], note="This topic was deleted."), color=self.color)
+        title = [Cell(channel.channel.name, role="channel"), Cell(" / "), Cell(topic_label(channel, topic))]
+        return Page(View([Section(Cell(parts=title))], note=message), self._groups(channel, topic), color=self.color)
 
     @staticmethod
     def _place(channel: ChannelOverview, topic_id: str | None) -> TopicStatus | None:

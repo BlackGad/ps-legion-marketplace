@@ -541,7 +541,7 @@ Menu ─────────────────────────
 
 Connection ───────────────────────────────────────────────────────────
 
-  Key             works  checked 2 min ago
+  State           Connected
   Messages        none failed
   Mode            topics
 

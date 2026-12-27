@@ -72,6 +72,8 @@ class Page[T]:
         previews: Mapping[str, Cell] | None = None,
         load_previews: Callable[[Callable[[], None]], None] | None = None,
         reload: Callable[[], Page[T]] | None = None,
+        # Read again after this many seconds. Without it, the owner asks for a refresh.
+        every: float | None = None,
         scroll_view: bool = False,
         back: str = "",
     ) -> Callable[[], T | None] | None:
@@ -80,7 +82,7 @@ class Page[T]:
             return None
 
         first_read = not self.groups
-        manual = reload is not None
+        manual = reload is not None and every is None
 
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
@@ -91,10 +93,10 @@ class Page[T]:
             self.view, self.groups = updated.view, updated.groups
             previous_order = order
             update_rows()
-            at = self._updated_choice(at, previous_order, order, first_read)
+            at = self._updated_choice(at, previous_order, order, first_read, len(closing))
             first_read = False
 
-        reading = PageReload(reload, publish, None, initial=first_read)
+        reading = PageReload(reload, publish, every, initial=first_read)
         refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), reading.request, enter="Refresh")
         closing = [refresh_action, back_action] if manual else [back_action]
         closing_group = ActionGroup(closing, rule=True, separate_rows=True)
@@ -192,9 +194,9 @@ class Page[T]:
         return View([Lines([Cell(parts=cells)])] if cells else [])
 
     @staticmethod
-    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool) -> str:
+    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, closing: int) -> str:
         # Refresh has its own place, outside the ordered issue choices.
-        choices = [*new_order[:-2], ""]
+        choices = [*new_order[:-closing], ""]
         # Nobody chose Back while it was the only row.
         if at == "" and first_read:
             return choices[0]

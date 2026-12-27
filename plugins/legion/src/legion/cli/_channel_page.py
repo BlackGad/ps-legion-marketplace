@@ -22,6 +22,7 @@ from legion.reports._inbox_view import guardian_names
 from legion.cli._key_page import KeyPage
 from legion.cli._menu_item_page import MenuItemPage
 from legion.cli._page_helpers import (
+    CHANNEL_REFRESH,
     PageStep,
     choose_option,
     read_name,
@@ -41,6 +42,7 @@ from legion.console._page import Page, confirm_danger
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import (
+    CHANNEL_STATES,
     CapabilitySwitch,
     ChannelChange,
     ChannelEnds,
@@ -51,8 +53,6 @@ from legion.services.post.channels import (
     TopicStatus,
 )
 from legion.services.post.letters import PostError
-
-_KEY_STATES = {"connected": "works", "waiting": "waiting for the program", "expired": "expired, change the key", "off": "no key"}
 
 
 class ChannelPage:
@@ -70,19 +70,23 @@ class ChannelPage:
         # Return what the page before should say.
         selected = message = ""
         while True:
-            channel = self.client.find(channel_id)
-            if channel is None:
-                return "This channel was deleted."
-            title = [Cell(channel.channel.name, role="channel"), Cell(f" · {channel.provider}", role="muted")]
-            groups = self._groups(channel)
-            page = Page(View([Section(Cell(parts=title))], note=message), groups, color=self.color)
-            action = page.choose(first=False, selected=selected)
+            page = self._page(channel_id, message)
+            if not page.groups:
+                return str(page.view.note)
+            action = page.choose(first=False, selected=selected, reload=partial(self._page, channel_id, message), every=CHANNEL_REFRESH)
             if action is None:
                 return ""
             step = action() or PageStep()
             if step.left:
                 return step.message
-            selected, message = step.selected or row_of(groups, action), step.message
+            selected, message = step.selected or row_of(page.groups, action), step.message
+
+    def _page(self, channel_id: str, message: str) -> Page[PageStep]:
+        channel = self.client.find(channel_id)
+        if channel is None:
+            return Page(View([Section("Channel")], note="This channel was deleted."), color=self.color)
+        title = [Cell(channel.channel.name, role="channel"), Cell(f" · {channel.provider}", role="muted")]
+        return Page(View([Section(Cell(parts=title))], note=message), self._groups(channel), color=self.color)
 
     def _groups(self, channel: ChannelOverview) -> list[ActionGroup[PageStep]]:
         config = channel.channel
@@ -137,15 +141,14 @@ class ChannelPage:
         return ActionGroup(rows, "Menu")
 
     def _connection(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
-        state = channel.state
-        key = Cell(channel.detail or _KEY_STATES[state], role="done" if state == "connected" else "low")
+        state = Cell(channel.detail or CHANNEL_STATES[channel.state], role="done" if channel.state == "connected" else "low")
         counts = []
         if failed := len(failed_messages(channel)):
             counts.append(f"{failed} failed")
         if channel.unconfirmed:
             counts.append(f"{len(channel.unconfirmed)} may have arrived")
         messages = Cell(" · ".join(counts), role="low") if counts else Cell("none failed")
-        rows = [Action("key", field("Key"), None, [key]), Action("messages", field("Messages"), None, [messages])]
+        rows = [Action("state", field("State"), None, [state]), Action("messages", field("Messages"), None, [messages])]
         if len(channel.channel.capabilities.modes) == 2 or channel.channel.mode not in channel.channel.capabilities.modes:
             mode = [Cell(channel.channel.mode)]
             if note := command_note(channel, "mode_update"):
