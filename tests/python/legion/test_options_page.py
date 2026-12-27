@@ -120,9 +120,15 @@ def options(owner: PostClient, *, color: bool = False) -> OptionsPage:
     return OptionsPage(owner.home, tools, FinishedLettersOption(owner.home, owner, color=color), color=color)
 
 
+def letters_options(owner: PostClient) -> OptionsPage:
+    page = options(owner)
+    page.selected = page.finished_letters.id
+    return page
+
+
 def change(monkeypatch: pytest.MonkeyPatch, owner: PostClient, keys: str) -> str:
     with terminal(monkeypatch, "\r" + keys + ESC, rows=30) as screen:
-        options(owner).show()
+        letters_options(owner).show()
     return screen.getvalue()
 
 
@@ -618,7 +624,7 @@ def test_a_number_saved_by_another_window_is_what_the_entry_is_compared_with(mon
 
         checking = driver.submit(walk)
         with suppress(KeyboardInterrupt):
-            options(owner).show()
+            letters_options(owner).show()
         checking.result()
     assert "1 letter, 4 B" in screen.getvalue()
     assert saved_days(owner.home) == 30
@@ -636,7 +642,7 @@ def test_the_hint_fits_a_narrow_window_and_escape_leaves_the_question(monkeypatc
     choose_days(owner.home, 3)
     finished(app.state.mail, clock, "one", days_ago=2)
     with terminal(monkeypatch, "\r" + BACKSPACE + "1\r" + ESC + ESC, columns=30, rows=30) as screen:
-        options(owner).show()
+        letters_options(owner).show()
     assert "How long Inbox keeps them." in screen.getvalue()
     assert saved_days(owner.home) == 3
 

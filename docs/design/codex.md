@@ -59,7 +59,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 | Legion needs | Codex's way |
 | --- | --- |
 | The task | Standard input |
-| No questions | `--dangerously-bypass-approvals-and-sandbox` |
+| No questions | `--dangerously-bypass-approvals-and-sandbox` in Full access, `approval_policy="never"` in Limited |
 | No Legion tools | Settings on the command line switch Legion's server off |
 | Something to read when the member wrote no report | `-o` writes the last answer to a file, and Legion keeps it beside the missing report |
 | The session ID | Read from the output |
@@ -80,17 +80,17 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Built.** Both roles have empty options. A member works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
+**Built.** Member Mode can be Full access or Limited on Windows. Full access is the default. A window uses the owner's own `config.toml`.
 
 ## Limits
 
-**Not built.** The choice [Limited](safety.md) for members, first on Windows.
+**Built.** The choice [Limited](safety.md) for local members on Windows. It applies to new and continued sessions.
 
 ```text
-codex <settings without Legion's server> exec -c sandbox_mode="workspace-write"
+codex <settings without Legion's server> -c sandbox_mode="workspace-write"
       -c approval_policy="never" -c windows.sandbox="mxc"
       -c sandbox_workspace_write.network_access=true
-      -c sandbox_workspace_write.writable_roots=[<places>] ...
+      -c sandbox_workspace_write.writable_roots=[<places>] exec [resume] ...
 ```
 
 | Seen in a trial on Windows 11 | |
@@ -98,10 +98,12 @@ codex <settings without Legion's server> exec -c sandbox_mode="workspace-write"
 | Builds with the installed .NET, node and uv, with new packages | Work, with the owner's caches open |
 | A normal .NET build at the same time | Works |
 | Writes outside, by commands and by Codex's own edits | Refused |
-| The Git folder | Closed, so Legion makes the commit |
+| Protected top-level folders | `.git`, `.agents`, `.codex` and `.aws` are closed to writes |
 | Links to files and folders | Refused. uv copies packages instead |
 | The unit tests of Legion itself | 4,558 pass, 33 fail, nearly all because they link files |
 | Codex's own MCP servers | Outside the limits, from its source |
+
+Before starting the member, Legion runs `codex` with the same `-c` settings and `sandbox -- <system cmd.exe> /d /c exit 0` to check that the limits start.
 
 A limited program sees another folder for its own data, so the caches of NuGet, npm and uv must be named in its environment.
 

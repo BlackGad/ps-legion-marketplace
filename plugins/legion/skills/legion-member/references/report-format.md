@@ -23,7 +23,7 @@ Write this report to the destination in the staged brief, even when stopping for
 
 ## Commits
 
-- `<hash>` — `<subject>`; or "None — stopped before commit".
+- `<hash>` — `<subject>` for a commit you made. If the brief assigns the commit to Legion, write "Legion makes the commit". Otherwise explain why there was no commit.
 
 ## Open questions
 

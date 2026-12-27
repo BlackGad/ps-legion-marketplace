@@ -56,7 +56,6 @@ from legion.core._runtime_grants import ContainerEnvironmentError, canonical_gra
 from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
-    ToolDescriptor,
     resolve_worker,
 )
 from legion.core._skill_limits import load_limits
@@ -1226,9 +1225,11 @@ def test_fixture_plans_use_saved_role_options(
     write_settings(tmp_path, sample)
     test_tools_index.edit_json(settings_path(tmp_path), "tool_options", {"member": {sample.tool: member}, "overseer": {sample.tool: overseer}})
     if keys:
+        tool = _validate.load_tool_descriptor(sample.tool)
+        assert tool is not None
         with terminal(monkeypatch, keys, rows=40):
             letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
-            OptionsPage(tmp_path, _validate.load_descriptors(ToolDescriptor, "tool.json"), letters, color=False).show()
+            OptionsPage(tmp_path, [tool], letters, color=False).show()
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, sample)

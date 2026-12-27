@@ -10,13 +10,15 @@ If a tool refuses to read a file in the run folder, report the refused path and 
 
 The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Ask the overseer for the exact history extract you need through the report.
 
-For a changed build, commit on the checkout's current branch, `legion-result`. Never create or switch branches. Legion applies that branch after the build's writers stop; any other local branch with new commits arrives in the overseer's repository as a kept ref. Legion refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component.
+When the staged brief leaves committing to you, commit a changed build on the checkout's current branch, `legion-result`. Never create or switch branches. Legion applies that branch after the build's writers stop; any other local branch with new commits arrives in the overseer's repository as a kept ref. Legion refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component.
+
+When the staged brief says Legion makes the commit, leave the Git index and history alone. Write the commit message to `../out/commit.md` for a changed build. If the limits refuse a write, leave it alone, name the path and the reason in the report and continue where you can.
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
 ## Machine and folder safeguards
 
-Local runs use the owner's host rights. Container runs use a private checkout and a dedicated account profile that other runs on that account may share. SSH runs use the worker login's rights.
+Local runs use the owner's host rights unless the staged brief says the run is Limited. Container runs use a private checkout and a dedicated account profile that other runs on that account may share. SSH runs use the worker login's rights.
 
 - Read installed skills and plugin files in place, including those under the current account.
 - Replace external tools in tests with the repository's fakes. Point every tool configuration environment variable at a temporary home.
@@ -39,7 +41,7 @@ Every member runs in a private checkout. In Private mode members receive no `.le
 - Put essential guidance where readers already look for it and use words they understand. Create AI consumer docs only on explicit request (Documentation Stratification).
 - Before committing, search the repository's docs for each name the change adds or changes. Update every affected description of the current contract in the same change so readers can trust it. Preserve accurate wording and remove stale claims. Include affected docs even if the brief leaves them out, unless it explicitly excludes them (Documentation Stratification).
 
-Before committing, inspect `git diff --check` and the changed-file list against task scope. Check the Git identity before committing and [check the resulting commits](#check-commit-attribution) before reporting. Record exact commands and results using [report-format.md](report-format.md).
+Before committing, inspect `git diff --check` and the changed-file list against task scope. If you are making the commit, check the Git identity before committing and [check the resulting commits](#check-commit-attribution) before reporting. Record exact commands and results using [report-format.md](report-format.md).
 
 ## Check commit attribution
 
