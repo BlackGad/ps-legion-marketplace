@@ -94,14 +94,14 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 
 ## Limits
 
-**Built.** The mode [Limited](safety.md) for local members, including on resume. Legion passes `--add-dir` for the writable places and `--settings` with `permissions.blockWritesOutsideWorkingDirectories` and Git edit deny rules. On Windows, seen in a trial:
+**Built.** The mode [Limited](safety.md) for local members, including on resume, requires Claude Code 2.1.314 or later. Legion passes `--add-dir` for the writable places and `--settings` with `permissions.blockWritesOutsideWorkingDirectories` and Git edit deny rules. On Windows, seen in a trial:
 
 | | |
 | --- | --- |
 | Claude Code's own file edits outside the member's places, and in the Git folder | Refused |
 | Shell commands | Keep full access |
 
-On macOS and Linux the settings enable the shell sandbox and require it to start. They allow local binding, allow shell commands inside the sandbox automatically, and disable unsandboxed commands. Git config and hooks are protected. The member makes its own commit on every system. **Not tried:** macOS and Linux.
+On macOS and Linux the settings enable the shell sandbox and require it to start. They allow local binding, allow shell commands inside the sandbox automatically, and disable unsandboxed commands. Git config and hooks are protected. The owner's `excludedCommands` run outside the sandbox, and writes to `.claude` settings, `.mcp.json`, `.vscode` and `.idea` can also be refused. The member makes its own commit on every system. **Not tried:** macOS and Linux.
 
 ## In the desktop app
 

@@ -23,8 +23,9 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
     windows = not run.startswith("/")
     folder = PureWindowsPath(run) if windows else PurePosixPath(run)
     roots = [str(folder / name) for name in ["repo", "out", "tmp"]]
+    readable = [str(folder.parent / "uv python")]
     answer = code["start"](
-        {"run": run, "model": "some-model", "resume": resume, "writable": roots if placement == "local" else None},
+        {"run": run, "model": "some-model", "resume": resume, "writable": roots if placement == "local" else None, "readable": readable if placement == "local" else None},
         code["MemberOptions"](mode=mode),
     )
     args = answer["args"]
@@ -38,7 +39,7 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
         assert args[4].startswith("This reopened session") == (resume is not None)
         assert args[5:8] == ["-s", "--allow-all-tools", "--deny-tool=shell(git push)"]
         assert args[-2:] == ["--disable-mcp-server", "legion"]
-        assert args[8:-2] == (["--sandbox", "--no-ask-user"] if limited else []) + [f"--add-dir={path}" for path in [run, *(roots if limited else [])]]
+        assert args[8:-2] == (["--sandbox", "--no-ask-user"] if limited else []) + [f"--add-dir={path}" for path in [run, *([*roots, *readable] if limited else [])]]
         assert answer.get("commits") == ("member" if limited else None)
         assert "check" not in answer
         return
@@ -66,6 +67,7 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
             rest = rest[8:]
         assert rest == ["--output-format", "stream-json", "--verbose", *(["--resume", resume] if resume else [])]
         assert answer.get("commits") == ("member" if limited else None)
+        assert answer.get("minimum_version") == ("2.1.314" if limited else None)
         assert "check" not in answer
         return
     prefix = ["-c", 'mcp_servers.legion.command="legion"', "-c", 'mcp_servers.legion.args=["mcp"]', "-c", "mcp_servers.legion.enabled=false"]
@@ -121,30 +123,33 @@ def test_wrong_member_mode_is_a_settings_error(field: str, value: object) -> Non
         PersonalisationSettings.model_validate(data)
 
 
-@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
-def test_places_include_existing_caches_and_match_the_environment(tmp_path: Path, platform: str) -> None:
+@pytest.mark.parametrize(("platform", "xdg"), [("win32", True), ("linux", True), ("darwin", False)])
+def test_places_include_existing_caches_and_match_the_environment(tmp_path: Path, platform: str, xdg: bool) -> None:
     home = tmp_path / "owner"
     run = tmp_path / "run"
     local = tmp_path / "local data"
     custom = tmp_path / "custom uv"
     packages = home / ".nuget" / "packages"
-    nuget = (local if platform == "win32" else home / ".local/share") / "NuGet"
-    http = nuget / "v3-cache"
-    plugins = nuget / "plugins-cache"
+    data = local if xdg else home / ".local/share"
+    nuget = data / "NuGet"
+    http = nuget / ("v3-cache" if platform == "win32" else "http-cache")
+    plugins = nuget / ("plugins-cache" if platform == "win32" else "plugin-cache")
     npm = local / "npm-cache" if platform == "win32" else home / ".npm"
     uv = local / "uv/cache" if platform == "win32" else local / "uv"
-    python = local / "uv/python"
+    python = data / "uv/python"
     for path in [packages, http, plugins, custom, npm, uv, python]:
         path.mkdir(parents=True)
-    environment = {"LOCALAPPDATA": str(local), "APPDATA": str(local), "XDG_CACHE_HOME": str(local), "XDG_DATA_HOME": str(local)}
-    caches = package_caches(home, {**environment, "UV_CACHE_DIR": str(custom), "UV_PYTHON_INSTALL_DIR": str(custom), "npm_config_cache": str(local / "missing")}, protected=[run], platform=platform)
+    environment = {"LOCALAPPDATA": str(local), "APPDATA": str(local), "XDG_CACHE_HOME": str(local)}
+    if xdg:
+        environment["XDG_DATA_HOME"] = str(local)
+    caches = package_caches(home, {**environment, "UV_CACHE_DIR": str(custom), "npm_config_cache": str(local / "missing")}, protected=[run], platform=platform)
     assert caches == {
         "NUGET_PACKAGES": str(resolve_directory(packages)),
         "NUGET_HTTP_CACHE_PATH": str(resolve_directory(http)),
         "NUGET_PLUGINS_CACHE_PATH": str(resolve_directory(plugins)),
         "npm_config_cache": None,
         "UV_CACHE_DIR": str(resolve_directory(custom)),
-        "UV_PYTHON_INSTALL_DIR": str(resolve_directory(custom)),
+        "UV_PYTHON_INSTALL_DIR": str(resolve_directory(python)),
     }
     assert writable_places(run, caches) == [str(run / "repo"), str(run / "out"), str(run / "tmp"), *[str(resolve_directory(path)) for path in [packages, http, plugins, custom]]]
     defaults = package_caches(home, environment, protected=[run], platform=platform)

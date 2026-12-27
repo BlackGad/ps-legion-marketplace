@@ -38,8 +38,9 @@ def start(request: dict, options: MemberOptions) -> dict:
     if resume:
         words = "This reopened session has a new task and a new staged brief. " + words
     writable = request["writable"] if options.mode == "Limited" else None
+    readable = request["readable"] if writable is not None else None
     # The run folder grant also makes the staged brief and inbox readable.
-    directories = [f"--add-dir={path}" for path in [run, *(writable or []), *request.get("member_skills", [])]]
+    directories = [f"--add-dir={path}" for path in [run, *(writable or []), *(readable or []), *request.get("member_skills", [])]]
     limits = ["--sandbox", "--no-ask-user"] if writable is not None else []
     args = [session_arg, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", *limits, *directories, "--disable-mcp-server", "legion"]
     answer = {"args": args, "stdin": "none", "fallback": "stdout", "session": session}

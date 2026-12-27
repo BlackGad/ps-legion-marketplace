@@ -48,9 +48,9 @@ Network access follows the tool's sandbox. Limited helps prevent accidents. Use 
 | Its copy of the repository, with Git access set by the tool | The work |
 | The folder of its report | The report |
 | A temporary folder of its run | Tools need one |
-| The package caches and uv's managed Python folder | Installed tools and cached packages can be reused |
+| The package caches | Cached packages can be reused |
 
-Legion finds the caches of NuGet, npm and uv and the uv-managed Python folder, and tells the member's programs where they are. A missing folder is left out, as is a relative path, a drive root, or a path that equals or contains the user's home, Legion's home, an account folder, the repository or the run folder. A member can change shared packages. Copilot's grant for reading the brief and attachments also opens the run folder for writes.
+Legion finds the caches of NuGet, npm and uv and tells the member's programs where they are. A missing folder is left out, as is a relative path, a drive root, or a path that equals or contains the user's home, Legion's home, an account folder, the repository or the run folder. A member can change shared packages. Copilot's grants for reading the brief, attachments and uv-managed Python also allow writes in the run folder and the uv-managed Python folder. Sharing NuGet caches with builds that use a different temp folder can cause restore errors.
 
 ## How it works
 
@@ -82,9 +82,9 @@ sequenceDiagram
 
 **Built.** Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, a local member script gets this value if it offers `mode`. In Per tool, the script gets the tool's own choice. An invalid global mode or saved member mode is a settings error.
 
-The start call gets one more field, `writable`: the list of the places above. In a container and on a worker it is `null`, and the script starts the member as today.
+The local start call gets the resolved run path, a `writable` list of the places above, and a `readable` list with the uv-managed Python folder when present. Both lists are `null` in a container or on a worker.
 
-The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment and adds the Limited instructions to the brief. The separate `commits` field says who makes the commit. Codex answers `legion`; Copilot CLI and Claude Code answer `member`.
+The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment and adds the Limited instructions to the brief. Commits in Limited runs are unsigned. The separate `commits` field says who makes the commit. Codex answers `legion`; Copilot CLI and Claude Code answer `member`.
 
 ## Trials before release
 

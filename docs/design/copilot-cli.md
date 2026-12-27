@@ -78,7 +78,7 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 ## Limits
 
-**Built.** The mode [Limited](safety.md) for local members, including on resume. Legion passes `--sandbox`, `--no-ask-user` and one `--add-dir` for each writable place. It also grants the run folder to make the brief and inbox readable. That grant allows writes. Seen in a trial on Windows 11:
+**Built.** The mode [Limited](safety.md) for local members, including on resume. Legion passes `--sandbox`, `--no-ask-user` and one `--add-dir` for each writable place. It also grants the run folder and the uv-managed Python folder when present so Copilot can read the brief, inbox and Python. These grants also allow writes. Seen in a trial on Windows 11:
 
 | | |
 | --- | --- |
