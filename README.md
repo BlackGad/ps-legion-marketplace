@@ -30,29 +30,29 @@ I did not want a machine that writes software instead of me. I wanted my experie
 
 ![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
 
+### A lead you know by name
+
+The overseer is a role. The one who plays it for you is a **Guardian**: a lasting identity with its own name, its own manner and its own notes on how you like to work. You create it once and meet it again every day. It is not tied to one project. Open it in another repository, and it is the same Guardian with the same habits. Several Guardians can also share one repository, each with its own work.
+
 ### Work keeps moving across subscriptions
 
 Start with one subscription of a supported tool: today Claude Code, Codex CLI or Copilot CLI, with more on the way. When you have others, bring them too. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
 
-Each account on this machine also stays an ordinary CLI you can open yourself, outside the overseer and its members, for example to sign in or add a plugin to that one account. [Run an account's tool directly](docs/reference.md#run-an-accounts-tool-directly)
+In Legion, a subscription you signed in to is an **account**. An account on this computer also stays an ordinary command line tool. You can open it yourself, for example to sign in again or add a plugin. [Run an account's tool directly](docs/reference.md#run-an-accounts-tool-directly)
 
 ![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot have less room left.](docs/images/d2-balance.png)
 
 ### Choose where each member works
 
-When you add an account, you also choose where its member runs. The overseer works with all of them in the same way:
+Some work needs the tools on your computer. Some should stay far away from it. And some needs a Mac when you sit at a Windows PC. So you choose a place for each account, and the overseer works with all of them in the same way:
 
-- **On your machine:** quick to set up, with your own access.
-- **In a container:** once Docker and your worker account are set up, you can get started in Legion's ready-to-use environment. Each task runs as an unprivileged user in a fresh container with its own checkout. The worker's dedicated account folder stays available across tasks, and the container can reach the network.
-- **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware. Guided setup prepares a [Windows PC](docs/remote-windows.md), a [Linux PC](docs/remote-linux.md) or a [Mac](docs/remote-macos.md).
+- **On your computer.** Quick to set up, with the tools you already have.
+- **In a container.** Each task gets a fresh container on your computer, with its own checkout. If your project needs special tools, you can [prepare an environment](docs/reference.md#named-container-base) for it.
+- **On another computer.** Legion calls it a **worker**. A [Windows PC](docs/remote-windows.md), a [Linux PC](docs/remote-linux.md) or a [Mac](docs/remote-macos.md) takes the load off your desk, and a guided setup prepares it.
 
-Claude Code, Codex and Copilot members can run in containers or on Windows, Linux and macOS SSH workers.
-
-If your project needs its own tools, you can approve a base environment for its container workers to share. Legion checks that the project's definition still matches your approval and that the approved base is available in Docker before starting a task. You approve changes to the base, and Legion can still update the coding tool it adds. [Container environments](docs/reference.md#named-container-base)
+The place also decides how much a member can touch. [You choose how much to trust](#security)
 
 ### The overseer remembers
-
-Several Guardians can oversee one repository.
 
 The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
 
@@ -70,7 +70,7 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 ![The dashboard shows a project's goal with its milestones, the work going on now, the Inbox, the backlog and the tasks of the current milestone.](docs/images/dashboard.png)
 
-When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at all your work, one project or one Guardian, and open any part for the details.
+When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at everything, at one project or at one Guardian, and open any part for the details.
 
 Open it in your browser:
 
@@ -90,10 +90,6 @@ Remote control is optional, for when you step away. Keep talking to the overseer
 
 The overseer works the way I learned to work: a tidy repository, docs kept in step with the code, a proper finish to every milestone. Turn on the shared knowledge during setup and it also keeps the lessons from each project, so the next one starts smarter. [How knowledge works](docs/reference.md#knowledge-baseline)
 
-### A Guardian that can move between projects
-
-Your overseer has a Guardian, a lasting identity with its own name, manner and channels.
-
 ## Quick start
 
 Windows (PowerShell):
@@ -110,12 +106,12 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 The installer shows its plan and asks before it changes anything. Then:
 
-1. Pick a tool from the installer’s list and run `legion account add <tool> <name>`. Approve the setup, then run the sign-in command it gives you.
+1. Run `legion account add <tool> <name>` with a tool from the installer's list. Approve the setup, then run the sign-in command it gives you.
 2. Run `legion` from any folder. Choose **New session** to pick or create a Guardian, then say what you want done.
 
 On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 
-Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
+To add another subscription, ask your Guardian: "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
 ### Optional: another computer as a worker
 
@@ -125,7 +121,7 @@ Run this on the computer running Legion and follow the prompts.
 legion remote setup build-box
 ```
 
-Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).
+Then tell your Guardian "Add a Codex account on build-box", and it takes over from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).
 
 ## Working with Legion: hints from real use
 
@@ -144,14 +140,19 @@ These are things you can run into. Your flow may go differently from what you ex
 
 Legion grows with the way I work. Next on the road:
 
-- **Work around the clock:** tasks that start at a time you choose, or at the moment a subscription's limit resets.
 - **More channels:** Microsoft Teams and Slack next to Telegram.
 - **More tools and models:** Google's Antigravity CLI, OpenCode and models that run on your own computer.
-- **Finer limits for members:** you choose the folders and sites they may use, on top of the two modes that exist today.
 
 ## Security
 
-Choose where each member account runs. You choose how local members may work. With **Full access**, a member has your full user rights. Its instructions ask it to stay in its checkout, and it can still access other files your login can reach. With **Limited**, the tool keeps it to writing in its checkout and a few folders it needs, as far as that tool and your system support it. A container account uses a dedicated login in a local container. An SSH account uses the tools and permissions of its remote login. [Member placement](docs/reference.md#member-placement)
+An agent that runs commands can break things, even when it means well. How much of that risk is fine depends on your code, your computer and your day. So you choose, step by step, from the most separate to the most free:
+
+1. **A computer of its own.** Members work on another machine, under their own login. They get a copy of the project, and the rest of your files are not there. The machine is yours, so you also decide what it may reach on the network.
+2. **A container on your computer.** The member runs as a user without special rights. It sees its own checkout and the folder with its sign-in, and the rest of your files stay outside. It can reach the internet.
+3. **On your computer, with limits.** This mode is called **Limited**. The coding tool keeps the member to writing in its checkout and the few folders it needs. It helps against accidents. How strict it is depends on the tool and your system, and it is no wall against code you do not trust.
+4. **On your computer, with Full access.** The member can do what you can do. Everything works, and nothing stands in its way. It is told to stay in its checkout, but nothing holds it there.
+
+The installer asks you to choose between the last two, with Full access preselected, and you can change it later in **Options**. You can also mix the steps: your own project on your desk, unknown code in a container, the long night build on the PC in the corner. [How the places differ](docs/reference.md#member-placement)
 
 ## Learn more
 
