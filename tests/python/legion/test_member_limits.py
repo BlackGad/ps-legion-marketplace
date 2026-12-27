@@ -52,7 +52,7 @@ def test_codex_mode_is_offered_only_on_windows(platform: str, monkeypatch: pytes
     monkeypatch.setattr("legion.core._tool_options.sys", SimpleNamespace(platform=platform))
     tool = load_tool_descriptor("codex")
     assert tool is not None
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "tool_options": {"member": {"codex": {"mode": "Limited"}}}})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "tool_options": {"member": {"codex": {"mode": "Limited"}}}})
     options = read_tool_options(settings, tool, "member")
     if platform == "win32":
         assert options is not None
