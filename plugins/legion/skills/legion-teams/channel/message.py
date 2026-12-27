@@ -11,7 +11,9 @@ BLOCKS = ("p", "div", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "hr"
 
 class VisibleText(HTMLParser):
     image = False
+    emoji_images = 0
     text = ""
+    without_emoji = ""
     uncertain = False
 
     def __init__(self, markup: str, bot_mentions: set[str] | None = None) -> None:
@@ -29,8 +31,16 @@ class VisibleText(HTMLParser):
         elif tag == "img" and not (attributes.get("itemtype") or "").endswith("/Emoji"):
             self.image = True
         elif tag in ("emoji", "img"):
-            self.text += attributes.get("alt") or ""
+            if tag == "img":
+                self.emoji_images += 1
+            alt = attributes.get("alt") or ""
+            self.text += alt
+            # A missing emoji must never explain extra words in the copy.
+            if alt.isascii() or any(char.isalpha() for char in alt):
+                self.without_emoji += alt
         elif tag == "at":
+            if self.bot_mentions is None:
+                self.handle_data("<at>")
             self.skip = self.bot_mentions is not None and attributes.get("id") in self.bot_mentions
             if self.bot_mentions is not None and not self.skip:
                 self.uncertain = True
@@ -42,11 +52,14 @@ class VisibleText(HTMLParser):
             self.text += "\n"
         if tag == "at":
             self.skip = False
+            if self.bot_mentions is None:
+                self.handle_data("</at>")
             self.text += " "
 
     def handle_data(self, data: str) -> None:
         if not self.skip:
             self.text += data
+            self.without_emoji += data
 
 
 def new_post(data: dict) -> bool:
@@ -63,21 +76,34 @@ def edited(data: dict) -> bool:
     return bool(data["type"] == "messageUpdate" or data["channelData"].get("eventType") == "editMessage" or data.get("edited") or data.get("editedTimestamp"))
 
 
-def attachments(data: dict) -> tuple[bool, bool]:
-    """Return whether there is a file or picture, and whether the words are uncertain."""
+def attachments(data: dict, *, live_post: bool = False) -> tuple[bool, bool, str | None]:
+    """Return attachment and uncertainty flags, plus a matching live copy."""
     uncertain = False
+    images = copies = emojis = 0
+    matched = None
+    text = "".join((data.get("text") or "").split())
     for item in data.get("attachments") or []:
         if item.get("contentType") in ("messageReference", "forwardedMessageReference"):
             uncertain = True
             continue
+        if live_post and item.get("contentType") == "image/*":
+            images += 1
+            continue
         if item.get("contentType") != "text/html" or not isinstance(item.get("content"), str) or any(item.get(key) for key in ("contentUrl", "thumbnailUrl", "url", "name")):
-            return True, True
+            return True, True, None
         copy = VisibleText(item["content"])
         if copy.image:
-            return True, True
-        text = (data.get("text") or "").replace("<at>", "").replace("</at>", "")
-        uncertain |= copy.uncertain or "".join(copy.text.split()) != "".join(text.split())
-    return False, uncertain
+            return True, True, None
+        copies += 1
+        emojis = copy.emoji_images
+        uncertain |= copy.uncertain
+        if text == "".join(copy.text.split()) or (live_post and text == "".join(copy.without_emoji.split())):
+            matched = copy.text
+        else:
+            uncertain = True
+    if images and (copies != 1 or images > emojis):
+        return True, True, None
+    return False, uncertain, matched if copies == 1 else None
 
 
 def quoted(text: str, *sources: dict) -> bool:
@@ -151,8 +177,9 @@ def live(data: dict, keys: dict, team: str, general: str) -> Message | None:
     stamp = datetime.fromisoformat(data["timestamp"])
     if stamp.utcoffset() is None:
         return None
-    attached, uncertain = attachments(data)
-    return Message(channel, data["id"], root, writer.lower(), stamp.timestamp(), without_mentions(data), uncertain or bool(reason(data, keys["tenant_id"])), edited(data), attached)
+    attached, uncertain, copy = attachments(data, live_post=True)
+    text = without_mentions(data if copy is None else data | {"text": copy})
+    return Message(channel, data["id"], root, writer.lower(), stamp.timestamp(), text, uncertain or bool(reason(data, keys["tenant_id"])) or quoted(text), edited(data), attached)
 
 
 def historical(channel: str, item: dict, keys: dict) -> Message | None:
@@ -167,7 +194,7 @@ def historical(channel: str, item: dict, keys: dict) -> Message | None:
     mentions = item.get("mentions") or []
     bots = {str(m["id"]) for m in mentions if m.get("id") is not None and ((m.get("mentioned") or {}).get("application") or {}).get("id") == keys["client_id"]}
     uncertain = len(bots) != len(mentions) or user.get("tenantId", keys["tenant_id"]) != keys["tenant_id"] or user.get("userIdentityType", "aadUser") != "aadUser"
-    attached, _ = attachments(item)
+    attached, _, _ = attachments(item)
     if body.get("contentType") == "html":
         copy = VisibleText(text, bots)
         text = copy.text.strip()

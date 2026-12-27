@@ -39,7 +39,7 @@ A thread consists of a first post and its replies. The first post's ID is the th
 
 Only the paired writer in the paired team can bring a letter. Plain words can count as the owner's words.
 Quotes and text of uncertain origin count as information. An edit gets “Send it as a new message.”
-The bot asks for text instead of attachments. Unknown channels get the same answer as deleted topics.
+The bot accepts standard emoji and asks for text instead of pictures, GIFs or files. Unknown channels get the same answer as deleted topics.
 
 Socket Mode does not replay missed messages. The first connection starts with an empty history. On later starts and whenever Socket Mode renews or restores a connection, the program checks General and its topic channels for missed posts and replies.
 It combines renewals close together. A permanent loss of one region stops reading at once. Otherwise all regions have two minutes to be ready again.

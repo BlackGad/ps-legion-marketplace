@@ -37,7 +37,8 @@ async def pair(client: Client, call: Call) -> dict:
                 raise ChannelError(NEW_POST)
             if problem := reason(post, client.keys["tenant_id"]):
                 raise ChannelError(problem)
-            if any(attachments(post)):
+            attached, uncertain, _ = attachments(post)
+            if attached or uncertain:
                 raise ChannelError(OWN_POST)
             author, source = post["from"], post["channelData"]
             info, channel = source["team"], source["channel"]["id"]

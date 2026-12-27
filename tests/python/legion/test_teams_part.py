@@ -288,8 +288,10 @@ async def test_pair_only_a_plain_new_post_in_general(pipe: Pipe) -> None:
     await refused(channelData={"team": {"aadGroupId": TEAM}, "channel": {"id": GENERAL}, "onBehalfOf": [{"id": "29:user"}]})
     await refused(entities=[{"type": "messageReference"}])
     await refused(attachments=[{"contentType": "unknown"}])
-    for html in ("<blockquote>123 456</blockquote>", "<p>654321</p>"):
-        await refused(attachments=[{"contentType": "text/html", "content": html}])
+    await refused(attachments=[IMAGE, *html("123 456" + WINK)])
+    await refused(attachments=html("123 456" + WINK))
+    for markup in ("<blockquote>123 456</blockquote>", "<p>654321</p>"):
+        await refused(attachments=html(markup))
     await refused(entities=[{"type": "mention"}])
     await refused(text="<at>Bot</at> 123456", entities=[{"type": "mention", "mentioned": {"id": "28:other"}, "text": "<at>Bot</at>"}], attachments=[])
     await refused(channelData={"team": {"aadGroupId": OTHER}, "channel": {"id": GENERAL}})
@@ -469,16 +471,56 @@ async def test_reply_remembers_thread_and_news_starts_a_post(pipe: Pipe) -> None
     assert "Hello" not in (pipe.folder / "state.json").read_text()
 
 
-async def test_long_plain_text_stays_in_one_thread(pipe: Pipe) -> None:
+async def test_long_markdown_stays_in_one_thread(pipe: Pipe) -> None:
     await pipe.open()
-    pieces = ["*bold?* <a> & " * 900 + "\n\n", "🚀" * 14000 + "\n", "x" * 15000]
+    pieces = ["**bold** & " * 900 + "\n\n", "🚀" * 14000 + "\n", "x" * 15000]
     text = "".join(pieces) + "\n\n"
     assert await pipe.entry(MESSAGE | {"text": text}) == {"status": "arrived", "message_ids": ["1", "2", "3"]}
     first, *rest = pipe.network.sent
     assert ";" not in first[0]
     assert all(";messageid=1/" in url for url, _ in rest)
-    assert all(body["textFormat"] == "plain" for _, body in pipe.network.sent)
+    assert all(body["textFormat"] == "markdown" for _, body in pipe.network.sent)
     assert [body["text"] for _, body in pipe.network.sent] == pieces
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("**One**\nTwo\n\nThree", "**One**\n\nTwo\n\nThree"),
+        *[("Intro\n" + block, "Intro\n\n" + block) for block in ("- a\n- b", "1. a\n2. b", "| a |\n| - |\n| b |", "> a\n> b", "```py\na < b\n&amp;\n```")],
+        ("<b> & &lt; &#60; &#x3c; `<b> &lt;`", "&lt;b> & &amp;lt; &amp;#60; &amp;#x3c; `<b> &lt;`"),
+    ],
+)
+async def test_markdown_layout(pipe: Pipe, text: str, expected: str) -> None:
+    await pipe.open()
+    await pipe.entry(MESSAGE | {"text": text})
+    [(_, body)] = pipe.network.sent
+    assert body["text"] == expected
+    assert body["textFormat"] == "markdown"
+
+
+@pytest.mark.parametrize(("unit", "rendered"), [("<", "&lt;"), ("&amp;", "&amp;amp;"), ("`" + "<" * 4000 + " a`", None)])
+async def test_markdown_piece_limit(pipe: Pipe, unit: str, rendered: str | None) -> None:
+    await pipe.open()
+    count = 16000 // len(unit) + 1
+    await pipe.entry(MESSAGE | {"text": unit * count})
+    parts = [body["text"] for _, body in pipe.network.sent]
+    assert all(len(part) <= 15000 for part in parts)
+    assert "".join(parts) == (rendered or unit) * count
+
+
+@pytest.mark.parametrize("length", [100, 31000])
+async def test_code_block_across_pieces(pipe: Pipe, length: int) -> None:
+    await pipe.open()
+    intro = "<" * 3740
+    code = "a < b\n" + "x" * length
+    await pipe.entry(MESSAGE | {"text": intro + "\n```py\n" + code + "\n```"})
+    first, *blocks = [body["text"] for _, body in pipe.network.sent]
+    assert first.rstrip() == "&lt;" * 3740
+    assert len(first) <= 15000
+    assert len(blocks) == (1 if length == 100 else 3)
+    assert all(len(block) <= 15000 and block.startswith("```py\n") and block.endswith("\n```") for block in blocks)
+    assert "".join(block[6:-4] for block in blocks) == code
 
 
 @pytest.mark.parametrize(
@@ -603,6 +645,59 @@ def html(content: str) -> list[dict]:
 
 
 MENTION = {"type": "mention", "mentioned": {"id": "28:bot"}, "text": "<at>Bot</at>"}
+IMAGE = {"contentType": "image/*", "contentUrl": "https://example.invalid/image"}
+LIST = '<p><at id="0">Bot</at></p><ul><li>bullet</li><li>list</li></ul><p>end</p>'
+WINK = '<span><img itemtype="http://schema.skype.com/Emoji" alt="😉"></span>'
+
+
+@pytest.mark.parametrize(
+    ("text", "markup", "images", "expected"),
+    [
+        (None, WINK, [IMAGE], "😉"),
+        (None, WINK * 2, [IMAGE], "😉😉"),
+        ("Hi", "Hi" + WINK, [IMAGE], "Hi😉"),
+        ("Hi😉", "Hi" + WINK, [IMAGE], "Hi😉"),
+        ("Hello", "Hell o", [], "Hell o"),
+        ("a b", "<h1>a</h1><hr><codeblock>b</codeblock>", [], "a\nb"),
+        ("<at>Bot</at> bulletlistend", LIST, [], "bullet\nlist\nend"),
+    ],
+)
+async def test_live_matches_history(pipe: Pipe, text: str | None, markup: str, images: list[dict], expected: str) -> None:
+    await pipe.open()
+    mentions = [MENTION] if "<at" in markup else []
+    attachments = images + html(markup) if text is None else html(markup) + images
+    task = asyncio.create_task(pipe.network.post(text=text, attachments=attachments, entities=mentions))
+    await asyncio.to_thread(eventually, lambda: task.done() or not pipe.frames.empty(), "live response", timeout=4)
+    assert not pipe.network.sent
+    live = await pipe.letter()
+    assert await task == 200
+    history = [{"id": 0, "mentioned": {"application": {"id": CLIENT}}}] if mentions else []
+    pipe.network.history[MAIN] = {"value": [past(10, body={"contentType": "html", "content": markup}, mentions=history)]}
+    await pipe.restart()
+    old = await pipe.letter()
+    assert live["manifest"]["text"] == old["manifest"]["text"] == expected
+    assert "forwarded" not in live
+    assert "forwarded" not in old
+
+
+@pytest.mark.parametrize(
+    ("text", "attachments", "expected", "information"),
+    [
+        ("ab", html("a<br>b") * 2, "ab", False),
+        ("ab", html("a<br>b") + html("other"), "ab", True),
+        ("ab", html("<blockquote>a<br>b</blockquote>"), "a\nb", True),
+        ("a> b", html("a<br>&gt; b"), "a\n> b", True),
+        ("ab", [*html("a<br>b"), {"contentType": "messageReference"}], "a\nb", True),
+        ("ab", html('a<img itemtype="http://schema.skype.com/Emoji" alt="approve">b'), "ab", True),
+    ],
+)
+async def test_live_copy_origin(pipe: Pipe, text: str, attachments: list[dict], expected: str, information: bool) -> None:
+    await pipe.open()
+    task = asyncio.create_task(pipe.network.post(text=text, attachments=attachments))
+    letter = await pipe.letter()
+    assert letter["manifest"]["text"] == expected
+    assert letter.get("forwarded", False) is information
+    assert await task == 200
 
 
 @pytest.mark.parametrize(
@@ -619,11 +714,9 @@ MENTION = {"type": "mention", "mentioned": {"id": "28:bot"}, "text": "<at>Bot</a
         ("Hello", "Hello", {"forwarded": True}, True),
         ("Hello", "Hello", {"entities": [{"type": "something"}]}, True),
         ("Hello", "Hello", {"channelData": source() | {"onBehalfOf": [{"id": OTHER}]}}, True),
-        ("Hello", "Hell o", {}, False),
         ("Hello", "Help", {}, True),
-        ("a b", "<ul><li>a</li><li>b</li></ul>", {}, False),
-        ("a b", "<h1>a</h1><hr><codeblock>b</codeblock>", {}, False),
-        ("a b", "<customemoji>a</customemoji>b", {}, True),
+        ("Hello", "Help" + WINK, {}, True),
+        ("ab", "<customemoji>a</customemoji>b", {}, True),
         ("Hello", "Hello", {"entities": [MENTION | {"mentioned": None}]}, True),
         ("Hello", "Hello", {"from": {"aadObjectId": OWNER}}, True),
         ("Hello", "Hello", {"recipient": None}, True),
@@ -695,6 +788,11 @@ async def test_threads_both_ways(pipe: Pipe) -> None:
         ({"text": None, "attachments": []}, "Send plain text without attachments."),
         ({"text": "<at>Bot</at>", "entities": [MENTION], "attachments": []}, "Send plain text without attachments."),
         ({"attachments": html('<img alt="123 456">')}, "Send plain text without attachments."),
+        ({"attachments": [IMAGE]}, "Send plain text without attachments."),
+        ({"attachments": [IMAGE, *html("123 456")]}, "Send plain text without attachments."),
+        ({"attachments": [IMAGE, IMAGE, *html(WINK)]}, "Send plain text without attachments."),
+        ({"attachments": [IMAGE, *html(WINK + '<img itemtype="http://schema.skype.com/AMSImage" alt="image">')]}, "Send plain text without attachments."),
+        ({"text": "", "attachments": [IMAGE, *html('<img alt="example (GIF Image)">')]}, "Send plain text without attachments."),
         ({"attachments": [{"contentType": "file"}]}, "Send plain text without attachments."),
         ({"channelData": source(CHANNEL, "9")}, "Nobody reads this topic."),
     ],
@@ -711,6 +809,7 @@ async def test_refusal_once_in_thread(pipe: Pipe, fields: dict, answer: str) -> 
     [(url, body)] = pipe.network.sent
     assert ";messageid=9/" in url
     assert body["text"] == answer
+    assert body["textFormat"] == "markdown"
 
 
 async def test_rate_retries_same_letter_and_answers_once(pipe: Pipe, monkeypatch: pytest.MonkeyPatch) -> None:
