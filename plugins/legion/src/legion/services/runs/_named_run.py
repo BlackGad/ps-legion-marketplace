@@ -306,7 +306,8 @@ def commit_changes(root: Path, launch: Launch) -> str | None:
         return None
     repo = root / "repo"
     try:
-        exchange.git(repo, "add", "--all", "--", ".", ":(exclude,icase).legion", stderr=subprocess.PIPE)
+        exchange.git(repo, "add", "--all", stderr=subprocess.PIPE)
+        exchange.git(repo, "reset", "--quiet", "--", ":(icase).legion", stderr=subprocess.PIPE)
         if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout:
             return None
         message = root / "out" / "commit.md"
