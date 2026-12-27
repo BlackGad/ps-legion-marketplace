@@ -862,26 +862,29 @@ Actions ────────────────────────
 
 ### Options
 
-**Built.** The page groups the [options of the tools](tool-roles.md#options) by role. Each tool stands open below its role. The choices in this example show what a tool can offer.
+**Built,** except the group Local members and the modes. The page groups the [options of the tools](tool-roles.md#options) by role. Each tool stands open below its role. The choices in this example show what a tool can offer.
 
 ```text
 Options ───────────────────────────────────────────────────────────────
 
-Overseer ──────────────────────────────────────────────────────────────
-  Claude Code
-❯   Mode                  safer
-      What this window may do on this computer.
-  Codex
-    Mode                  full rights
-  Copilot CLI
-    No options
+Local members ─────────────────────────────────────────────────────────
+❯ Access                  Limited
+      Agents write only in their own places. Some work may fail.
 
 Member ────────────────────────────────────────────────────────────────
   Claude Code
-    Mode                  safer
+    Mode                  Limited      set for all
   Codex
-    Mode                  safer
+    Mode                  Limited      set for all
     Reasoning             medium
+  Copilot CLI
+    Mode                  Limited      set for all
+
+Overseer ──────────────────────────────────────────────────────────────
+  Claude Code
+    No options
+  Codex
+    No options
   Copilot CLI
     No options
 
@@ -893,6 +896,7 @@ Letters ────────────────────────
 ↑/↓ Move · [Enter] Change · [Esc] Back
 ```
 
+- **Not built:** Access is Full access, Limited or Per tool, for [all local members](safety.md). With one of the first two, the modes of the tools are muted, say "set for all", and the pointer skips them.
 - Overseer is for the windows in which you talk to a Guardian. Member is for the runs that a Guardian starts.
 - Every tool stands below each role that it has.
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.

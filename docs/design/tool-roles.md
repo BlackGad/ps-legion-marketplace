@@ -241,17 +241,17 @@ Options belong to a tool and a role. They are the same for every account of that
 
 ```python
 class MemberOptions(BaseModel):
-    mode: Literal["safer", "full rights"] = Field("safer", title="Mode", description="What a member may do on this computer.")
+    mode: Literal["Full access", "Limited"] = Field("Full access", title="Mode", description="What a member may do on this computer.")
 
 
 def start(request: dict, options: MemberOptions) -> dict:
-    rights = FULL_RIGHTS if options.mode == "full rights" else SAFER
+    rights = LIMITS if options.mode == "Limited" else FULL_ACCESS
     ...
 ```
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- An option about rights has the most careful choice that works as its default. The first one changes accounts that work without questions today. Before it is built, the owner decides what it does in a container and on a worker, and what happens where a place cannot keep the choice.
+- An option about rights gets the most careful choice as its default once the owner has seen it work. The first one is the [mode of a member](safety.md). Its name and values are the same for every tool, and the owner can set it once for all.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 
@@ -270,7 +270,7 @@ flowchart LR
 The owner changes options on the [Options page](visual-identity.md#options). There is no command and no MCP tool for it. Legion keeps the choices in `tool_options` in `personalisation.json`:
 
 ```json
-{"tool_options": {"member": {"quill": {"mode": "full rights"}}, "overseer": {"quill": {"compact": true}}}}
+{"tool_options": {"member": {"quill": {"mode": "Limited"}}, "overseer": {"quill": {"compact": true}}}}
 ```
 
 Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.

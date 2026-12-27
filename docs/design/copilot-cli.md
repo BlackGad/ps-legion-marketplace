@@ -74,3 +74,17 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 ## Options
 
 **Built.** Both roles have empty options. A member cannot run `git push` from its shell and reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.
+
+## Limits
+
+**Not built.** The mode [Limited](safety.md) for members: `--sandbox`, with one `--add-dir` for each place. Seen in a trial on Windows 11:
+
+| | |
+| --- | --- |
+| Builds with the installed .NET, node and uv, with new packages | Work |
+| Writes outside, by commands and by Copilot's own edits | Refused |
+| Reading outside its places and the folders of its tools | Refused, the home folder included |
+| Asking to run a command outside the limits | Refused, because nobody can answer |
+| The Git folder | Open except its settings and hooks, so the member commits |
+
+**Not tried:** a computer where the limits cannot start, macOS and Linux.

@@ -91,6 +91,17 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 
 **Built.** Both roles have empty options. The [rules for members](members.md) and the rights of its login still apply. A window uses the owner's own Claude Code settings.
 
+## Limits
+
+**Not built.** The mode [Limited](safety.md) for members. On Windows, seen in a trial:
+
+| | |
+| --- | --- |
+| Claude Code's own file edits outside the member's places, and in the Git folder | Refused |
+| Shell commands | Not limited. Claude Code has no protection for them on Windows |
+
+On macOS and Linux Claude Code can limit shell commands too. **Not tried.**
+
 ## In the desktop app
 
 **Not built.** The app needs what [every desktop app needs](tool-roles.md#desktop-apps). To try first: whether its chats run the same hooks and hear the watched file.

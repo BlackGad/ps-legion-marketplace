@@ -487,17 +487,20 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
     routing = re.search(r"(?s)## Default routing.*?## First legion dispatch", task)
     assert routing
     for phrase in (
-        "reviewer is never the author",
+        "fresh session for every review",
         "task tier, capacity and cost",
-        "no distinct account",
         "notes win for the roles they name",
         "follow the owner's recorded review preferences",
+        "needs no extra approval",
+        "say that the same provider's model did the review",
     ):
         assert phrase.lower() in routing[0].lower()
-    assert re.search(r"task and ad hoc reviews[^.]*prefer an eligible reviewer on a different provider from the builder", routing[0])
-    assert re.search(r"If none is eligible[^.]*distinct eligible account on the builder's provider", routing[0])
-    assert re.search(r"Judge[^.]*including one the owner's notes name[^.]*another provider[^.]*where one is eligible", routing[0])
-    assert re.search(r"If the notes require otherwise[^.]*ask the owner", routing[0])
+    assert re.search(
+        r"including the Judge[^.]*another provider[^.]*\. If none is eligible[^.]*another account"
+        r"[^.]*\. If none is eligible[^.]*account that did the work",
+        routing[0],
+    )
+    assert re.search(r"If a binding instruction cannot be met[^.]*ask the owner", routing[0])
     reviews = read("legion-overseer/references/reviews.md").split("## Frozen review route", 1)[0]
     assert "(task-loop.md#dispatch-checklist)" in reviews
     assert "(task-loop.md#default-routing)" in reviews
@@ -671,7 +674,7 @@ def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
 def test_large_design_gets_a_frozen_review_before_owner_approval() -> None:
     flow = read("legion-overseer/references/milestone-flow.md")
     spec = next(line for line in flow.splitlines() if line.startswith("| Spec |"))
-    assert spec.index("another provider") < spec.index("](reviews.md#frozen-review-route)") < spec.index("owner approves")
+    assert spec.index("strong independent reviewer") < spec.index("](reviews.md#frozen-review-route)") < spec.index("owner approves")
 
 
 def test_overseer_skill_states_goals_and_exceptions() -> None:

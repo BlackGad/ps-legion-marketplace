@@ -18,7 +18,7 @@ body:
     id: subscriptions
     attributes:
       label: Subscriptions and tools
-      description: Which providers, accounts and channels you use.
+      description: Which tool and account you use, plus any others and any channels.
     validations:
       required: true
   - type: textarea
