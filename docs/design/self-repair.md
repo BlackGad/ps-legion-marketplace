@@ -134,7 +134,7 @@ Removed an old channel list from your settings. If you used Telegram, connect it
 ```
 
 - A failed repair changes nothing and does not stop the other repairs.
-- Legion tries it once more at the next start. It does not try in a loop.
+- The next command tries it again. Legion does not try in a loop and stores no mark.
 
 When nothing is wrong, none of these lines appear. [Status](visual-identity.md#status) shows the health of Legion. The [dashboard](dashboard.md) shows the work: it can say that something is not known, but it shows no raw repair text.
 
@@ -145,7 +145,7 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 - Something that is given up, such as a letter store that cannot be opened, is moved there whole. Nothing is deleted.
 - The last good settings are kept there too, so one yes can bring them back when the file is damaged.
 - Before the letter store or the run history is moved, the question says what is given up, for example "12 open letters". If Legion cannot count it, the question says that.
-- Keys and tokens are never copied. This covers sign-in files, the system safe and the key of the service.
+- Sign-in files, the system safe and the key of the service are never copied. A leftover folder that may hold keys, such as an old `~/.legion/channels`, is not read, copied or moved. Legion offers to delete it with the other repairs that need a yes.
 - There is no repair log. The line and the copy are enough.
 - `legion uninstall --purge` removes the folder with the rest of the home.
 
@@ -174,15 +174,16 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 
 | Setting in the file | What Legion does |
 | --- | --- |
-| On Legion's retired list | **Not built.** Keeps a copy, removes the setting and says so in one line, without asking |
+| On Legion's retired list | **Not built.** Works as if the setting were not there. Keeps a copy, removes the setting from the file and says so in one line, without asking |
 | Unknown | Leaves it, and Status reports it. It can be a typing mistake or a secret in the wrong place |
 
 - Each entry of the retired list holds the name of the setting and its sentence for the owner. The sentence says what is left to do, not which file to edit.
 - The list stands beside the settings rules in `core/_validate.py`. Today that file knows one retired name, `channels`, and only reports it.
 - If the file is readable JSON, the retired setting goes even when another setting is wrong. The other problem stays in Status.
+- **Not built.** Every reader of the settings leaves out the retired names, and only those. So nothing stops while the setting is still in the file: a dry run, the service and a failed repair included.
 - Legion does not guess a new value from the old one.
 
-**Not built.** A test in `tests/python/repository/` holds every setting name that a release has shipped. If a name leaves the schema and is not on the retired list, the test fails. A new setting joins the test's list in the same change.
+**Not built.** A test in `tests/python/repository/` holds every name in the personal settings, nested ones included, that a release has shipped. If a name leaves the schema and is not on the retired list, the test fails. A new setting joins the test's list in the same change.
 
 ## Checklist for a new feature
 
