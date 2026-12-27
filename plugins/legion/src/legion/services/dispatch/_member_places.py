@@ -1,7 +1,7 @@
 import sys
 from collections.abc import Mapping
 from contextlib import suppress
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from legion.core._home import resolve_directory, same_path
 
@@ -10,19 +10,23 @@ def package_caches(home: Path, environment: Mapping[str, str], *, protected: lis
     if platform == "win32":
         local = Path(environment.get("LOCALAPPDATA") or home / "AppData" / "Local")
         nuget = local / "NuGet"
+        http = nuget / "v3-cache"
+        plugins = nuget / "plugins-cache"
         npm = local / "npm-cache"
         uv = local / "uv" / "cache"
         uv_data = Path(environment.get("APPDATA") or home / "AppData" / "Roaming")
     else:
-        data = home / ".local" / "share"
+        data = Path(environment.get("XDG_DATA_HOME") or home / ".local" / "share")
         nuget = data / "NuGet"
+        http = nuget / "http-cache"
+        plugins = nuget / "plugin-cache"
         npm = home / ".npm"
         uv = Path(environment.get("XDG_CACHE_HOME") or home / ".cache") / "uv"
-        uv_data = Path(environment.get("XDG_DATA_HOME") or data)
+        uv_data = data
     defaults = {
         "NUGET_PACKAGES": home / ".nuget" / "packages",
-        "NUGET_HTTP_CACHE_PATH": nuget / "v3-cache",
-        "NUGET_PLUGINS_CACHE_PATH": nuget / "plugins-cache",
+        "NUGET_HTTP_CACHE_PATH": http,
+        "NUGET_PLUGINS_CACHE_PATH": plugins,
         "npm_config_cache": npm,
         "UV_CACHE_DIR": uv,
         "UV_PYTHON_INSTALL_DIR": uv_data / "uv" / "python",
@@ -45,7 +49,7 @@ def package_caches(home: Path, environment: Mapping[str, str], *, protected: lis
     return values
 
 
-def writable_places(run: Path, caches: Mapping[str, str | None]) -> list[str]:
+def writable_places(run: PurePath, caches: Mapping[str, str | None]) -> list[str]:
     roots = [str(run / "repo"), str(run / "out"), str(run / "tmp")]
-    roots.extend(value for value in caches.values() if value is not None)
+    roots.extend(value for name, value in caches.items() if name != "UV_PYTHON_INSTALL_DIR" and value is not None)
     return list(dict.fromkeys(roots))

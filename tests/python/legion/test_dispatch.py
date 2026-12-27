@@ -25,7 +25,12 @@ from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch, reserve
 from fake_cli import write_shim
 from filelock import FileLock
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
-from launch_fakes import authorize, fixture_caller, register_launch
+from launch_fakes import (
+    authorize,
+    fixture_caller,
+    read_contexts,
+    register_launch,
+)
 from launcher_fakes import only_on_path, write_executable
 from legion.cli import main
 from legion.core import (
@@ -249,9 +254,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "import hashlib, json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
-        'if tool == "copilot" and "--version" in args:\n'
+        'if tool in ("claude", "copilot") and "--version" in args:\n'
         f"    version_file = Path({str(tmp_path / 'version')!r})\n"
-        '    print(version_file.read_text(encoding="utf-8") if version_file.is_file() else "GitHub Copilot CLI 1.0.125.")\n'
+        '    default = "2.1.314 (Claude Code)" if tool == "claude" else "GitHub Copilot CLI 1.0.125."\n'
+        '    print(version_file.read_text(encoding="utf-8") if version_file.is_file() else default)\n'
         "    raise SystemExit(0)\n"
         'if "app-server" in args or "--stdio" in args:\n'
         '    probe = Path(__file__).parent / "probe"\n'
@@ -290,6 +296,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    record["member_temp"] = [os.environ["TEMP"], os.environ["TMP"], Path(os.environ["TEMP"]).is_dir()]\n'
         '    record["tmpdir"] = os.environ.get("TMPDIR")\n'
         '    record["dotnet_telemetry"] = os.environ.get("DOTNET_CLI_TELEMETRY_OPTOUT")\n'
+        '    record["git_signing_override"] = [os.environ.get(key) for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")]\n'
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
         '    starts.write(json.dumps(record) + "\\n")\n'
         f"sessions = Path({str(tmp_path / 'sessions')!r}) / hashlib.sha256(os.getcwd().encode()).hexdigest()\n"
@@ -921,7 +928,8 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
 
 
-def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("linked_home", [False, True])
+def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked_home: bool) -> None:
     settings = _home.settings_path(dispatch.home)
     data = json.loads(settings.read_text(encoding="utf-8"))
     data["tool_options"] = {"member": {"copilot": {"mode": "Limited"}}}
@@ -929,29 +937,58 @@ def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch
     cache = tmp_path / "fixture uv"
     cache.mkdir()
     monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    python = tmp_path / "fixture python"
+    python.mkdir()
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(python))
     attachment = tmp_path / "input.txt"
     attachment.write_text("fixture attachment", encoding="utf-8")
     member_triggers(dispatch, "read-launch", "record-environment", "commit", "follow-brief")
     admitted = head(dispatch)
-    dispatch.start("limited", tool="copilot", attachments=[str(attachment)])
+    if linked_home:
+        alias = tmp_path / "linked home"
+        make_link(alias, dispatch.home)
+        read_contexts(alias, dispatch.launch)
+        replace(dispatch, home=alias).admit("limited", tool="copilot", attachments=[str(attachment)])
+    else:
+        dispatch.start("limited", tool="copilot", attachments=[str(attachment)])
     result = dispatch.wait("limited")
     assert result.returncode == 0, result.stdout
     (record,) = dispatch.member_records()
-    root = Path(record["task"]).parent
+    root = _home.resolve_directory(Path(record["task"]).parent)
     assert f"--add-dir={root}" in record["args"]
+    assert f"--add-dir={root / 'repo'}" in record["args"]
     assert f"--add-dir={cache}" in record["args"]
+    assert f"--add-dir={python}" in record["args"]
     assert "--sandbox" in record["args"]
     assert record["launch_plan"].get("commits", "member") == "member"
     assert record["launch_plan"]["environment"]["UV_CACHE_DIR"] == str(cache)
-    assert record["member_temp"] == [str(root / "tmp"), str(root / "tmp"), True]
-    assert record["tmpdir"] == str(root / "tmp")
+    temp = str(Path(record["task"]).parent / "tmp")
+    assert record["member_temp"] == [temp, temp, True]
+    assert record["tmpdir"] == temp
     assert record["dotnet_telemetry"] == "1"
+    assert record["git_signing_override"] == ["1", "commit.gpgsign", "false"]
     assert record["inbox_files"]["input.txt"][0] == b"fixture attachment".hex()
     assert "This is a Limited run." in record["brief"]
     assert "Legion makes the commit" not in record["brief"]
     assert git(dispatch.worktree, "rev-list", "--count", f"{admitted}..HEAD") == "1"
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
     assert (dispatch.temp / "limited.md").read_text(encoding="utf-8") == "member report"
+
+
+def test_old_claude_code_still_starts_in_full_access_but_refuses_limited(dispatch: DispatchBench, tmp_path: Path) -> None:
+    (tmp_path / "version").write_text("2.1.313 (Claude Code)", encoding="utf-8")
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_bytes())
+    data["tool_options"] = {"member": {"claude": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    dispatch.refuse("limited", "Claude Code 2.1.313 is older than 2.1.314", tool="claude")
+    assert not (dispatch.temp / "starts").exists()
+    data["tool_options"]["member"]["claude"]["mode"] = "Full access"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    dispatch.start("full", tool="claude")
+    assert dispatch.wait("full").returncode == 0
+    (record,) = dispatch.member_records()
+    assert "--settings" not in record["args"]
 
 
 def test_full_access_has_no_limits_check_environment_or_brief_text(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -976,7 +1013,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert set(request) == {"call", "run", "model", "resume", "options", "writable"}\n'
+        'assert set(request) == {"call", "run", "model", "resume", "options", "writable", "readable"}\n'
         'assert request["call"] == "start" and request["options"] == {"mode": "Full access"}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'

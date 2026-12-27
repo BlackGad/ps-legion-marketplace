@@ -55,6 +55,8 @@ def plan(tool: str, **overrides: str | None) -> dict[str, Any]:
         "run": "/w/.legion/temp",
         "model": None,
         "resume": None,
+        "writable": None,
+        "readable": None,
     }
     request.update(overrides)
     result = run_plan(MEMBER_SCRIPTS[tool], request)
@@ -232,7 +234,7 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
 
 def test_container_copilot_grants_only_the_run_and_member_skill_folders() -> None:
     skills = ["/opt/legion/plugin/skills/legion-member", "/opt/legion/plugin/skills/legion-copilot"]
-    request = {"call": "start", "run": "/run", "model": None, "resume": None, "options": {}, "member_skills": skills}
+    request = {"call": "start", "run": "/run", "model": None, "resume": None, "options": {"mode": "Limited"}, "writable": None, "readable": None, "member_skills": skills}
     result = run_plan(MEMBER_SCRIPTS["copilot"], request)
     assert result.returncode == 0, result.stderr
     assert [arg for arg in json.loads(result.stdout)["args"] if arg.startswith("--add-dir=")] == [

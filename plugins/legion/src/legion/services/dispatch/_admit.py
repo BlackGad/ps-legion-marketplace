@@ -170,8 +170,13 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     fallback: Literal["report", "stdout", "last"]
     session: str | None = None
     limited: bool = False
+    minimum_version: str | None = None
     commits: Literal["member", "legion"] = "member"
     check: list[str] | None = None
+
+    def require_local_version(self, tool: ToolDescriptor, program: Path | None) -> None:
+        if program is not None and self.limited and self.minimum_version is not None:
+            require_local_member_version(tool, program, minimum=self.minimum_version)
 
 
 @dataclass(frozen=True)
@@ -254,14 +259,17 @@ def _normalize(request: Request) -> Request:
 
 def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, placement: Placement, caches: Mapping[str, str | None]) -> _Plan:
     assert tool.member is not None
-    directory = Path(layout.directory)
+    local = placement == "local"
+    directory = _home.resolve_directory(Path(layout.directory)) if local else layout.directory
+    python = caches.get("UV_PYTHON_INSTALL_DIR")
     payload: dict[str, object] = {
         "call": "start",
-        "run": str(layout.directory),
+        "run": str(directory),
         "model": request.model,
         "resume": session,
         "options": tool_options(settings, tool, "member"),
-        "writable": writable_places(directory, caches) if placement == "local" else None,
+        "writable": writable_places(directory, caches) if local else None,
+        "readable": ([python] if python is not None else []) if local else None,
     }
     if placement == "container":
         payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
@@ -628,7 +636,16 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
     fields: dict[str, object] = {}
     if plan.limited and destination == "local":
         temp = str(layout.directory / "tmp")
-        fields["environment"] = {**caches, "TEMP": temp, "TMP": temp, "TMPDIR": temp, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+        fields["environment"] = {
+            **caches,
+            "TEMP": temp,
+            "TMP": temp,
+            "TMPDIR": temp,
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "commit.gpgsign",
+            "GIT_CONFIG_VALUE_0": "false",
+        }
     if plan.commits == "legion":
         fields.update(commits=plan.commits, commit_title=request.task or request.id)
     return fields
@@ -960,6 +977,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 request, session, previous = _resume_record(home, request, worker, bound_account)
                 generated = _build_folder(request, previous)
                 token = _exchange.run_token(os.path.normcase(str(review_tree or generated or request._checkout)))
+                program = None
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
@@ -983,6 +1001,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 plan = plan_start(caches={})
                 caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
                 plan = plan_start(caches=caches) if any(caches.values()) else plan
+                plan.require_local_version(tool, program)
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector

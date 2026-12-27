@@ -111,8 +111,9 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         raise SecurityError(refusal) from None
 
 
-def require_member_version(tool: ToolDescriptor, version: str | None, placement: str) -> None:
-    if (minimum := tool.minimum_member_version) is None:
+def require_member_version(tool: ToolDescriptor, version: str | None, placement: str, *, minimum: str | None = None) -> None:
+    minimum = tool.minimum_member_version if minimum is None else minimum
+    if minimum is None:
         return
     name = tool.title
     unreadable = f"cannot read the {name} version on {placement}; check the installation and dispatch again"
@@ -126,11 +127,11 @@ def require_member_version(tool: ToolDescriptor, version: str | None, placement:
         raise SecurityError(f"{name} {version} is older than {minimum}; update it and dispatch again")
 
 
-def require_local_member_version(tool: ToolDescriptor, program: Path | None = None) -> None:
-    if tool.minimum_member_version is None:
+def require_local_member_version(tool: ToolDescriptor, program: Path | None = None, *, minimum: str | None = None) -> None:
+    if minimum is None and tool.minimum_member_version is None:
         return
     try:
         version = host_tool_version(tool.id, program)
     except SecurityError:
         version = None
-    require_member_version(tool, version, "local")
+    require_member_version(tool, version, "local", minimum=minimum)
