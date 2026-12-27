@@ -16,9 +16,11 @@ class VisibleText(HTMLParser):
     without_emoji = ""
     uncertain = False
 
-    def __init__(self, markup: str, bot_mentions: set[str] | None = None) -> None:
+    def __init__(self, markup: str, bot_mentions: set[str] | None = None, *, live_mentions: list[str] | None = None) -> None:
         super().__init__()
         self.bot_mentions = bot_mentions
+        self.live_mentions = live_mentions or []
+        self.spans: list[tuple[int, int] | None] = []
         self.skip = False
         self.feed(markup)
         self.close()
@@ -38,6 +40,9 @@ class VisibleText(HTMLParser):
             # A missing emoji must never explain extra words in the copy.
             if alt.isascii() or any(char.isalpha() for char in alt):
                 self.without_emoji += alt
+        elif tag == "span" and self.live_mentions:
+            mention = attributes.get("itemtype") == "http://schema.skype.com/Mention"
+            self.spans.append((len(self.text), len(self.without_emoji)) if mention else None)
         elif tag == "at":
             if self.bot_mentions is None:
                 self.handle_data("<at>")
@@ -48,6 +53,14 @@ class VisibleText(HTMLParser):
             self.uncertain = True
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "span" and self.spans:
+            span = self.spans.pop()
+            if span is not None:
+                start, plain = span
+                mention = f"<at>{self.text[start:]}</at>"
+                if mention in self.live_mentions:
+                    self.text = self.text[:start] + mention + " "
+                    self.without_emoji = self.without_emoji[:plain] + mention
         if tag in BLOCKS and self.text and not self.text.endswith("\n"):
             self.text += "\n"
         if tag == "at":
@@ -82,6 +95,7 @@ def attachments(data: dict, *, live_post: bool = False) -> tuple[bool, bool, str
     images = copies = emojis = 0
     matched = None
     text = "".join((data.get("text") or "").split())
+    mentions = [entity.get("text") or "" for entity in data.get("entities") or [] if entity.get("type") == "mention"] if live_post else []
     for item in data.get("attachments") or []:
         if item.get("contentType") in ("messageReference", "forwardedMessageReference"):
             uncertain = True
@@ -91,7 +105,7 @@ def attachments(data: dict, *, live_post: bool = False) -> tuple[bool, bool, str
             continue
         if item.get("contentType") != "text/html" or not isinstance(item.get("content"), str) or any(item.get(key) for key in ("contentUrl", "thumbnailUrl", "url", "name")):
             return True, True, None
-        copy = VisibleText(item["content"])
+        copy = VisibleText(item["content"], live_mentions=mentions)
         if copy.image:
             return True, True, None
         copies += 1

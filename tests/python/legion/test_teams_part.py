@@ -645,6 +645,8 @@ def html(content: str) -> list[dict]:
 
 
 MENTION = {"type": "mention", "mentioned": {"id": "28:bot"}, "text": "<at>Bot</at>"}
+GUEST = {"type": "mention", "mentioned": {"id": "29:other"}, "text": "<at>Guest</at>"}
+SPAN = '<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">{}</span>'
 IMAGE = {"contentType": "image/*", "contentUrl": "https://example.invalid/image"}
 LIST = '<p><at id="0">Bot</at></p><ul><li>bullet</li><li>list</li></ul><p>end</p>'
 WINK = '<span><img itemtype="http://schema.skype.com/Emoji" alt="😉"></span>'
@@ -681,19 +683,25 @@ async def test_live_matches_history(pipe: Pipe, text: str | None, markup: str, i
 
 
 @pytest.mark.parametrize(
-    ("text", "attachments", "expected", "information"),
+    ("text", "attachments", "entities", "expected", "information"),
     [
-        ("ab", html("a<br>b") * 2, "ab", False),
-        ("ab", html("a<br>b") + html("other"), "ab", True),
-        ("ab", html("<blockquote>a<br>b</blockquote>"), "a\nb", True),
-        ("a> b", html("a<br>&gt; b"), "a\n> b", True),
-        ("ab", [*html("a<br>b"), {"contentType": "messageReference"}], "a\nb", True),
-        ("ab", html('a<img itemtype="http://schema.skype.com/Emoji" alt="approve">b'), "ab", True),
+        ("ab", html("a<br>b") * 2, [], "ab", False),
+        ("ab", html("a<br>b") + html("other"), [], "ab", True),
+        ("ab", html("<blockquote>a<br>b</blockquote>"), [], "a\nb", True),
+        ("a> b", html("a<br>&gt; b"), [], "a\n> b", True),
+        ("ab", [*html("a<br>b"), {"contentType": "messageReference"}], [], "a\nb", True),
+        ("ab", html('a<img itemtype="http://schema.skype.com/Emoji" alt="approve">b'), [], "ab", True),
+        ("<at>Bot</at> ab", html('<at id="0">Bot</at> a<br>b'), [MENTION], "a\nb", False),
+        ("<at>Bot</at> ab", html(SPAN.format("Bot") + " a<br>b"), [MENTION], "a\nb", False),
+        ("<at>Guest</at> ab", html('<at id="0">Guest</at>a<br>b'), [GUEST], "<at>Guest</at> a\nb", True),
+        ("<at>Guest</at> ab", html(SPAN.format("Guest") + "a<br>b"), [GUEST], "<at>Guest</at> a\nb", True),
+        ("<at>Bot</at> ab", html(SPAN.format("Guest") + " a<br>b"), [MENTION], "ab", True),
+        ("<at>Guest</at> ab", html(SPAN.format("Guest") + " a<br>b"), [MENTION], "<at>Guest</at> ab", True),
     ],
 )
-async def test_live_copy_origin(pipe: Pipe, text: str, attachments: list[dict], expected: str, information: bool) -> None:
+async def test_live_copy_origin(pipe: Pipe, text: str, attachments: list[dict], entities: list[dict], expected: str, information: bool) -> None:
     await pipe.open()
-    task = asyncio.create_task(pipe.network.post(text=text, attachments=attachments))
+    task = asyncio.create_task(pipe.network.post(text=text, attachments=attachments, entities=entities))
     letter = await pipe.letter()
     assert letter["manifest"]["text"] == expected
     assert letter.get("forwarded", False) is information
@@ -1051,8 +1059,7 @@ async def test_pair_refuses_edit_indicated_by_channel(pipe: Pipe) -> None:
 
 async def test_only_bot_mention_removed(pipe: Pipe) -> None:
     await pipe.open()
-    other = {"type": "mention", "mentioned": {"id": "29:other"}, "text": "<at>Guest</at>"}
-    task = asyncio.create_task(pipe.network.post(text="<at>Bot</at> Ask <at>Guest</at>", entities=[MENTION, other], attachments=[]))
+    task = asyncio.create_task(pipe.network.post(text="<at>Bot</at> Ask <at>Guest</at>", entities=[MENTION, GUEST], attachments=[]))
     data = await pipe.letter()
     assert data["manifest"]["text"] == "Ask <at>Guest</at>"
     assert data["forwarded"]
