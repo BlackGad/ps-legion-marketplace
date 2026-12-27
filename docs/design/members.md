@@ -52,7 +52,7 @@ same for every placement and is described in
 
 A Guardian can assign work such as comparing offers. The member still
 receives a private checkout, a brief and any attachments. It writes files
-and a report. Legion commits the changes for a [Limited](safety.md) build.
+and a report.
 With Full access the member commits its changes.
 
 | The Guardian supplies | Legion prepares | What comes back |

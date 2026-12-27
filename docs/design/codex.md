@@ -84,7 +84,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Limits
 
-**Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions. Legion makes the build commit on every system.
+**Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions.
 
 ```text
 codex <settings without Legion's server> -c sandbox_mode="workspace-write"

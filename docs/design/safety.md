@@ -72,7 +72,7 @@ sequenceDiagram
 ```
 
 1. **The tool sets the limits.** Legion uses the protection that a tool already ships. Only the script of the tool knows its words. Legion gives it the places to open.
-2. **Legion commits Limited builds after the run.** The member changes files and writes the commit message beside its report. Legion commits remaining changes outside `.legion/` that Git does not ignore, even if the run failed. Any commits the member already made stay in the build history. Without a usable message Legion uses the task or run name. When Git fails, the run folder stays, and the reason names it. With Full access, members commit their own builds. Reviews need no commit.
+2. **Legion commits Limited builds after the run.** The member changes files and writes the commit message beside its report. Legion commits remaining changes outside `.legion/` that Git does not ignore, even if the run failed. The private checkout uses the host Git ignore files and line-ending setting. Any commits the member already made stay in the build history. Without a usable message Legion uses the task or run name. When Git fails, the run folder stays, and the reason names it. With Full access, members commit their own builds. Reviews need no commit.
 3. **A refused write is a normal error.** The member does not work around it. It names the path in its report and goes on. The Guardian tells the owner.
 4. **Legion keeps the selected access.** If the limits cannot start, Codex and Claude Code runs fail and say why. A Copilot CLI run starts without executing any shell command. It exits successfully. Only the member's report says that shell commands could not run.
 
@@ -84,7 +84,7 @@ sequenceDiagram
 
 The local start call gets the resolved run path, a `writable` list of the places above, and a `readable` list with the uv-managed Python folder when present. Both lists are `null` in a container or on a worker.
 
-The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment, adds the Limited instructions to the brief and makes the unsigned build commit.
+The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment and adds the Limited instructions to the brief.
 
 ## Trials before release
 

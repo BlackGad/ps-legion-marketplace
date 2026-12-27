@@ -649,7 +649,7 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
             "GIT_CONFIG_KEY_0": "commit.gpgsign",
             "GIT_CONFIG_VALUE_0": "false",
         }
-        fields.update(commits="legion", commit_title=request.task or request.id)
+        fields["commit_title"] = request.task or request.id
     return fields
 
 

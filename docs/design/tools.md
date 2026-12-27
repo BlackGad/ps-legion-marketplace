@@ -238,7 +238,7 @@ supplied.
 | Headless execution | The process runs one task and exits without prompts, and the supervisor can stop it. |
 | Staged brief, role variables and attachments | They give the member its task and boundaries. |
 | Read Legion skills and repository rules | The member follows the task workflow within its scope. |
-| Work in the private checkout with the selected account | Reviews preserve the checkout. Builds change files within scope. Legion commits Limited builds. |
+| Work in the private checkout with the selected account | Reviews preserve the checkout. Builds change files within scope. |
 | Write the staged report | Legion collects the report from the assigned path. |
 | Exit status | Legion uses it with the stop and quota results to settle the run. |
 

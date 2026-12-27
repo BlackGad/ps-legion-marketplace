@@ -324,6 +324,13 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    (Path.cwd().parent / "out" / "commit.md").write_text("fixture commit\\n", encoding="utf-8")\n'
         '    if (temp / "fail-git").exists():\n'
         '        Path(".git/refs/heads/legion-result.lock").touch()\n'
+        '    if (temp / "detach-head").exists():\n'
+        '        subprocess.run(["git", "switch", "--detach", "HEAD"], check=True)\n'
+        '    if (temp / "write-ignored").exists():\n'
+        '        Path("local.tmp").touch()\n'
+        '        Path("global.tmp").touch()\n'
+        '    if (temp / "write-crlf").exists():\n'
+        '        Path("result.txt").write_bytes(b"first\\r\\nsecond\\r\\n")\n'
         '    if (temp / "fail-member").exists():\n'
         "        raise SystemExit(1)\n"
         '    if (temp / "stop-after-write").exists():\n'
@@ -862,7 +869,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert started
 
 
-@pytest.mark.parametrize("end", ["done", "check-fails", "member-fails", "stopped", "git-fails", "usage-limit"])
+@pytest.mark.parametrize("end", ["done", "check-fails", "member-fails", "stopped", "git-fails", "detached", "usage-limit"])
 def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, end: str, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _home.settings_path(dispatch.home)
     data = json.loads(settings.read_text(encoding="utf-8"))
@@ -877,7 +884,7 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     elif end == "usage-limit":
         (dispatch.temp / "emit-err").write_text("ERROR: You've hit your usage limit.\n", encoding="utf-8")
     else:
-        trigger = {"check-fails": "sandbox-failure", "member-fails": "fail-member", "stopped": "stop-after-write", "git-fails": "fail-git"}[end]
+        trigger = {"check-fails": "sandbox-failure", "member-fails": "fail-member", "stopped": "stop-after-write", "git-fails": "fail-git", "detached": "detach-head"}[end]
         (dispatch.temp / trigger).touch()
     admitted = head(dispatch)
     dispatch.start("limited", tool="codex")
@@ -914,8 +921,8 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
         assert head(dispatch) == admitted
         report = dispatch.temp / "limited.md"
         bundle = _journal.unimported_bundle(report, "limited")
-        if end == "git-fails":
-            assert "legion-result.lock" in result.stdout
+        if end in ("git-fails", "detached"):
+            assert ("legion-result.lock" if end == "git-fails" else "the member left its branch") in result.stdout
             assert str(dispatch.private / "repo") in result.stdout
             assert (dispatch.private / "repo" / "result.txt").read_text(encoding="utf-8") == "member result"
         else:
@@ -929,6 +936,44 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     assert record["member_temp"] == [str(dispatch.private / "tmp"), str(dispatch.private / "tmp"), True]
     assert record["dotnet_telemetry"] == "1"
     assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_limited_build_uses_host_git_ignores(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, configured: bool) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"codex": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    (dispatch.repo / ".git" / "info" / "exclude").write_bytes(b"!result.txt\nlocal.tmp\n")
+    config = dispatch.home.parent / "git-config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    ignores = config / "git" / "ignore"
+    ignores.parent.mkdir(parents=True)
+    ignores.write_bytes(b"global.tmp\nresult.txt")
+    if configured:
+        git(dispatch.worktree, "config", "--global", "core.excludesFile", str(ignores))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(config / "unused"))
+    member_triggers(dispatch, "write-without-commit", "write-ignored")
+
+    dispatch.start("limited", tool="codex")
+    result = dispatch.wait("limited")
+    assert result.returncode == 0, result.stdout
+    assert git(dispatch.worktree, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD") == "result.txt"
+
+
+def test_limited_build_uses_host_git_line_endings(dispatch: DispatchBench) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"codex": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    git(dispatch.worktree, "config", "--global", "core.autocrlf", "true")
+    member_triggers(dispatch, "write-without-commit", "write-crlf")
+
+    dispatch.start("limited", tool="codex")
+    result = dispatch.wait("limited")
+    assert result.returncode == 0, result.stdout
+    assert git(dispatch.worktree, "rev-parse", "HEAD:result.txt") == git(dispatch.worktree, "hash-object", "result.txt")
+    assert git(dispatch.worktree, "ls-files", "--eol", "result.txt").startswith("i/lf")
 
 
 @pytest.mark.parametrize("linked_home", [False, True])
@@ -1001,7 +1046,7 @@ def test_full_access_has_no_limits_check_environment_or_brief_text(dispatch: Dis
     assert result.returncode == 0, result.stdout
     (record,) = dispatch.member_records()
     assert "--dangerously-bypass-approvals-and-sandbox" in record["args"]
-    assert {"check", "environment", "commits"}.isdisjoint(record["launch_plan"])
+    assert {"check", "environment", "commit_title"}.isdisjoint(record["launch_plan"])
     assert "../out/commit.md" not in record["stdin"]
     assert "This is a Limited run." not in record["stdin"]
     assert str(dispatch.private / "tmp") not in record["member_temp"]

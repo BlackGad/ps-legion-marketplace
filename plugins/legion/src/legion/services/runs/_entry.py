@@ -47,13 +47,13 @@ class RunContext:
     member_scope: Callable[[Path, str], AbstractContextManager[Callable[[Launch], MemberCommand]]]
 
 
-def run_entry(context: RunContext, verb: str, token: str, operands: tuple[str, ...], source: IO[bytes], target: IO[bytes]) -> None:
+def run_entry(context: RunContext, verb: str, token: str, operands: tuple[str, ...], source: IO[bytes], target: IO[bytes], *, configure: Callable[[Path], None] | None = None) -> None:
     if _ARITY.get(verb) != len(operands):
         raise RunRefusalError("invalid run verb or operands")
     run = NamedRun(Path(run_layout(context.base, token).directory), within=context.within)
     match verb:
         case "stage":
-            run.stage(operands[0], source)
+            run.stage(operands[0], source, configure=configure)
             target.write(b"staged\n")
         case "start":
             run.start(lambda: context.supervisor_command(token, operands[0]))

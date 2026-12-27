@@ -204,7 +204,7 @@ def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes
     if message is not None:
         (tmp_path / "out").mkdir()
         (tmp_path / "out" / "commit.md").write_bytes(message)
-    launch = Launch.model_validate_json(json.dumps({"args": [], "stdin": True, "mode": mode, "commits": "legion", "author": ["Fixture", "fixture@example.invalid"], "commit_title": "Fixture task"}))
+    launch = Launch.model_validate_json(json.dumps({"args": [], "stdin": True, "mode": mode, "author": ["Fixture", "fixture@example.invalid"], "commit_title": "Fixture task"}))
     commit_changes(tmp_path, launch)
     assert git(repo, "log", "-1", "--format=%s", stdout=subprocess.PIPE).stdout.decode().strip() == (expected or "Initial")
     assert git(repo, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.decode().splitlines() == ([".gitignore", "result.txt"] if expected else [".gitignore"])

@@ -53,9 +53,8 @@ class Launch(BaseModel):
     mode: Literal["build", "review"]
     author: tuple[str, str]
     session: str | None = None
-    commits: Literal["member", "legion"] = "member"
     environment: dict[str, str | None] = {}
-    commit_title: str = "Member build"
+    commit_title: str | None = None
     check: list[str] | None = None
 
 
@@ -116,9 +115,9 @@ class NamedRun:
             raise RunRefusalError("run path is not a directory")
         return root
 
-    def stage(self, commit: str, source: IO[bytes]) -> None:
+    def stage(self, commit: str, source: IO[bytes], *, configure: Callable[[Path], None] | None = None) -> None:
         self.stage_inputs(source)
-        self.checkout(commit)
+        self.checkout(commit, configure=configure)
 
     def stage_inputs(self, source: IO[bytes]) -> None:
         root = self._path()
@@ -132,10 +131,10 @@ class NamedRun:
         except (OSError, ValueError):
             raise RunRefusalError("could not stage the run") from None
 
-    def checkout(self, commit: str) -> None:
+    def checkout(self, commit: str, *, configure: Callable[[Path], None] | None = None) -> None:
         root = self._directory()
         try:
-            stage_checkout(root, commit)
+            stage_checkout(root, commit, configure=configure)
         except (OSError, ValueError, subprocess.CalledProcessError):
             raise RunRefusalError("could not stage the run") from None
 
@@ -226,10 +225,10 @@ def _read_launch(root: Path) -> Launch:
     return launch
 
 
-def stage_checkout(root: Path, commit: str) -> None:
+def stage_checkout(root: Path, commit: str, *, configure: Callable[[Path], None] | None = None) -> None:
     # Contained stages the protected inputs as root and creates the checkout as the guest UID.
     name, email = _read_launch(root).author
-    exchange.build_repository(root, commit, stderr=subprocess.DEVNULL)
+    exchange.build_repository(root, commit, stderr=subprocess.DEVNULL, configure=configure)
     exchange.git(root / "repo", "config", "--local", "user.name", name, stderr=subprocess.DEVNULL)
     exchange.git(root / "repo", "config", "--local", "user.email", email, stderr=subprocess.DEVNULL)
     if sys.platform == "win32":
@@ -302,10 +301,16 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
 
 
 def commit_changes(root: Path, launch: Launch) -> str | None:
-    if launch.commits != "legion" or launch.mode != "build":
+    if launch.commit_title is None or launch.mode != "build":
         return None
     repo = root / "repo"
     try:
+        try:
+            exchange.git(repo, "symbolic-ref", "--quiet", "HEAD", stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:
+                raise ValueError("the member left its branch") from None
+            raise
         exchange.git(repo, "add", "--all", stderr=subprocess.PIPE)
         exchange.git(repo, "reset", "--quiet", "--", ":(icase).legion", stderr=subprocess.PIPE)
         if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout:

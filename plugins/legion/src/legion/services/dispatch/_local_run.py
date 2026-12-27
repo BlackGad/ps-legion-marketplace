@@ -46,10 +46,10 @@ class LocalRun:
     location = "this host"
     worker_identity = None
 
-    def _send(self, verb: str, *operands: str, source: IO[bytes] | None = None, target: IO[bytes] | None = None) -> bytes:
+    def _send(self, verb: str, *operands: str, source: IO[bytes] | None = None, target: IO[bytes] | None = None, configure: Callable[[Path], None] | None = None) -> bytes:
         reply = BytesIO()
         try:
-            run_entry(_context(self.home), verb, self.token, operands, BytesIO() if source is None else source, reply if target is None else target)
+            run_entry(_context(self.home), verb, self.token, operands, BytesIO() if source is None else source, reply if target is None else target, configure=configure)
         except RunRefusalError as error:
             raise CollectError(str(error)) from None
         except OSError as error:
@@ -66,8 +66,8 @@ class LocalRun:
         account_home = _home.resolve_directory(_home.home_path(agent.config_dir, self.home))
         require_session(account_home, agent.id, get_tool(agent.tool), self.resume_session)
 
-    def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
-        self._send("stage", commit, source=archive)
+    def stage(self, home: Path, commit: str, archive: IO[bytes], *, configure: Callable[[Path], None] | None = None) -> None:
+        self._send("stage", commit, source=archive, configure=configure)
 
     def start(self, agent: Agent) -> None:
         self._require_resume_session(agent)

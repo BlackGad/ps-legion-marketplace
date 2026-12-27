@@ -4,7 +4,7 @@ Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#di
 
 Claude members start without MCP servers. Supply strategy evidence as attachments through the dispatch checklist. A resumed member uses the original Claude config directory.
 
-For local runs, the owner's Mode choice on the Options page applies on every start, including a resume. Limited requires Claude Code 2.1.314 or later, restricts file edits and opens the report folder. Windows shell commands keep full access. On macOS and Linux, Limited requires Claude's shell sandbox. With Limited, Legion makes the unsigned build commit. Real Limited runs have been tried on Windows and Linux. macOS has yet to be tried.
+For local runs, the owner's Mode choice on the Options page applies on every start, including a resume. Limited requires Claude Code 2.1.314 or later, restricts file edits and opens the report folder. Windows shell commands keep full access. On macOS and Linux, Limited requires Claude's shell sandbox.
 
 For an SSH run, the report fallback holds the collected tail of stdout.
 
