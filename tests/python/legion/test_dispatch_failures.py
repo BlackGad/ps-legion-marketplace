@@ -8,7 +8,14 @@ import pytest
 from dispatch_fakes import reserve
 from launch_fakes import authorize, fixture_caller
 from legion.core import _home
-from legion.services.dispatch import _journal, collect, wait
+from legion.core._backup import move_to_backup
+from legion.services.dispatch import (
+    DispatchError,
+    _journal,
+    close_dispatch,
+    collect,
+    wait,
+)
 from legion.services.dispatch._local_run import LocalRun
 from legion.services.dispatch._runner import collect_result
 from legion.services.sessions._session_store import SessionStore
@@ -19,6 +26,48 @@ SESSION = "13131313-1313-1313-1313-131313131313"
 COPILOT_ERROR = b'Execution failed: Model "stderr-only-model" is not available\n'
 CODEX_ERROR = b"""ERROR: {"detail":"The 'stderr-only-model' model is not supported when using Codex with a ChatGPT account."}\n"""
 MODEL_REASON = "model requested-model is not available for member-a; pick another model"
+
+
+def test_backing_up_a_run_twice_preserves_both_copies(tmp_path: Path) -> None:
+    run = _home.run_folder(tmp_path) / "local" / TOKEN
+    saved = []
+    for content in (b"first", b"second"):
+        run.mkdir(parents=True)
+        (run / "evidence").write_bytes(content)
+        saved.append(move_to_backup(tmp_path, run))
+    assert all(path.parent == tmp_path / ".legion" / "backup" for path in saved)
+    assert [(path / "evidence").read_bytes() for path in saved] == [b"first", b"second"]
+    assert not run.exists()
+
+
+def test_collection_retries_attachment_cleanup_after_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _reserve(tmp_path, monkeypatch, "codex")
+    name = "attachments-" + TOKEN
+    inbox = _home.run_folder(tmp_path) / name / "inbox"
+    inbox.mkdir(parents=True)
+    source = inbox / "notes.txt"
+    source.write_text("attachment", encoding="utf-8")
+    process = psutil.Process()
+    assert reserve(tmp_path, "with-attachments", launch={"worker": "local", "run_token": TOKEN, "attachment_directory": name})
+    assert _journal.claim(tmp_path, "with-attachments", process.pid, process.create_time())
+    stores, caller = Stores(tmp_path), fixture_caller(tmp_path)
+    with pytest.raises(DispatchError, match="still running"):
+        close_dispatch(stores, "with-attachments", caller)
+    assert source.is_file()
+    assert _journal.finish(tmp_path, "with-attachments", process.pid, "done", exit_code=0)
+    real_unlink = Path.unlink
+
+    def held(path: Path, missing_ok: bool = False) -> None:
+        if path == source:
+            raise PermissionError("held")
+        real_unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", held)
+        assert close_dispatch(stores, "with-attachments", caller).splitlines()[0] == "closed: dispatch with-attachments"
+        assert source.is_file()
+    assert collect(stores, "with-attachments", caller).state == "settled"
+    assert not inbox.parent.exists()
 
 
 @pytest.mark.parametrize(

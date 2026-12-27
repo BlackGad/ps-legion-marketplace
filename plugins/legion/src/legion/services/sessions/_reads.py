@@ -44,11 +44,12 @@ class Reads:
             generation = retry_busy(lambda: marker.read_text(encoding="utf-8"))
             if LAUNCH_ID_PATTERN.fullmatch(generation):
                 return generation
-        except (FileNotFoundError, UnicodeError):
+        except FileNotFoundError:
+            return self.launch
+        except (OSError, UnicodeError):
             pass
-        except OSError:
-            raise ValueError(f"Repair the session reads file at {marker}.") from None
-        return self.launch
+        # A damaged marker cannot make receipts from the original launch current again.
+        return ""
 
     def reset(self) -> None:
         marker = self.path / "generation"
@@ -75,14 +76,15 @@ class Reads:
             entry = json.loads(retry_busy(path.read_bytes))
             if isinstance(entry, dict):
                 return entry
-        except (FileNotFoundError, ValueError, RecursionError):
+        except (OSError, ValueError, RecursionError):
             pass
-        except OSError:
-            raise ValueError(f"Repair the session reads file at {path}.") from None
         return {}
 
     def _entries(self) -> Iterator[Path]:
-        folder = self.path / self.generation
+        generation = self.generation
+        if not generation:
+            return
+        folder = self.path / generation
         self._check_path(folder)
         with suppress(FileNotFoundError):
             yield from folder.glob("*.json")
@@ -94,7 +96,7 @@ class Reads:
     def repositories(self, damaged: list[str] | None = None) -> frozenset[Path]:
         found = set()
         marker = self.path / "generation"
-        if damaged is not None and self.generation == self.launch and marker.exists():
+        if damaged is not None and not self.generation:
             damaged.append(f"Repair the session reads file at {marker}.")
         for path in self._entries():
             try:
@@ -114,6 +116,8 @@ class Reads:
 
     def missing(self, expected: dict[str, str], hours: int = 0) -> set[str]:
         generation = self.generation
+        if not generation:
+            return set(expected)
         missing = set()
         for key, tag in expected.items():
             item = self._read(self._entry(generation, key))
@@ -124,6 +128,16 @@ class Reads:
         return missing
 
     def record(self, key: str, tag: str, generation: str, *, repository: Path | None = None, previous_tag: str | None = None) -> None:
+        if not generation:
+            if previous_tag is not None:
+                return
+            marker = self.path / "generation"
+            self._check_path(marker)
+            generation = uuid4().hex
+            try:
+                retry_busy(lambda: atomic_write_bytes(marker, generation.encode(), keep_mode=False, verify=lambda: not self.generation))
+            except FileChangedError:
+                return
         path = self._entry(generation, key)
         self._check_path(path)
         previous = self._read(path) if previous_tag is not None else None

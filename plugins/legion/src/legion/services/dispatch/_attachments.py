@@ -28,7 +28,7 @@ _CHUNK_BYTES = 1024**2
 PROGRESS_SECONDS = 3
 _DIRECTORY = re.compile(r"attachments-[a-f0-9]{32}")
 _PREPARE_FAILED = "Could not prepare the private attachment inbox outside the repository."
-_CLEANUP_FAILED = "Could not remove the private attachment inbox. Remove the leftover files in the run's attachment folder, then close again."
+_CLEANUP_FAILED = "Could not safely remove the private attachment inbox."
 
 
 class AttachmentError(Exception):
@@ -166,6 +166,14 @@ def remove(home: Path, name: object) -> None:
         root.rmdir()
     except OSError:
         raise AttachmentError(_CLEANUP_FAILED) from None
+
+
+def try_remove(home: Path, name: object) -> bool:
+    try:
+        remove(home, name)
+    except AttachmentError:
+        return False
+    return True
 
 
 @contextmanager

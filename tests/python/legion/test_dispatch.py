@@ -1650,11 +1650,8 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             leaf.hardlink_to(target)
     can_close = component == "absent" or (component == "hardlink" and os.name != "nt")
     try:
-        if can_close:
-            assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
-        else:
-            with pytest.raises(DispatchError, match=r"Remove the leftover files in the run's attachment folder, then close again\.$"):
-                close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home))
+        assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
+        assert snapshot.exists() is not can_close
         assert target.read_bytes() == b"unrelated"
         assert not target.stat().st_mode & stat.S_IWRITE
         if component == "subfolder":
@@ -1676,7 +1673,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             leaf.unlink()
         target.chmod(0o600)
     if not can_close:
-        assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
+        assert collect_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).state == "settled"
     assert not snapshot.exists()
 
 
@@ -2791,22 +2788,37 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
 
 
-@pytest.mark.parametrize("linked", [False, True])
-def test_local_admission_refuses_an_existing_run_or_linked_base(dispatch: DispatchBench, tmp_path: Path, linked: bool) -> None:
-    if linked:
-        sentinel = tmp_path / "outside-run-base"
-        sentinel.mkdir()
-        base = dispatch.private.parent
-        make_link(base, sentinel)
-        refusal = "contains a link; use a real path"
-    else:
-        dispatch.private.mkdir(parents=True)
-        sentinel = dispatch.private
-        refusal = "is left from an earlier run; remove it before dispatching again"
-    with pytest.raises(DispatchError, match=refusal):
+def test_local_admission_refuses_a_linked_run_base(dispatch: DispatchBench, tmp_path: Path) -> None:
+    sentinel = tmp_path / "outside-run-base"
+    sentinel.mkdir()
+    make_link(dispatch.private.parent, sentinel)
+    with pytest.raises(DispatchError, match="contains a link; use a real path"):
         dispatch.admit("first")
     assert not _home.dispatch_journal(dispatch.home).exists()
     assert list(sentinel.iterdir()) == []
+
+
+@pytest.mark.parametrize("prior", ["orphan", "open", "kept"])
+def test_local_admission_backs_up_only_an_unowned_run(dispatch: DispatchBench, prior: str) -> None:
+    directory = dispatch.private
+    directory.mkdir(parents=True)
+    (directory / "evidence").write_bytes(b"preserve the earlier copy")
+    if prior == "open":
+        assert reserve(dispatch.home, "earlier", launch={"worker": "local", "run_token": directory.name})
+    elif prior == "kept":
+        (directory / "keep-checkout").touch()
+    backup = dispatch.home / ".legion" / "backup"
+
+    if prior == "orphan":
+        dispatch.admit("first")
+        assert dispatch.wait("first").returncode == 0
+        [moved] = backup.glob(f"*-{directory.name}")
+        assert (moved / "evidence").read_bytes() == b"preserve the earlier copy"
+    else:
+        with pytest.raises(DispatchError, match="is left from an earlier run"):
+            dispatch.admit("first")
+        assert (directory / "evidence").read_bytes() == b"preserve the earlier copy"
+        assert not backup.exists()
 
 
 @pytest.mark.parametrize("tool", ["claude", "copilot"])

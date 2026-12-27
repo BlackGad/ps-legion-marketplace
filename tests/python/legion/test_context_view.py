@@ -129,6 +129,45 @@ def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
     assert not (reads.path / generation).exists()
 
 
+@pytest.mark.parametrize("problem", ["unreadable", "generation", "linked"])
+def test_context_read_record_is_replaced_only_at_a_real_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
+    launch = read_guardian_launch(tmp_path, register_launch(tmp_path, session=True))
+    assert launch is not None
+    reads = Reads(SessionStore(tmp_path), launch)
+    generation = reads.generation
+    reads.record("shop", "before", generation)
+    [entry] = (reads.path / generation).glob("*.json")
+    if problem == "linked":
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        entry.rename(outside / entry.name)
+        entry.parent.rmdir()
+        make_link(entry.parent, outside)
+        with pytest.raises(ValueError, match="Repair the session reads path"):
+            reads.current("shop", "before")
+        assert (outside / entry.name).is_file()
+    elif problem == "generation":
+        (reads.path / "generation").write_bytes(b"broken")
+        assert not reads.current("shop", "before")
+        reads.record("shop", "after", reads.generation)
+        assert reads.generation != generation
+        assert reads.current("shop", "after")
+        assert entry.is_file()
+    else:
+        real_read = Path.read_bytes
+
+        def read(path: Path) -> bytes:
+            if path == entry:
+                raise OSError("unreadable fixture")
+            return real_read(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_bytes", read)
+            assert not reads.current("shop", "before")
+            reads.record("shop", "after", generation)
+        assert reads.current("shop", "after")
+
+
 def test_parallel_note_saves_recheck_after_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path.resolve()
     GuardianStore(home).create_guardian(Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")

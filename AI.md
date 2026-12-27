@@ -229,7 +229,7 @@ Dispatch admission and close wait up to 5 seconds for the repository guard. Manu
 
 Dispatch, collect, abandon and close require the calling Guardian session to have read the current base and the relevant place. For settlement, use the repository recorded on the run. An authorized Guardian can retry an interrupted dispatch with the same ID and inputs and get the existing receipt with `skip: true` before preflight. Different inputs return `dispatch <id> exists with other inputs; choose a new id`. Close refuses with `unknown dispatch <id>` or `dispatch <id> is still <state>` for a run that is starting or running. An unsettled dispatch reserves its worktree and outputs until settlement clears. Close directs the caller to `legion mcp dispatch -p action collect -p id <id>` while settlement is pending.
 
-If close reports a leftover attachment, the owner can find the run folder under `<home>/.legion/run/` using `attachment_directory` from the dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries there, then call `dispatch` with `action: close` again.
+If Legion cannot remove a private attachment snapshot at close, it retries on the next collection or new admission. The cleanup still refuses links.
 
 A dispatch holds its `task_key` while starting, running or awaiting result settlement, including exchange cleanup. The check covers matching keys in the same repository and Legion home. Unkeyed dispatches and dispatches started from a second Legion home are outside that check. A resume inherits the prior run's key and exact repeats can omit that inherited key.
 
@@ -358,7 +358,7 @@ For the CLI commands in the JSON table, exit 0 means success, including when `wa
 | `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
 | Post needs the Legion service | The tool gives the command the owner can run to start it. |
 | `activity log busy; try again` | A file in the activity store is busy. Retry shortly. |
-| `an earlier write was interrupted: …` or `Legion's tag record is missing or unreadable; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. |
+| `an earlier write was interrupted: …` or `Legion's tag record is missing or unreadable; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. A clean state checkout with an intact or missing activity log can rebuild an unreadable tag record on the next strategy call. |
 | `no usable tag evidence; restore head.json …` | Show the owner the message. Restore a valid record or follow the owner's decision about removing the damaged log. |
 | `could not read strategy tags from Git` | Check that Git can read the state repository's history, then retry. |
 | `could not access the activity store: …` | Check access to the named file, then retry. |

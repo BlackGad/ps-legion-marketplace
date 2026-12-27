@@ -452,6 +452,7 @@ def _collect(stores: Stores, id: str, caller: GuardianLaunch | None, *, abandon:
         repo = _journal.project(_row(home, id))
         # An abandoned run can outlive its checkout.
         guardian = _repository.require_guardian(None if abandon and repo is not None and not repo.is_dir() else repo, stores, caller)
+        _journal.retry_attachment_cleanup(home)
         _journal.reconcile(home, recover_contained=False, dispatch_id=id)
         row = _row(home, id)
         launch = json.loads(row["launch"])
