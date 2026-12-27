@@ -279,6 +279,9 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    record["legion_folder"] = Path(".legion/temp").exists()\n'
         'if (temp / "read-launch").exists():\n'
         '    record["launch_plan"] = json.loads((Path.cwd().parent / "launch.json").read_text(encoding="utf-8"))\n'
+        'if (temp / "write-without-commit").exists():\n'
+        '    record["member_temp"] = [os.environ["TEMP"], os.environ["TMP"], Path(os.environ["TEMP"]).is_dir()]\n'
+        '    record["dotnet_telemetry"] = os.environ.get("DOTNET_CLI_TELEMETRY_OPTOUT")\n'
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
         '    starts.write(json.dumps(record) + "\\n")\n'
         f"sessions = Path({str(tmp_path / 'sessions')!r}) / hashlib.sha256(os.getcwd().encode()).hexdigest()\n"
@@ -301,6 +304,11 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if not (temp / "hold").exists():\n'
         "        break\n"
         "    time.sleep(0.02)\n"
+        'if (temp / "write-without-commit").exists():\n'
+        '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
+        '    (Path.cwd().parent / "out" / "commit.md").write_text("fixture commit\\n", encoding="utf-8")\n'
+        '    if (temp / "sandbox-failure").exists():\n'
+        '        print("MXC launcher: failed to create the process security environment", file=sys.stderr)\n'
         'if (temp / "commit").exists():\n'
         '    if (temp / "side-branch").exists():\n'
         '        if (temp / "also-result").exists():\n'
@@ -829,13 +837,45 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert started
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Limited Codex members are offered on Windows")
+@pytest.mark.parametrize("sandbox_failure", [False, True], ids=["commit comes back", "setup failure reaches overseer"])
+def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, sandbox_failure: bool) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"codex": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    member_triggers(dispatch, "read-launch", "write-without-commit")
+    if sandbox_failure:
+        member_triggers(dispatch, "sandbox-failure")
+    admitted = head(dispatch)
+    dispatch.start("limited", tool="codex")
+    result = dispatch.wait("limited")
+    if sandbox_failure:
+        assert result.returncode != 0, result.stdout
+        assert "MXC launcher: failed to create the process security environment" in result.stdout
+        assert head(dispatch) == admitted
+        assert not (dispatch.worktree / "result.txt").exists()
+        assert not dispatch.private.exists()
+    else:
+        assert result.returncode == 0, result.stdout
+        assert git(dispatch.worktree, "rev-list", "--count", f"{admitted}..HEAD") == "1"
+        assert git(dispatch.worktree, "log", "-1", "--format=%s") == "fixture commit"
+        assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
+    record = json.loads((dispatch.temp / "starts").read_text(encoding="utf-8"))
+    assert 'windows.sandbox="mxc"' in record["args"]
+    assert "--dangerously-bypass-approvals-and-sandbox" not in record["args"]
+    assert "../out/commit.md" in record["stdin"]
+    assert record["member_temp"] == [str(dispatch.private / "tmp"), str(dispatch.private / "tmp"), True]
+    assert record["dotnet_telemetry"] == "1"
+
+
 def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plan = tmp_path / "check-plan-é.py"
     plan.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert set(request) == {"call", "run", "model", "resume", "options"}\n'
+        'assert set(request) == {"call", "run", "model", "resume", "options", "writable"}\n'
         'assert request["call"] == "start" and request["options"] == {}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'

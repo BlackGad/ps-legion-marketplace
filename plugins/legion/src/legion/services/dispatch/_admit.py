@@ -31,7 +31,12 @@ from typing import (
 )
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    model_validator,
+)
 
 from legion.core import (
     _exchange_archive,
@@ -78,6 +83,7 @@ from legion.services.dispatch._contained_engine import guest_layout, placement_d
 from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._lock_wait import wait_for_lock
+from legion.services.dispatch._member_places import limited_environment, writable_places
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import require_local_member_version, require_member_version
@@ -164,6 +170,8 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     stdin: Literal["brief", "none"]
     fallback: Literal["report", "stdout", "last"]
     session: str | None = None
+    commits: Literal["member", "legion"] = "member"
+    _environment: dict[str, str | None] = PrivateAttr(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -244,16 +252,19 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
+def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, placement: Placement) -> _Plan:
     assert tool.member is not None
+    directory = Path(layout.directory)
+    environment = limited_environment(directory, Path.home(), os.environ) if placement == "local" else {}
     payload: dict[str, object] = {
         "call": "start",
         "run": str(layout.directory),
         "model": request.model,
         "resume": session,
         "options": tool_options(settings, tool, "member"),
+        "writable": writable_places(directory, environment) if placement == "local" else None,
     }
-    if contained:
+    if placement == "container":
         payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
     try:
         plan = run_role_script(tool.id, tool.member.script, request._checkout, payload, _Plan)
@@ -274,6 +285,8 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
             raise ValueError
     except ValueError:
         raise _RefusalError(f"{tool.id} plan failed: invalid plan") from None
+    if plan.commits == "legion":
+        plan._environment = environment
     return plan
 
 
@@ -658,6 +671,8 @@ def _reserve_and_spawn(
         "run_token": layout.directory.name,
         **plan.model_dump(include={"session"}, exclude_none=True),
     }
+    if plan.commits == "legion":
+        launch.update(commits=plan.commits, environment=plan._environment, commit_title=request.task or request.id)
     if container is not None:
         assert folder is not None
         directories = placement_directories(placement_repo, folder)
@@ -949,7 +964,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan = _plan(tool, settings, request, session, layout, contained=destination == "container")
+                plan = _plan(tool, settings, request, session, layout, placement=destination)
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector

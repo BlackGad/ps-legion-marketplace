@@ -59,7 +59,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 | Legion needs | Codex's way |
 | --- | --- |
 | The task | Standard input |
-| No questions | `--dangerously-bypass-approvals-and-sandbox` |
+| No questions | `--dangerously-bypass-approvals-and-sandbox` in Full rights, `approval_policy="never"` in Limited |
 | No Legion tools | Settings on the command line switch Legion's server off |
 | Something to read when the member wrote no report | `-o` writes the last answer to a file, and Legion keeps it beside the missing report |
 | The session ID | Read from the output |
@@ -80,17 +80,17 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Built.** Both roles have empty options. A member works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
+**Built.** Member Mode can be Full rights or Limited on Windows. Full rights is the default. A window uses the owner's own `config.toml`.
 
 ## Limits
 
-**Not built.** The choice [Limited](safety.md) for members, first on Windows.
+**Built.** The choice [Limited](safety.md) for local members on Windows. It applies to new and continued sessions.
 
 ```text
-codex <settings without Legion's server> exec -c sandbox_mode="workspace-write"
+codex <settings without Legion's server> -c sandbox_mode="workspace-write"
       -c approval_policy="never" -c windows.sandbox="mxc"
       -c sandbox_workspace_write.network_access=true
-      -c sandbox_workspace_write.writable_roots=[<places>] ...
+      -c sandbox_workspace_write.writable_roots=[<places>] exec [resume] ...
 ```
 
 | Seen in a trial on Windows 11 | |

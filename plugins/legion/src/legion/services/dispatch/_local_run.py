@@ -118,6 +118,11 @@ def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callabl
             except LauncherError as error:
                 raise ValueError("could not prepare the member") from error
             environment["LEGION_PRIVATE_CHECKOUT"] = "1"
+            if launch.environment:
+                (directory / "tmp").mkdir(mode=0o700)
+                overridden = {name.upper() for name in launch.environment}
+                environment = {name: value for name, value in environment.items() if name.upper() not in overridden}
+                environment.update({name: value for name, value in launch.environment.items() if value is not None})
             scope.enter_context(provider_file(command.provider_file))
             words = command.words(launch.args)
             return MemberCommand(agent.tool, native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)

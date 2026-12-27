@@ -17,7 +17,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import IO, NotRequired, TypedDict
+from typing import (
+    IO,
+    Literal,
+    NotRequired,
+    TypedDict,
+)
 
 import psutil
 from filelock import FileLock, Timeout
@@ -105,6 +110,9 @@ class Launch(TypedDict):
     fingerprint: list[str | None]
     resume: NotRequired[str | None]
     session: NotRequired[str]
+    commits: NotRequired[Literal["member", "legion"]]
+    environment: NotRequired[dict[str, str | None]]
+    commit_title: NotRequired[str]
     attachment_directory: NotRequired[str]
     review_git_dir: NotRequired[str]
     generated: NotRequired[str]
@@ -196,6 +204,10 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         if attachments:
             names = ", ".join(f"`{path.name}`" for path in attachments)
             header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
+        if launch.get("commits") == "legion":
+            header += "This is a Limited run. If a write is refused, name the path and the reason in your report. Leave that write alone and continue where you can.\n\n"
+            if request["mode"] == "build":
+                header += "Legion makes the commit after a successful build. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
         cue = "Read this staged brief to the end and follow its task."
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
@@ -205,6 +217,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
             spec_data["session"] = launch["session"]
+        if launch.get("commits") == "legion":
+            spec_data.update(commits="legion", environment=launch.get("environment", {}), commit_title=launch.get("commit_title", "Member build"))
         spec.write_text(json.dumps(spec_data), encoding="utf-8")
         objects = directory / INPUT_PACK
         pack_objects(target, objects)
@@ -483,20 +497,25 @@ def _read_outcome(result: Result) -> Outcome:
     return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset)
 
 
-def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:
+def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str], limited: bool = False) -> str | None:
     stderr = result.folder / RESULT_STDERR
     has_stderr = stderr.is_file()
-    if has_stderr and (unavailable_model := getattr(load_limits(tool), "unavailable_model", None)):
+    reader = load_limits(tool) if has_stderr else None
+    unavailable_model = getattr(reader, "unavailable_model", None)
+    limited_start_failure = getattr(reader, "limited_start_failure", None) if limited else None
+    if has_stderr and (unavailable_model or limited_start_failure):
         with stderr.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - _MEMBER_ERROR_BYTES))
             tail = stream.read(_MEMBER_ERROR_BYTES)
         if size > _MEMBER_ERROR_BYTES:
             tail = tail.partition(b"\n")[2]
-        if unavailable_model(tail):
+        if limited_start_failure and (reason := limited_start_failure(tail.decode("utf-8", errors="replace").rstrip().rsplit("\n", 1)[-1])):
+            return reason
+        if unavailable_model and unavailable_model(tail):
             label = f"model {model}" if model and model.isprintable() else "the selected model"
             return f"{label} is not available for {account}; pick another model"
-    if (result.folder / RESULT_REPORTS[0]).is_file():
+    if not limited and (result.folder / RESULT_REPORTS[0]).is_file():
         return None
     if has_stderr:
         for path, artifact in streams.items():
@@ -577,7 +596,15 @@ def settle(
                     if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
                         outcome = replace(outcome, session=None)
                     if outcome.exit_code and not (stopped or outcome.stopped):
-                        reason = _failure_reason(result, tool=request["tool"], model=request.get("model"), account=request["account"], log=request["log"], streams=streams)
+                        reason = _failure_reason(
+                            result,
+                            tool=request["tool"],
+                            model=request.get("model"),
+                            account=request["account"],
+                            log=request["log"],
+                            streams=streams,
+                            limited=launch.get("commits") == "legion",
+                        )
                         outcome = replace(outcome, failure_reason=reason)
                     if not record(outcome, stopped, note):
                         raise DispatchError(f"dispatch {id} changed during collection")

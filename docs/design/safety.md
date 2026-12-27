@@ -1,8 +1,8 @@
 # Limits for members
 
-**Not built**, except where a part is marked **Built**.
+**Built** for local Codex members on Windows. Other tools and systems are listed in [Order](#order).
 
-A [member](members.md) works without a person beside it. **Built:** Legion starts every member with the full rights of its login, so one wrong command can reach everything the owner can reach. Limits narrow this for members on the owner's computer.
+A [member](members.md) works without a person beside it. With Full rights, one wrong command can reach everything the owner's login can reach. Limited narrows writes for eligible members on the owner's computer.
 
 ## What the owner chooses
 

@@ -71,6 +71,8 @@ Cancelling while a start waits for another start or worker update ends the wait 
 
 Local dispatch needs a fresh run folder. If admission reports a leftover folder or a link in the run path, tell the owner which path Legion refused and relay the correction in the message.
 
+If a Limited member reports a refused write, tell the owner which path and step were refused. Offer to do that step or let the owner choose Full rights for the next run.
+
 For a container run, follow [container dispatch](contained.md#dispatch-on-a-container-account). Obtain the owner's approval before retrying a named-base approval refusal. For pending cleanup, follow [container recovery](contained.md#pending-container-cleanup), including the owner step if the engine is permanently gone. For SSH, verify the tool version under [placement rules](#placement-rules) before launch. [Remote workers](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers)
 
 **Required inputs.** Call `dispatch` with `action: start` and one `request` object. Set `id` (new for each run), `account`, the checklist's `intent`, and absolute `brief` and `report` paths. Call from a Guardian session and check [first-use consent](#first-legion-dispatch).
@@ -147,6 +149,6 @@ Sharing the account needs no extra approval. In the report to the owner, say tha
 
 Read notes and the current conversation for the owner's legion access answer. If an explicit answer exists, follow it and record it in notes if missing. Never ask again. If no answer exists, explain and ask before the first dispatch:
 
-Describe the placement of the selected account and the access the task needs. Local members use the owner's host rights and installed tools. SSH members use the worker login's rights and tools. Container members use an image for the selected tool built from the default base or a named base approved by the owner. They have a dedicated account mount and public network access. Each gets a private one-commit checkout. Ask whether the owner allows Legion work with those rights. [Member placement](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#member-placement)
+Describe the placement of the selected account and the access the task needs. Local members use the owner's installed tools and the access set on the Options page. For Limited Codex on Windows, describe the writable places, including the shared package caches. SSH members use the worker login's rights and tools. Container members use an image for the selected tool built from the default base or a named base approved by the owner. They have a dedicated account mount and public network access. Each gets a private one-commit checkout. Ask whether the owner allows Legion work with those rights. [Member security](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#member-security)
 
 Wait for the answer. Record approval or refusal as a plain sentence in owner notes, then re-read them. Reuse an explicit answer already given in the conversation. A refusal leaves legion unused; follow the execution fallback above. Only an explicit later change from the owner replaces the recorded answer. Add no JSON setting.

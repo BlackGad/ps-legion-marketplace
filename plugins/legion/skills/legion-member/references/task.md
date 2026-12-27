@@ -10,7 +10,9 @@ If a tool refuses to read a file in the run folder, report the refused path and 
 
 The checkout starts with one Git commit. Git log and blame can only see that commit and any commits you add during the run. Ask the overseer for the exact history extract you need through the report.
 
-For a changed build, commit on the checkout's current branch, `legion-result`. Never create or switch branches. Legion applies that branch after the build's writers stop; any other local branch with new commits arrives in the overseer's repository as a kept ref. Legion refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component.
+When the staged brief leaves committing to you, commit a changed build on the checkout's current branch, `legion-result`. Never create or switch branches. Legion applies that branch after the build's writers stop; any other local branch with new commits arrives in the overseer's repository as a kept ref. Legion refuses to import changes under `.legion/`, new paths ignored by the host worktree, or changes to paths with `~` followed by a digit in any component.
+
+When the staged brief says Legion makes the commit, leave the Git index and history alone. Write the commit message to `../out/commit.md` for a changed build. If the limits refuse a write, leave it alone, name the path and the reason in the report and continue where you can.
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 

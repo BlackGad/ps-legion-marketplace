@@ -51,6 +51,9 @@ class Launch(BaseModel):
     mode: Literal["build", "review"]
     author: tuple[str, str]
     session: str | None = None
+    commits: Literal["member", "legion"] = "member"
+    environment: dict[str, str | None] = {}
+    commit_title: str = "Member build"
 
 
 @dataclass(frozen=True)
@@ -294,6 +297,36 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
         raise ValueError("result bundle exceeds the exchange limit")
 
 
+def commit_changes(root: Path, launch: Launch) -> None:
+    if launch.commits != "legion" or launch.mode != "build":
+        return
+    repo = root / "repo"
+    exchange.git(repo, "add", "--all", stderr=subprocess.DEVNULL)
+    if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout:
+        return
+    message = root / "out" / "commit.md"
+    has_message = _regular(root, message) and message.read_text(encoding="utf-8", errors="replace").strip()
+    words = ["-F", str(message)] if has_message else ["-m", launch.commit_title]
+    exchange.git(repo, "commit", "--quiet", "--no-gpg-sign", *words, stderr=subprocess.DEVNULL)
+
+
+def _finish_exit(root: Path, launch: Launch, code: int | None, *, stopped: bool, hit: Hit | None, start_failure: str | None) -> int | None:
+    if stopped:
+        return code
+    if start_failure:
+        with (root / exchange.RESULT_STDERR).open("ab") as errors:
+            errors.write(f"\n{start_failure}\n".encode())
+        return code or 1
+    if code == 0 and hit is None:
+        try:
+            commit_changes(root, launch)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            with (root / exchange.RESULT_STDERR).open("ab") as errors:
+                errors.write(b"could not commit the member's changes\n")
+            return 1
+    return code
+
+
 def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str | None = None, hit: str | None = None, admitted: str | None = None, failure: str | None = None) -> None:
     partial = root / "result.partial"
     partial.mkdir(0o700)
@@ -385,6 +418,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     uses_admitted_session = descriptor is not None and descriptor.member_resume is not None
     session = launch.session if uses_admitted_session else None
     hit: Hit | None = None
+    start_failure: str | None = None
 
     def on_hit(value: Hit) -> None:
         nonlocal hit
@@ -393,9 +427,10 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
 
     stdout_reader = stream_reader(on_hit if member.eligible else None) if stream_reader else None
     stderr_hit = getattr(reader, "stderr_hit", None) if member.eligible else None
+    limited_start_failure = getattr(reader, "limited_start_failure", None) if launch.commits == "legion" else None
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
-        nonlocal hit, session
+        nonlocal hit, session, start_failure
         text = line.removesuffix(b"\n").decode("utf-8", errors="replace")
         if reported_session_id and not uses_admitted_session:
             session = session or reported_session_id(text)
@@ -403,6 +438,8 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             stdout_reader.read((line,))
         if stderr and stderr_hit is not None and ((candidate := stderr_hit(text, datetime.now(UTC), member.zone, hit)) is None or candidate.terminal):
             hit = candidate
+        if stderr and limited_start_failure is not None:
+            start_failure = start_failure or limited_start_failure(text)
 
     with (
         (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,
@@ -423,7 +460,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         err.copy(progress, final=True)
     if not uses_admitted_session and stdout_reader is not None and stdout_reader.session_id and valid_conversation_id(stdout_reader.session_id):
         session = stdout_reader.session_id
-    elif session and not valid_conversation_id(session):
-        session = None
+    session = session if session and valid_conversation_id(session) else None
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
+    code = _finish_exit(root, launch, code, stopped=stopped, hit=hit, start_failure=start_failure)
     _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)
