@@ -181,14 +181,23 @@ def test_a_worktree_and_another_spelling_are_the_same_repository(tmp_path: Path,
 
 
 @pytest.mark.parametrize(
-    "fields",
-    [{"sender": "Another person"}, {"sender": ""}, {"forwarded": True}],
-    ids=["named sender", "blank name", "forwarded"],
+    ("text", "fields"),
+    [
+        ("Merge it", {"sender": "Another person"}),
+        ("Merge it", {"sender": ""}),
+        ("Merge it", {"forwarded": True}),
+        ("Sticker: 😉", {"informational": True}),
+        ("👍 1️⃣", {}),
+    ],
+    ids=["named sender", "blank name", "forwarded", "sticker", "emojis"],
 )
-def test_only_the_owners_own_word_is_an_order(post: PostServices, clock: Clock, fields: dict[str, Any]) -> None:
+def test_only_the_owners_own_word_is_an_order(post: PostServices, clock: Clock, text: str, fields: dict[str, Any]) -> None:
     orders = Orders(post, clock)
     orders.allow()
-    assert orders.level(orders.write(**fields)) == "information"
+    letter = orders.write(text, **fields)
+    assert orders.level(letter) == "information"
+    post.letters.take(_RIVER, letter)
+    assert not orders.allowed(letter)
 
 
 def test_an_order_is_written_a_minute_after_the_right_and_at_most_three_days_ago(post: PostServices, clock: Clock) -> None:
@@ -201,6 +210,8 @@ def test_an_order_is_written_a_minute_after_the_right_and_at_most_three_days_ago
     clock.now += 10 * _DAY
     assert orders.level(orders.write(age=3 * _DAY - 61)) == "order"
     assert orders.level(orders.write(age=3 * _DAY - 60)) == "owner_word"
+    assert orders.level(orders.write("Merge the edit", edits="m1")) == "order"
+    assert orders.level(orders.write("Merge the old edit", age=3 * _DAY, edits="m1")) == "owner_word"
 
 
 def test_the_owners_word_without_a_right_says_to_write_it_again_when_orders_is_on(post: PostServices, clock: Clock) -> None:

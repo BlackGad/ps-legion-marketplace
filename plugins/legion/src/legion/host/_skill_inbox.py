@@ -43,7 +43,7 @@ class SkillInbox:
                 return self.mailbox.drop_stranger(source, writer, place)
             incoming = SkillMessage.model_validate(data)
             message = OutsideMessage.model_validate(incoming.model_dump(exclude={"manifest"}, exclude_unset=True))
-            values = [message.id, message.writer, message.place, message.topic, message.sender, message.answers, message.menu]
+            values = [message.id, message.writer, message.place, message.topic, message.sender, message.answers, message.edits, message.menu]
             parts = incoming.manifest.parts
             values.extend(value for part in parts for value in (part.part_id, part.display_name, part.type))
             if any(value and any(secret in value for secret in secrets) for value in values):

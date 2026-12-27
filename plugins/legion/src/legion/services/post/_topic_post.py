@@ -100,6 +100,7 @@ class TopicPost:
             topics = self.topics.refresh(db, addresses)
             counts = self.history.counts(db, reader.guardian)
             route = None
+            original = None
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
                 current = self.current(reader, repository, counts, reachable)
@@ -140,6 +141,7 @@ class TopicPost:
                             purpose=None if is_reply else item.topic.purpose,
                             text_id=None if is_reply else item.text_id,
                             message_id=message.id,
+                            provider_id=(original["reply_to"] or original["message_id"]) if original is not None else None,
                             epoch=item.epoch,
                             needs_text=bool(manifest.text),
                             needs_files=bool(manifest.parts),

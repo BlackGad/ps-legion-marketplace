@@ -77,7 +77,9 @@ class Sender:
         files = entry.get("files", [])
         if any(item["size"] > 50 * MB for item in files):
             return {"status": "failed", "reason": "too_large"}
-        fields = {"chat_id": self.chat}
+        fields: dict[str, object] = {"chat_id": self.chat}
+        if reply_to := entry.get("message"):
+            fields["reply_parameters"] = {"message_id": int(reply_to), "allow_sending_without_reply": True}
         topic = entry.get("topic")
         if topic is not None:
             thread = self.state.threads.get(topic)

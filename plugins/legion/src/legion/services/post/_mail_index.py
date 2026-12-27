@@ -171,10 +171,21 @@ def held_letter(db: sqlite3.Connection, reader: Reader, letter_id: str) -> sqlit
     return row
 
 
+def previous_version(db: sqlite3.Connection, channel: str, topic: str | None, epoch: str, edits: str, cutoff: float, *, before: int = 2**63 - 1) -> sqlite3.Row | None:
+    # A channel letter uses reply_to for the provider ID of the original version.
+    return db.execute(
+        """SELECT * FROM letters WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
+           AND (message_id = ? OR reply_to = ?) AND (done_at IS NULL OR done_at > ?) AND sequence < ?
+           ORDER BY sequence DESC LIMIT 1""",
+        [channel, topic, epoch, edits, edits, cutoff, before],
+    ).fetchone()
+
+
 def envelope(row: sqlite3.Row) -> Envelope:
     data = dict(row)
     data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
     if row["source_channel"] is not None:
+        data["edits"] = row["reply_to"]
         data["reply_to"] = row["quoted_message_id"]
     data["answer_missing"] = bool(row["answer_missing"])
     data["destination"] = Mailbox.model_validate_json(row["destination"])
@@ -326,12 +337,12 @@ class MailIndex:
         with self.connection() as db, closing(db.execute(f"{sql} RETURNING {_LETTER_COLUMNS}", values)) as cursor:
             return cursor.fetchone()
 
-    def take(self, letter_id: str, guardian: str, session: str, conversation: str, at: float) -> sqlite3.Row | None:
-        return self.update_letter(
-            """UPDATE letters SET state = 'taken', taken_guardian = ?, taken_session = ?, taken_conversation = ?, taken_at = ?
-               WHERE letter_id = ? AND state = 'new'""",
-            [guardian, session, conversation, at, letter_id],
-        )
+    @staticmethod
+    def take(db: sqlite3.Connection, letter_id: str, reader: Reader, at: float) -> sqlite3.Row | None:
+        sql = """UPDATE letters SET state = 'taken', taken_guardian = ?, taken_session = ?, taken_conversation = ?, taken_at = ?
+                 WHERE letter_id = ? AND state = 'new'"""
+        with closing(db.execute(f"{sql} RETURNING {_LETTER_COLUMNS}", [reader.guardian, reader.session, reader.conversation, at, letter_id])) as cursor:
+            return cursor.fetchone()
 
     def put_back(self, letter_id: str, guardian: str, taken_at: float, at: float) -> sqlite3.Row | None:
         return self.update_letter(
@@ -381,7 +392,7 @@ class MailIndex:
                 """SELECT letters.*, json_extract(channel.data, '$.binding.kind') AS source_kind
                    FROM letters LEFT JOIN channels AS channel ON channel.id = letters.source_channel AND channel.removed = 0
                    WHERE (done_at IS NULL OR done_at > :cutoff)
-                   AND ((:reply IS NOT NULL AND reply_to = :reply)
+                   AND ((:reply IS NOT NULL AND source_channel IS NULL AND reply_to = :reply)
                      OR (:reply IS NULL AND (state = 'done') = :finished))
                    ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",
                 {"cutoff": cutoff, "finished": finished, "reply": reply_to},
@@ -405,7 +416,7 @@ class MailIndex:
                 db.execute(
                     f"""{RESET_LETTER}, waiting_since = :at,
                    destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
-                   reply_to = NULL, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
+                   reply_to = CASE WHEN source_channel IS NOT NULL THEN reply_to END, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
                    WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
                     params,
                 ).rowcount

@@ -16,4 +16,4 @@ Keep the session responsive while waiting for letters, background results and ho
 
 ## Acknowledge and follow up
 
-When an owner request arrives in Inbox, acknowledge it with a short answer or a reaction if its topic supports one. Then work and answer the letter. Share progress and results with the topics that ask for them.
+When an owner request arrives in Inbox, take the new letter before other work. Legion puts 👀 on it when the talk topic has a way back and supports emojis. You can replace it with an emoji that says more, or acknowledge the request in words. Then work and answer the letter. Share progress and results with the topics that ask for them.

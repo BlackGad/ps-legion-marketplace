@@ -43,6 +43,7 @@ class History:
             topics = {item.topic.id or "": item for item in self.topics.refresh(db, addresses, channel=channel)}
             rows = db.execute(
                 """SELECT * FROM entries WHERE channel = ? AND settled IS NOT NULL AND superseded IS NULL
+                         AND (kind != 'reaction' OR guardian IS NOT NULL)
                          AND (kind != 'command' OR NOT EXISTS (SELECT 1 FROM entries AS newer WHERE newer.channel = entries.channel
                               AND newer.topic = entries.topic AND newer.menu = entries.menu AND newer.kind = 'command' AND newer.rowid > entries.rowid))
                    ORDER BY rowid""",
@@ -117,6 +118,7 @@ class History:
                 purpose=row["purpose"],
                 text_id=row["text_id"],
                 message_id=row["message_id"],
+                provider_id=row["provider_id"],
                 epoch=row["epoch"],
                 needs_text=bool(row["needs_text"]),
                 needs_files=bool(row["needs_files"]),

@@ -119,6 +119,8 @@ The CLI, MCP overview and terminal page share a health report for Legion, accoun
 
 Inbox, its Start preview, the list command, the context summary and the Guardian tool use the attention reasons from Post. The context adds up to five Inbox IDs when the attention check finishes within its time budget. The owner and verified Guardian sessions use separate service routes. A revision derived from the letter's state, time taken and receiver makes edits conditional on the state the caller read. [Post](docs/design/post.md#letters-that-need-the-owner)
 
+Taking a talk letter and queuing its 👀 reaction share a Post transaction. Edits use a distinct letter ID for each version and preserve the original provider message ID for replies and reactions. [Post](docs/design/post.md#who-takes-a-letter)
+
 Letter envelopes and topic filters show the kind of a connected skill channel. The Guardian uses that kind to find the skill before replying. [Post](docs/design/post.md#capabilities)
 
 Post reads the owner's `finished_letter_days` each time it needs it. Only maintenance deletes letters whose time is over. The fixed three days for repeats, sending and receipts are separate. [Looking back](docs/design/post.md#looking-back)

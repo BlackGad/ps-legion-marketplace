@@ -25,6 +25,8 @@ class MenuChoice:
 
     @classmethod
     def read(cls, channel: Channel, message: OutsideMessage, manifest: Manifest) -> "MenuChoice":
+        if message.edits is not None:
+            return cls(manifest)
         command = message.menu
         if command is None and (typed := _TYPED.fullmatch(manifest.text.strip())):
             command = typed[1]

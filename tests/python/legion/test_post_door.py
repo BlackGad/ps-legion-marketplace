@@ -194,7 +194,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
             pass
         removed = caller(tmp_path, project, open_chat=True)
         assert upload.letter_id is not None
-        post.index.take(upload.letter_id, removed.guardian, removed.session_id, removed.conversation_id, 1)
+        post.letters.take(Reader("missing", removed.session_id, removed.conversation_id), upload.letter_id)
         sessions.delete(removed.session_id)
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         program = post.keys.create("Quill", "simple", caps)

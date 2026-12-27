@@ -4,6 +4,7 @@ from collections.abc import Callable
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, read_channel
+from legion.services.post._saved_topic import Addresses, SavedTopic
 from legion.services.post._topics import Topics
 
 
@@ -30,13 +31,43 @@ class Reactions:
                 raise PostError("This letter has no way back through a topic.")
             at = self.clock()
             topic = target.topic.id or ""
+            message = letter["reply_to"] or letter["message_id"]
             db.execute(
                 """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
-                   WHERE channel = ? AND topic = ? AND kind = 'reaction' AND guardian = ? AND reacts_to = ? AND settled IS NULL""",
-                [at, channel, topic, guardian, letter["message_id"]],
+                   WHERE channel = ? AND topic = ? AND kind = 'reaction' AND (guardian = ? OR guardian IS NULL)
+                     AND COALESCE(provider_id, reacts_to) = ? AND settled IS NULL""",
+                [at, channel, topic, guardian, message],
             )
-            self.entries.insert(
-                db,
-                NewEntry(kind="reaction", channel=channel, topic=topic, guardian=guardian, session=session, epoch=target.epoch, emoji=emoji, reacts_to=letter["message_id"], at=at),
-            )
+            self._queue(db, letter, target, at, emoji, guardian=guardian, session=session)
         self.entries.signal(channel)
+
+    def acknowledge(self, db: sqlite3.Connection, guardian: str, letter: sqlite3.Row, addresses: Addresses, at: float) -> bool:
+        target = self.topics.way_back(db, letter, guardian, addresses)
+        if target is None or "emojis" not in target.channel.capabilities.outgoing:
+            return False
+        message = letter["reply_to"] or letter["message_id"]
+        if db.execute(
+            """SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND epoch = ? AND kind = 'reaction'
+               AND COALESCE(provider_id, reacts_to) = ? AND (guardian = ? OR reacts_to = ?)""",
+            [target.channel.id, target.topic.id or "", target.epoch, message, guardian, letter["message_id"]],
+        ).fetchone():
+            return False
+        self._queue(db, letter, target, at, "👀")
+        return True
+
+    def _queue(self, db: sqlite3.Connection, letter: sqlite3.Row, target: SavedTopic, at: float, emoji: str, *, guardian: str | None = None, session: str | None = None) -> None:
+        self.entries.insert(
+            db,
+            NewEntry(
+                kind="reaction",
+                channel=target.channel.id,
+                topic=target.topic.id or "",
+                guardian=guardian,
+                session=session,
+                epoch=target.epoch,
+                emoji=emoji,
+                reacts_to=letter["message_id"],
+                provider_id=letter["reply_to"],
+                at=at,
+            ),
+        )

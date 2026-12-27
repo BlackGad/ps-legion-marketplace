@@ -240,6 +240,8 @@ class OutsideMessage(PostData):
     place: str | None = None
     written_at: FiniteFloat
     answers: str | None = None
+    edits: str | None = Field(default=None, min_length=1, max_length=256, exclude_if=lambda value: value is None)
+    informational: bool = Field(default=False, exclude_if=lambda value: not value)
     menu: str | None = None  # The command that was chosen from the menu.
 
     @field_validator("sender")
@@ -251,7 +253,7 @@ class OutsideMessage(PostData):
     @property
     def own_word(self) -> bool:
         # Only the owner writes without a sender. A blank name is somebody whose name is unknown.
-        return not self.forwarded and self.sender is None
+        return not self.informational and not self.forwarded and self.sender is None
 
 
 class OutsideReceipt(PostData):
@@ -285,7 +287,7 @@ class Entry(PostData):
     sender_session: str | None = None
     kind: Literal["message", "command", "reaction"]
     command: Command | None = None
-    message: str | None = None  # The program's own ID of the message that gets the emoji.
+    message: str | None = None  # The program's ID of the message that gets the reply or emoji.
     emoji: str | None = None
     result: Result | None = None
     failure: str | None = None

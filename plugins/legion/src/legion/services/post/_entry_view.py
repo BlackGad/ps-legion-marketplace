@@ -40,11 +40,12 @@ def view(row: sqlite3.Row, topic: SavedTopic | None) -> Entry:
     kind = row["kind"] if row["kind"] in {"command", "reaction"} else "message"
     command = Command.model_validate_json(row["command"]) if kind == "command" else None
     result = read_result(row)
+    message = row["provider_id"] if row["kind"] in {"reaction", "reply"} else None
     return Entry(
         id=row["id"],
         topic=row["topic"] or None,
         kind=kind,
-        message=row["reacts_to"],
+        message=message or row["reacts_to"],
         emoji=row["emoji"],
         provider_topic=row["provider_id"] if command is not None else topic.provider_id if topic is not None else None,
         command=command,
