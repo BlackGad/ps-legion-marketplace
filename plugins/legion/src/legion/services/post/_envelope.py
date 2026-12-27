@@ -48,6 +48,7 @@ class Envelope(LetterSummary):
     source_topic: str | None = None
     what_comes_in: str | None = None
     answer_missing: bool = False
+    edits: str | None = Field(default=None, exclude_if=lambda value: value is None)
     taken_session: str | None
     taken_conversation: str | None
 
@@ -61,3 +62,4 @@ class Letter(BaseModel):
 
     envelope: Envelope
     manifest: Manifest
+    previous_text: str | None = Field(default=None, exclude_if=lambda value: value is None)

@@ -15,6 +15,8 @@ class ProgramMessage(PostData):
     forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
+    edits: str | None = Field(default=None, min_length=1, max_length=256, exclude_if=lambda value: value is None)
+    informational: bool = Field(default=False, exclude_if=lambda value: not value)
     menu: str | None = Field(default=None, pattern=f"^{channels.COMMAND_PATTERN}$")  # The command that was chosen.
     manifest: Manifest
 

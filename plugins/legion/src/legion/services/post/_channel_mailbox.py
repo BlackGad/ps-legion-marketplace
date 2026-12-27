@@ -1,4 +1,5 @@
 import logging
+import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from legion.services.post._mail_index import (
     MailIndex,
     envelope,
     insert_letter,
+    previous_version,
     read_channel,
 )
 from legion.services.post._mailbox import Mailbox
@@ -36,6 +38,7 @@ type LetterNotice = Callable[[Mailbox, str, str | None], bool]  # Whether a sess
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
+_KEYCAP = re.compile(r"[0-9#*]\ufe0f?\u20e3")
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,7 @@ class ChannelMailbox:
     ) -> OutsideReceipt:
         channel = source.channel
         addresses = self.topics.addresses(channel)
+        cutoff = self.index.finished_cutoff() if message.edits is not None else float("-inf")
         with self.index.transaction() as db:
             config = self._checked(db, source, message.writer, message.place)
             if config is None:
@@ -159,9 +163,13 @@ class ChannelMailbox:
             elif item is None:
                 receipt = _UNREAD
             else:
-                missing = message.answers is not None and quoted is None
-                seen_right = starting.orders_id if starting is not None else None
-                receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
+                previous = previous_version(db, channel, message.topic, item.epoch, message.edits, cutoff) if message.edits is not None else None
+                if previous is not None and previous["manifest_digest"] == pack.digest:
+                    receipt = OutsideReceipt(status="dropped")
+                else:
+                    missing = message.answers is not None and quoted is None
+                    seen_right = starting.orders_id if starting is not None else None
+                    receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
             # A repeated menu choice returns its receipt without starting another answer.
             saved = receipt.model_dump_json(exclude={"action", "epoch"})
             self.index.receipts.save(db, "channel", channel, message.id, content, saved)
@@ -240,7 +248,8 @@ class ChannelMailbox:
         guardian = next(iter(item.topic.guardians or ()), None) if talk else None
         destination = Mailbox(guardian=guardian, repository=repository)
         self.files.publish(pack.folder, pack.id)
-        owner_word = talk and message.own_word and (bool(manifest.text.strip()) or any(part.voice for part in manifest.parts))
+        has_words = any(character.isalnum() for character in _KEYCAP.sub("", manifest.text))
+        owner_word = talk and message.own_word and (has_words or any(part.voice for part in manifest.parts))
         insert_letter(
             db,
             letter_id=pack.id,
@@ -252,6 +261,7 @@ class ChannelMailbox:
             digest=pack.digest,
             size=manifest.size,
             at=at,
+            reply_to=message.edits,
             quoted_message_id=answer["message_id"] if answer is not None else None,
             reply_session=(answer["session"] if answer is not None else item.last_session) if talk else None,
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,

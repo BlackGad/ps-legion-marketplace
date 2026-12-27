@@ -993,16 +993,17 @@ def test_refusal_and_hidden_key(client: TestClient, lantern: Lantern, app: FastA
             Incoming(message.model_copy(update={"id": "x" * 257, "writer": "other"}), "Hello"),
             Incoming(message.model_copy(update={"topic": "unknown"}), "Hello"),
             Incoming(message.model_copy(update={"sender": "x" * 257}), "Hello"),
+            Incoming(message.model_copy(update={"edits": lantern.key}), "Hello"),
             Incoming(message, "Hello " + lantern.key),
             Incoming(message, "different"),
         ]
     )
-    eventually(lambda: len(lantern.seen) == 5, "receipts", timeout=5)
-    assert lantern.seen == ["dropped", "dropped", "dropped", "accepted", "dropped"]
+    eventually(lambda: len(lantern.seen) == 6, "receipts", timeout=5)
+    assert lantern.seen == ["dropped", "dropped", "dropped", "dropped", "accepted", "dropped"]
     assert lantern.answers[0] is None
     assert dropped_messages(mail, "fern") == 1
-    assert lantern.answers[3] is None
-    for index in (1, 2, 4):
+    assert lantern.answers[4] is None
+    for index in (1, 2, 3, 5):
         assert lantern.answers[index]
     [letter] = mail.inbox.envelopes()
     check_hidden(lantern, letter.first_line)

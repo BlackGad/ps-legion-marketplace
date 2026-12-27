@@ -230,7 +230,7 @@ Post gives each letter one of three levels:
 - **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
-- A yes counts only for the question that it answers, and an approval only for the action that the question or the order names.
+- A yes counts only for the question that it answers, and an approval only for the action that the question or the order names. Stickers and emoji alone are information.
 - **When the Guardian is not sure what the owner means, it asks again and offers one phrase for each action.** The phrases sound completely different from each other, so a bad recording cannot turn one into another. They are in the owner's language. "Not sure" includes an unclear recording, words whose opposite sounds almost the same, and an answer that fits more than one open question.
 
 ```text
@@ -241,6 +241,8 @@ river:  I am not sure I heard you right.
 ```
 
 Post adds a repository to each letter from a topic: the one of the topic, otherwise the one of the message that the owner replies to, otherwise none. It says what the letter is probably about. It does not decide what [an order](#orders) can approve.
+
+An edit arrives as a new letter with the whole text and files. The envelope's `edits` names the original message. Reading or taking the letter shows `previous_text` when Post still has the preceding version in the same mailbox and topic history. The edit time is used for orders. When the saved text and files match, Post quietly drops the edit.
 
 ### When a topic changes
 
@@ -305,7 +307,7 @@ A Guardian sees letters sent to it wherever its sessions work. A repository lett
 
 A session takes a letter with one conditional write. The first session gets it. Another is told who has it. The same session gets it again with the original conversation and time, even if it has reopened in a different conversation. The session can list, read, download and reply to its taken letters after its context resets. A session can take several letters.
 
-The Guardian checks its duties before taking a repository letter. **Not built.** What comes in and adding a line about a repository letter.
+Take a new letter before starting work on it. When a talk letter is taken, Post saves the [first emoji](#emojis) in the same write. The Guardian checks its duties before taking a repository letter. **Not built.** What comes in and adding a line about a repository letter.
 
 ### Finishing it
 
@@ -758,7 +760,9 @@ The topic list and context show the Guardian's failed and unconfirmed counts and
 
 See the [Post refusal table](#post-refusals) for the JSON body and codes, and use only the HTTP status when an error reply has no such body.
 
-In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender`, `forwarded` and `menu`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. All of these make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `edits`, `sender`, `forwarded`, `informational` and `menu`, and a `manifest` with `text` and `parts`. In a talk topic, the paired writer's own words or voice carry the owner's word. `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. These make the message information, along with a blank name or `informational: true`. Use `informational: true` for a sticker rendered as text. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+
+For an edit, use a stable new `id` for that version, the original provider message ID in `edits` and the edit time in `written_at`. Send the whole text and all files. Use `answers` for a reply to a Guardian's message. The outgoing `message` field gives the provider's original message ID for both replies and reactions.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
@@ -786,7 +790,9 @@ A retry takes the entry off the list until its retry time. By ID, the entry and 
 
 **Built.**
 
-A Guardian can put an emoji on a message instead of writing one, for example 👀 for "I am on it". It comes as its own kind of entry and names the program's own message ID:
+When a session takes a letter from a talk topic with a way back and `emojis`, Post queues 👀 to show that the Guardian has it. A repeated take adds nothing. A reaction from the Guardian replaces the sign, and an earlier reaction from the Guardian stays. Post leaves failures of its own sign out of delivery reports.
+
+A Guardian can put an emoji on a message instead of writing one. It comes as its own kind of entry and names the program's own message ID:
 
 ```json
 { "id": "e45", "kind": "reaction", "topic": "t7", "message": "m812", "emoji": "👀" }

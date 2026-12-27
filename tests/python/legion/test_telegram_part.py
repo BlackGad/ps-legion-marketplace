@@ -103,9 +103,10 @@ class Telegram(httpx.AsyncBaseTransport):
         self.closed += 1
 
     def add(self, number: int, **data: Any) -> None:
-        edited = data.pop("edited", False)
+        edited = "edit_date" in data
+        update_id = data.pop("update_id", number + 100)
         message = {"message_id": number, "date": 123, "from": {"id": 7, "first_name": "Alex", "username": "alex", "is_bot": False}, "chat": {"id": 9, "type": "private"}, **data}
-        self.updates.append({"update_id": number + 100, "edited_message" if edited else "message": message})
+        self.updates.append({"update_id": update_id, "edited_message" if edited else "message": message})
 
     @staticmethod
     async def body(request: httpx.Request) -> bytes:
@@ -144,6 +145,8 @@ class Telegram(httpx.AsyncBaseTransport):
             assert int(request.headers["content-length"]) == len(body)
             self.uploads.append(body)
             data = {key.decode(): int(value) for key, value in re.findall(rb'name="(chat_id|message_thread_id)"\r\n\r\n(-?\d+)', body)}
+            if reply := re.search(rb'name="reply_parameters"\r\n\r\n([^\r\n]+)', body):
+                data["reply_parameters"] = json.loads(reply[1])
             assert b"caption" not in body
         else:
             data = json.loads(body)
@@ -353,13 +356,35 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         if bot.new_key in client.get(BASE).text + caplog.text:
                             pytest.fail("The replacement token escaped")
                     else:
-                        post.take(letter.letter_id)
+                        bot.files["report"] = b"edited file"
+                        bot.add(7, message_id=6, edit_date=124, text="hello", link_preview_options={"is_disabled": True}, message_thread_id=20)
+                        bot.add(8, message_id=6, edit_date=125, text="one change", message_thread_id=20)
+                        bot.add(9, update_id=108, message_id=6, edit_date=125, text="one change", message_thread_id=20)
+                        bot.add(10, message_id=6, edit_date=125, caption="two changes", document={"file_id": "report", "file_unique_id": "report"}, message_thread_id=20)
+                        eventually(lambda: bot.offset == 111, "all edits read", timeout=5)
+                        original, first, second = mail.inbox.envelopes()
+                        first_edit = post.read(first.letter_id)
+                        assert first_edit.envelope.edits == original.message_id == "6"
+                        assert first_edit.envelope.message_id == "6:125:108"
+                        assert (first_edit.previous_text, first_edit.manifest.text) == ("hello", "one change")
+
+                        edit = post.take(second.letter_id)
+                        assert edit.envelope.edits == "6"
+                        assert edit.envelope.message_id == "6:125:110"
+                        assert (edit.previous_text, edit.manifest.text) == ("one change", "two changes")
+                        assert [part.part_id for part in edit.manifest.parts] == ["report"]
+                        eventually(lambda: bot.reactions, "sign on the edited message", timeout=5)
+                        assert bot.reactions[-1]["message_id"] == 6
+                        post.react(second.letter_id, "👍")
+                        eventually(lambda: len(bot.reactions) == 2, "Guardian emoji", timeout=5)
+                        assert bot.reactions[-1]["message_id"] == 6
                         paths = [tmp_path / name for name in ("shot.png", "spoken.OGG", "music.mp3")]
                         for path in paths:
                             path.write_bytes(b"fixture")
-                        assert post.send_topics("", paths, "reply", reply_to=letter.letter_id).status == "accepted"
+                        assert post.send_topics("An answer", paths, "reply", reply_to=second.letter_id).status == "accepted"
                         eventually(lambda: len(bot.uploads) == 3, "reply files", timeout=5)
                         assert bot.calls[-3:] == ["sendPhoto", "sendVoice", "sendDocument"]
+                        assert [piece["reply_parameters"]["message_id"] for piece in bot.sent[-4:]] == [6] * 4
                 return
             mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
@@ -535,15 +560,16 @@ async def test_mode_and_place(tmp_path: Path, bot: Telegram) -> None:
 async def test_refusals_and_notes(bot: Telegram) -> None:
     bot.add(1, forum_topic_created={})
     bot.add(2, pinned_message={})
-    bot.add(3, edited=True, text="changed")
+    bot.add(3, sticker={"is_animated": True, "is_video": False})
     bot.add(4, document={"file_size": 20 * 1024**2 + 1})
     bot.add(5, location={})
     bot.add(6, poll={})
     bot.add(7, document={"file_name": "odd"})
-    bot.faults.extend([429] * 5)
-    await until(lambda: bot.offset == 108)
-    assert [call["reply_parameters"]["message_id"] for call in bot.attempts] == list(range(3, 8))
-    assert "new message" in bot.attempts[0]["text"]
+    bot.add(8, contact={})
+    bot.faults.extend([429] * 6)
+    await until(lambda: bot.offset == 109)
+    assert [call["reply_parameters"]["message_id"] for call in bot.attempts] == list(range(3, 9))
+    assert bot.attempts[0]["text"] == "Legion cannot carry this kind of message."
     assert "20 MB" in bot.attempts[1]["text"]
     assert not bot.waits
 
@@ -576,13 +602,23 @@ async def test_album_and_files(opened: TelegramSession, bot: Telegram) -> None:
     await opened.acknowledge(first, OutsideReceipt(status="accepted"))
     await until(lambda: bool(bot.attempts))
     assert bot.attempts[-1]["text"] == "This file is no longer available."
-    for number, kind in enumerate(["voice", "video", "audio", "document"], 3):
+    for number, kind in enumerate(["voice", "video", "audio", "document", "video_note", "animation"], 3):
         bot.add(number, **{kind: {"file_id": "large", "file_unique_id": kind, "file_size": 20 * 1024**2, "file_name": "test", "mime_type": "audio/ogg"}})
         incoming = await opened.read()
         [item] = incoming.manifest.parts
         assert item.voice == (kind == "voice")
         assert item.display_name == "test"
         assert item.type == "audio/ogg"
+        await opened.acknowledge(incoming, OutsideReceipt(status="accepted"))
+
+    for number, sticker in enumerate([{"emoji": "😉"}, {"emoji": "😉", "is_animated": True}, {"emoji": "😉", "is_video": True}, {}], 9):
+        bot.add(number, sticker={"file_id": "large", "file_unique_id": "sticker", **sticker})
+        incoming = await opened.read()
+        assert incoming.text == ("Sticker: 😉" if sticker else "Sticker")
+        assert incoming.message.informational
+        assert len(incoming.manifest.parts) == (0 if sticker.get("is_animated") or sticker.get("is_video") else 1)
+        if incoming.manifest.parts:
+            assert incoming.manifest.parts[0].type == "image/webp"
         await opened.acknowledge(incoming, OutsideReceipt(status="accepted"))
 
 

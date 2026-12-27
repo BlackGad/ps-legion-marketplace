@@ -58,17 +58,31 @@ def keeper(client: TestClient, tmp_path: Path) -> dict[str, str]:
     return proof(caller(tmp_path, mailbox(tmp_path, "repo")))
 
 
-def test_an_emoji_reaches_the_program_and_a_newer_one_replaces_it(client: TestClient, keeper: dict[str, str]) -> None:
+@pytest.mark.parametrize("own_first", [False, True])
+def test_an_emoji_reaches_the_program_and_a_newer_one_replaces_it(client: TestClient, keeper: dict[str, str], own_first: bool) -> None:
     access = connect(client)
     letter = arrive(client, access)
 
-    assert react(client, keeper, letter, "👀").status_code == 204
-    [first] = client.get(_ENTRIES, headers=access).json()
-    assert {key: first[key] for key in ("kind", "message", "emoji")} == {"kind": "reaction", "message": "m812", "emoji": "👀"}
+    assert client.get(_ENTRIES, headers=access).json() == []
+    first_id = None
+    if own_first:
+        assert react(client, keeper, letter, "👍").status_code == 204
+        [first] = client.get(_ENTRIES, headers=access).json()
+        first_id = first["id"]
+        report(client, access, first_id, "done")
+    taken = client.post(f"{LETTERS}/{letter}/take", headers=keeper).raise_for_status().json()
+    assert client.post(f"{LETTERS}/{letter}/take", headers=keeper).json() == taken
+    queued = client.get(_ENTRIES, headers=access).json()
+    if own_first:
+        assert queued == []
+    else:
+        [first] = queued
+        first_id = first["id"]
+        assert {key: first[key] for key in ("kind", "message", "emoji")} == {"kind": "reaction", "message": "m812", "emoji": "👀"}
     assert react(client, keeper, letter, "✅").status_code == 204
 
     [newer] = client.get(_ENTRIES, headers=access).json()
-    assert (newer["emoji"], newer["id"] != first["id"]) == ("✅", True)
+    assert (newer["emoji"], newer["id"] != first_id) == ("✅", True)
     report(client, access, newer["id"], "done")
     assert client.get(_ENTRIES, headers=access).json() == []
     filters = client.post("/post/filters", headers=keeper, content=b"null").json()
@@ -78,9 +92,16 @@ def test_an_emoji_reaches_the_program_and_a_newer_one_replaces_it(client: TestCl
 def test_an_emoji_the_channel_does_not_know_reaches_the_guardian_as_failed(client: TestClient, keeper: dict[str, str]) -> None:
     access = connect(client)
     letter = arrive(client, access)
+    assert client.post(f"{LETTERS}/{letter}/take", headers=keeper).is_success
+    [sign] = client.get(_ENTRIES, headers=access).json()
+    report(client, access, sign["id"], "failed", reason="unsupported")
+    counts = client.post("/post/filters", headers=keeper, content=b"null").json()
+    assert (counts["earlier_failed"], counts["earlier_unconfirmed"], counts["failures"]) == (0, 0, [])
+    assert client.get(_OWNER).json()[0]["failed"] == []
+    assert "Emoji" not in summary(client, keeper)
+
     assert react(client, keeper, letter, "🦄").status_code == 204
     [entry] = client.get(_ENTRIES, headers=access).json()
-
     report(client, access, entry["id"], "failed", reason="unsupported")
 
     assert client.post("/post/filters", headers=keeper, content=b"null").json()["earlier_failed"] == 1
@@ -167,6 +188,7 @@ def test_an_emoji_that_cannot_go_says_why(client: TestClient, tmp_path: Path, em
         change = {"purpose": "leave", "repositories": {"action": "only", "value": str(repo)}}
         assert client.patch(f"{_OWNER}/fern/topics", json=change).status_code == 204
 
+    assert client.post(f"{LETTERS}/{letter}/take", headers=keeper).is_success
     response = react(client, keeper, letter, "👀")
 
     assert (response.status_code, response.json()["detail"]) == (status, detail)

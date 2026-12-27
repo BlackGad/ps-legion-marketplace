@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from secrets import token_hex
@@ -20,7 +21,7 @@ class Upload:
         mime = self.item["type"].split(";")[0].strip()
         if not mime.isprintable() or not mime.isascii():
             mime = "application/octet-stream"
-        start = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n' for key, value in fields.items())
+        start = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{json.dumps(value) if isinstance(value, dict) else value}\r\n' for key, value in fields.items())
         field = method.removeprefix("send").lower()
         start += f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'
         header = start.encode()

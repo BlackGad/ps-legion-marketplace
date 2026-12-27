@@ -46,12 +46,13 @@ class Reader:
             for update in updates:
                 message = update.get("message") or update.get("edited_message")
                 if message and SERVICE.isdisjoint(message):
-                    await self.bring(message, "edited_message" in update, letter)
+                    edit = update["update_id"] if "edited_message" in update else None
+                    await self.bring(message, edit, letter)
                 state.offset = update["update_id"] + 1
                 self.storage.save()
             updates = await self.client.updates(state.offset)
 
-    async def bring(self, message: dict, edited: bool, letter: Callable[[dict, list[dict]], Awaitable[object]]) -> None:
+    async def bring(self, message: dict, edit: int | None, letter: Callable[[dict, list[dict]], Awaitable[object]]) -> None:
         state = self.storage.state
         writer = str(message.get("from", {}).get("id", ""))
         place = str(message["chat"]["id"])
@@ -64,18 +65,25 @@ class Reader:
         if thread is not None and (not state.enabled or topic is None):
             await self.answer(message, "Nobody reads this topic.")
             return
-        if edited:
-            await self.answer(message, "Send it as a new message.")
-            return
+        if edit is not None:
+            original = data["id"]
+            edit_at = message["edit_date"]
+            # The update ID separates two edits made in the same second.
+            data.update(id=f"{original}:{edit_at}:{edit}", edits=original, written_at=edit_at)
         reply = message.get("reply_to_message", {})
         answers = str(reply["message_id"]) if "message_id" in reply and "forum_topic_created" not in reply else None
         data.update(topic=topic, answers=answers, **sender(message))
         manifest = {"text": message.get("text", message.get("caption", ""))}
         data["manifest"] = manifest
+        sticker = message.get("sticker")
+        if sticker is not None:
+            emoji = sticker.get("emoji")
+            manifest["text"] = f"Sticker: {emoji}" if emoji else "Sticker"
+            data["informational"] = True
         with TemporaryDirectory(dir=self.downloads) as stage:
             try:
                 item = self.attachment(message)
-                if not item and "text" not in message:
+                if not item and "text" not in message and not (sticker and sticker.get("emoji")):
                     raise ValueError
                 paths = []
                 if item:
@@ -98,14 +106,16 @@ class Reader:
             file = max(photos, key=lambda p: p["width"] * p["height"])
             kind = "photo"
         else:
-            kind = next((key for key in ("document", "audio", "video", "voice") if key in message), "")
+            kind = next((key for key in ("animation", "video_note", "document", "audio", "video", "voice", "sticker") if key in message), "")
             if not kind:
                 return None
             file = message[kind]
+            if kind == "sticker" and (file.get("is_animated") or file.get("is_video") or not file.get("file_id") or not file.get("file_unique_id")):
+                return None
         if file.get("file_size", 0) > 20 * MB:
             raise FileUnavailableError("The file exceeds Telegram's 20 MB download limit.")
-        default = {"photo": "image/jpeg", "voice": "audio/ogg", "audio": "audio/mpeg", "video": "video/mp4"}
-        name = file.get("file_name") or {"photo": "photo.jpg", "voice": "voice.ogg"}.get(kind, kind)
+        default = {"photo": "image/jpeg", "voice": "audio/ogg", "audio": "audio/mpeg", "video": "video/mp4", "video_note": "video/mp4", "sticker": "image/webp"}
+        name = file.get("file_name") or {"photo": "photo.jpg", "voice": "voice.ogg", "video_note": "video-note.mp4", "sticker": "sticker.webp"}.get(kind, kind)
         return {
             "file_id": file["file_id"],
             "part_id": file["file_unique_id"],
