@@ -198,10 +198,9 @@ def _run_exchange(
 def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool], current_account: Callable[[], Agent]) -> Exception | None:
     try:
         with _exchange.input_archive(home, request, launch, contained=isinstance(placement, _contained_run.ContainedRun)) as archive:
-            if isinstance(placement, _local_run.LocalRun) and "environment" in launch:
-                placement.stage(home, launch["commit"], archive, configure=partial(_target_git.configure_limited_checkout, Path(request["worktree"])))
-            else:
-                placement.stage(home, launch["commit"], archive)
+            placement.stage(home, launch["commit"], archive)
+        if isinstance(placement, _local_run.LocalRun) and "environment" in launch:
+            _target_git.configure_limited_checkout(Path(request["worktree"]), _exchange.local_run_base(home) / placement.token / "repo")
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
         if isinstance(placement, _contained_run.ContainedRun):

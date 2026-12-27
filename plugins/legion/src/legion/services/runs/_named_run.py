@@ -115,9 +115,9 @@ class NamedRun:
             raise RunRefusalError("run path is not a directory")
         return root
 
-    def stage(self, commit: str, source: IO[bytes], *, configure: Callable[[Path], None] | None = None) -> None:
+    def stage(self, commit: str, source: IO[bytes]) -> None:
         self.stage_inputs(source)
-        self.checkout(commit, configure=configure)
+        self.checkout(commit)
 
     def stage_inputs(self, source: IO[bytes]) -> None:
         root = self._path()
@@ -131,10 +131,10 @@ class NamedRun:
         except (OSError, ValueError):
             raise RunRefusalError("could not stage the run") from None
 
-    def checkout(self, commit: str, *, configure: Callable[[Path], None] | None = None) -> None:
+    def checkout(self, commit: str) -> None:
         root = self._directory()
         try:
-            stage_checkout(root, commit, configure=configure)
+            stage_checkout(root, commit)
         except (OSError, ValueError, subprocess.CalledProcessError):
             raise RunRefusalError("could not stage the run") from None
 
@@ -225,10 +225,10 @@ def _read_launch(root: Path) -> Launch:
     return launch
 
 
-def stage_checkout(root: Path, commit: str, *, configure: Callable[[Path], None] | None = None) -> None:
+def stage_checkout(root: Path, commit: str) -> None:
     # Contained stages the protected inputs as root and creates the checkout as the guest UID.
     name, email = _read_launch(root).author
-    exchange.build_repository(root, commit, stderr=subprocess.DEVNULL, configure=configure)
+    exchange.build_repository(root, commit, stderr=subprocess.DEVNULL)
     exchange.git(root / "repo", "config", "--local", "user.name", name, stderr=subprocess.DEVNULL)
     exchange.git(root / "repo", "config", "--local", "user.email", email, stderr=subprocess.DEVNULL)
     if sys.platform == "win32":

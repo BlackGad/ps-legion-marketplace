@@ -7,7 +7,7 @@ import stat
 import subprocess
 import sys
 import tarfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import IO
 
@@ -72,15 +72,13 @@ def git(repo: Path, *args: str, stdin: IO[bytes] | int = subprocess.DEVNULL, std
     return subprocess.run(command, env=env, stdin=stdin, stdout=stdout, stderr=stderr, creationflags=flags, check=True)
 
 
-def build_repository(root: Path, commit: str, *, stderr: int | None = None, configure: Callable[[Path], None] | None = None) -> None:
+def build_repository(root: Path, commit: str, *, stderr: int | None = None) -> None:
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
         raise ValueError("invalid admitted commit")
     repo = root / "repo"
     repo.mkdir()
     object_format = "sha1" if len(commit) == 40 else "sha256"
     git(repo, "init", "--quiet", "--template=", f"--object-format={object_format}", stderr=stderr)
-    if configure is not None:
-        configure(repo)
     with (root / INPUT_PACK).open("rb") as pack:
         git(repo, "index-pack", "--stdin", stdin=pack, stderr=stderr)
     (repo / ".git" / "shallow").write_text(f"{commit}\n", encoding="ascii", newline="\n")
