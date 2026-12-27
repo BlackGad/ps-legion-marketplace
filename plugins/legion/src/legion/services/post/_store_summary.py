@@ -34,10 +34,14 @@ class StoreSummary:
 
     @classmethod
     def read(cls, db: sqlite3.Connection, version: int, *, has_packs: bool) -> "StoreSummary | None":
-        if not has_packs and not db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'view' AND name IN ('post_update_letters', 'post_update_outgoing', 'post_update_channels')").fetchone():
-            # Format 2 has no update views. A letter can exist there without a published pack.
-            has_letters = version == 2 and db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'letters'").fetchone()
-            if not has_letters or not db.execute("SELECT 1 FROM letters LIMIT 1").fetchone():
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'view' AND name IN ('post_update_letters', 'post_update_outgoing', 'post_update_channels')").fetchone():
+            # Format 2 (Legion 0.54.0) has no update views and no outgoing messages. It saves a letter's
+            # row before its pack and calls a finished letter 'handled'. Anything else falls through and keeps the store.
+            if version == 2 and db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'letters'").fetchone():
+                if not db.execute("SELECT 1 FROM letters WHERE state IS NOT 'handled' LIMIT 1").fetchone():
+                    has_finished = db.execute("SELECT 1 FROM letters LIMIT 1").fetchone()
+                    return cls({}, 0, []) if has_finished or has_packs else None
+            elif not has_packs:
                 return None
         letters: dict[str, int] = {}
         for destination, holder, count in db.execute("SELECT destination, taken_guardian, count(*) FROM post_update_letters GROUP BY destination, taken_guardian"):
