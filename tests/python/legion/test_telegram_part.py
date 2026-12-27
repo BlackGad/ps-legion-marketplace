@@ -713,6 +713,7 @@ async def test_blank_pieces(opened: TelegramSession) -> None:
         (r"**a_b** 1\.5 done\.", r"*a\_b* 1\.5 done\."),
         ("**See** [docs](https://example.test/a_b)", "*See* [docs](https://example.test/a_b)"),
         (r"**Done** in C:\Users\name", r"*Done* in C:\\Users\\name"),
+        ("**Read [v1.2](https://example.test/a)**", r"*Read [v1\.2](https://example.test/a)*"),
         ("**Use `shop_api` and [docs](https://example.test/a_b)**", "*Use `shop_api` and [docs](https://example.test/a_b)*"),
         ("```\ndef f(**a, **b):\n    pass\n```", "```\ndef f(**a, **b):\n    pass\n```"),
     ],

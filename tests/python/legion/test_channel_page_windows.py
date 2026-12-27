@@ -377,3 +377,15 @@ def test_open_channel_pages_show_changes_by_themselves(monkeypatch: pytest.Monke
         screen.press(ESC)
 
     drive(monkeypatch, tmp_path, act)
+
+
+def test_a_row_deleted_elsewhere_leaves_the_pointer_on_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    add(channels, client)
+
+    def act(screen: Screen) -> None:
+        screen.see("Fern")
+        channels.remove("fern", frozenset({None}))
+        screen.see("No channels are connected yet.")
+        screen.press(ENTER)
+
+    assert "How this channel is shown" not in drive(monkeypatch, tmp_path, act)

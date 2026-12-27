@@ -93,7 +93,11 @@ class Page[T]:
             self.view, self.groups = updated.view, updated.groups
             previous_order = order
             update_rows()
-            at = self._updated_choice(at, previous_order, order, first_read, len(closing))
+            if manual:
+                at = self._updated_choice(at, previous_order, order, first_read)
+            elif at not in order:
+                # No other action may slip under the owner's key.
+                at = ""
             first_read = False
 
         reading = PageReload(reload, publish, every, initial=first_read)
@@ -194,9 +198,9 @@ class Page[T]:
         return View([Lines([Cell(parts=cells)])] if cells else [])
 
     @staticmethod
-    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool, closing: int) -> str:
+    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool) -> str:
         # Refresh has its own place, outside the ordered issue choices.
-        choices = [*new_order[:-closing], ""]
+        choices = [*new_order[:-2], ""]
         # Nobody chose Back while it was the only row.
         if at == "" and first_read:
             return choices[0]

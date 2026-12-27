@@ -19,7 +19,7 @@ from .upload import Upload
 # A backslash escapes only punctuation, so a Windows path keeps its backslashes.
 _MARKUP = re.compile(
     r"```[\s\S]*?```|`(?:\\.|[^`\\\n])*`"
-    r"|\[(?:\\.|[^\]\\\n])*\]\((?:\\.|[^)\\\n])*\)"
+    r"|\[(?P<label>(?:\\.|[^\]\\\n])*)\](?P<address>\((?:\\.|[^)\\\n])*\))"
     r"|\\[!-/:-@\[-`{-~]|(?:\*\*(?P<bold>(?:\\.|[^*\\\n])+)\*\*)"
 )
 _SPECIAL = re.compile(r"[_*\[\]()~`>#+\-=|{}.!\\]")
@@ -38,8 +38,12 @@ def convert(text: str) -> str:
     start = 0
     for match in _MARKUP.finditer(text):
         converted.append(escape(text[start : match.start()]))
-        bold = match["bold"]
-        converted.append(f"*{convert(bold)}*" if bold is not None else match[0])
+        if match["bold"] is not None:
+            converted.append(f"*{convert(match['bold'])}*")
+        elif match["address"] is not None:
+            converted.append(f"[{convert(match['label'])}]{match['address']}")
+        else:
+            converted.append(match[0])
         start = match.end()
     converted.append(escape(text[start:]))
     return "".join(converted)
