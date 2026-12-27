@@ -11,6 +11,7 @@ from legion.services.post.channels import (
     Capabilities,
     Channel,
     ChannelChange,
+    Command,
     Message,
     OutsideMessage,
     OutsideReceipt,
@@ -28,13 +29,12 @@ from legion.services.post.letters import (
     Reader,
     Upload,
 )
-from legion.services.post.channels import Command
 from post_fixtures import (
     TEST_BINDING,
+    channel_setup,
     dropped_messages,
     open_test_post,
     replace_test_pairing,
-    channel_setup,
     set_test_channel,
     set_test_topic,
     skill_source,
@@ -611,8 +611,15 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         assert [entry.provider_topic for entry in post.queue.ready("example")] == [None, "new-two"]
 
         set_test_topic(post, "example", Topic(name="Outer", purpose="follow"))
-        post.channels.change_channel("example", ChannelChange(mode="simple", ends=frozenset({"two"})))
-        assert [item.name for item in submit(post, _RIVER, "outer").topics] == ["Outer"]
+        post.channels.change_channel("example", ChannelChange(mode="simple"))
+        receipt = submit(post, _RIVER, "outer")
+        assert [item.name for item in receipt.topics] == ["Outer"]
+        assert [(item.name, item.reason) for item in receipt.skipped] == [("Two", "This topic rests in simple mode.")]
+        assert all(entry.topic is None for entry in post.queue.ready("example"))
+        post.channels.change_channel("example", ChannelChange(mode="topics"))
+        restored = next(entry for entry in post.queue.ready("example") if entry.topic == "two")
+        assert restored.provider_topic == "new-two"
+        assert [item.name for item in submit(post, _RIVER, "both").topics] == ["Two", "Outer"]
         paired = post.channels.configuration("example")
         post.channels.remove_channel("example", frozenset(topic.id for topic in post.topics.saved_topics("example")))
         assert post.queue.ready("example") == []

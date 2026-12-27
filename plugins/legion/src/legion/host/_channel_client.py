@@ -22,6 +22,7 @@ from legion.host._program_data import (
 from legion.host._service_folder import ServiceFolder
 
 CHANNELS = "/post/owner/channels"
+_WAIT_FOR_COMMANDS = {"Prefer": "wait=2"}
 
 
 class ChannelClient:
@@ -58,7 +59,7 @@ class ChannelClient:
             return ProgramAccess.model_validate_json(response.read())
 
     def change(self, channel: str, change: ChannelChange) -> None:
-        with self.client.request("PATCH", f"{CHANNELS}/{channel}", content=change.model_dump_json(by_alias=True).encode()):
+        with self.client.request("PATCH", f"{CHANNELS}/{channel}", content=change.model_dump_json(by_alias=True).encode(), extra_headers=_WAIT_FOR_COMMANDS):
             pass
 
     def replace_key(self, channel: str) -> ProgramAccess:
@@ -70,11 +71,11 @@ class ChannelClient:
             return response.json()["warning"] if response.read() else None
 
     def change_topic(self, channel: str, topic: str | None, change: TopicChange) -> None:
-        with self.client.request("PATCH", f"{CHANNELS}/{channel}/topics", params=_topic(topic), content=change.model_dump_json().encode()):
+        with self.client.request("PATCH", f"{CHANNELS}/{channel}/topics", params=_topic(topic), content=change.model_dump_json().encode(), extra_headers=_WAIT_FOR_COMMANDS):
             pass
 
     def remove_topic(self, channel: str, topic: str) -> None:
-        with self.client.request("DELETE", f"{CHANNELS}/{channel}/topics", params=_topic(topic)):
+        with self.client.request("DELETE", f"{CHANNELS}/{channel}/topics", params=_topic(topic), extra_headers=_WAIT_FOR_COMMANDS):
             pass
 
     def allow_orders(self, channel: str, topic: str | None, revision: str) -> None:
@@ -87,7 +88,7 @@ class ChannelClient:
             pass
 
     def resend(self, channel: str, entry: str) -> None:
-        with self.client.request("POST", f"{CHANNELS}/{channel}/entries/{entry}/resend"):
+        with self.client.request("POST", f"{CHANNELS}/{channel}/entries/{entry}/resend", extra_headers=_WAIT_FOR_COMMANDS):
             pass
 
     def send_test(self, channel: str, topic: str | None, mode: Mode) -> None:

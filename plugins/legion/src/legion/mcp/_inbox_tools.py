@@ -165,7 +165,7 @@ async def inbox_write(
             if action == "answer":
                 if not letter_id:
                     raise PostError("Answer needs the letter ID")
-                source = post.read(letter_id).envelope.source
+                source = post.read(letter_id, show_emojis=False).envelope.source
                 if source is None:
                     return post.send_topics(text, paths, message_id, reply_to=letter_id)
                 destination = source

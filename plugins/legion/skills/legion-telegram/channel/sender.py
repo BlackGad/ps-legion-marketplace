@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,6 +14,22 @@ from .client import (
 from .commands import Commands
 from .state import Storage
 from .upload import Upload
+
+
+_BOLD = re.compile(r"\*\*([^*\n]+)\*\*")
+_SPECIAL = re.compile(r"([_*\[\]()~`>#+\-=|{}.!\\])")
+
+
+def markdown(text: str) -> str:
+    # Translate ordinary bold and escape its surrounding text for MarkdownV2.
+    parts = _BOLD.split(text)
+    if len(parts) == 1:
+        return text
+    converted = []
+    for index, part in enumerate(parts):
+        escaped = _SPECIAL.sub(lambda match: "\\" + match[0], part)
+        converted.append(f"*{escaped}*" if index % 2 else escaped)
+    return "".join(converted)
 
 
 def pieces(text: str) -> Iterator[str]:
@@ -89,8 +106,11 @@ class Sender:
         for text in pieces(entry["text"]):
             if not text.strip():
                 continue
+            formatted = markdown(text)
             try:
-                sent = await self.client.call("sendMessage", {**fields, "text": text, "parse_mode": "MarkdownV2"})
+                if len(formatted.encode("utf-16-le")) > 8192:
+                    raise FormattingError
+                sent = await self.client.call("sendMessage", {**fields, "text": formatted, "parse_mode": "MarkdownV2"})
             except FormattingError:
                 sent = await self.client.call("sendMessage", {**fields, "text": text})
             ids.append(str(int(sent["message_id"])))

@@ -15,6 +15,7 @@ from legion.reports._channel_view import (
     repository_text,
     stopped_text,
     topic_label,
+    command_note,
 )
 from legion.reports._inbox_view import guardian_names
 from legion.cli._page_helpers import (
@@ -140,8 +141,8 @@ class TopicPage:
             rows.append(self._text_row(channel.id, topic, "what_comes_in", "empty"))
         if stopped := stopped_text(topic):
             rows.append(Action("stopped", field(""), None, [Cell(stopped, role="low")]))
-        if topic.command_waiting and topic.id is not None:
-            rows.append(Action("waiting", field("Channel"), None, [Cell("waiting for the channel", role="low")]))
+        if topic.id is not None and (note := command_note(channel, "topic_add", topic.id) or command_note(channel, "topic_update", topic.id)):
+            rows.append(Action("waiting", field("Channel"), None, [Cell(note, role="low")]))
         return rows
 
     def _text_row(self, channel_id: str, topic: TopicStatus, name: str, empty: str) -> Action[PageStep]:

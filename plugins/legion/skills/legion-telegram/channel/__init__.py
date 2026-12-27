@@ -2,6 +2,7 @@ import asyncio
 import json
 import shutil
 from collections.abc import Awaitable, Callable, Coroutine
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -127,6 +128,6 @@ class TelegramProgram:
 
     async def read(self, updates: list[dict]) -> None:
         try:
-            await self.reader.read(self.letter, updates)
+            await self.reader.read(self.letter, updates, partial(self.call, "emoji"))
         except Exception as error:
             await self.call("problem", error_detail(error))

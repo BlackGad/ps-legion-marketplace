@@ -17,7 +17,7 @@ Use the [account limits readout](read-tools.md#account-limits) for limits replie
 
 <a id="waiting-gate"></a>When you stop and wait for the owner (a decision, a test bed, anything only the owner can do), set the waiting gate apart like the warning. Head it **⏸️ STOPPED - WAITING FOR YOU**, followed in the same gate by one plain line naming exactly what is needed. Never use it while work continues. The Guardian's profile may reword the waiting heading. Keep the gate and its place.
 
-Use one follow-up message on each required medium. When a warning and a stop coincide, put the warning first, the waiting gate next, then the item's title and size. The profile never changes this order. A warning or waiting gate on its own opens the message. For a pickup, put the title and size immediately after any required gate, or first when no gate applies. When the owner is away, put open decisions before the rest of the update.
+Use the [channel letter rule](../../legion-personalisation/SKILL.md#channel-letters) for follow-ups. Send the result where the owner asked for it. When a warning and a stop coincide, put the warning first, the waiting gate next, then the item's title and size. The profile never changes this order. A warning or waiting gate on its own opens the message. For a pickup, put the title and size immediately after any required gate, or first when no gate applies. When the owner is away, put open decisions before the rest of the update.
 
 Name the chosen account before an authorized relaunch. After approval, [save the handoff](takeover.md#save-the-handoff). The owner can pick the session in Legion or use the [launcher guide](../../legion-personalisation/SKILL.md) for its short ID and account options.
 

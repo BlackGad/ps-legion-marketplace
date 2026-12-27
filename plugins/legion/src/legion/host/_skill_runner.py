@@ -21,15 +21,16 @@ from legion.services.post.channels import (
     Entry,
     KeyRefusedError,
     Kind,
+    OwnerEmoji,
     Queue,
     ReportAction,
     Result,
     SkillLibrary,
+    SkillSource,
     SkillStorage,
     problem,
 )
 from legion.services.post.letters import BLOCK_BYTES, PostError, Work
-
 
 STEADY_SECONDS = 60
 
@@ -115,6 +116,8 @@ class SkillRunner:
             self.state = CONNECTING
         folder = await self.work(partial(self.storage.folder, self.channel))
         inbox = SkillInbox(self.mailbox, config, folder)
+        assert config.binding
+        source = SkillSource(self.channel, config.binding.revision)
         lost: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
 
         async def receive(name: str, data: object, paths: object) -> object:
@@ -124,6 +127,11 @@ class SkillRunner:
                 return None
             if name == "channel":
                 return await self.work(partial(channel_view, self.channels, self.mailbox.topics, self.channel))
+            if name == "emoji":
+                reaction = OwnerEmoji.model_validate(data)
+                if not any(secret in value for secret in secrets.values() for value in (reaction.message, reaction.emoji or "", reaction.topic or "")):
+                    await self.work(partial(self.mailbox.owner_emoji, source, reaction))
+                return None
             if name != "letter":
                 raise PostError("Unknown channel call")
             receipt = await self.file_work(partial(inbox.bring, data, paths, secrets.values()))

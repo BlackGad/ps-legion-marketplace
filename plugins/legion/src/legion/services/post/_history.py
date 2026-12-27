@@ -85,7 +85,8 @@ class History:
             failures.append(FailedMessage(channel=row["channel"], preview=preview, reason=failure(row, read_result(row))))
         return failures
 
-    def resend(self, channel: str, entry_id: str) -> None:
+    def resend(self, channel: str, entry_id: str) -> str | None:
+        command = None
         addresses = self.topics.addresses(channel)
         with self.index.transaction() as db:
             row = db.execute(
@@ -98,8 +99,9 @@ class History:
             if row["kind"] != "command":
                 self._repeat_message(db, row, addresses)
             else:
-                self._repeat_command(db, row)
+                command = self._repeat_command(db, row)
         self.entries.signal(channel)
+        return command
 
     def _repeat_message(self, db: sqlite3.Connection, row: sqlite3.Row, addresses: Addresses) -> None:
         channel, at = row["channel"], self.clock()
@@ -132,7 +134,7 @@ class History:
             raise PostError(f"Not sent. {FAILURE_TEXT[refused]}", code="conflict")
         db.execute("UPDATE entries SET superseded = 'resent' WHERE id = ?", [row["id"]])
 
-    def _repeat_command(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
+    def _repeat_command(self, db: sqlite3.Connection, row: sqlite3.Row) -> str:
         channel = row["channel"]
         if db.execute(
             "SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND menu = ? AND kind = 'command' AND rowid > ?",
@@ -150,4 +152,4 @@ class History:
         if command.kind == "topic_add" and topic is not None and topic.established:
             command = command.model_copy(update={"kind": "topic_update"})
             provider_id = topic.provider_id
-        self.entries.queue_command(db, channel, command, self.clock(), provider_id=provider_id)
+        return self.entries.queue_command(db, channel, command, self.clock(), provider_id=provider_id)

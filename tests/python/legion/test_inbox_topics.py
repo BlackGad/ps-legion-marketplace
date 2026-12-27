@@ -39,11 +39,12 @@ def test_a_message_for_a_guardian_without_an_open_session_says_that_it_waits(tmp
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, letter_notice=notices.start) as post:
         add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"})))
+        set_test_topic(post, "example", Topic(name="Example", purpose="talk", guardians=frozenset({"river"})))
         set_test_topic(post, "example", Topic(id="leave", name="Leave", purpose="leave", repositories=frozenset({repository})))
         channel = TestChannel(post, "example")
         channel.establish_topics()
 
-        def bring(topic: str) -> OutsideReceipt:
+        def bring(topic: str | None) -> OutsideReceipt:
             return channel.bring(OutsideMessage(id=f"{topic}-{clock.now}", topic=topic, writer="owner", place="paired", written_at=clock.now))
 
         waiting = bring("talk")
@@ -54,6 +55,15 @@ def test_a_message_for_a_guardian_without_an_open_session_says_that_it_waits(tmp
         caller(tmp_path, repository, guardian="river")
         clock.now += 1
         assert bring("talk").answer is None
+        outside = bring(None)
+        assert outside.letter_id is not None
+        river = Reader("river", "river-session", "river-chat")
+        for letter in (
+            next(letter for letter in post.letters.waiting(river) if letter.letter_id == outside.letter_id),
+            post.letters.fetch(river, outside.letter_id).envelope,
+            post.letters.take(river, outside.letter_id).envelope,
+        ):
+            assert letter.topic_name == f"{post.channels.configuration('example').name}, outside topics"
 
 
 def test_inbox_replies_use_letter_ids_even_when_a_topic_message_has_the_same_id(tmp_path: Path) -> None:

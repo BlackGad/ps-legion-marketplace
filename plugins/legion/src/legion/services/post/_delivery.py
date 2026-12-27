@@ -91,7 +91,7 @@ class Delivery:
         with self.index.transaction() as db:
             if grant is not None:
                 ProgramKeys.check(db, grant)
-            row = db.execute("SELECT * FROM entries WHERE channel = ? AND id = ?", [channel, entry_id]).fetchone()
+            row = db.execute("SELECT rowid, * FROM entries WHERE channel = ? AND id = ?", [channel, entry_id]).fetchone()
             config = read_channel(db, channel)
             if row is None or config is None:
                 raise PostError("Choose an entry offered to this channel", code="forbidden" if grant else "missing")
@@ -138,6 +138,12 @@ class Delivery:
                             [result.topic_id, channel, topic],
                         ).rowcount
                     )
+                    if not established and result.topic_id is not None and row["provider_id"] is not None:
+                        db.execute(
+                            """UPDATE topics SET provider_id = ? WHERE channel = ? AND id = ? AND removed = 0 AND provider_id = ?
+                               AND NOT EXISTS (SELECT 1 FROM entries WHERE channel = ? AND topic = ? AND kind = 'command' AND rowid > ?)""",
+                            [result.topic_id, channel, topic, row["provider_id"], channel, topic, row["rowid"]],
+                        )
                     if established:
                         db.execute(
                             """UPDATE entries SET command = json_set(command, '$.kind', 'topic_update'), provider_id = ?

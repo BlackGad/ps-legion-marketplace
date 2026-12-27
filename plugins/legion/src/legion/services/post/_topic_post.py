@@ -101,6 +101,7 @@ class TopicPost:
             counts = self.history.counts(db, reader.guardian)
             route = None
             original = None
+            resting = []
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
                 current = self.current(reader, repository, counts, reachable)
@@ -108,6 +109,11 @@ class TopicPost:
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
                     return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
+                resting = [
+                    SkippedTopic(**item.ref.model_dump(), reason="This topic rests in simple mode.")
+                    for item in topics
+                    if item.resting and item.topic.purpose in {"talk", "follow"} and item.topic.allows(reader.guardian, repository) and item.usable(addresses, reader.guardian, repository)
+                ]
             else:
                 original = held_letter(db, reader, message.reply_to)
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
@@ -118,7 +124,7 @@ class TopicPost:
                 targets = [route]
             skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
             targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
-            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)
+            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=[*skipped, *resting], **counts)
             if not targets and skipped:
                 return receipt
             at = self.clock()

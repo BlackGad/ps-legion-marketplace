@@ -428,6 +428,7 @@ Code cannot check these rules, so nothing may rely on them as a barrier:
 - Read waiting letters with `inbox`. Answer with `inbox_write` using `answer`, and send news to the owner’s topics using `tell_topics`.
 - Take new talk letters before working on them. Post puts 👀 on a letter with a way back through a channel that supports emoji. The Guardian can replace it.
 - [Check an order](post.md#orders) directly before the protected action.
+- Follow the [channel reply rule](../../plugins/legion/skills/legion-personalisation/SKILL.md#channel-letters) for the window and for new letters after an interruption.
 
 ## What must stay true
 

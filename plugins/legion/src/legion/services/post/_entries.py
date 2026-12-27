@@ -53,7 +53,7 @@ class Entries:
         )
         return entry_id
 
-    def queue_command(self, db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> None:
+    def queue_command(self, db: sqlite3.Connection, channel: str, command: Command, at: float, *, provider_id: str | None = None) -> str:
         # A newer command replaces a waiting one about the same topic, mode or menu.
         topic = command.topic or ""
         db.execute(
@@ -61,7 +61,7 @@ class Entries:
                WHERE channel = ? AND topic = ? AND menu = ? AND kind = 'command' AND settled IS NULL""",
             [at, channel, topic, command.kind == "menu_update"],
         )
-        self.insert(db, NewEntry(kind="command", channel=channel, topic=topic, command=command, provider_id=provider_id, at=at))
+        return self.insert(db, NewEntry(kind="command", channel=channel, topic=topic, command=command, provider_id=provider_id, at=at))
 
     @staticmethod
     def fail(db: sqlite3.Connection, entry_id: str, now: float, code: str) -> None:

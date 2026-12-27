@@ -21,7 +21,7 @@ from legion.services.post._error import PostError
 from legion.services.post._mailbox import GuardianName
 
 Mode = Literal["simple", "topics"]
-ToLegion = Literal["text", "files", "menu"]
+ToLegion = Literal["text", "files", "menu", "emojis"]
 FromLegion = Literal["text", "files", "emojis"]
 Purpose = Literal["talk", "follow", "leave"]
 CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
@@ -63,6 +63,7 @@ class MenuItem(PostData):
     id: str = Field(min_length=1)  # Stays when the command changes. A program never sees it.
     command: str = Field(pattern=f"^{COMMAND_PATTERN}$")
     description: Annotated[str, AfterValidator(one_line), Field(min_length=1)]
+    custom_description: bool = Field(default=True, exclude_if=lambda value: value)
     action: MenuAction = "message"
     text: str = ""  # What the owner prepared for the action "message".
     changed_at: float = 0  # When the command, action or text last changed.
@@ -301,20 +302,20 @@ class Ends(PostData):
 
 @dataclass(frozen=True)
 class ChannelEnds:
-    # The topics that a change of a channel deletes or stops.
+    # Places that stop or lose their right to orders with a channel change.
 
-    deleted: list[Topic]
     stopped: list[Topic]
+    orders_ending: frozenset[str | None]
 
     @property
     def ids(self) -> frozenset[str | None]:
-        return frozenset(topic.id for topic in [*self.deleted, *self.stopped])
+        return frozenset(topic.id for topic in self.stopped) | self.orders_ending
 
     @classmethod
-    def between(cls, old: Channel, new: Channel, topics: Sequence[Topic]) -> "ChannelEnds":
-        deleted = [topic for topic in topics if topic.id is not None] if old.mode != "simple" and new.mode == "simple" else []
+    def between(cls, old: Channel, new: Channel, topics: Sequence[Topic], orders: frozenset[str | None]) -> "ChannelEnds":
         stopped = [topic for topic in topics if (new.mode == "topics" or topic.id is None) and topic.purpose and old.supports(topic.purpose) and not new.supports(topic.purpose)]
-        return cls(deleted, stopped)
+        ending = frozenset(topic_id for topic_id in orders if topic_id is None or new.mode == "simple") if old.mode != new.mode else frozenset()
+        return cls(stopped, ending)
 
 
 @dataclass(frozen=True)

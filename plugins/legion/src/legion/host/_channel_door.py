@@ -103,9 +103,21 @@ class ChannelDoor:
         key = await self.door.work(partial(self.keys.create, data.name, data.mode, data.capabilities))
         return self.access(key, 201)
 
+    async def wait_for_commands(self, request: Request, channel: str, commands: list[str]) -> None:
+        if not commands or request.headers.get("Prefer") != "wait=2":
+            return
+        with suppress(TimeoutError, PostError):
+            async with asyncio.timeout(2):
+                while not self.door.notifications.stopping:
+                    change = self.door.notifications.change(channel)
+                    if not await self.door.work(partial(self.queue.commands_waiting, commands)):
+                        return
+                    await change.wait()
+
     async def change(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, ChannelChange)
-        await self.door.work(partial(self.channels.change_channel, channel, data))
+        commands = await self.door.work(partial(self.channels.change_channel, channel, data))
+        await self.wait_for_commands(request, channel, commands)
         logging.getLogger("legion.post").info("Channel settings saved")
         return Response(status_code=204)
 
@@ -136,7 +148,8 @@ class ChannelDoor:
 
     async def change_topic(self, request: Request, channel: str) -> Response:
         data = await read_post_data(request, TopicChange)
-        await self.door.work(partial(self.topics.change_topic, channel, request.query_params.get("id"), data))
+        command = await self.door.work(partial(self.topics.change_topic, channel, request.query_params.get("id"), data))
+        await self.wait_for_commands(request, channel, [command] if command else [])
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
@@ -144,7 +157,8 @@ class ChannelDoor:
         topic = request.query_params.get("id")
         if not topic:
             raise PostError("Choose a topic to delete")
-        await self.door.work(partial(self.topics.remove_topic, channel, topic))
+        command = await self.door.work(partial(self.topics.remove_topic, channel, topic))
+        await self.wait_for_commands(request, channel, [command] if command else [])
         logging.getLogger("legion.post").info("Channel topics saved")
         return Response(status_code=204)
 
@@ -159,8 +173,9 @@ class ChannelDoor:
         logging.getLogger("legion.post").info("Orders switched off")
         return Response(status_code=204)
 
-    async def resend(self, channel: str, entry: str) -> Response:
-        await self.door.work(partial(self.history.resend, channel, entry))
+    async def resend(self, request: Request, channel: str, entry: str) -> Response:
+        command = await self.door.work(partial(self.history.resend, channel, entry))
+        await self.wait_for_commands(request, channel, [command] if command else [])
         return Response(status_code=204)
 
     async def test(self, request: Request, channel: str) -> Response:

@@ -3,7 +3,7 @@ from collections.abc import Callable
 from functools import partial
 from uuid import uuid4
 
-from legion.reports._channel_view import MENU_ACTIONS, field
+from legion.reports._channel_view import MENU_ACTIONS, field, command_note
 from legion.cli._page_helpers import (
     PageStep,
     attempt,
@@ -64,17 +64,9 @@ class MenuItemPage:
         if command is None:
             return PageStep()
         item_id = uuid4().hex
-        added = False
-
-        def save(description: str) -> None:
-            nonlocal added
-            change = MenuChange(id=item_id, add=True, command=command, description=description)
-            self.client.change(channel.id, ChannelChange(menu=change))
-            added = True
-
-        read_name("Description", "", save, missing=_NO_DESCRIPTION, color=self.color)
-        if not added:
-            return PageStep()
+        change = ChannelChange(menu=MenuChange(id=item_id, add=True, command=command))
+        if message := attempt(partial(self.client.change, channel.id, change)):
+            return PageStep(message)
         return PageStep(self.show(channel.id, item_id), selected=f"menu:{item_id}")
 
     def show(self, channel_id: str, item_id: str) -> str:
@@ -108,6 +100,8 @@ class MenuItemPage:
             row("description", "Description", Cell(item.description), partial(self.describe, channel.id, item)),
             row("action", "Action", Cell(MENU_ACTIONS[item.action]), None if reserved else partial(self.choose_action, channel.id, item)),
         ]
+        if note := command_note(channel, "menu_update"):
+            rows.append(row("waiting", "Channel", Cell(note, role="low"), None))
         if item.action == "message":
             text = Cell(item.text) if item.text.strip() else Cell("empty", role="muted")
             rows.append(row("text", "Text", text, partial(self.edit_text, channel.id, item)))

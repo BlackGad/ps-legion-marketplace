@@ -504,7 +504,7 @@ What a channel can do is one piece of JSON:
 ```json
 {
   "capabilities": {
-    "toLegion": ["text", "files", "menu"],
+    "toLegion": ["text", "files", "menu", "emojis"],
     "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }
@@ -516,6 +516,7 @@ What a channel can do is one piece of JSON:
 | `toLegion`: what the channel brings | `text` | Messages |
 | | `files` | Files, pictures and recorded messages |
 | | `menu` | The channel shows [a menu](#the-menu) and brings the choice |
+| | `emojis` | The channel brings the owner’s emoji on a Guardian message |
 | `fromLegion`: what the channel carries out | `text` | Messages |
 | | `files` | Files, pictures and recorded messages |
 | | `emojis` | A Guardian can put [an emoji](#emojis) on a message |
@@ -535,10 +536,10 @@ What a channel can do is one piece of JSON:
 
 With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
-- **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
-- **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
-- A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
-- When the owner switches off the current mode among an own program's capabilities, the same change switches to the other mode. The page asks first when that removes topics.
+- **To simple mode** puts named topics to rest. Legion keeps their settings, channel topic IDs and letters already received. While they rest, Post sends no messages or topic commands to them and accepts no new letters from them. The part outside the topics is used for all messages.
+- **To topics mode** brings back the named topics and applies changes such as a removed Guardian. What was used for all messages stays for the part outside the topics. A letter from there is labelled with the channel name and “outside topics”.
+- A mode change ends the right to orders outside the topics. Putting named topics to rest also ends their rights. The page asks first when rights will end.
+- If a skill loses its current mode, the channel stops until the owner chooses a supported mode. When the owner switches off the current mode for an own program, the change selects the other mode.
 
 The switch counts in Legion at once, and the channel gets `mode_update`.
 
@@ -579,7 +580,7 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
   "options": "options.schema.json",
   "description": "Talk to Legion from another device",
   "capabilities": {
-    "toLegion": ["text", "files", "menu"],
+    "toLegion": ["text", "files", "menu", "emojis"],
     "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }
@@ -699,7 +700,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the Guardian, the repository and the topic and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
 3. Ask for a typed `yes`. Anything else leaves it off. If the topic is different by then, also in its mode, pairing, capabilities or the channel's name, nothing is switched on and Post asks again. Switching off asks nothing.
-4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. For the part outside the topics it also ends when the mode of the channel changes, because the place is then a different one. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
+4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. It also ends when a named topic goes to rest or the part outside the topics changes mode. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
 Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them.
 
@@ -750,6 +751,7 @@ The topic list and context show the Guardian's failed and unconfirmed counts and
 | Call | Meaning |
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its [menu](#the-menu) when it has one? |
+| `POST /channel/emojis` | Bring the owner’s emoji on a Guardian message |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
 | `GET /channel/entries` | List ready messages and [commands](#commands-for-a-channel). Command fields match the single-entry answer. Message text and files are in the single-entry answer |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
@@ -803,7 +805,7 @@ A Guardian can put an emoji on a message instead of writing one. It comes as its
 - A new emoji of the same Guardian on the same message replaces a waiting one.
 - The Guardian uses `react` of `inbox_write` on a letter it can read. An emoji goes back the [way a reply goes](#the-way-back), so only a letter from a talk topic can get one. A channel without `emojis` gets one sentence that tells the Guardian to write instead.
 - `done` ends the entry. A failed one counts among the failed messages of the Guardian, and the Guardian's [context](guardians.md#what-is-in-it) names the letter and the reason. Its page does not send it again.
-- An emoji from the owner reaches nobody and never counts as a yes.
+With `emojis` under `toLegion`, a program brings a reaction using `POST /channel/emojis`. Send `message` with the delivered message ID, and `emoji` with the new emoji or `null` to remove it. Include `topic` when the message ID alone is ambiguous. Use `null` for the part outside the topics. Post accepts reactions only on messages it still knows were sent by a Guardian. It keeps the newest emoji with that message. When the Guardian next reads or takes a letter from that topic, the letter includes the emoji and the start of the message in `owner_emojis`. The reaction counts as no letter or approval and wakes nobody.
 
 #### Commands for a channel
 
@@ -825,7 +827,7 @@ A program gets the owner's changes as entries too:
 
 - A channel gets topic commands with topics mode, `mode_update` with both modes and `menu_update` with a menu.
 - A command names the wanted state, so a repeat does no harm. When Post refuses the result of a `topic_add`, the topic exists already. Read the entry again: it is now a `topic_update`. A newer change of the same thing replaces a command that still waits.
-- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it. A menu sent again is the present list.
+- The channel answers `done`, `retry` or `failed`. A page waits up to two seconds for the commands it just sent before drawing. It shows “waiting for the channel” before an answer and “the channel will try again” after a retry. After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it. A menu sent again is the present list.
 - Messages for a new topic wait until its `topic_add` is done.
 - A channel carries out one command for a topic, records the result and then asks for the next one.
 - The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic. Pairing a new place clears the old IDs and adds the topics there.
@@ -861,7 +863,8 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
 - A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
-- The answer leaves out paths, commands to type and technical errors.
+- Status, Limits and Inbox answer with short Markdown for chat. The answer leaves out paths, commands to type and technical errors.
+- The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text unless the owner wrote a description.
 - Legion reads the answers one after another. Those that still wait when the service stops are dropped.
 - A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
 - For a Guardian, a message counts the same as text that the owner types in that topic, not more.
@@ -981,7 +984,7 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `name` and a `values` object keyed by field name. Send the returned `session` with `poll`, `install`, `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. The `connected` answer gives the channel ID |
 | `GET /post/owner/channels` | List channels and their state. For a skill channel, `channel.binding.hidden_fields` lists saved hidden field names when known |
 | `POST /post/owner/channels` | Add an own program with `name`, `mode` and `capabilities`. The answer gives the generated `id` |
-| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
+| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the places that the owner agreed to stop or take orders away from. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
 | `PATCH /post/owner/channels/{channel}/options` | Change one field of a skill channel with `field` and `value`. Send an empty value to clear an optional field. On success, the answer is an empty string or a warning from the safe |
 | `POST /post/owner/channels/{channel}/key` | Replace an own program key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409. Success returns 204, or 200 with a `warning` if the key or folder could not be removed |

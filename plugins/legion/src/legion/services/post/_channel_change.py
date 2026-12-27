@@ -34,7 +34,7 @@ class ChannelChange(PostData):
     mode: Mode | None = None
     capability: CapabilitySwitch | None = None
     menu: MenuChange | None = None
-    ends: frozenset[str | None] = frozenset()  # The topics that the owner agreed to delete or stop.
+    ends: frozenset[str | None] = frozenset()  # The places the owner agreed to stop or take orders away from.
 
     def apply(self, channel: Channel, at: float = 0) -> Channel:
         if channel.binding and self.capability is not None:

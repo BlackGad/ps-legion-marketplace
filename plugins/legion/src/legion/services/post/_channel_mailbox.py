@@ -17,6 +17,7 @@ from legion.services.post._mail_index import (
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._menu_choice import MenuChoice
+from legion.services.post._owner_emoji import OwnerEmoji
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._queue import carries
@@ -82,6 +83,27 @@ class ChannelMailbox:
             yield submission
             stage.upload.complete()
             submission.receipt = self._accept(source, message, manifest, stage, choice, intake.content, starting=intake.topic)
+
+    def owner_emoji(self, source: ChannelSource, reaction: OwnerEmoji) -> None:
+        with self.index.transaction() as db:
+            config = self._checked(db, source, reaction.writer, reaction.place)
+            if config is None or "emojis" not in config.capabilities.incoming:
+                return
+            # Some channels know the message ID but do not include the topic with a reaction.
+            selected = (reaction.topic or "") if "topic" in reaction.model_fields_set else None
+            rows = db.execute(
+                """SELECT entries.id, entries.topic FROM message_ids JOIN entries ON entries.id = message_ids.entry
+                   WHERE message_ids.channel = ? AND message_ids.id = ? AND (? IS NULL OR message_ids.topic = ?)
+                     AND entries.kind IN ('message', 'reply') AND entries.guardian IS NOT NULL LIMIT 2""",
+                [config.id, reaction.message, selected, selected],
+            ).fetchall()
+            if len(rows) != 1:
+                return
+            row = rows[0]
+            topic = self.topics.topic(db, config.id, row["topic"] or None)
+            if topic is None or topic.resting:
+                return
+            db.execute("UPDATE entries SET emoji = ? WHERE id = ?", [reaction.emoji, row["id"]])
 
     def _checked(self, db: sqlite3.Connection, source: ChannelSource, writer: object, place: object) -> Channel | None:
         if isinstance(source, ProgramGrant):

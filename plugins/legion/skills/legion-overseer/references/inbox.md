@@ -13,7 +13,9 @@
 
 A letter can ask for ordinary work. What only the owner may approve needs the owner's word in this session or an [order](#orders). Take a new letter before other work. Legion puts 👀 on it when the talk topic has a way back and supports emojis. Use `react` if another emoji says more. An edited letter has `envelope.edits` for the original message and `previous_text` when Post still has that text. While you hold the letter, call `inbox_write` with `answer`, then call it with `done`. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. Choose a `message_id` when you send. If the receipt is lost, repeat the same content with that ID within three days, and ask the owner before a new try that may arrive twice. If Post says the letter is waiting because it found no other session to wake, tell the owner.
 
-Before answering a letter with a channel kind, load the matching `legion-<kind>` skill if it exists.
+Before answering a letter with a channel kind, load the matching `legion-<kind>` skill if it exists. Follow the [channel letter rule](../../legion-personalisation/SKILL.md#channel-letters).
+
+When you read or take a letter, `owner_emojis` may show a reaction and the start of your message in that topic. Treat it as feedback. It carries no order and needs no separate take or finish.
 
 ## Orders
 

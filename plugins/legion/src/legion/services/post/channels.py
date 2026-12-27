@@ -28,6 +28,7 @@ from legion.services.post._history import History
 from legion.services.post._mail_index import offline_channels
 from legion.services.post._menu_change import MenuChange
 from legion.services.post._order_rights import OrderRights
+from legion.services.post._owner_emoji import OwnerEmoji
 from legion.services.post._pair_data import PairPage, PairRequest
 from legion.services.post._program_keys import IssuedKey, ProgramGrant, ProgramKeys
 from legion.services.post._queue import Queue
@@ -79,6 +80,7 @@ __all__ = [
     "ChannelId",
     "ChannelName",
     "OrderRights",
+    "OwnerEmoji",
     "ProgramKeys",
     "Queue",
     "SkillSource",

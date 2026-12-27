@@ -56,7 +56,7 @@ def channel_view(configs: channels.Channels, topics: channels.Topics, channel: s
         "id": config.id,
         "mode": config.mode,
         "capabilities": config.capabilities.model_dump(mode="json", by_alias=True),
-        "topics": [{"id": topic.id, "name": topic.name} for topic in topics.saved_topics(channel)],
+        "topics": [{"id": topic.id, "name": topic.name} for topic in topics.saved_topics(channel) if config.mode == "topics" or topic.id is None],
     }
 
 

@@ -19,7 +19,6 @@ from test_channel_pages import (
     Screen,
     drive,
     found,
-    play,
     program,
 )
 
@@ -56,18 +55,17 @@ def test_owner_adds_an_item_and_writes_its_text(monkeypatch: pytest.MonkeyPatch,
     def write(screen: Screen) -> None:
         screen.step(ENTER, "Add a menu item")
         screen.step(DOWN * 2 + ENTER, "Command")
-        screen.step("/review" + ENTER, "Description")
-        screen.step("Check the pull requests" + ENTER, "Delete this menu item")
+        screen.step("/review" + ENTER, "Delete this menu item")
         screen.step(DOWN * 3 + ENTER, "Sent in your name")
         screen.step("Look at them all." + ESC, "Save the changes?")
-        screen.step(ENTER, "Delete this menu item")
+        screen.step(ENTER, "Look at them all.")
         screen.step(ESC, "/review")
         screen.press(ESC + ESC)
 
     output = drive(monkeypatch, tmp_path, write)
 
     assert "Fern / menu" in output
-    assert [(item.command, item.description, item.action, item.text) for item in items(channels)] == [("review", "Check the pull requests", "message", "Look at them all.")]
+    assert [(item.command, item.description, item.action, item.text) for item in items(channels)] == [("review", "Look at them all.", "message", "Look at them all.")]
 
 
 def test_an_empty_field_says_what_is_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -77,8 +75,6 @@ def test_an_empty_field_says_what_is_missing(monkeypatch: pytest.MonkeyPatch, tm
         screen.step(ENTER, "Add a menu item")
         screen.step(DOWN * 2 + ENTER, "Command")
         screen.step(ENTER, "Enter a command")
-        screen.step("review" + ENTER, "Description")
-        screen.step(ENTER, "Enter a description")
         screen.press(ESC + ESC + ESC)
 
     drive(monkeypatch, tmp_path, write)
@@ -89,8 +85,12 @@ def test_an_empty_field_says_what_is_missing(monkeypatch: pytest.MonkeyPatch, tm
 def test_a_reserved_command_has_its_own_action_and_no_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     connect(channels, client)
 
-    output = play(monkeypatch, tmp_path, _ADD + "status" + ENTER + "What runs" + ENTER + ESC + ESC + ESC)
+    def write(screen: Screen) -> None:
+        screen.step(_ADD, "Command")
+        screen.step("status" + ENTER, "How Legion is doing")
+        screen.press(ESC + ESC + ESC)
 
+    output = drive(monkeypatch, tmp_path, write)
     assert [(item.command, item.action) for item in items(channels)] == [("status", "status")]
     assert "Sent in your name" not in output
     assert " Text " not in output

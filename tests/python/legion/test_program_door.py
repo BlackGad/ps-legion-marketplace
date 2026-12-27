@@ -533,16 +533,18 @@ def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastA
     [topic] = owner.get(_OWNER).json()[0]["topics"]
     assert (topic["id"], topic["stopped"], topic["reason"], topic["command_waiting"]) == ("old", True, "Nobody reads this topic", True)
     [old] = owner.get("/channel/entries", headers=access).json()
-    # Without the topics capability the mode follows, which deletes the topic: the call has to name it.
-    assert switch(owner, "modes", "topics") == 409
-    assert owner.get("/channel", headers=access).json()["topics"] == [{"id": "old", "name": "Old"}]
-    assert switch(owner, "modes", "topics", ends=("old",)) == 204
+    # Without the topics capability the mode follows. The channel sees no named topics until it returns.
+    assert switch(owner, "modes", "topics") == 204
+    assert owner.get("/channel", headers=access).json()["topics"] == []
+    assert owner.get("/channel/entries", headers=access).json() == []
+    assert owner.get(_OWNER).json()[0]["topics"][0]["reason"] == "This topic rests in simple mode"
     assert owner.get(_OWNER).json()[0]["channel"]["capabilities"]["modes"] == ["simple"]
     assert switch(owner, "modes", "topics", on=True) == 204
     assert owner.patch(channel, json={"mode": "topics"}).status_code == 204
-    assert owner.get("/channel", headers=access).json()["topics"] == []
-    [mode] = owner.get("/channel/entries", headers=access).json()
+    assert owner.get("/channel", headers=access).json()["topics"] == [{"id": "old", "name": "Old"}]
+    mode, restored = owner.get("/channel/entries", headers=access).json()
     assert (mode["command"], mode["mode"]) == ("mode_update", "topics")
+    assert (restored["command"], restored["topic"]) == ("topic_add", "old")
     assert owner.get(f"/channel/entries/{old['id']}", headers=access).status_code == 403
     assert owner.post(f"{channel}/entries/{old['id']}/resend").status_code == 409
     for topic_id in ("old", "unknown"):

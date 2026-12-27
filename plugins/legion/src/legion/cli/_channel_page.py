@@ -16,6 +16,7 @@ from legion.reports._channel_view import (
     stopped_text,
     target_cell,
     topic_label,
+    command_note,
 )
 from legion.reports._inbox_view import guardian_names
 from legion.cli._key_page import KeyPage
@@ -114,7 +115,14 @@ class ChannelPage:
             cells = [target_cell(topic, names), Cell(stopped_text(topic), role="low")]
             rows.append(Action(f"topic:{topic.id or ''}", label, partial(self.open_topic, channel.id, topic.id), cells, enter="Open"))
         if channel.channel.mode != "topics":
+            count = sum(topic.id is not None for topic in channel.topics)
+            if count:
+                label = "1 topic comes" if count == 1 else f"{count} topics come"
+                rows.append(Action("resting", Cell(f"{label} back in topics mode", role="muted"), None))
             return ActionGroup(rows, "Used for")
+        for entry in channel.commands:
+            if entry.command and entry.command.kind == "topic_delete":
+                rows.append(Action(f"deleting:{entry.topic}", Cell("Topic removal", role="muted"), None, [Cell(command_note(channel, "topic_delete", entry.topic), role="low")]))
         rows.append(Action("add", Cell("Add a topic", mark="add", role="add"), partial(self.add_topic, channel.id), enter="Add"))
         return ActionGroup(rows, "Topics")
 
@@ -123,8 +131,8 @@ class ChannelPage:
         for item in channel.channel.menu:
             cells = [Cell(MENU_ACTIONS[item.action]), Cell(item.description, role="muted", word_limit=True)]
             rows.append(Action(f"menu:{item.id}", field(f"/{item.command}"), partial(self.open_item, channel.id, item.id), cells, enter="Open"))
-        if any(entry.command is not None and entry.command.kind == "menu_update" for entry in channel.commands):
-            rows.append(Action("menu-waiting", field("Channel"), None, [Cell("waiting for the channel", role="low")]))
+        if note := command_note(channel, "menu_update"):
+            rows.append(Action("menu-waiting", field("Channel"), None, [Cell(note, role="low")]))
         rows.append(Action("add-item", Cell("Add a menu item", mark="add", role="add"), partial(self.menu.add, channel), enter="Add"))
         return ActionGroup(rows, "Menu")
 
@@ -140,8 +148,8 @@ class ChannelPage:
         rows = [Action("key", field("Key"), None, [key]), Action("messages", field("Messages"), None, [messages])]
         if len(channel.channel.capabilities.modes) == 2 or channel.channel.mode not in channel.channel.capabilities.modes:
             mode = [Cell(channel.channel.mode)]
-            if any(entry.command is not None and entry.command.kind == "mode_update" for entry in channel.commands):
-                mode.append(Cell("waiting for the channel", role="low"))
+            if note := command_note(channel, "mode_update"):
+                mode.append(Cell(note, role="low"))
             other: Mode = "simple" if channel.channel.mode == "topics" else "topics"
             rows.append(Action("mode", field("Mode"), partial(self.change, channel.id, ChannelChange(mode=other)), mode, enter="Switch"))
         return ActionGroup(rows, "Connection")
@@ -228,8 +236,9 @@ class ChannelPage:
             try:
                 new = change.apply(old)
                 new.validate_configuration()
-                ends = ChannelEnds.between(old, new, channel.topics)
-                if ends.ids and not self._confirm_ends(channel, new.mode, ends, note):
+                orders = frozenset(topic.id for topic in channel.topics if topic.orders)
+                ends = ChannelEnds.between(old, new, channel.topics, orders)
+                if ends.ids and not self._confirm_ends(channel, ends, note):
                     return PageStep()
                 self.client.change(channel_id, change.model_copy(update={"ends": ends.ids}))
             except PostError as error:
@@ -237,16 +246,17 @@ class ChannelPage:
                     return PageStep(str(error))
                 note = str(error)  # There is more to end now, so ask about the present list.
                 continue
-            return PageStep(f"The channel is now in {new.mode} mode" if new.mode != old.mode else "")
+            return PageStep()
 
-    def _confirm_ends(self, channel: ChannelOverview, mode: Mode, ends: ChannelEnds, note: str) -> bool:
-        # One change either deletes topics, with the mode, or stops them, with a direction.
-        ended = {topic.id for topic in [*ends.deleted, *ends.stopped]}
-        facts = link_facts(channel, [topic for topic in channel.topics if topic.id in ended], guardian_names(self.guardians))
-        if ends.deleted:
-            title, last, word, label = f"Switch to {mode} mode?", "Switching back does not restore them.", "switch", "Will be deleted"
-        else:
+    def _confirm_ends(self, channel: ChannelOverview, ends: ChannelEnds, note: str) -> bool:
+        facts = link_facts(channel, [topic for topic in channel.topics if topic.id in ends.ids], guardian_names(self.guardians))
+        if ends.stopped:
             title, last, word, label = "Stop what the channel is used for?", "Messages that still wait for it will fail.", "change", "Will stop"
+            if ends.orders_ending:
+                label = "Affected places"
+                last += " The mode change also ends the right to give orders."
+        else:
+            title, last, word, label = "Switch mode and end orders?", "Open orders from these places become information.", "switch", "Orders end"
         box = DangerBox(title, {"Channel": Cell(channel.channel.name, role="channel")}, last, word, more_label=label, more_facts=facts)
         return confirm_danger(box, color=self.color, note=note)
 

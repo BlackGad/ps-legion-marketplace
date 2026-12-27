@@ -74,7 +74,7 @@ class Topics:
             pass
         raise PostError("Post needs a known repository")
 
-    def change_topic(self, channel: str, topic_id: str | None, change: TopicChange) -> None:
+    def change_topic(self, channel: str, topic_id: str | None, change: TopicChange) -> str | None:
         # A named topic that does not exist yet is added when the change names it.
         pick = change.repositories
         if pick is not None and pick.action in {"only", "add"}:
@@ -88,6 +88,7 @@ class Topics:
             queued = self._write_topic(db, edit, change.apply(previous))
         if queued:
             self.entries.signal(channel)
+        return queued
 
     def _topic_row(self, db: sqlite3.Connection, channel: str, topic: str | None) -> TopicEdit:
         if topic == "" or (topic is not None and (len(topic) > 128 or not topic.isprintable())):
@@ -102,13 +103,13 @@ class Topics:
             raise PostError("This topic was deleted.", code="missing")
         return TopicEdit(config, old)
 
-    def _write_topic(self, db: sqlite3.Connection, edit: TopicEdit, topic: Topic) -> bool:
-        # Return whether a command for the program now waits.
+    def _write_topic(self, db: sqlite3.Connection, edit: TopicEdit, topic: Topic) -> str | None:
+        # Return the command queued for this change.
         topic.validate_purpose()
         config, old = edit.channel, edit.row
         previous = Topic.model_validate_json(old["data"]) if old is not None else None
         if previous == topic:
-            return False
+            return None
         # A purpose that the channel stopped carrying stays, so the owner can still change the rest.
         if topic.purpose is not None and (previous is None or previous.purpose != topic.purpose) and not config.supports(topic.purpose):
             raise PostError("The channel cannot carry this purpose")
@@ -135,26 +136,29 @@ class Topics:
             [config.id, topic.id or "", topic.model_dump_json(), revision, epoch, changed_at, text_id],
         )
         if topic.id is None or (previous is not None and previous.name == topic.name):
-            return False
+            return None
         kind = "topic_update" if old is not None and old["established"] else "topic_add"
-        self.entries.queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
-        return True
+        return self.entries.queue_command(db, config.id, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
 
-    def remove_topic(self, channel: str, topic: str) -> None:
+    def remove_topic(self, channel: str, topic: str) -> str | None:
+        command = None
         with self.index.transaction() as db:
             item = self.topic(db, channel, topic)
             if item is None:
-                return
-            self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
+                return None
+            if not item.resting:
+                command = self.entries.queue_command(db, channel, Command(kind="topic_delete", topic=topic), self.clock(), provider_id=item.provider_id)
             db.execute(f"{_REMOVE_TOPICS} AND id = ?", [channel, topic])
-        self.entries.signal(channel)
+        if command:
+            self.entries.signal(channel)
+        return command
 
     def way_back(self, db: sqlite3.Connection, letter: sqlite3.Row, guardian: str, addresses: Addresses) -> SavedTopic | None:
         # The talk topic that the letter came from, while it is unchanged and this Guardian's.
         if letter["source_channel"] is None:
             return None
         item = self.topic(db, letter["source_channel"], letter["source_topic"])
-        if item is not None and item.topic.purpose == "talk" and item.epoch == letter["source_epoch"] and guardian in (item.topic.guardians or ()) and item.usable(addresses):
+        if item is not None and not item.resting and item.topic.purpose == "talk" and item.epoch == letter["source_epoch"] and guardian in (item.topic.guardians or ()) and item.usable(addresses):
             return item
         return None
 
@@ -184,7 +188,7 @@ class Topics:
         topics = self.saved(db, channel=channel)
         for index, item in enumerate(topics):
             topic = item.topic
-            if topic.guardians is None or item.revision not in addresses.revisions:
+            if item.resting or topic.guardians is None or item.revision not in addresses.revisions:
                 continue
             guardians = frozenset(name for name in topic.guardians if addresses.guardians.get(name) is not False)
             if guardians == topic.guardians:

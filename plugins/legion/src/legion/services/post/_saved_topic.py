@@ -48,12 +48,24 @@ class SavedTopic:
         return TopicRef(channel=self.channel.id, id=self.topic.id, name=self.topic.name)
 
     @property
+    def resting(self) -> bool:
+        return self.topic.id is not None and self.channel.mode == "simple"
+
+    @property
+    def letter_topic_name(self) -> str:
+        if self.topic.id is None and self.channel.mode == "topics":
+            return f"{self.channel.name}, outside topics"
+        return self.topic.name
+
+    @property
     def active(self) -> bool:
         return self.stopped_reason is None
 
     @property
     def stopped_reason(self) -> str | None:
         topic = self.topic
+        if self.resting:
+            return "This topic rests in simple mode"
         if topic.purpose is None:
             return "Nobody reads this topic"
         if not self.channel.supports(topic.purpose):

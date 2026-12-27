@@ -153,7 +153,7 @@ class Telegram(httpx.AsyncBaseTransport):
         if method == "getMe":
             return success({"id": 42, "username": "test_bot", "first_name": "Lamp", "is_bot": True})
         if method == "getUpdates":
-            assert data["allowed_updates"] == ["message", "edited_message"]
+            assert data["allowed_updates"] == ["message", "edited_message", "message_reaction"]
             self.polls.append(data)
             self.offset = data["offset"]
             self.updates[:] = [u for u in self.updates if u["update_id"] >= self.offset]
@@ -385,6 +385,25 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         eventually(lambda: len(bot.uploads) == 3, "reply files", timeout=5)
                         assert bot.calls[-3:] == ["sendPhoto", "sendVoice", "sendDocument"]
                         assert [piece["reply_parameters"]["message_id"] for piece in bot.sent[-4:]] == [6] * 4
+
+                        count = len(mail.inbox.envelopes())
+                        for update, message, emoji in [(111, len(bot.sent) - 3, "👍"), (112, len(bot.sent) - 3, "🌊"), (113, 600, "👍")]:
+                            bot.updates.append(
+                                {
+                                    "update_id": update,
+                                    "message_reaction": {
+                                        "chat": {"id": 9},
+                                        "user": {"id": 7},
+                                        "message_id": message,
+                                        "new_reaction": [{"type": "emoji", "emoji": emoji}],
+                                    },
+                                }
+                            )
+                        eventually(lambda: bot.offset == 114, "the owner's emojis read", timeout=5)
+                        assert len(mail.inbox.envelopes()) == count
+                        [emoji] = post.read(second.letter_id).owner_emojis
+                        assert (emoji.emoji, emoji.message) == ("🌊", "An answer")
+                        assert post.read(second.letter_id).owner_emojis == []
                 return
             mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
@@ -676,6 +695,8 @@ async def test_blank_pieces(opened: TelegramSession, bot: Telegram) -> None:
     assert await opened.send(message(fenced)) == Result(status="arrived", message_ids=["2"])
     assert bot.sent[-1]["text"] == fenced
     assert bot.sent[-1]["parse_mode"] == "MarkdownV2"
+    await opened.send(message("**Legion is running**\n\n- River is ready."))
+    assert bot.sent[-1]["text"] == r"*Legion is running*" + "\n\n" + r"\- River is ready\."
 
 
 async def test_reaction(opened: TelegramSession, bot: Telegram) -> None:

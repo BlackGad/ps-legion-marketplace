@@ -141,8 +141,8 @@ class PostClient:
             raise PostError("Use the letter ID from inbox")
         return f"{LETTERS}/{letter_id}"
 
-    def read(self, letter_id: str) -> Letter:
-        with self.request("GET", self.letter_path(letter_id)) as response:
+    def read(self, letter_id: str, *, show_emojis: bool = True) -> Letter:
+        with self.request("GET", self.letter_path(letter_id), params=None if show_emojis else {"emojis": "0"}) as response:
             return Letter.model_validate_json(response.read())
 
     def take(self, letter_id: str) -> Letter:

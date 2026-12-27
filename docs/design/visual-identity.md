@@ -439,7 +439,7 @@ New session / Which account should River use? ───────────�
 
 ### The danger box
 
-**Built** for session, Guardian, duty, topic and channel deletion, a new key, the switch to simple mode and orders. The session box shows the title, short ID, Guardian and last activity. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
+**Built** for session, Guardian, duty, topic and channel deletion, a new key, a mode switch that ends order rights and turning on orders. The session box shows the title, short ID, Guardian and last activity. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -642,21 +642,15 @@ Actions ────────────────────────
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
 - Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. For a channel from a skill the list takes three lines and cannot be changed. For an own program each item has its own line, and Enter changes it.
 - On an own program's page, Change the key is red and opens [the danger box](#the-danger-box). Delete this channel uses the danger box for both kinds.
-- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
+- A channel with both modes shows a Mode row. In simple mode it shows “all messages” and a muted count when named topics will come back. If the switch ends order rights, the [danger box](#the-danger-box) names the affected places.
 
 ```text
-╭─ Switch to simple mode? ─────────────────────────────────────╮
-│                                                              │
-│ Channel     My test bot                                      │
-│                                                              │
-│ ── Will be deleted ───────────────────────────────────────── │
-│                                                              │
-│ Links       shop            →  shop                          │
-│             reviews         ⇄  Stone                         │
-│                                                              │
-│ Switching back does not restore them.                        │
-╰──────────────────────────────────────────────────────────────╯
-❯ Type yes to switch:
+Used for
+  all messages  ⇄  River
+  1 topic comes back in topics mode
+
+Connection
+  Mode          simple
 ```
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.

@@ -336,7 +336,7 @@ def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: PostServices, cl
     assert orders.level(orders.write("/merge", menu="merge")) == "order"
 
 
-Act = Callable[[Orders, Path], None]
+Act = Callable[[Orders, Path], object]
 
 
 def _topic(change: TopicChange) -> Act:
@@ -454,7 +454,7 @@ def test_a_letter_given_to_a_guardian_is_no_longer_an_order(post: PostServices, 
     assert not orders.allowed(order)
 
 
-Change = Callable[[PostServices, Path], None]
+Change = Callable[[PostServices, Path], object]
 
 
 def _outside(change: TopicChange) -> Change:
@@ -499,7 +499,7 @@ def test_a_change_of_mode_ends_the_right_outside_the_topics(post: PostServices, 
     message = orders.message().model_copy(update={"topic": None})
     order = orders.bring(message)
     assert orders.level(order) == "order"
-    post.channels.change_channel("example", ChannelChange(mode=mode, ends=frozenset({"talk"})))
+    post.channels.change_channel("example", ChannelChange(mode=mode, ends=frozenset({None})))
     assert orders.level(order) == "information"
     assert not any(topic.orders for topic in post.topics.topic_statuses("example"))
 

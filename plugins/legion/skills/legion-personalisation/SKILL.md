@@ -17,6 +17,12 @@ Read the owner's settings and notes and follow the [Guardian profile and communi
 
 For decisions, use [Questions and replies](references/communication.md#questions-and-replies). Use plain messages so the session can handle background results and owner messages while waiting.
 
+### Channel letters
+
+An interruption stops the work in hand. A new owner letter starts new work. Take it and answer it in its channel without waiting for a second invitation in the window.
+
+When you answer a channel letter or give a report in a channel, leave one short line in the Guardian window. For example, write `Telegram: answered "And 3+3?"`. Keep the answer or report in the channel. Say more in the window only when something failed or the owner must decide.
+
 ### Durable choices
 
 Use the [remember guide](references/remember.md) as soon as the owner states a choice that should last.

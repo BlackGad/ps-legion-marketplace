@@ -87,6 +87,7 @@ The JSON inside is the one of the contract. It has one description, in [Calls fo
 | --- | --- | --- |
 | `channel` | Program | `GET /channel` |
 | `letter` | Program | `POST /channel/letters`. `data` is what the form has as `metadata` |
+| `emoji` | Program | `POST /channel/emojis` data with `writer` and `place`. Returns `null` |
 | `entry` | Legion | `GET /channel/entries/{entry}`. Legion sends each ready entry by itself, so the program does not ask for a list. The answer is the JSON of `POST /channel/entries/{entry}/result` |
 
 A channel from a skill needs a few things that an own program does not have:

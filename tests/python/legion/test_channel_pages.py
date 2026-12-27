@@ -183,7 +183,7 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
         assert "Name" in screen.output.getvalue()
         assert not re.search(r"\bID\b", screen.output.getvalue())
         screen.step(ENTER + "  " + ENTER, "Enter a name")
-        screen.press("\x15Fern_🪴" + ENTER + DOWN * 9 + ENTER)
+        screen.press("\x15Fern_🪴" + ENTER + DOWN * 10 + ENTER)
         keys.append(screen.key())
         assert found(channels).state == "waiting"
         connected = client.get("/channel", headers=program(keys[0])).status_code
@@ -299,7 +299,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
 
     def take_text_away(screen: Screen) -> None:
         screen.step(ENTER, "Capabilities")
-        screen.step(DOWN * 5 + ENTER, "Stop what the channel is used for?")
+        screen.step(DOWN * 6 + ENTER, "Stop what the channel is used for?")
         screen.see("⇄  Stone")
         screen.step("no" + ENTER, "Capabilities")
         assert "text" in found(channels).channel.capabilities.outgoing
@@ -313,22 +313,39 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
 
 
 def test_both_switches_of_the_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
-    add(channels, client, mode="topics", both=True)
+    access = program(add(channels, client, mode="topics", both=True))
     save_topic(tmp_path, Topic(id="shop", name="shop", purpose="follow"))
     # Name, outside topics, shop, add, mode.
     switch = ENTER + DOWN * 4 + ENTER
-    output = play(monkeypatch, tmp_path, switch + "no" + ENTER + ESC + ESC)
-    assert "Switch to simple mode?" in output
-    assert "Switching back does not restore them." in output
-    assert found(channels).channel.mode == "topics"
 
-    output = play(monkeypatch, tmp_path, switch + "yes" + ENTER + ESC + ESC)
+    def rest(screen: Screen) -> None:
+        screen.step(switch, "1 topic comes back in topics mode")
+        screen.see("waiting for the channel")
+        screen.press(ESC + ESC)
+
+    drive(monkeypatch, tmp_path, rest)
     assert found(channels).channel.mode == "simple"
-    assert found(channels).topics == []
+    assert [topic.name for topic in found(channels).topics] == ["shop"]
 
-    output = play(monkeypatch, tmp_path, ENTER + DOWN * 2 + ENTER + ESC + ESC)
-    assert "Switch to" not in output
-    assert "The channel is now in topics mode" in output
+    def restore(screen: Screen) -> None:
+        screen.step(ENTER, "1 topic comes back")
+        screen.see("waiting for the channel")
+        screen.see("Capabilities")
+        screen.press(DOWN * 2 + ENTER)
+
+        def commands() -> list[dict]:
+            entries = client.get("/channel/entries", headers=access).json()
+            return entries if any(entry.get("mode") == "topics" for entry in entries) else []
+
+        for entry in eventually(commands, "the new mode command"):
+            assert client.post(f"/channel/entries/{entry['id']}/result", json={"status": "done"}, headers=access).status_code == 204
+        screen.see("Add a topic")
+        topics_page = screen.output.getvalue()[screen.mark :].split("Add a topic", 1)[1]
+        assert "waiting for the channel" not in topics_page
+        assert found(channels).commands == []
+        screen.press(ESC + ESC)
+
+    drive(monkeypatch, tmp_path, restore)
     assert found(channels).channel.mode == "topics"
 
 

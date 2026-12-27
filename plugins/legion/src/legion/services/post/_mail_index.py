@@ -139,7 +139,7 @@ def insert_letter(
             digest,
             size,
             source_name,
-            source_topic.topic.name if source_topic else None,
+            source_topic.letter_topic_name if source_topic else None,
             source_topic.channel.id if source_topic else None,
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,

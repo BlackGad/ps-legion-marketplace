@@ -172,31 +172,21 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
     assert {"files", "emojis"} <= config(store).capabilities.outgoing
 
 
-@pytest.mark.parametrize(
-    ("keys", "title", "word"),
-    [(ENTER + DOWN * 4 + ENTER, "Switch to simple mode?", "switch"), (ENTER + UP * 2 + ENTER, "Delete this channel?", "delete")],
-    ids=["mode", "delete"],
-)
-def test_a_red_box_names_all_that_goes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices, keys: str, title: str, word: str) -> None:
+def test_delete_names_all_topics_even_when_another_window_adds_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
     add(channels, client, mode="topics", both=True)
     set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
 
     def act(screen: Screen) -> None:
-        screen.step(keys, title)
+        screen.step(ENTER + UP * 2 + ENTER, "Delete this channel?")
         set_test_topic(store, "fern", Topic(id="late", name="added-later", purpose="follow"))
         screen.step("yes" + ENTER, "added-later")
         screen.see("Another window added to what this ends.")
         assert set(topics(store)) == {"shop", "late"}
-        assert config(store).mode == "topics"
-        screen.press("yes" + ENTER)
-        screen.see("simple mode" if word == "switch" else "Deleted the channel")
-        screen.press(ESC if word == "delete" else ESC + ESC)
+        screen.step("yes" + ENTER, "Deleted the channel")
+        screen.press(ESC)
 
     drive(monkeypatch, tmp_path, act)
-    if word == "switch":
-        assert (config(store).mode, topics(store)) == ("simple", {})
-    else:
-        assert channels.channels() == []
+    assert channels.channels() == []
 
 
 def test_a_test_message_goes_to_the_one_chosen_place(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
@@ -291,7 +281,7 @@ def test_text_of_a_deleted_topic_stays_in_the_editor(monkeypatch: pytest.MonkeyP
 @pytest.mark.usefixtures("channels")
 def test_a_channel_that_goes_during_its_first_purpose_is_not_connected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient) -> None:
     def act(screen: Screen) -> None:
-        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
+        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 10 + ENTER)
         assert client.get("/channel", headers=program(screen.key())).status_code == 200
         screen.see("What is it for?")
         deleted = client.request("DELETE", "/post/owner/channels/fern", json={"ends": []}).status_code
@@ -305,7 +295,7 @@ def test_a_channel_that_goes_during_its_first_purpose_is_not_connected(monkeypat
 
 def test_following_for_the_first_time_shows_what_can_narrow_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     def act(screen: Screen) -> None:
-        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
+        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 10 + ENTER)
         assert client.get("/channel", headers=program(screen.key())).status_code == 200
         screen.see("What is it for?")
         screen.step(DOWN + ENTER, "What to send")

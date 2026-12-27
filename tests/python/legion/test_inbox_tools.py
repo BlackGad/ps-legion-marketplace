@@ -82,7 +82,8 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
                         "source_session": "",
                         "source_name": "Owner",
                         "source_channel": "example",
-                        "source_topic": "talk",
+                        "source_topic": None,
+                        "topic_name": "Example, outside topics",
                         "destination": {"guardian": "keeper"},
                         "message_id": "question-edit",
                         "edits": "question",
@@ -100,6 +101,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
                     },
                     "manifest": {"text": "Updated question"},
                     "previous_text": "Question",
+                    "owner_emojis": [{"emoji": "👍", "message": "Earlier reply"}],
                 },
             )
         body = request.read()
@@ -114,6 +116,8 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
     assert taken.error is None
     edited = Letter.model_validate(taken.data)
     assert edited.envelope.edits == "question"
+    assert edited.envelope.topic_name == "Example, outside topics"
+    assert [emoji.model_dump() for emoji in edited.owner_emojis] == [{"emoji": "👍", "message": "Earlier reply"}]
     assert edited.previous_text == "Question"
     assert edited.manifest.text == "Updated question"
     assert reply.error is None

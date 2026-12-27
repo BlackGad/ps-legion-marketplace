@@ -60,6 +60,13 @@ def places(channel: ChannelOverview) -> list[TopicStatus]:
     return [outside, *named]
 
 
+def command_note(channel: ChannelOverview, kind: str, topic: str | None = None) -> str:
+    for entry in channel.commands:
+        if entry.command and entry.command.kind == kind and entry.topic == topic:
+            return "the channel will try again" if entry.result and entry.result.status == "retry" else "waiting for the channel"
+    return ""
+
+
 def repository_text(topic: Topic) -> str:
     if topic.repositories is None:
         return "any repository"

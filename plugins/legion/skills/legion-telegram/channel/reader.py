@@ -38,7 +38,7 @@ class Reader:
         self.writer = writer
         self.downloads = downloads
 
-    async def read(self, letter: Callable[[dict, list[dict]], Awaitable[object]], updates: list[dict]) -> None:
+    async def read(self, letter: Callable[[dict, list[dict]], Awaitable[object]], updates: list[dict], emoji: Callable[[dict], Awaitable[object]]) -> None:
         state = self.storage.state
         while True:
             if not updates:
@@ -48,6 +48,12 @@ class Reader:
                 if message and SERVICE.isdisjoint(message):
                     edit = update["update_id"] if "edited_message" in update else None
                     await self.bring(message, edit, letter)
+                if reaction := update.get("message_reaction"):
+                    writer = str(reaction.get("user", {}).get("id", ""))
+                    place = str(reaction["chat"]["id"])
+                    if writer == self.writer and place == str(state.chat):
+                        newest = next((item["emoji"] for item in reversed(reaction["new_reaction"]) if item["type"] == "emoji"), None)
+                        await emoji({"writer": writer, "place": place, "message": str(reaction["message_id"]), "emoji": newest})
                 state.offset = update["update_id"] + 1
                 self.storage.save()
             updates = await self.client.updates(state.offset)
