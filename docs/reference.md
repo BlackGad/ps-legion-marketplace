@@ -117,7 +117,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open. Member starts read `tool_options.member`.
 
-Under **Local members**, set **Access** to **Full access**, **Limited** or **Per tool**. With Full access or Limited, the Mode row of each member tool shows this choice in grey italic and cannot be changed. Per tool restores the saved tool choices. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
+Under **Local members**, set **Access** to **Full access**, **Limited** or **Custom**. With Full access or Limited, the Mode row of each member tool shows this choice in grey italic and cannot be changed. With **Custom** you choose the mode of each tool, and earlier choices are back. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
@@ -622,7 +622,7 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 
 Before the first dispatch to a placement, the overseer explains the account's access, asks for consent and records approval or refusal in notes. Route work only to accounts you trust. Leave Legion unused to opt out.
 
-- **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. Choose **Limited** per tool on the Options page for the next local start, including a resume. Full access is the default. Containers and SSH workers use their placement's access.
+- **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. Choose **Limited** for all tools or, with **Custom**, for single ones on the Options page for the next local start, including a resume. Full access is the default. Containers and SSH workers use their placement's access.
 - **Limited.** Members can write in the checkout, report and run temp folders and the shared NuGet, npm and uv caches, subject to the tool's restrictions. Commits in Limited runs are unsigned. This helps prevent accidental writes. Use a container to isolate unknown code. Real tool runs on macOS and Linux are **not tried**.
   - **Codex** protects `.git`, `.agents`, `.codex` and `.aws` at the top of the checkout. Reads and network access remain available. Codex's own MCP servers run outside the limits. Legion checks that the limits start and makes the build commit after the process tree stops. If Git fails, Legion reports the error and keeps the private run folder for recovery. Remove that folder after recovering the files.
   - **Copilot CLI** limits shell commands and file edits and can read fewer places. Its grants for the brief, inbox and uv-managed Python also allow writes in the run folder and the uv-managed Python folder. The member makes its own commit.

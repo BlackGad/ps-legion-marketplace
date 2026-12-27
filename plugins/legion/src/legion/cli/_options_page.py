@@ -26,8 +26,8 @@ from legion.core._tool_options import read_tool_options
 
 
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
-_PER_TOOL = "Per tool"
-_ACCESS_HELP = {**MODE_HELP, _PER_TOOL: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
+_CUSTOM = "Custom"
+_ACCESS_HELP = {**MODE_HELP, _CUSTOM: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
 
 
 class OptionsPage:
@@ -63,7 +63,7 @@ class OptionsPage:
         # One width, so the values of all groups stand in one column.
         width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for by_tool in found.values() for options in by_tool.values() for option in options)])) + 1
 
-        access = settings.member_mode or _PER_TOOL
+        access = settings.member_mode or _CUSTOM
         access_row = Action(
             "access",
             Cell("Access".ljust(width), role="hint"),
@@ -100,13 +100,13 @@ class OptionsPage:
         try:
             _settings_io.load_or_empty(self.home)
             labels = {mode: mode for mode in MEMBER_MODES}
-            labels[_PER_TOOL] = f"{_PER_TOOL} (default)"
+            labels[_CUSTOM] = f"{_CUSTOM} (default)"
             chosen = choose_option("Options / Local members / Access", labels, color=self.color, selected=access)
             if chosen is None or chosen == access:
                 return ""
             with _settings_io.writer(self.home, require_existing=False):
                 settings = _settings_io.load_or_empty(self.home)
-                _settings_io.save_locked(self.home, settings.model_copy(update={"member_mode": None if chosen == _PER_TOOL else chosen}))
+                _settings_io.save_locked(self.home, settings.model_copy(update={"member_mode": None if chosen == _CUSTOM else chosen}))
         except _settings_io.SettingsError as error:
             return str(error)
         return "Counts from the next start."

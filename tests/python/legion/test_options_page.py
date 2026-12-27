@@ -176,7 +176,7 @@ def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tm
 
 
 @pytest.mark.usefixtures("quill")
-def test_member_access_locks_tool_mode_until_per_tool_returns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_member_access_locks_tool_mode_until_custom_is_chosen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     choose_options(tmp_path, {"member": {"fixture": {"mode": "Limited"}}})
     access_page = "Options / Local members / Access"
     press_after_a_change(monkeypatch, tmp_path, "\r", access_page, lambda: None, UP * 2 + "\r", "Counts from the next start.")

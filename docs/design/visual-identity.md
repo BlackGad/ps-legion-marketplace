@@ -894,7 +894,7 @@ Letters ────────────────────────
 ↑/↓ Move · [Enter] Change · [Esc] Back
 ```
 
-- Access is Full access, Limited or Per tool for [all local members](safety.md). With one of the first two, the modes of the tools show it in grey italic, and the pointer skips them.
+- Access is Full access, Limited or Custom for [all local members](safety.md). With one of the first two, the modes of the tools show it in grey italic, and the pointer skips them. With Custom the owner chooses the mode of each tool.
 - Overseer is for the windows in which you talk to a Guardian. Member is for the runs that a Guardian starts.
 - Every tool stands below each role that it has.
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.
