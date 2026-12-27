@@ -82,6 +82,31 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 **Built.** Both roles have empty options. A member works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
 
+## Limits
+
+**Not built.** The choice [Limited](safety.md) for members, first on Windows.
+
+```text
+codex <settings without Legion's server> exec -c sandbox_mode="workspace-write"
+      -c approval_policy="never" -c windows.sandbox="mxc"
+      -c sandbox_workspace_write.network_access=true
+      -c sandbox_workspace_write.writable_roots=[<places>] ...
+```
+
+| Seen in a trial on Windows 11 | |
+| --- | --- |
+| Builds with the installed .NET, node and uv, with new packages | Work, with the owner's caches open |
+| A normal .NET build at the same time | Works |
+| Writes outside, by commands and by Codex's own edits | Refused |
+| The Git folder | Closed, so Legion makes the commit |
+| Links to files and folders | Refused. uv copies packages instead |
+| The unit tests of Legion itself | 4,558 pass, 33 fail, nearly all because they link files |
+| Codex's own MCP servers | Outside the limits, from its source |
+
+A limited program sees another folder for its own data, so the caches of NuGet, npm and uv must be named in its environment.
+
+Codex still marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS, Linux, and Windows without this mode.
+
 ## In the desktop app
 
 **Not built.** The app needs what [every desktop app needs](tool-roles.md#desktop-apps). To try first: whether an open chat of the app hears `codex queue`.

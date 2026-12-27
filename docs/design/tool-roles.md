@@ -243,17 +243,17 @@ Options belong to a tool and a role. They are the same for every account of that
 
 ```python
 class MemberOptions(BaseModel):
-    mode: Literal["safer", "full rights"] = Field("safer", title="Mode", description="What a member may do on this computer.")
+    mode: Literal["full rights", "limited"] = Field("full rights", title="Mode", description="What a member may do on this computer.")
 
 
 def start(request: dict, options: MemberOptions) -> dict:
-    rights = FULL_RIGHTS if options.mode == "full rights" else SAFER
+    rights = LIMITS if options.mode == "limited" else FULL_RIGHTS
     ...
 ```
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- An option about rights has the most careful choice that works as its default. The first one changes accounts that work without questions today. Before it is built, the owner decides what it does in a container and on a worker, and what happens where a place cannot keep the choice.
+- An option about rights gets the most careful choice as its default once the owner has seen it work. The first one is the [mode of a member](safety.md).
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 
