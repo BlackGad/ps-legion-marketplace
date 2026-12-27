@@ -14,7 +14,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 
 ## The page in the terminal
 
-**Built.** The page has the same widgets as [the browser](#in-a-browser). A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
+**Built.** A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
 
 | Entry in the list | Its widgets |
 | --- | --- |
@@ -258,22 +258,32 @@ sequenceDiagram
     B->>B: clear the fragment
     B->>S: GET /dashboard/key, with the opening code in a header
     S-->>B: the view key
-    loop while the tab is visible
-        B->>S: GET /dashboard/view, with the view key and optional project ID
-        S-->>B: JSON and read time, or 202 while busy
-        B->>B: pause before the next read
+    par Read the work
+        loop while the tab is visible
+            B->>S: GET /dashboard/view, with the view key and optional project ID
+            S-->>B: JSON and read time, or 202 while busy
+        end
+    and Read the limits
+        loop on opening and every five minutes while visible
+            B->>S: GET /dashboard/limits, with the view key
+            S-->>B: cached limits and read time, or 202 while busy
+        end
     end
 ```
 
 - **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
-- **The view key** is made new at each start of the service and is not written to a file. It opens only `/dashboard/view`, which shows the dashboard and offers no actions. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
+- **The view key** is made new at each start of the service and is kept in memory. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
-- The service checks `Host` and `Origin` on all four routes. Only the empty page needs no key or code.
+- The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
 - The browser receives the command's dashboard data without `project.letters`. It also receives the report's display words and colours for work. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
+- Limits sits below the four counts in All work. It shows the age of the reading and fits as many subscriptions on each row as space allows. Each subscription uses the tool's account colour and shows the available windows with their remaining capacity. Below each bar, the brighter countdown precedes the local reset time, or the window says `not started` when its reset time is missing. The widget and panel use the Limits page wording. Paid appears on one line when a percentage or amount is known. The panel also shows the other accounts sharing the subscription and reasons for unknown limits. Without accounts the widget is hidden. The terminal dashboard and the text, HTML and JSON command output omit limits.
+- If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
+- The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
+- The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
 - Choose a project for Now, Inbox, current tasks, next milestones and backlog. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus. Esc again goes back to All work.
 - The goal panel follows milestones from done to later with current tasks visible and other goals folded. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
@@ -299,7 +309,7 @@ sequenceDiagram
 ## What stays out
 
 - Starting, stopping, collecting or closing a run. The owner asks a Guardian.
-- Limits, sign-ins, workers and versions. They have their own pages.
+- Sign-ins, workers and versions. They have their own pages.
 - Pull requests and checks of a code host, run history and charts.
 - The text of a task, the report and the output of a member.
 - Access from another computer or a phone.

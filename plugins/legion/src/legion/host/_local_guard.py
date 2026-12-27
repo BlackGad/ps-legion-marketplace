@@ -13,7 +13,7 @@ from starlette.types import (
 )
 
 from legion.host._post_refusal import post_refusal
-from legion.host._dashboard_door import NO_STORE
+from legion.host._dashboard_door import NO_STORE, VIEW_ROUTES
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
 from legion.services.post.letters import PostError
@@ -34,7 +34,7 @@ class LocalGuard:
         path = scope["path"]
         supplied = headers.getlist("authorization")
         program = path == "/channel" or path.startswith("/channel/")
-        dashboard = path in {"/dashboard", "/dashboard/view", "/dashboard/code", "/dashboard/key"}
+        dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key"}
         response_headers = NO_STORE if dashboard else None
         if "origin" in headers or headers.getlist("host") != [self.state.address]:
             if program:
@@ -47,7 +47,7 @@ class LocalGuard:
             if scope["method"] == "GET" and (shell or exchange):
                 await self.app(scope, receive, send)
                 return
-            expected = self.view_authorization if path == "/dashboard/view" else self.state.authorization.encode("ascii")
+            expected = self.view_authorization if path in VIEW_ROUTES else self.state.authorization.encode("ascii")
             if len(supplied) != 1 or not compare_digest(supplied[0].encode("latin-1"), expected):
                 if any(value.startswith("Bearer ps-") for value in supplied):
                     log_refusal(403)

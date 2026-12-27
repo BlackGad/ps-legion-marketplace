@@ -83,8 +83,16 @@ def open_app(
             return post.inbox.list(post_letters.InboxRequest(action="list"))
 
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
-        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock)
+        limits_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-limits")
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker)
+        resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
+
+        def stop_events() -> None:
+            dashboard.stop_limits()
+            events.stop()
+
+        app.state.stop_events = stop_events
 
         @app.get("/status", response_model=Health)
         async def status() -> Health:
@@ -107,6 +115,7 @@ def open_app(
 
         @app.post("/stop", status_code=204, response_class=Response)
         async def shutdown() -> Response:
+            dashboard.stop_limits()
             stop()
             return Response(status_code=204)
 
@@ -116,7 +125,6 @@ def open_app(
             app.router.routes.append(Route("/channel", unavailable))
             app.mount("/channel", unavailable)
             app.mount("/post", unavailable)
-            app.state.stop_events = events.stop
         else:
             services = post
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
@@ -136,7 +144,6 @@ def open_app(
             skills = SkillChannels(services.channels, work, replies, library, storage, environment, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
-            app.state.stop_events = events.stop
             app.add_middleware(LocalGuard, state=state, programs=programs, view_key=dashboard.key)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
