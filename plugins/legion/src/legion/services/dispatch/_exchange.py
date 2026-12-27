@@ -205,10 +205,10 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         if attachments:
             names = ", ".join(f"`{path.name}`" for path in attachments)
             header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
-        if launch.get("commits") == "legion":
+        if "environment" in launch:
             header += "This is a Limited run. If a write is refused, name the path and the reason in your report. Leave that write alone and continue where you can.\n\n"
-            if request["mode"] == "build":
-                header += "Legion makes the commit after the build stops writing. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
+        if launch.get("commits") == "legion" and request["mode"] == "build":
+            header += "Legion makes the commit after the build stops writing. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
         cue = "Read this staged brief to the end and follow its task."
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
@@ -220,8 +220,10 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             spec_data["session"] = launch["session"]
         if "check" in launch:
             spec_data["check"] = launch["check"]
+        if "environment" in launch:
+            spec_data["environment"] = launch["environment"]
         if launch.get("commits") == "legion":
-            spec_data.update(commits="legion", environment=launch.get("environment", {}), commit_title=launch.get("commit_title", "Member build"))
+            spec_data.update(commits="legion", commit_title=launch.get("commit_title", "Member build"))
         spec.write_text(json.dumps(spec_data), encoding="utf-8")
         objects = directory / INPUT_PACK
         pack_objects(target, objects)

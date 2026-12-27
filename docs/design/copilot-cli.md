@@ -51,7 +51,7 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 | Legion needs | Copilot's way |
 | --- | --- |
-| The task | The words name the file with the task and the place of the report |
+| The task | The words name the file with the task and the place of the report. They also ask for two commands where a folder is created and entered: Copilot refuses to enter a folder that is not there yet |
 | No questions | `--allow-all-tools` |
 | Reading outside its own folder | `--add-dir` for the run folder, and in a container for the two folders with Legion's skills |
 | No Legion tools | `--disable-mcp-server legion` |
@@ -74,11 +74,11 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 ## Options
 
-**Built.** Both roles have empty options. A member cannot run `git push` from its shell and reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.
+**Built.** Member Mode can be Full access or Limited and defaults to Full access. A member cannot run `git push` from its shell. A window uses the owner's own Copilot settings.
 
 ## Limits
 
-**Not built.** The mode [Limited](safety.md) for members: `--sandbox`, with one `--add-dir` for each place. Seen in a trial on Windows 11:
+**Built.** The mode [Limited](safety.md) for local members, including on resume. Legion passes `--sandbox`, `--no-ask-user` and one `--add-dir` for each writable place. It also grants the run folder and the uv-managed Python folder when present so Copilot can read the brief, inbox and Python. These grants also allow writes. Seen in a trial on Windows 11:
 
 | | |
 | --- | --- |

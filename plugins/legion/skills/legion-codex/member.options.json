@@ -7,9 +7,6 @@
         "Full access",
         "Limited"
       ],
-      "platforms": [
-        "win32"
-      ],
       "title": "Mode",
       "type": "string"
     }

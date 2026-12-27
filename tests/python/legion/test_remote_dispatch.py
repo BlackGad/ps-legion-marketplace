@@ -540,7 +540,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     receipt = start(Stores(bench.home), request, fixture_caller(bench.home))
     (plan_request,) = plan_requests
     run = bench.run.with_name(json.loads(bench.row()["launch"])["run_token"])
-    assert plan_request == {"call": "start", "run": str(run), "model": None, "resume": None, "options": {}}
+    assert plan_request == {"call": "start", "run": str(run), "model": None, "resume": None, "options": {"mode": "Full access"}, "writable": None, "readable": None}
     assert receipt.guest_check_pending
     waited = bench.cli("wait", ID, "--timeout", "45")
     assert waited.exit_code == 0, waited.output

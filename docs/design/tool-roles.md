@@ -113,16 +113,17 @@ The answer holds arguments for the tool's own program. Legion chooses the progra
 ### A member starts
 
 ```json
-{"call": "start", "run": "/abs/run", "model": null, "resume": null, "options": {}, "writable": ["/abs/run/repo", "/abs/run/out", "/abs/run/tmp"]}
+{"call": "start", "run": "/abs/run", "model": null, "resume": null, "options": {}, "writable": ["/abs/run/repo", "/abs/run/out", "/abs/run/tmp"], "readable": []}
 ```
 
 | Field | Means |
 | --- | --- |
-| `run` | The folder of this run |
+| `run` | The folder of this run, resolved for local starts |
 | `model` | The chosen model, or `null` for the tool's own default |
 | `resume` | The tool's own ID of the session to continue, or `null` |
 | `options` | The [owner's choices](#options) for members of this tool |
 | `writable` | The [writable places](safety.md#the-places-a-member-writes) for local limits. A container or worker gets `null` |
+| `readable` | Extra folders available for reads in local limits. A container or worker gets `null` |
 | `member_skills` | Only in a container: the folders with Legion's skills |
 
 Names inside the run folder are fixed:
@@ -132,7 +133,7 @@ Names inside the run folder are fixed:
 | `brief.md` | The task |
 | `repo` | The member's own copy of the repository. The program starts here |
 | `out/report.md` | The report |
-| `out/commit.md` | The commit message from a Limited build |
+| `out/commit.md` | The commit message from a build that asks Legion to commit |
 
 `run` is written for the computer where the member works, which can be a container or a worker with another system. The script joins the names in the form of that path: a path that starts with `/` uses `/`, any other is a Windows path. It opens none of them.
 
@@ -146,6 +147,8 @@ Names inside the run folder are fixed:
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
 | `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
+| `limited` | `true` tells Legion to provide the cache and run temp environment and the Limited instructions for a local run. Defaults to `false` |
+| `minimum_version` | Optional minimum version for a Limited local start. Legion checks the selected executable using the tool's `versionBanner` |
 | `commits` | `legion` asks Legion to commit a build after its process tree is confirmed gone. Omission and `member` leave commits to the member |
 | `check` | Optional argument list for the tool's own program on a local start. It runs a harmless command with the same limits, checkout and environment, with a 30-second timeout. If it fails, its reason is reported and the member never starts |
 
@@ -243,7 +246,7 @@ Options belong to a tool and a role. They are the same for every account of that
 
 ### In the skill
 
-**Built.** Each script has a pydantic class for its options, `MemberOptions` or `OverseerOptions`. The class exists even when it is empty. An empty class changes nothing about how the tool starts. So a new option changes this one file of this one skill:
+**Built.** Each script has a pydantic class for its options, `MemberOptions` or `OverseerOptions`. Every member tool declares `mode`. An overseer class can be empty. A new option changes the script for that role:
 
 ```python
 class MemberOptions(BaseModel):
@@ -251,13 +254,13 @@ class MemberOptions(BaseModel):
 
 
 def start(request: dict, options: MemberOptions) -> dict:
-    rights = LIMITS if options.mode == "Limited" else FULL_ACCESS
+    rights = LIMITS if options.mode == "Limited" and request["writable"] is not None else FULL_ACCESS
     ...
 ```
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- An option about rights gets the most careful choice as its default once the owner has seen it work. The first one is the [mode of a member](safety.md). Its name and values are the same for every tool, and the owner can set it once for all.
+- The [member mode](safety.md) has the same name, values and Full access default for every tool. The owner sets it per tool on the Options page.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
 - An option can set `platforms` in its schema field. Legion offers and sends that option only when the host's `sys.platform` is in the list.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
