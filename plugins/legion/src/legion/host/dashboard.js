@@ -4,7 +4,7 @@ const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), 
 const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, returnTo, data, work, known, display, projectView, roles, previous;
+let by, selection, opened, returnTo, data, work, known, display, projectView, roles, guardianRepairs, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -54,6 +54,11 @@ function date(time) {
 
 function guardian(id) {
   return data.guardians.find(g => g.id === id)?.name || id || "Unassigned";
+}
+
+function groupName(group) {
+  const repair = !group.path && Object.hasOwn(guardianRepairs, group.id) && guardianRepairs[group.id];
+  return repair ? group.name + " (" + repair.mark + ")" : group.name;
 }
 
 function project(path) {
@@ -112,7 +117,7 @@ function choose(id) {
 
 function navigation(group) {
   const id = groupId(group), items = workFor(group), n = items.length, letters = lettersFor(group);
-  const node = button(nav, id, group?.name || "All work", () => choose(id), "split");
+  const node = button(nav, id, group ? groupName(group) : "All work", () => choose(id), "split");
   if (id === selection) node.setAttribute("aria-current", "page");
   const amount = known || n ? String(n) : "Not known";
   if (letters?.length) element("small", node, amount + " · " + count(letters.length, "letter"), "owner");
@@ -412,6 +417,7 @@ function focusView(group) {
     projectCard(left, "backlog", backlog, () => backlogPanel(backlog.detail.pieces));
     projectCard(right, "milestone", milestone, () => milestonePanel(goal, steps[current_index]));
   } else {
+    if (Object.hasOwn(guardianRepairs, group.id)) element("div", head, guardianRepairs[group.id].detail, "muted");
     const {left, right} = columns();
     const projects = [...data.projects, null].filter(p => items.some(item => inProject(item, p)));
     const closing = items.filter(toClose).length;
@@ -525,14 +531,14 @@ function allWork() {
   for (const group of by === "project" ? data.projects : data.guardians) {
     const items = workFor(group), mail = lettersFor(group);
     if (!items.length && !mail?.length) {
-      quiet.push(group.name);
+      quiet.push(groupName(group));
       continue;
     }
     const id = groupId(group);
     const card = element("section", index++ % 2 ? right : left);
     card.onclick = event => { if (!event.target.closest("button")) choose(id); };
     const open = button(card, "card:" + id, null, () => choose(id));
-    const line = split(open, group.name, mail?.length ? count(mail.length, "letter") : "", "owner", true);
+    const line = split(open, groupName(group), mail?.length ? count(mail.length, "letter") : "", "owner", true);
     line.firstChild.className = "group " + (group.path ? "project" : "guardian");
     if (group.path) {
       element("span", open, heading(group), "muted");
@@ -714,7 +720,7 @@ async function read() {
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    ({known, work:display, project:projectView, roles} = answer.display);
+    ({known, work:display, project:projectView, roles, guardian_repairs:guardianRepairs} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
