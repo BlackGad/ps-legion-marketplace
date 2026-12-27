@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
@@ -298,9 +299,14 @@ def reachable() -> bool:
 
 
 def command_path_missing() -> bool:
-    # A project environment or a plugin hook can run Legion without an installed command.
-    if (Path(sys.prefix) / "uv-receipt.toml").is_file() and (uv := find_uv()):
-        return path_missing(uv)
+    try:
+        with (Path(sys.prefix) / "uv-receipt.toml").open("rb") as stream:
+            entrypoints = tomllib.load(stream)["tool"]["entrypoints"]
+        for entrypoint in entrypoints:
+            if entrypoint["name"] in ("legion", "legion.exe"):
+                return not path_contains(_saved_path(), Path(entrypoint["install-path"]).parent)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     return False
 
 

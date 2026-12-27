@@ -121,7 +121,7 @@ def _run_lifecycle(
 @click.option("--knowledge/--no-knowledge", default=None, help="Set whether accounts use llm-wiki.")
 @click.pass_context
 def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool, knowledge: bool | None) -> None:
-    select_home(context, dry_run=dry_run)
+    select_home(context, dry_run=dry_run, require_valid_settings=True)
     _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 

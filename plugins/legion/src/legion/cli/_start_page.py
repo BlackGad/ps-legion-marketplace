@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 
-from legion.cli._page_actions import PageActions
+from legion.cli._page_actions import PageActions, repair_row
 from legion.cli._previews import Previews
 from legion.cli._session_actions import SessionActions
 from legion.reports._session_view import session_list_view
@@ -12,6 +12,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._settings_models import Agent
 from legion.services.sessions._session_row import SessionRow
+from legion.services.status import waiting_repairs
 
 RECENT = 5
 
@@ -30,6 +31,7 @@ class StartPage:
         session_actions: SessionActions,
         entries: Sequence[StartEntry],
         launch: Callable[[str | None, Agent | None], int | None],
+        install: Callable[[], None],
         *,
         command: str,
         color: bool,
@@ -38,6 +40,7 @@ class StartPage:
         self.session_actions = session_actions
         self.entries = entries
         self.launch = launch
+        self.install = install
         self.command = command
         self.color = color
         self.previews = Previews({entry.name: entry.preview for entry in entries if entry.preview is not None})
@@ -83,6 +86,8 @@ class StartPage:
         if not self.show_all:
             new = partial(self.actions.run, "new", partial(self._run_session, None))
             groups.insert(0, ActionGroup([Action("new", Cell("New session", mark="add", role="add"), new, enter="Open")]))
+            if issues := waiting_repairs(self.sessions.stores.home, self.command):
+                groups.insert(1, ActionGroup([repair_row(issues, self.install)]))
         if more:
             groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), self._open_all, enter="Open")]))
         if not self.show_all:

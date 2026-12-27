@@ -231,6 +231,8 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 Home selection for owner commands tries the [home repair](docs/design/self-repair.md#repairs) before command work. Settings readers leave out retired paths before validation, including in hooks and the MCP server. The settings writer uses its existing lock to keep a private copy under `~/.legion/backup` before removing a retired setting. It discards that copy if the replacement fails. An ordinary save keeps the setting if it cannot make the copy. Dry runs and member sessions skip home repair.
 
+Settings saves also keep the previous valid file in a single last-good slot when possible. Install plans a damaged settings replacement using that copy or defaults, then keeps the damaged file under the settings lock before replacing it after approval.
+
 The lifecycle reads plugin state from JSON using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
 
 The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. When a skill declares `versionBanner`, install and update check the stock command on PATH against that banner and any `minimumMemberVersion`. A failed check skips the stock folder and fails accounts that depend on that command.

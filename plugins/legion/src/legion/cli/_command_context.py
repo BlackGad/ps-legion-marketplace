@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from legion.services.stores import Stores
 
 
-def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool = False, start: bool = False, repair: bool = True) -> None:
+def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool = False, start: bool = False, repair: bool = True, require_valid_settings: bool = False) -> None:
     try:
         selected_home = _home.checked_home(context.meta["explicit_home"])
     except ValueError as error:
@@ -29,7 +29,7 @@ def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool 
         return
     from legion.core._settings_io import repair_home
 
-    notices = repair_home(home)
+    notices = repair_home(home, require_valid_settings=require_valid_settings)
     if start and sys.stdin.isatty() and sys.stdout.isatty():
         context.meta["repair_notice"] = "\n".join(notices)
     else:

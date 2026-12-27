@@ -242,11 +242,11 @@ def test_status_offers_to_restart_an_older_service(tmp_path: Path, monkeypatch: 
 @pytest.mark.parametrize("saved", [False, True])
 def test_status_checks_the_path_for_new_terminals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: bool) -> None:
     tool_bin = tmp_path / "tool-bin"
-    (tmp_path / "uv-receipt.toml").touch()
+    entrypoint = (tool_bin / "legion.exe").as_posix()
+    (tmp_path / "uv-receipt.toml").write_text(f'[[tool.entrypoints]]\nname = "legion"\ninstall-path = "{entrypoint}"\n', encoding="utf-8")
     monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=str(tmp_path)))
     monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(tool_bin)] if saved else [])
-    monkeypatch.setattr(_uv_tool.shutil, "which", lambda name: "fake-uv" if name == "uv" else None)
-    monkeypatch.setattr(_uv_tool, "run_command", lambda *_: RunResult(exit_code=0, output=str(tool_bin), error="", timed_out=False))
+    monkeypatch.setattr(_uv_tool, "run_command", Mock(side_effect=AssertionError("Status must read the launcher path locally")))
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     issues = json.loads(result.output)["data"]["issues"]
@@ -257,7 +257,7 @@ def test_status_checks_the_path_for_new_terminals(tmp_path: Path, monkeypatch: p
     assert issue["code"] == "command.not_on_path"
     assert issue["fix"]["command"].endswith(" install")
     commands = []
-    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
+    output = read_status_screen(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch, key="\r")
     assert "New terminals cannot find the Legion command." in output
     assert "Repair" in output
     assert commands == [["install"]]
@@ -293,7 +293,7 @@ def test_status_opens_install_for_damaged_parts(tmp_path: Path, monkeypatch: pyt
     assert issue["code"] == code
     assert issue["fix"]["command"].endswith(" install")
     commands = []
-    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
+    output = read_status_screen(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch, key="\r")
     assert message in output
     assert "Repair" in output
     assert commands == [["install"]]
@@ -778,7 +778,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
     output = read_status_screen(page, monkeypatch, color=True)
-    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
+    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Legion could not finish updating.", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 
 
@@ -790,10 +790,25 @@ def test_status_page_repairs_the_unfinished_update(tmp_path: Path, monkeypatch: 
     assert issue["fix"]["command"].endswith(" install")
     commands: list[list[str]] = []
     page.run = commands.append
-    output = select_issue(page, monkeypatch, columns=160)
+    output = read_status_screen(page, monkeypatch, columns=160, key="\r")
     assert "Repair" in output
     assert "Legion could not finish updating." in output
     assert commands == [["install"]]
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_status_shows_one_row_for_all_waiting_repairs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool) -> None:
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{" if damaged else '{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+    monkeypatch.setattr(_uv_tool, "handover_failed", lambda _home: damaged)
+    commands: list[list[str]] = []
+    page = StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False)
+    output = read_status_screen(page, monkeypatch, columns=130)
+    assert ("2 things need your yes" in output) is damaged
+    if damaged:
+        read_status_screen(page, monkeypatch, columns=130, key="\r")
+    assert commands == ([["install"]] if damaged else [])
 
 
 def status_with_three_problems(home: Path, monkeypatch: pytest.MonkeyPatch, *, color: bool) -> StatusPage:

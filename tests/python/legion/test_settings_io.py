@@ -43,6 +43,25 @@ def folder_names(home: Path) -> list[str]:
     return sorted(path.name for path in settings_path(home).parent.iterdir())
 
 
+@pytest.mark.parametrize("blocked", [False, True])
+def test_save_keeps_only_the_latest_replaced_valid_settings(tmp_path: Path, blocked: bool) -> None:
+    original = write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "knowledgeEnabled": False})
+    backup = tmp_path / ".legion/backup"
+    copy = backup / "personalisation.last-good.json"
+    if blocked:
+        backup.touch()
+    with _settings_io.writer(tmp_path):
+        _settings_io.save_locked(tmp_path, model())
+        replaced = settings_path(tmp_path).read_bytes()
+        if not blocked:
+            assert copy.read_bytes() == original
+        _settings_io.save_locked(tmp_path, model(agents=[]))
+    assert _settings_io.load(tmp_path).agents == []
+    if not blocked:
+        assert list(backup.iterdir()) == [copy]
+        assert copy.read_bytes() == replaced
+
+
 def test_load_without_settings_refuses(tmp_path: Path) -> None:
     with pytest.raises(SettingsError) as error:
         _settings_io.load(tmp_path)
@@ -240,11 +259,13 @@ def test_save_preserves_non_windows_permission_error(tmp_path: Path, monkeypatch
 def test_save_reports_replace_and_cleanup_failures_together(tmp_path: Path) -> None:
     before = write_settings(tmp_path, {"schemaVersion": 1, "agents": []})
     real_unlink = Path.unlink
+    real_replace = Path.replace
     temp: Path | None = None
 
-    def held(source: Path, target: Path) -> None:
+    def held(source: Path, target: Path) -> Path:
         nonlocal temp
-        assert target == settings_path(tmp_path)
+        if target != settings_path(tmp_path):
+            return real_replace(source, target)
         temp = source
         error = OSError("replacement denied")
         patch.setattr(error, "winerror", 32, raising=False)
@@ -272,8 +293,12 @@ def test_save_reports_replace_and_cleanup_failures_together(tmp_path: Path) -> N
 @pytest.mark.parametrize("winerror", [5, 32])
 def test_save_handles_windows_replace_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int) -> None:
     before = write_settings(tmp_path, {"schemaVersion": 1, "agents": []})
+    real_replace = os.replace
 
     def held(source: Path, target: Path) -> None:
+        if target != settings_path(tmp_path):
+            real_replace(source, target)
+            return
         assert source.parent == target.parent == settings_path(tmp_path).parent
         assert json.loads(source.read_text(encoding="utf-8"))["agents"] == [ACCOUNT]
         error = PermissionError("file is held\nby another program")
@@ -363,7 +388,7 @@ def test_ordinary_save_keeps_a_copy_or_keeps_the_retired_setting(tmp_path: Path,
         assert capsys.readouterr().err == ""
     else:
         assert "channels" not in saved
-        [copy] = backup.iterdir()
+        [copy] = backup.glob("*-personalisation.json")
         assert copy.read_bytes() == OLD_SETTINGS
         assert "Legion removed the old channel settings and kept a copy." in capsys.readouterr().err
         if os.name != "nt":

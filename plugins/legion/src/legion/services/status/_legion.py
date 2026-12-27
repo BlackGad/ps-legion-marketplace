@@ -19,9 +19,8 @@ from legion.services.status._models import (
 
 
 def legion_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks, reading: ServiceReading | None, *, settings_known: bool) -> LegionStatus:
-    installed = checks.read("Version", lambda: _version(home, checks))
-    if checks.read("Command", _uv_tool.command_path_missing):
-        checks.repair(IssueCode.COMMAND_NOT_ON_PATH, "Command", "New terminals cannot find the Legion command.", "install")
+    installed = checks.read("Version", lambda: version("legion"))
+    command_checks(home, checks)
     service = reading.service if reading else ServiceStatus()
     post = "Unknown"
     if reading and service.state == "running":
@@ -35,7 +34,7 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     elif reading and service.state == "stopped":
         checks.repair(IssueCode.SERVICE_STOPPED, "Service", reading.message, "service register")
         post = "Waiting for the service"
-    knowledge = checks.read("Knowledge", lambda: _knowledge(home, settings, tools, checks)) if settings_known else None
+    knowledge = checks.read("Knowledge", lambda: knowledge_status(home, settings, tools, checks)) if settings_known else None
     return LegionStatus(
         version=installed,
         service=service,
@@ -45,13 +44,14 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     )
 
 
-def _version(home: Path, checks: Checks) -> str:
-    if _uv_tool.handover_failed(home):
+def command_checks(home: Path, checks: Checks) -> None:
+    if checks.read("Version", lambda: _uv_tool.handover_failed(home)):
         checks.repair(IssueCode.HANDOVER_FAILED, "Version", "Legion could not finish updating.", "install")
-    return version("legion")
+    if checks.read("Command", _uv_tool.command_path_missing):
+        checks.repair(IssueCode.COMMAND_NOT_ON_PATH, "Command", "New terminals cannot find the Legion command.", "install")
 
 
-def _knowledge(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks) -> KnowledgeStatus:
+def knowledge_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks) -> KnowledgeStatus:
     enabled = settings.knowledge_enabled if settings else None
     if not enabled:
         return KnowledgeStatus(state="off" if enabled is False else "not asked")

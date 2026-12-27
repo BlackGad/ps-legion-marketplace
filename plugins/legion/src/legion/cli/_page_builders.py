@@ -35,7 +35,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
         StartEntry("Options", partial(_open_options, stores.home, color)),
     ]
-    return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, command=command, color=color)
+    return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, partial(_run_install, stores.home), command=command, color=color)
 
 
 def open_channels(stores: Stores, color: bool, *, channel_id: str | None = None) -> None:
@@ -84,13 +84,17 @@ def _open_status(home: Path, report: StatusReport, color: bool) -> None:
 
     def run(args: list[str]) -> None:
         if args == ["install"]:
-            from legion.cli import main
-
-            # On Windows, the replacement waits for this process to exit.
-            raise click.exceptions.Exit(main.main(["--home", str(home), *args], standalone_mode=False) or 0)
+            _run_install(home)
         run_page_command(home, args, "Status")
 
     StatusPage(report, run, color=color).show()
+
+
+def _run_install(home: Path) -> None:
+    from legion.cli import main
+
+    # On Windows, command replacement waits for this process to exit.
+    raise click.exceptions.Exit(main.main(["--home", str(home), "install"], standalone_mode=False) or 0)
 
 
 def _open_dashboard(stores: Stores, color: bool) -> None:

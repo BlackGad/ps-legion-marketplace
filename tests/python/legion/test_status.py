@@ -378,24 +378,26 @@ def test_status_accepts_utf8_bom_and_crlf(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 @pytest.mark.parametrize(
-    ("document", "problem", "fix"),
+    ("document", "problem"),
     [
-        (b'{"schemaVersion":1,"agents":[]}\xff', "unreadable text encoding", "UTF-8"),
-        (b'{"schemaVersion":1,"agents":[],"reread_hours":1,"reread_hours":2}', "duplicate key", "one entry for each key"),
-        (b"[" * 1200 + b"]" * 1200, "invalid JSON", "bundled schema"),
-        (b'{"schemaVersion":1,"agents":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "invalid JSON", "bundled schema"),
-        (b'{"schemaVersion":' + b"9" * 5000 + b',"agents":[]}', "invalid JSON", "bundled schema"),
-        (b'{"schemaVersion":99,"agents":[]}', "newer settings format", "Update Legion"),
+        (b'{"schemaVersion":1,"agents":[]}\xff', "unreadable text encoding"),
+        (b'{"schemaVersion":1,"agents":[],"reread_hours":1,"reread_hours":2}', "duplicate key"),
+        (b"[" * 1200 + b"]" * 1200, "invalid JSON"),
+        (b'{"schemaVersion":1,"agents":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "invalid JSON"),
+        (b'{"schemaVersion":' + b"9" * 5000 + b',"agents":[]}', "invalid JSON"),
+        (b'{"schemaVersion":99,"agents":[]}', "newer settings format"),
     ],
 )
-def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: bytes, problem: str, fix: str) -> None:
+def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: bytes, problem: str) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     file = tmp_path / ".legion/configuration/personalisation.json"
     file.parent.mkdir(parents=True)
     file.write_bytes(document)
     [finding] = [issue for issue in status(Stores(tmp_path), read_service).issues if issue.code == "settings.invalid"]
     assert problem in finding.message
-    assert fix in finding.message
+    assert finding.fix
+    assert finding.fix.command
+    assert finding.fix.command.endswith(" install")
 
 
 @pytest.mark.parametrize("broken", ["invalid", "extra", "unreadable"])

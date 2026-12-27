@@ -46,7 +46,7 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
-    if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.DESCRIPTORS_INVALID, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.KNOWLEDGE_UNAVAILABLE):
+    if not issue.fix.needs_person and issue.fix.command.endswith(" install"):
         return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",

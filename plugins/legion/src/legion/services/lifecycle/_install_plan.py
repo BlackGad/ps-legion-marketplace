@@ -61,13 +61,14 @@ def plan(
     changes = Plan(intent, dry_run=dry_run)
     origin = _plugins.Source.resolve(source, ref, source_explicit)
     catalog = load_catalog(origin.checkout or origin.location, origin.ref)
-    settings = _load_settings(home, references=finishing)
+    repair = None if updating or finishing else _settings_io.read_repair(home)
+    settings = repair.settings if repair else _load_settings(home, references=finishing)
     label = _source_label(origin)
     if updating:
         click.echo(f"Source: {label}")
     else:
         changes.source_label = label
-        add_home_steps(changes, home, yes=yes)
+        add_home_steps(changes, home, yes=yes, repair=repair)
     command_planner = LegionCommandPlanner(changes, home, origin, finishing=finishing)
     planner = InstallPlanner(changes, home, settings, catalog, origin, command_planner, finishing=finishing)
     planner.add_steps(knowledge)

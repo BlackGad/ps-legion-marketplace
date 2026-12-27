@@ -115,15 +115,17 @@ def _invalid_json(file: str, location: str = "") -> Problem:
     return finding(f"{file}: invalid JSON{location}", f"Correct the JSON syntax in {file} and follow the bundled schema")
 
 
-def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
+def _schema_problem(file: str, error: ErrorDetails, data: object, *, name_unknown: bool = False) -> Problem:
     location = error["loc"]
     kind = error["type"]
     message = error["msg"]
     schema = f"the bundled {file.removesuffix('.json')}.schema.json"
     fix = f"Set this field to a value allowed by {schema}"
     if kind == "extra_forbidden":
-        # The extra key can be a misplaced secret too.
-        location = location[:-1]
+        # Only show setting-shaped names, and only in the plan that removes them.
+        key = location[-1]
+        if not (name_unknown and isinstance(key, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,31}", key)):
+            location = location[:-1]
         message = "unexpected setting"
         fix = f"Remove the key at this location that is absent from {schema}"
     elif kind == "reserved_worker":
@@ -320,7 +322,7 @@ def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
     return settings_reference_problems(settings, tools)
 
 
-def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
+def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
         if file == "personalisation.json":
@@ -339,7 +341,7 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
     try:
         settings = model.model_validate_json(text)
     except ValidationError as error:
-        return None, [_schema_problem(file, issue, data) for issue in error.errors(include_input=False)]
+        return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in error.errors(include_input=False)]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
         for problem in _semantic_problems(settings):

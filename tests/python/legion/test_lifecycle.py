@@ -1989,13 +1989,15 @@ def test_install_and_update_remove_retired_channels_once(lifecycle: Lifecycle, v
     assert message in result.stderr.splitlines()
     assert message not in result.stdout
     assert read_json(lifecycle.settings) == settings
-    [copy] = backup.iterdir()
+    [copy] = backup.glob("*-personalisation.json")
+    last_good = backup / "personalisation.last-good.json"
+    assert last_good.read_bytes() == original
     assert copy.read_bytes() == original
     saved = lifecycle.settings.stat().st_mtime_ns
     assert message not in lifecycle.invoke(*words).output
     assert lifecycle.settings.stat().st_mtime_ns == saved
     assert copy.read_bytes() == original
-    assert list(backup.iterdir()) == [copy]
+    assert set(backup.iterdir()) == {copy, last_good}
 
 
 @pytest.mark.integration
@@ -2987,15 +2989,65 @@ def test_install_add_and_first_run_leave_guardian_creation_to_launch(lifecycle: 
 
 
 @pytest.mark.integration
-def test_install_preserves_unrelated_settings_validation(lifecycle: Lifecycle) -> None:
-    lifecycle.settings.parent.mkdir(parents=True)
-    original = b'{"schemaVersion":1,"agents":[],"unexpected":true}'
+@pytest.mark.parametrize("has_copy", [False, True])
+def test_install_repairs_damaged_settings_with_one_yes(lifecycle: Lifecycle, has_copy: bool) -> None:
+    lifecycle.install()
+    backup = lifecycle.home / ".legion/backup"
+    last_good = backup / "personalisation.last-good.json"
+    previous = b'{"schemaVersion":1,"agents":[{"id":"codex-a","tool":"codex","configDir":"~/.codex"}]}'
+    if has_copy:
+        backup.mkdir(exist_ok=True)
+        last_good.write_bytes(previous)
+        lifecycle.enable("codex")
+    original = b"{" if has_copy else b'{"schemaVersion":1,"agents":[],"channels":[],"unexpected":"fixture-private-value"}'
     lifecycle.settings.write_bytes(original)
-    result = lifecycle.invoke("install", "--yes", code=1)
-    assert "Fix invalid settings" in result.stderr
-    assert "Run legion status" in result.stderr
-    assert not (lifecycle.home / ".legion/guardians").exists()
+    words = ("install", "--source", str(lifecycle.source))
+    offer = "Restore the last good settings" if has_copy else "Start with new default settings"
+    for dry_run in (True, False):
+        result = lifecycle.invoke(*words, "--dry-run") if dry_run else lifecycle.install(answer="n\n")
+        assert offer in result.output
+        if not has_copy:
+            assert "unexpected" in result.output
+            assert "fixture-private-value" not in result.output
+        assert result.output.count(QUESTION) == int(not dry_run)
+        assert lifecycle.settings.read_bytes() == original
+        assert not list(backup.glob("*-personalisation.json"))
+
+    result = lifecycle.install()
+    assert result.output.count(QUESTION) == 1
+    assert "kept the damaged file" in result.stdout
+    assert "fixture-private-value" not in result.output
+    assert result.stdout.rstrip().endswith("Install completed.")
+    [damaged] = backup.glob("*-personalisation.json")
+    assert damaged.read_bytes() == original
+    if has_copy:
+        assert lifecycle.settings.read_bytes() == last_good.read_bytes() == previous
+    else:
+        assert read_json(lifecycle.settings)["agents"] == []
+    files = [lifecycle.settings, *backup.iterdir()]
+    before = {file: file.stat().st_mtime_ns for file in files}
+    assert "Nothing to do." in lifecycle.install().output
+    assert list(backup.iterdir()) == files[1:]
+    assert {file: file.stat().st_mtime_ns for file in files} == before
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_failed_settings_repair_keeps_the_damaged_file(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    original = b"{"
+    lifecycle.settings.write_bytes(original)
+    replace_path = Path.replace
+
+    def deny_settings_replace(source: Path, target: Path) -> Path:
+        if target == lifecycle.settings:
+            raise PermissionError("fixture write denied")
+        return replace_path(source, target)
+
+    monkeypatch.setattr(Path, "replace", deny_settings_replace)
+    result = lifecycle.install(code=1)
+    assert "fixture write denied" in result.output
     assert lifecycle.settings.read_bytes() == original
+    assert not list((lifecycle.home / ".legion/backup").iterdir())
 
 
 @pytest.mark.integration
@@ -3064,7 +3116,7 @@ def test_explicit_guardian_launch_removes_retired_channels(lifecycle: Lifecycle,
     result = lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
     assert "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels." in result.stderr
     assert json.loads(path.read_bytes()) == json.loads(valid)
-    [copy] = (lifecycle.home / ".legion/backup").iterdir()
+    [copy] = (lifecycle.home / ".legion/backup").glob("*-personalisation.json")
     assert copy.read_bytes() == original
     assert len(launches) == 1
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version

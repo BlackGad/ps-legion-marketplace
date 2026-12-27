@@ -20,9 +20,13 @@ from legion.core._plugin import PLUGIN_ROOT
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
 
 
-def add_home_steps(changes: Plan, home: Path, *, yes: bool) -> None:
+def add_home_steps(changes: Plan, home: Path, *, yes: bool, repair: _settings_io.SettingsRepair | None) -> None:
     file = settings_path(home)
-    if not file.is_file():
+    if repair:
+        offer = "Restore the last good settings" if repair.restores_copy else "Start with new default settings"
+        line = f"Settings are damaged ({repair.reason}). {offer} and keep the damaged file in ~/.legion/backup."
+        changes.steps.append(Step(line, "settings", file.parent, lambda _say: _settings_io.restore(home, repair), stop_on_failure=True))
+    elif not file.is_file():
         changes.steps.append(Step(f"Create settings in {file}", "settings", file.parent, partial(_initialize_settings, home, yes), stop_on_failure=True))
     else:
         changes.notices.append("skip: settings (already done)")

@@ -113,6 +113,8 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 
 With knowledge enabled, update reports a planning failure for each host account whose tool is absent from the selected catalog and continues independent checks. The CLI also reports unexpected update errors in the final result.
 
+The install plan offers to restore damaged settings from `~/.legion/backup/personalisation.last-good.json` or start with defaults. Applying the plan keeps the damaged file as a time-stamped backup. Declining or using `--dry-run` leaves the damaged file in place. Start and Status group the local checks whose fix is install into one **Repair** row.
+
 Install and update check a Post format change in the plan and again after the service stops. They exit 1 if the store is unreadable or has open letters or waiting messages. Dry runs report the plan check. A stop after applying plugin changes leaves the old command installed. When a check detects a format change that can proceed, it lists any channels and own programs the owner must reconnect. It asks the owner to stop old skill channel keys at their providers. Channel commands do not count as waiting messages.
 
 Python callers use `legion.services.post.letters` and `legion.services.post.channels`. A channel skill declares `program` and its `options` schema and can list exact Python package pins in `dependencies`. Each version begins with a digit and uv checks the pin. A new pairing shows a scrollable list and asks before making a missing environment. A connected channel prepares its environment as it starts. The program receives its named `options` and `secrets` at pairing and open through the [Post pipe contract](docs/design/skill-programs.md#the-contract-through-the-pipe).
@@ -130,7 +132,7 @@ An issue's `item` names the row or check. `message` is for people and can change
 | Code | Meaning |
 | --- | --- |
 | `check.failed` | The named check could not determine health. Enter shows the reason, then Status checks again. |
-| `settings.invalid` | The personalisation file could not be read or a field failed validation. |
+| `settings.invalid` | The personalisation file could not be read or a field failed validation. A damaged file that Legion can safely replace has a `legion install` fix with `needs_person: false`. |
 | `settings.retired` | The file still contains a setting on Legion's retired list. Readers leave it out. The JSON `fix` is null and **Check again** retries the home repair. |
 | `descriptors.invalid` | Legion could not load its bundled tool descriptions. The fix is `legion install`. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
