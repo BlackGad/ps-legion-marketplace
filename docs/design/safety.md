@@ -1,6 +1,6 @@
 # Limits for members
 
-**Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux. **Not tried** with real tools on macOS or Linux.
+**Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux. All three have been tried with real members on Windows and Linux. **Not tried:** macOS.
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
@@ -65,16 +65,16 @@ sequenceDiagram
     S-->>L: Command line with the tool's own limits
     L->>M: Starts it
     M-->>L: Report and either commits or changed files
-    opt Legion owns the commit
+    opt Limited build
         L->>L: Makes the commit
     end
-    L-->>G: Commit and report, as today
+    L-->>G: Build commits and report
 ```
 
 1. **The tool sets the limits.** Legion uses the protection that a tool already ships. Only the script of the tool knows its words. Legion gives it the places to open.
-2. **Legion makes the commit where the tool closes the Git folder.** The member then changes files and writes the commit message beside its report. After the run, whether it ended well or not, Legion commits every change that the repository does not ignore, except in `.legion/`. So no work is lost. Without a usable message it takes the task or run name. When Git fails, the run folder stays, and the reason names it. Reviews need no commit.
+2. **Legion commits Limited builds after the run.** The member changes files and writes the commit message beside its report. Legion commits remaining changes outside `.legion/` that Git does not ignore, even if the run failed. Any commits the member already made stay in the build history. Without a usable message Legion uses the task or run name. When Git fails, the run folder stays, and the reason names it. With Full access, members commit their own builds. Reviews need no commit.
 3. **A refused write is a normal error.** The member does not work around it. It names the path in its report and goes on. The Guardian tells the owner.
-4. **Legion does not raise the access by itself.** Codex names a check, and Legion runs it before the member starts. On macOS and Linux Claude Code is told to fail if its shell sandbox is unavailable. Copilot handles sandbox availability itself.
+4. **Legion keeps the selected access.** If the limits cannot start, Codex and Claude Code runs fail and say why. A Copilot CLI run starts without executing any shell command. It exits successfully. Only the member's report says that shell commands could not run.
 
 ## In the skill
 
@@ -84,10 +84,10 @@ sequenceDiagram
 
 The local start call gets the resolved run path, a `writable` list of the places above, and a `readable` list with the uv-managed Python folder when present. Both lists are `null` in a container or on a worker.
 
-The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment and adds the Limited instructions to the brief. Commits in Limited runs are unsigned. The separate `commits` field says who makes the commit. Codex answers `legion`; Copilot CLI and Claude Code answer `member`.
+The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment, adds the Limited instructions to the brief and makes the unsigned build commit.
 
 ## Trials before release
 
-The Windows trials are recorded under [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits). Real builds on macOS and Linux are pending for all three.
+The trials are recorded under [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits).
 
 A tool's limits on a system are tried with real builds there before a release offers them.

@@ -51,8 +51,9 @@ same for every placement and is described in
 **Built.**
 
 A Guardian can assign work such as comparing offers. The member still
-receives a private checkout, a brief and any attachments. It commits its
-files and writes a report as it would for any build.
+receives a private checkout, a brief and any attachments. It writes files
+and a report. Legion commits the changes for a [Limited](safety.md) build.
+With Full access the member commits its changes.
 
 | The Guardian supplies | Legion prepares | What comes back |
 | --- | --- | --- |

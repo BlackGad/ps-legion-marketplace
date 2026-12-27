@@ -172,7 +172,6 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     session: str | None = None
     limited: bool = False
     minimum_version: str | None = None
-    commits: Literal["member", "legion"] = "member"
     check: list[str] | None = None
 
     def require_local_version(self, tool: ToolDescriptor, program: Path | None) -> None:
@@ -650,8 +649,7 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
             "GIT_CONFIG_KEY_0": "commit.gpgsign",
             "GIT_CONFIG_VALUE_0": "false",
         }
-    if plan.commits == "legion":
-        fields.update(commits=plan.commits, commit_title=request.task or request.id)
+        fields.update(commits="legion", commit_title=request.task or request.id)
     return fields
 
 

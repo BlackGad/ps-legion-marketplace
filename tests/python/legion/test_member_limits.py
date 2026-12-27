@@ -40,7 +40,6 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
         assert args[5:8] == ["-s", "--allow-all-tools", "--deny-tool=shell(git push)"]
         assert args[-2:] == ["--disable-mcp-server", "legion"]
         assert args[8:-2] == (["--sandbox", "--no-ask-user"] if limited else []) + [f"--add-dir={path}" for path in [run, *([*roots, *readable] if limited else [])]]
-        assert answer.get("commits") == ("member" if limited else None)
         assert "check" not in answer
         return
     if tool == "claude":
@@ -66,7 +65,6 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
             assert rest[2:8] == ["--add-dir", roots[0], "--add-dir", roots[1], "--add-dir", roots[2]]
             rest = rest[8:]
         assert rest == ["--output-format", "stream-json", "--verbose", *(["--resume", resume] if resume else [])]
-        assert answer.get("commits") == ("member" if limited else None)
         assert answer.get("minimum_version") == ("2.1.314" if limited else None)
         assert "check" not in answer
         return
@@ -87,7 +85,6 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
             "-c",
             f"sandbox_workspace_write.writable_roots={json.dumps(codex_roots, ensure_ascii=False)}",
         ]
-        assert answer["commits"] == "legion"
         check = answer["check"]
         assert check[: len(prefix) + 2] == [*prefix, "sandbox", "--"]
         command = check[len(prefix) + 2 :]
@@ -97,7 +94,6 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
         else:
             assert command == ["/usr/bin/true"]
     else:
-        assert "commits" not in answer
         assert "check" not in answer
     last = str(folder / "out" / "report.md.last.md")
     if resume:

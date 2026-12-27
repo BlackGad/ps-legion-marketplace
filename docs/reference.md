@@ -623,12 +623,20 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 Before the first dispatch to a placement, the overseer explains the account's access, asks for consent and records approval or refusal in notes. Route work only to accounts you trust. Leave Legion unused to opt out.
 
 - **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. Choose **Limited** for all tools or, with **Custom**, for single ones on the Options page for the next local start, including a resume. Full access is the default. Containers and SSH workers use their placement's access.
-- **Limited.** Members can write in the checkout, report and run temp folders and the shared NuGet, npm and uv caches, subject to the tool's restrictions. Commits in Limited runs are unsigned. This helps prevent accidental writes. Use a container to isolate unknown code. Real tool runs on macOS and Linux are **not tried**.
-  - **Codex** protects `.git`, `.agents`, `.codex` and `.aws` at the top of the checkout. Reads and network access remain available. Codex's own MCP servers run outside the limits. Legion checks that the limits start and makes the build commit after the process tree stops. If Git fails, Legion reports the error and keeps the private run folder for recovery. Remove that folder after recovering the files.
-  - **Copilot CLI** limits shell commands and file edits and can read fewer places. Its grants for the brief, inbox and uv-managed Python also allow writes in the run folder and the uv-managed Python folder. The member makes its own commit.
-  - **Claude Code** requires 2.1.314 or later for Limited and limits file edits on all three systems. On Windows the shell keeps full access. On macOS and Linux the shell sandbox is required. On those systems the owner's `excludedCommands` run outside the sandbox, and writes to `.claude` settings, `.mcp.json`, `.vscode` and `.idea` can also be refused. The member makes its own commit.
+- **Limited.** Members can write in the checkout, report and run temp folders and the shared NuGet, npm and uv caches, subject to the tool's restrictions. Legion makes the unsigned build commit after the process tree stops. If Git fails, Legion reports the error and keeps the private run folder. Remove that folder after recovering the files. With Full access, members commit their own builds. Reviews need no commit. Limited helps prevent accidental writes. Use a container to isolate unknown code. Limited has been tried with real members on Windows and Linux for all three tools. macOS has yet to be tried.
+  - **Codex** protects `.git`, `.agents`, `.codex` and `.aws` at the top of the checkout. Reads and network access remain available. Codex's own MCP servers run outside the limits. Legion checks that the limits start.
+  - **Copilot CLI** limits shell commands and file edits and can read fewer places. Its grants for the brief, inbox and uv-managed Python also allow writes in the run folder and the uv-managed Python folder.
+  - **Claude Code** requires 2.1.314 or later for Limited and limits file edits on all three systems. On Windows the shell keeps full access. On macOS and Linux the shell sandbox is required. On those systems the owner's `excludedCommands` run outside the sandbox, and writes to `.claude` settings, `.mcp.json`, `.vscode` and `.idea` can also be refused.
 - **Assignment.** The overseer assigns a task. Legion uses the supplied worktree or prepares a checkout from the request. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
 - **Strategy access.** Members use no Legion commands or MCP tools. The turn-end hook and runner are internal entry points, and `mcp` returns its own refusal. The overseer attaches whole JSON dumps of the needed host records to the read-only inbox. Each session saves its own handoff. Strategy writes require a Guardian session and current reads of the base and the place.
+
+### Limited on Linux
+
+These requirements were observed on Ubuntu 24.04. Install the system packages for the tool you use. Legion leaves system packages to you.
+
+- **Codex** needs no additional system tools.
+- **Claude Code** needs `bubblewrap` and `socat`.
+- **Copilot CLI** needs `bubblewrap`, `slirp4netns`, `iproute2`, `iptables` and `util-linux` for `nsenter`. The programs in `/usr/sbin` must be on `PATH`. The device `/dev/net/tun` must be available.
 
 ### One run lifecycle
 

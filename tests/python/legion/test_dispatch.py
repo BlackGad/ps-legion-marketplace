@@ -345,6 +345,9 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if (temp / "two-branches").exists():\n'
         '        subprocess.run(["git", "switch", "-qc", "other"], check=True)\n'
         '        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "other result"], check=True)\n'
+        'if (temp / "write-after-commit").exists():\n'
+        '    Path("follow-up.txt").write_text("later change", encoding="utf-8")\n'
+        '    (Path.cwd().parent / "out" / "commit.md").write_text("fixture follow-up\\n", encoding="utf-8")\n'
         'if (temp / "hold-after-commit").exists():\n'
         '    (temp / "committed").touch()\n'
         "    for _ in range(1500):\n"
@@ -929,7 +932,7 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
 
 
 @pytest.mark.parametrize("linked_home", [False, True])
-def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked_home: bool) -> None:
+def test_limited_copilot_member_reads_inputs_and_legion_commits_on_top(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked_home: bool) -> None:
     settings = _home.settings_path(dispatch.home)
     data = json.loads(settings.read_text(encoding="utf-8"))
     data["tool_options"] = {"member": {"copilot": {"mode": "Limited"}}}
@@ -942,7 +945,7 @@ def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch
     monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(python))
     attachment = tmp_path / "input.txt"
     attachment.write_text("fixture attachment", encoding="utf-8")
-    member_triggers(dispatch, "read-launch", "record-environment", "commit", "follow-brief")
+    member_triggers(dispatch, "read-launch", "record-environment", "commit", "write-after-commit", "follow-brief")
     admitted = head(dispatch)
     if linked_home:
         alias = tmp_path / "linked home"
@@ -960,7 +963,6 @@ def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch
     assert f"--add-dir={cache}" in record["args"]
     assert f"--add-dir={python}" in record["args"]
     assert "--sandbox" in record["args"]
-    assert record["launch_plan"].get("commits", "member") == "member"
     assert record["launch_plan"]["environment"]["UV_CACHE_DIR"] == str(cache)
     temp = str(Path(record["task"]).parent / "tmp")
     assert record["member_temp"] == [temp, temp, True]
@@ -969,9 +971,9 @@ def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch
     assert record["git_signing_override"] == ["1", "commit.gpgsign", "false"]
     assert record["inbox_files"]["input.txt"][0] == b"fixture attachment".hex()
     assert "This is a Limited run." in record["brief"]
-    assert "Legion makes the commit" not in record["brief"]
-    assert git(dispatch.worktree, "rev-list", "--count", f"{admitted}..HEAD") == "1"
-    assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
+    assert git(dispatch.worktree, "log", "--format=%s", f"{admitted}..HEAD").splitlines() == ["fixture follow-up", "member result"]
+    assert git(dispatch.worktree, "show", "HEAD:follow-up.txt") == "later change"
+    assert "Legion makes the commit" in record["brief"]
     assert (dispatch.temp / "limited.md").read_text(encoding="utf-8") == "member report"
 
 
