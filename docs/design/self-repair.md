@@ -74,6 +74,7 @@ If the installed release cannot read the home at all, its own `legion update` ca
 - A check that fails becomes a problem without a `fix`, and Enter checks again. It does not stop the other checks.
 - A check starts no coding CLI and contacts no worker.
 - **Not built.** No problem sends the owner to a file. Today some open a page that only says which file to change.
+- **Not built.** Status does not say when the Legion plugin of an account is missing, off or old.
 
 ### Repairs
 
@@ -102,7 +103,7 @@ The reason that a skill gives is one plain sentence without keys or raw answers 
 
 ## What the owner sees
 
-**Built.** The line after removing a retired setting and **Check again** in Status when it is still present. The action tries the home repair again before reading Status. Individual repair rows on Status open the install plan for an unfinished command replacement, a missing PATH entry, unreadable tool descriptions and incomplete knowledge. An older running service offers **Restart** through service registration. **Not built.** The shared Repair row.
+**Built.** The line after removing a retired setting and **Check again** in Status when it is still present. The action tries the home repair again before reading Status. Individual repair rows open the install plan for an unfinished command replacement, a missing saved PATH entry on Windows and knowledge repairs. A failed uninstall has its own message. If the packaged tool descriptions are unreadable, Status and install give the install line for a fresh release. The installed command reports an older running service and offers **Restart** when login start is available. Otherwise it explains how to restart the service by hand. **Not built.** The shared Repair row.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 
@@ -132,7 +133,7 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Built** for retired settings. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. **Not built.** Moving other files or folders that the owner gives up.
+**Built** for retired settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
 
 **Settings. Not built.** Every write of the settings first keeps the file that it replaces, if that file was valid. When the file is damaged, `legion install` offers the last good copy. Without one it offers new defaults and keeps the damaged file.
 

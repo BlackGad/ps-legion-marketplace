@@ -56,10 +56,12 @@ class KnowledgePlanner:
             if updating:
                 click.echo("Checking the knowledge hub...", err=True)
             if _knowledge_hub.needs_initialization(self._home):
-                action = partial(self._with_knowledge, partial(self._write_hub, updating))
-                self._changes.steps.append(
-                    Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub...", loads_skills=False)
-                )
+                repair_registry = not updating and _knowledge_hub.registry_status(self._home) == "damaged"
+                action = partial(self._with_knowledge, partial(self._write_hub, updating, repair_registry))
+                line = f"Prepare the knowledge hub in {folder}"
+                if repair_registry:
+                    line += "\n  The wiki list will be given up and backed up. The wiki folders will stay."
+                self._changes.steps.append(Step(line, "knowledge hub", folder, action, needs_yes=updating or repair_registry, progress="Preparing the knowledge hub...", loads_skills=False))
             elif not updating:
                 self._changes.notices.append("skip: knowledge hub (already done)")
 
@@ -171,10 +173,10 @@ class KnowledgePlanner:
         except ERRORS as error:
             raise _wiki_removal_error(error) from None
 
-    def _write_hub(self, updating: bool, say: Say) -> str:
+    def _write_hub(self, updating: bool, repair_registry: bool, say: Say) -> str:
         lines: list[str] = []
         try:
-            return "ready" if _knowledge_hub.initialize(self._home, lines) else "already done"
+            return "ready" if _knowledge_hub.initialize(self._home, lines, repair_registry=repair_registry) else "already done"
         except _knowledge_hub.KnowledgeGitError as error:
             if not updating:
                 raise

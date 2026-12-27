@@ -484,7 +484,7 @@ def test_status_rejects_duplicate_workers(tmp_path: Path) -> None:
     assert any("duplicate worker" in message for message in messages)
 
 
-def test_damaged_descriptor_keeps_the_status_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_damaged_descriptor_gives_the_install_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     settings(tmp_path)
     plugin = tmp_path / "plugin"
     shutil.copytree(REPO / "plugins/legion/skills", plugin / "skills")
@@ -495,10 +495,14 @@ def test_damaged_descriptor_keeps_the_status_report(tmp_path: Path, monkeypatch:
     assert [row.id for row in report.accounts] == ["claude-a", "codex-a"]
     assert report.legion.version
     [issue] = [issue for issue in report.issues if issue.code == "descriptors.invalid"]
-    assert issue.message == "Legion could not read its tool descriptions."
+    assert issue.message.startswith("Legion could not read its tool descriptions and needs the install line")
+    assert "/main/install." in issue.message
     assert issue.fix is not None
-    assert issue.fix.command is not None
-    assert issue.fix.command.endswith(" install")
+    assert issue.fix.command is None
+    assert run(["--home", str(tmp_path), "install"]) == 1
+    error = capsys.readouterr().err
+    assert issue.message in error
+    assert "Traceback" not in error
 
 
 def test_account_list_notes_failed_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

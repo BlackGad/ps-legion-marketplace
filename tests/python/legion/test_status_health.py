@@ -18,9 +18,10 @@ from click.testing import CliRunner
 from filelock import FileLock
 from legion.cli import main
 from legion.cli._channel_page import ChannelPage
+from legion.cli._page_builders import _open_status
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
-from legion.core import _validate
+from legion.core import _service_contract
 from legion.core._run import RunResult
 from legion.reports._report import Reading
 from legion.reports._status import StatusReport
@@ -225,11 +226,21 @@ def running(_host: HostClient) -> Health:
     return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version=version("legion"), post_available=True, channels=[])
 
 
-def test_status_offers_to_restart_an_older_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.usefixtures("login_available")
+def test_status_offers_to_restart_an_older_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool) -> None:
+    if installed:
+        (tmp_path / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(tmp_path)))
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr(HostClient, "health", lambda client: running(client).model_copy(update={"version": "0.1.0"}))
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
-    [issue] = json.loads(result.output)["data"]["issues"]
+    issues = json.loads(result.output)["data"]["issues"]
+    if not installed:
+        assert issues == []
+        return
+    [issue] = issues
     assert issue["code"] == "service.outdated"
     assert issue["fix"]["command"].endswith(" service register")
     commands = []
@@ -239,18 +250,36 @@ def test_status_offers_to_restart_an_older_service(tmp_path: Path, monkeypatch: 
     assert commands == [["service", "register"]]
 
 
+def test_status_explains_manual_restart_when_login_start_is_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(tmp_path)))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(HostClient, "health", lambda client: running(client).model_copy(update={"version": "0.1.0"}))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    [issue] = json.loads(result.output)["data"]["issues"]
+    assert issue["code"] == "service.outdated"
+    assert issue["fix"]["command"] is None
+    assert "Stop the Legion service in its terminal" in issue["message"]
+    registration = CliRunner().invoke(main, ["--home", str(tmp_path), "service", "register"])
+    assert registration.exit_code == 11
+    assert "Stop the Legion service in its terminal" in registration.output
+
+
+@pytest.mark.parametrize("system", ["win32", "linux", "darwin"])
 @pytest.mark.parametrize("saved", [False, True])
-def test_status_checks_the_path_for_new_terminals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: bool) -> None:
+def test_status_checks_the_path_for_new_terminals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: bool, system: str) -> None:
     tool_bin = tmp_path / "tool-bin"
     (tmp_path / "uv-receipt.toml").touch()
-    monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=str(tmp_path)))
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(tmp_path)))
+    monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform=system))
     monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(tool_bin)] if saved else [])
     monkeypatch.setattr(_uv_tool.shutil, "which", lambda name: "fake-uv" if name == "uv" else None)
     monkeypatch.setattr(_uv_tool, "run_command", lambda *_: RunResult(exit_code=0, output=str(tool_bin), error="", timed_out=False))
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     issues = json.loads(result.output)["data"]["issues"]
-    if saved:
+    if saved or system != "win32":
         assert issues == []
         return
     [issue] = issues
@@ -275,26 +304,28 @@ def test_status_check_again_retries_retired_settings_repair(tmp_path: Path, monk
     assert page.report.read().data.issues == []
 
 
-@pytest.mark.parametrize(
-    ("code", "message"),
-    [("knowledge.unavailable", "The knowledge hub is incomplete or damaged."), ("descriptors.invalid", "Legion could not read its tool descriptions.")],
-)
-def test_status_opens_install_for_damaged_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, message: str) -> None:
-    if code == "knowledge.unavailable":
-        path = tmp_path / ".legion/configuration/personalisation.json"
-        path.parent.mkdir(parents=True)
-        path.write_text('{"schemaVersion":1,"knowledgeEnabled":true,"agents":[]}', encoding="utf-8")
-        (tmp_path / ".legion/knowledge").mkdir()
-    else:
-        monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path / "broken-install")
+def test_status_install_keeps_no_color(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    invoke = Mock(return_value=0)
+    monkeypatch.setattr(main, "main", invoke)
+    monkeypatch.setattr(StatusPage, "show", lambda page: page.run(["install"]))
+    with pytest.raises(click.exceptions.Exit):
+        _open_status(tmp_path, StatusReport(Stores(tmp_path)), color=False)
+    invoke.assert_called_once_with(["--home", str(tmp_path), "--no-color", "install"], standalone_mode=False)
+
+
+def test_status_opens_install_for_an_incomplete_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"schemaVersion":1,"knowledgeEnabled":true,"agents":[]}', encoding="utf-8")
+    (tmp_path / ".legion/knowledge").mkdir()
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     [issue] = json.loads(result.output)["data"]["issues"]
-    assert issue["code"] == code
+    assert issue["code"] == "knowledge.unavailable"
     assert issue["fix"]["command"].endswith(" install")
     commands = []
     output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
-    assert message in output
+    assert "The knowledge hub is incomplete or damaged." in output
     assert "Repair" in output
     assert commands == [["install"]]
 

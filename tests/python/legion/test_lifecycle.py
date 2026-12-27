@@ -63,6 +63,7 @@ from legion.core._apply import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
+from legion.core import _service_contract
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
@@ -3742,11 +3743,15 @@ def test_purge_keeps_legion_files_after_uv_failure(lifecycle: Lifecycle, monkeyp
             lambda: log.is_file() and "uv tool command exited 1" in log.read_text(encoding="utf-8") and not stop.exists(),
             "failed handover to report its error and clear the stop marker",
         )
+        issues = json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"]
+        [issue] = [issue for issue in issues if issue["code"] == "version.removal_failed"]
+        assert issue["fix"]["command"] is None
     assert lifecycle.uv.is_file()
     assert lifecycle.settings.is_file()
     monkeypatch.delenv("FAKE_UV_FAIL")
     lifecycle.invoke_in_child("uninstall", "--purge", "--yes", answer="")
     lifecycle.await_removal(lifecycle.home / ".legion")
+    assert "version.removal_failed" not in lifecycle.invoke("status", "--json").output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3942,11 +3947,12 @@ def test_first_install_repairs_the_original_shell_path(lifecycle: Lifecycle, mon
     ordered(result.output, QUESTION, "Local members have Full access. Change it in Options.", "not on PATH in this terminal.", "Open a new terminal.", INSTALL_DONE)
     assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
     args = ("install", "--source", str(lifecycle.source))
-    for path in (lifecycle.home, lifecycle.bin_dir):
-        monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(path))
-        repeat = lifecycle.invoke(*args, answer="").output
-        assert repeat.splitlines()[-1] == INSTALL_CURRENT
-        assert QUESTION not in repeat
+    repeat = lifecycle.invoke(*args, answer="n\n").output
+    ordered(repeat, "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+    monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.bin_dir))
+    repeat = lifecycle.invoke(*args, answer="").output
+    assert repeat.splitlines()[-1] == INSTALL_CURRENT
+    assert QUESTION not in repeat
     assert calls(lifecycle.uv.with_suffix(".log")).count(["tool", "update-shell"]) == 1
     assert lifecycle.uv.with_suffix(".path").read_text(encoding="utf-8") == str(lifecycle.home)
 
@@ -3967,7 +3973,6 @@ def test_windows_ignores_bootstrap_path(lifecycle: Lifecycle, monkeypatch: pytes
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_records_version_and_repairs_only_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, empty_path: bool) -> None:
     lifecycle.install()
-    (lifecycle.home / ".legion/version").unlink()
     log = lifecycle.uv.with_suffix(".log")
     log.unlink()
     original_path = "" if empty_path else str(lifecycle.home)
@@ -4008,21 +4013,60 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
         ordered(result.output, "not on PATH in this terminal.", instruction, INSTALL_DONE)
         ordered(result.output, FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
         args = ("install", "--source", str(lifecycle.source))
-        for on_path in (False, False, True):
-            if on_path:
-                only_on_path(monkeypatch, lifecycle.bin_dir, folder)
-            repeat = lifecycle.invoke(*args, answer="").output
-            assert repeat.splitlines()[-1] == INSTALL_CURRENT
-            assert QUESTION not in repeat
-            assert "Install plan:" not in repeat
-            assert "running Legion sessions end" not in repeat
-            assert (instruction in repeat) == (not on_path)
+        repeat = lifecycle.invoke(*args, answer="n\n").output
+        ordered(repeat, "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+        assert "running Legion sessions end" not in repeat
+        only_on_path(monkeypatch, lifecycle.bin_dir, folder)
+        repeat = lifecycle.invoke(*args, answer="").output
+        assert repeat.splitlines()[-1] == INSTALL_CURRENT
+        assert QUESTION not in repeat
         only_on_path(monkeypatch, lifecycle.bin_dir)
         commands = calls(lifecycle.uv.with_suffix(".log"))
         assert [args[:2] for args in commands].count(["tool", "install"]) == 1
         assert commands.count(["tool", "update-shell"]) == 1
     else:
         ordered(result.output, f"installed ({lifecycle.version})", FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.skipif(sys.platform != "win32", reason="Status reads saved PATH on Windows")
+def test_status_path_repair_clears_the_row(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = lifecycle.home / "installed"
+    runtime.mkdir()
+    (runtime / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(runtime)))
+    monkeypatch.setenv("FAKE_UV_FAIL", "update-shell")
+    lifecycle.install()
+    assert (lifecycle.home / ".legion/version").is_file()
+    [issue] = json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"]
+    assert issue["code"] == "command.not_on_path"
+    monkeypatch.delenv("FAKE_UV_FAIL")
+    ordered(lifecycle.invoke("install", answer="n\n").output, "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+    assert "command.not_on_path" in lifecycle.invoke("status", "--json").output
+    lifecycle.invoke("install", answer="y\n")
+    assert "command.not_on_path" not in lifecycle.invoke("status", "--json").output
+    assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    lifecycle.invoke("install", "--source", str(lifecycle.source), "--knowledge", answer="y\n")
+    hub = lifecycle.home / ".legion/knowledge"
+    registry = hub / "wikis.json"
+    registry.write_text("{broken", encoding="utf-8")
+    (hub / "topics/keep.md").touch()
+    assert "knowledge.unavailable" in lifecycle.invoke("status", "--json").output
+    ordered(lifecycle.invoke("install", answer="n\n").output, "wiki list will be given up", "wiki folders will stay", QUESTION, "Nothing changed.")
+    assert registry.read_text(encoding="utf-8") == "{broken"
+    assert not (lifecycle.home / ".legion/backup").exists()
+    lifecycle.invoke("install", answer="y\n")
+    assert "knowledge.unavailable" not in lifecycle.invoke("status", "--json").output
+    assert (hub / "topics/keep.md").is_file()
+    [backup] = (lifecycle.home / ".legion/backup").iterdir()
+    assert backup.read_text(encoding="utf-8") == "{broken"
+    lifecycle.install()
+    assert list(backup.parent.iterdir()) == [backup]
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

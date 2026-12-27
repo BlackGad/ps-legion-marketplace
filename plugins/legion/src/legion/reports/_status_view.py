@@ -46,7 +46,7 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
-    if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.DESCRIPTORS_INVALID, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.KNOWLEDGE_UNAVAILABLE):
+    if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.KNOWLEDGE_UNAVAILABLE):
         return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
@@ -73,6 +73,7 @@ def _problem_state(issue: Issue) -> Cell:
         IssueCode.GUARDIAN_INVALID: "Damaged",
         IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
         IssueCode.HANDOVER_FAILED: "Update failed",
+        IssueCode.REMOVAL_FAILED: "Uninstall failed",
         IssueCode.SERVICE_STOPPED: "Not running",
         IssueCode.SERVICE_OUTDATED: "Older version",
         IssueCode.POST_UNAVAILABLE: "Unavailable",

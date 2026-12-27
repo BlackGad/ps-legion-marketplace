@@ -14,6 +14,7 @@ from typing import Optional
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._plugin import PLUGIN_ROOT
+from legion.core._service_contract import installed_command
 from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor
 
@@ -54,6 +55,10 @@ def older_version(actual: str | None, installed: str | None) -> bool:
         with contextlib.suppress(ValueError):
             return compare_versions(actual, installed) < 0
     return False
+
+
+def installed_service_outdated(running: str | None, installed: str | None) -> bool:
+    return installed_command() and older_version(running, installed)
 
 
 @dataclass(frozen=True)

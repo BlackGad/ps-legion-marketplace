@@ -22,7 +22,7 @@ from legion.core._settings_models import (
     ToolsCatalog,
     placement,
 )
-from legion.core._validate import load_tool_descriptor
+from legion.core._validate import load_tool_descriptor, validation_descriptors
 from legion.services.accounts import _accounts
 from legion.services.accounts._profile import Profile, account_profile
 from legion.services.installation import _tool_install, _uv_tool
@@ -56,6 +56,8 @@ def plan(
         click.echo("Checking the update source...", err=True)
     home = full_path(home)
     _uv_tool.check_home_path(home)
+    if not updating and validation_descriptors() is None:
+        raise LifecycleError(_uv_tool.descriptor_recovery())
     if updating and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
         raise LifecycleError("Close this Legion session, run `legion update` from a terminal, then reopen Legion.")
     changes = Plan(intent, dry_run=dry_run)

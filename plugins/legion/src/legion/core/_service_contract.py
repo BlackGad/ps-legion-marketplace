@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 from legion.core._generated import legion_hint
@@ -14,6 +15,11 @@ COMMAND_FAILED = 2
 CHECK_REGISTER = 10
 CHECK_UNAVAILABLE = 11
 SKIP_LOGIN_START = "skip: Legion service login start is unavailable"
+MANUAL_RESTART = "Stop the Legion service in its terminal and start it again using the installed command."
+
+
+def installed_command() -> bool:
+    return (Path(sys.prefix) / "uv-receipt.toml").is_file()
 
 
 def login_fenced() -> bool:

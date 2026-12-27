@@ -414,7 +414,7 @@ def test_hidden_channel_fields_reject_defaults(tmp_path: Path, default: str) -> 
     schema["properties"][API_KEY]["default"] = default
     path = tmp_path / "skills/legion-lantern/lamp/options.schema.json"
     path.write_text(json.dumps(schema))
-    assert SkillLibrary(tmp_path).kinds()["lantern"].schema_error.endswith(path.name)
+    assert SkillLibrary(tmp_path).kinds()["lantern"].schema_error == "Legion could not read this channel's options."
 
 
 @pytest.fixture
@@ -1446,16 +1446,25 @@ def test_skill_and_mode_recovery(app: FastAPI, state: ServiceState, lantern: Lan
         assert client.patch(BASE + "/fern", json={"name": "My lamp"}).is_success
     path = tmp_path / "skills" / "legion-lantern" / "channel.json"
     kind = json.loads(path.read_text())
+    options = path.parent / "lamp/options.schema.json"
+    schema = options.read_bytes()
     path.unlink()
     with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
         eventually(lambda: "Install the channel skill" in client.get(BASE).text, "missing", timeout=4)
+        options.write_text("{broken", encoding="utf-8")
+        path.write_text(json.dumps(kind))
+        reason = "Legion could not read this channel's options."
+        eventually(lambda: client.get("/status").json()["channels"][0]["state"] == reason, "damaged options", timeout=5)
+        assert reason in client.get(BASE).text
         kind["capabilities"]["modes"] = ["topics"]
         path.write_text(json.dumps(kind))
+        options.write_bytes(schema)
         eventually(lambda: "Choose a supported mode" in client.get(BASE).text, "unsupported mode", timeout=5)
         assert edit(client, API_KEY, lantern.key).is_success
         assert "My lamp" in client.get(BASE).text
         assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
         eventually(lambda: client.get(BASE).json()[0]["state"] == "connected", "resumed", timeout=5)
+        assert client.get("/status").json()["channels"][0]["state"] == "Connected"
 
 
 @pytest.mark.parametrize("field", ["tenant", "region"])
@@ -1701,4 +1710,4 @@ def test_discovers_program_folder(tmp_path: Path, dependencies: object, valid: b
         assert kinds["lantern"].dependencies == dependencies
         assert not kinds["lantern"].schema_error
         schema.write_text(json.dumps({"type": "object", "properties": {"quota": {"type": "integer", "title": "Quota"}}}))
-        assert SkillLibrary(tmp_path).kinds()["lantern"].schema_error.endswith("options.schema.json")
+        assert SkillLibrary(tmp_path).kinds()["lantern"].schema_error == "Legion could not read this channel's options."

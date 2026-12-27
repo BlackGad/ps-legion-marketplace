@@ -87,7 +87,7 @@ def _open_status(home: Path, report: StatusReport, color: bool) -> None:
             from legion.cli import main
 
             # On Windows, the replacement waits for this process to exit.
-            raise click.exceptions.Exit(main.main(["--home", str(home), *args], standalone_mode=False) or 0)
+            raise click.exceptions.Exit(main.main(["--home", str(home), *([] if color else ["--no-color"]), *args], standalone_mode=False) or 0)
         run_page_command(home, args, "Status")
 
     StatusPage(report, run, color=color).show()
