@@ -1,14 +1,15 @@
 import hashlib
 import json
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import psutil
 import pytest
 from dispatch_fakes import reserve
 from launch_fakes import authorize, fixture_caller
-from legion.core import _home
-from legion.core._backup import move_to_backup
+from legion.core import _backup, _home
 from legion.services.dispatch import (
     DispatchError,
     _journal,
@@ -34,8 +35,12 @@ def test_backing_up_a_run_twice_preserves_both_copies(tmp_path: Path) -> None:
     for content in (b"first", b"second"):
         run.mkdir(parents=True)
         (run / "evidence").write_bytes(content)
-        saved.append(move_to_backup(tmp_path, run))
+        with patch.object(_backup, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 28, 12, tzinfo=UTC)
+            saved.append(_backup.move_to_backup(tmp_path, run))
     assert all(path.parent == tmp_path / ".legion" / "backup" for path in saved)
+    assert saved[0].name == f"20261228-120000-{TOKEN}"
+    assert saved[1].name == f"20261228-120000-1-{TOKEN}"
     assert [(path / "evidence").read_bytes() for path in saved] == [b"first", b"second"]
     assert not run.exists()
 
@@ -64,10 +69,33 @@ def test_collection_retries_attachment_cleanup_after_close(tmp_path: Path, monke
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", held)
-        assert close_dispatch(stores, "with-attachments", caller).splitlines()[0] == "closed: dispatch with-attachments"
+        result = close_dispatch(stores, "with-attachments", caller).splitlines()
         assert source.is_file()
-    assert collect(stores, "with-attachments", caller).state == "settled"
+    assert reserve(tmp_path, "damaged")
+    journal = _home.dispatch_journal(tmp_path)
+    with sqlite3.connect(journal) as connection:
+        connection.execute("UPDATE dispatches SET state = 'done', closed_at = 1, launch = '{' WHERE id = 'damaged'")
+
+    def writable_while_removing(path: Path, missing_ok: bool = False) -> None:
+        if path == source:
+            with sqlite3.connect(journal, timeout=0) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+        real_unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", writable_while_removing)
+        assert collect(stores, "with-attachments", caller).state == "settled"
     assert not inbox.parent.exists()
+    recovered = _journal.get(tmp_path, "with-attachments")
+    assert recovered is not None
+    assert "attachment_directory" not in json.loads(recovered["launch"])
+    damaged = _journal.get(tmp_path, "damaged")
+    assert damaged is not None
+    assert damaged["launch"] == "{"
+    assert result[:2] == [
+        "closed: dispatch with-attachments",
+        "A private copy of an attachment could not be removed yet. Legion tries again later.",
+    ]
 
 
 @pytest.mark.parametrize(

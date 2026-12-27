@@ -1648,10 +1648,10 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             attachment_symlink(leaf, target)
         else:
             leaf.hardlink_to(target)
-    can_close = component == "absent" or (component == "hardlink" and os.name != "nt")
+    removed_at_close = component == "absent" or (component == "hardlink" and os.name != "nt")
     try:
         assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
-        assert snapshot.exists() is not can_close
+        assert snapshot.exists() is not removed_at_close
         assert target.read_bytes() == b"unrelated"
         assert not target.stat().st_mode & stat.S_IWRITE
         if component == "subfolder":
@@ -1666,14 +1666,15 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
         elif component == "subfolder":
             leftover.unlink()
             leftover.parent.rmdir()
-        elif component in ("leaf", "hardlink") and not can_close:
+        elif component in ("leaf", "hardlink") and not removed_at_close:
             # On Windows a hard link shares the read-only attribute with its target.
             if component == "hardlink":
                 target.chmod(0o600)
             leaf.unlink()
         target.chmod(0o600)
-    if not can_close:
-        assert collect_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).state == "settled"
+    if not removed_at_close:
+        dispatch.admit("second")
+        assert dispatch.wait("second").returncode == 0
     assert not snapshot.exists()
 
 

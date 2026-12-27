@@ -27,7 +27,7 @@ Account probes and waits stay outside the guard. Inside the guard, a call first 
 
 ## Head, log and file table
 
-**Head**, `<git-dir>/legion/head.json`, holds `last` (the last issued tag) and `pending` (the write in progress, or none). It sits beside the guard in the Git directory. It is never tracked, it survives the loss of `.legion/temp` and `dismiss`, and each clone has its own. A lost log can therefore neither reuse a tag nor forget an interrupted write. While `pending` is set, reads return no tags (see [Interrupted writes](#interrupted-writes)). Roadmap writes run only in the main checkout. The takeover brief reads the main checkout's head without taking the guard or writing. It reports null for an empty, interrupted or missing head and warns when the record is damaged or the Git marker is unreadable.
+**Head**, `<git-dir>/legion/head.json`, holds `last` (the last issued tag) and `pending` (the write in progress, or none). It sits beside the guard in the Git directory. It is never tracked, it survives the loss of `.legion/temp` and `dismiss`, and each clone has its own. A lost log can therefore neither reuse a tag nor forget an interrupted write. While `pending` is set, reads return no tags (see [Interrupted writes](#interrupted-writes)). Roadmap writes run only in the main checkout. The takeover brief checks the main checkout's head after reading strategy, which may have repaired the record. The head check itself only reads the record. It reports null for an empty, interrupted or missing head and warns when the record is damaged or the Git marker is unreadable.
 
 **Log and file table**, `<code_root>/.legion/temp/activity.json`, are replaced together atomically:
 

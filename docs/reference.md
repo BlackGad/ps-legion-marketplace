@@ -451,9 +451,9 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. A Guardian session with current base context and, for a named project, current repository context can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
 3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing preserves the journal and evidence and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
-Closing tries to remove the private attachment snapshot. If cleanup fails, Legion retries on the next collection or new dispatch.
+Closing tries to remove the private attachment snapshot. If cleanup fails, Legion closes the dispatch and says it will retry on the next collection or new dispatch.
 
-If a leftover local run folder has no open dispatch or signs of work to recover, Legion moves it to `<home>/.legion/backup/` and continues the new dispatch.
+If a leftover local run folder has no open dispatch or signs of work to recover, Legion moves it to `<home>/.legion/backup/` under a timestamped name and continues the new dispatch.
 
 #### Account limits
 
