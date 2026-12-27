@@ -18,7 +18,6 @@ from legion.core._home import checked_home, legion_home
 from legion.core._launch_record import MEMBER, is_member
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._call_checks import check_tool_calls
-from legion.mcp._channel_tools import add_channel_tools
 from legion.mcp._context_tools import add_context_tools
 from legion.mcp._dispatch_tool import add_dispatch_tool
 from legion.mcp._fastmcp import wraps_output
@@ -42,7 +41,6 @@ def build(home: Optional[Path] = None) -> FastMCP:
     add_context_tools(server)
     add_limits_tool(server, home)
     add_dispatch_tool(server)
-    add_channel_tools(server, home)
     add_inbox_tools(server)
     add_roadmap_tools(server, home)
 

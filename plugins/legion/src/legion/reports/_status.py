@@ -13,10 +13,9 @@ if TYPE_CHECKING:
 
 
 class StatusReport:
-    def __init__(self, stores: Stores, command: str | None = None, *, chat: bool = False, progress: Callable[[str], None] | None = None) -> None:
+    def __init__(self, stores: Stores, command: str | None = None, *, progress: Callable[[str], None] | None = None) -> None:
         self.stores = stores
         self.command = command or legion_hint(stores.home)
-        self.chat = chat  # A chat gets no paths, commands to type or technical errors.
         self.progress = progress
 
     def read(self) -> Reading[StatusData]:
@@ -28,4 +27,4 @@ class StatusReport:
     def view(self, reading: Reading[StatusData]) -> View:
         from legion.reports._status_view import status_view
 
-        return status_view(reading.data, legion=self.command, chat=self.chat)
+        return status_view(reading.data, legion=self.command)

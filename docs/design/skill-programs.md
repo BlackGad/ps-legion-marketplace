@@ -2,7 +2,7 @@
 
 This document says how the code of a channel runs, how it talks to Legion and how a skill for a channel or a tool brings its own Python packages.
 
-**Built.** Post runs channels from skills as programs. A channel can declare Python packages. Legion asks before installing them during the first pairing and runs the channel in its own environment. It prepares changed package lists for connected channels as they start. [Telegram](telegram.md) uses the program contract in tests.
+**Built.** Post runs channels from skills as programs. A channel can declare Python packages. Legion asks before installing them during the first pairing and runs the channel in its own environment. It prepares changed package lists for connected channels as they start.
 
 **Not built.** Package declarations, approval and private Python environments for tools.
 
@@ -26,12 +26,13 @@ The separation protects versions and keeps a crash away from the service. It doe
 
 ## The manifest
 
-A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `program`:
+A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `program` and `options`:
 
 ```json
 {
   "id": "lantern",
   "program": "channel",
+  "options": "options.schema.json",
   "name": "Lantern",
   "description": "A lamp that you talk to",
   "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple"]}
@@ -41,11 +42,12 @@ A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `prog
 | Field | In | Means |
 | --- | --- | --- |
 | `program` | `channel.json` | A folder of the skill with a `__main__.py`. Legion runs it with `python -I -X utf8 <folder>` |
+| `options` | `channel.json` | The generated schema beside the program. Its strings become the channel fields |
 | `dependencies` | `channel.json` | An optional list of exact pins, each as `name==version` or `name[extra]==version`. An empty list uses Legion's Python. Invalid entries, links, paths and options make the manifest invalid |
 
 The program imports nothing from Legion or from another skill. Without `dependencies` it runs with Legion's Python and can use the libraries that are installed there, such as `httpx`, `pydantic` and `truststore`. With `dependencies` it has only its own packages, so it also names `httpx` if it needs it.
 
-The program inherits only `SYSTEMROOT`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` when set. Running the folder as a program gives `__main__.py` no package for relative imports. To use them, add the folder's parent to `sys.path` and import the folder as a package, as Telegram does.
+The program inherits only `SYSTEMROOT`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` when set. Running the folder as a program gives `__main__.py` no package for relative imports. To use them, add the folder's parent to `sys.path` and import the folder as a package.
 
 The version starts with a digit. `uv` checks the version and chooses the packages that each pin needs, so those extra versions can differ between computers.
 
@@ -85,27 +87,28 @@ The JSON inside is the one of the contract. It has one description, in [Calls fo
 | --- | --- | --- |
 | `channel` | Program | `GET /channel` |
 | `letter` | Program | `POST /channel/letters`. `data` is what the form has as `metadata` |
+| `emoji` | Program | `POST /channel/emojis` data with `writer` and `place`. Returns `null` |
 | `entry` | Legion | `GET /channel/entries/{entry}`. Legion sends each ready entry by itself, so the program does not ask for a list. The answer is the JSON of `POST /channel/entries/{entry}/result` |
 
 A channel from a skill needs a few things that an own program does not have:
 
 | Call | From | Data | Answer |
 | --- | --- | --- | --- |
-| `pair` | Legion | `null` | `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show |
-| `ask` | Program, while pairing | `label`, `help_text`, optional `secret_name` | What the owner typed |
+| `pair` | Legion | `options` and `secrets` by name. When editing options, also `expected_account`, the currently paired account ID | For a new channel, `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show. With `expected_account`, check the values with the provider and return its actual `account` and optionally its `address` as soon as known, without calling `show`, `code` or `wait` |
 | `code` | Program, while pairing | `instructions` | The six digits to wait for |
 | `show`, `wait` | Program, while pairing | `text` | `null` |
-| `open` | Legion | `secrets` by name, `folder`, `writer`, `place` | `null` when it is connected, within a minute |
+| `open` | Legion | `options` and `secrets` by name, `folder`, `writer`, `place` | `null` when it is connected, within a minute |
 | `problem` | Program | `code`, `detail` | `null`. The connection is lost, for example during a long wait for messages |
 
 Legion makes and checks the code and asks "Is this you?" itself during [pairing](post.md#pairing).
+When [editing options](post.md#changing-a-skill-channels-options), Legion compares the account IDs and keeps the existing writer and place.
 
 ```mermaid
 sequenceDiagram
     participant S as Service
     participant C as Channel program
     participant V as Provider
-    S->>C: {"id": 1, "call": "open", "data": {"secrets": …, "folder": …, "writer": …, "place": …}}
+    S->>C: {"id": 1, "call": "open", "data": {"options": …, "secrets": …, "folder": …, "writer": …, "place": …}}
     C->>V: connect
     C-->>S: {"id": 1, "result": null}
     V->>C: "hi"

@@ -109,7 +109,7 @@ class LetterDoor:
         raise PostError(VERIFIED_GUARDIAN_REQUIRED, code="forbidden")
 
     def _registered(self, launch: GuardianLaunch) -> bool:
-        if launch.pairing is not None or not launch.session_id or not launch.conversation_id:
+        if not launch.session_id or not launch.conversation_id:
             return False
         session = self.stores.sessions.read(launch.session_id)
         return (
@@ -184,7 +184,7 @@ class LetterDoor:
         return await self.work(read)
 
     async def fetch(self, request: Request, letter_id: str) -> Letter:
-        return await self.work(lambda: self.letters.fetch(self.read_as(request), letter_id))
+        return await self.work(lambda: self.letters.fetch(self.read_as(request), letter_id, show_emojis=request.query_params.get("emojis") != "0"))
 
     async def download(self, request: Request, letter_id: str, part_id: str) -> PostFile:
         return await stream_file(request, self.work, lambda: self.letters.attachment(self.read_as(request), letter_id, part_id))

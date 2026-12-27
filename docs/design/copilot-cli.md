@@ -28,9 +28,8 @@ This document says how Copilot CLI does what Legion needs from a tool. The needs
 | The turn end | The `agentStop` hook, only for the stop reason `end_turn`. It can keep the turn open with a reminder |
 | After a chat was shortened | Copilot reports nothing. The Guardian is told to read its context again |
 | News from a run | No reliable notice. The Guardian waits in the foreground for a limited time |
-| Owner messages on the old [channels](channels.md) | None. The owner works at the console |
 
-The start script puts the chat and any name first, then the owner's arguments and channel arguments. It then adds `--experimental` and `-i`, followed by any channel separator and the prompt.
+The start script puts the chat and any name first, then the owner's arguments. It then adds `--experimental` and `-i`, followed by the prompt.
 
 ## Waking
 

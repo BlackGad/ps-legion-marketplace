@@ -14,7 +14,6 @@ from mcp.types import (
 from legion.core._home import checked_home, legion_home
 from legion.core._launch_record import (
     MEMBER,
-    OPEN_CHAT_LIMITS,
     GuardianLaunch,
     is_member,
 )
@@ -58,14 +57,7 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "put_back": ({"letter_id", "revision"}, set()),
         "delete": ({"letter_id", "revision"}, set()),
     },
-    "channel_write": {
-        "send": (set(), {"text", "format", "reply_to", "files"}),
-        "react": ({"message", "emoji"}, set()),
-    },
 }
-
-
-_CHAT_MAIL_TOOLS = {"channel", "channel_write"}
 
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
@@ -94,8 +86,6 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
             fields = set().union(*(required | optional for required, optional in _ACTION_ARGUMENTS[tool].values()))
             names = ", ".join(key for key in unexpected if key in fields)
             return f"Input validation error: {tool} {action} does not accept {names or 'unknown arguments'}"
-        if (tool, action) == ("channel_write", "send") and not (arguments.get("text") or arguments.get("files")):
-            return "Input validation error: channel_write send needs text or files"
     return None
 
 
@@ -122,9 +112,7 @@ def check_tool_calls(server: FastMCP, home: Path | None) -> None:
                     return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))]))
                 ctx.lookup_error = str(error)
         launch = ctx.launch
-        if launch and launch.open_chat and tool in _CHAT_MAIL_TOOLS:
-            result = ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=OPEN_CHAT_LIMITS)]))
-        elif tool in ROADMAP_WRITES:
+        if tool in ROADMAP_WRITES:
             # Forward the whole payload so the strategy service can check every field together.
             if launch and launch.open_chat:
                 arguments.setdefault("repo", str(launch.repo))

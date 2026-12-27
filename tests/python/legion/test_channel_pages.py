@@ -1,5 +1,4 @@
 import io
-import json
 import logging
 import re
 import shutil
@@ -7,12 +6,13 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
-from threading import Event
-from typing import cast
+from threading import Event, RLock
+from typing import Any, cast
 
+import httpx
 import pytest
 import test_post_door
-from cli_runner import run, terminal
+from cli_runner import terminal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._page_builders import open_channels, start_page
@@ -51,6 +51,11 @@ state = test_post_door.state
 
 
 @pytest.fixture
+def answer_commands() -> bool:
+    return True
+
+
+@pytest.fixture
 def service(tmp_path: Path, state: ServiceState) -> Iterator[Callable[[], None]]:
     # The service runs until the test calls this.
     folder = ServiceFolder(tmp_path)
@@ -60,12 +65,32 @@ def service(tmp_path: Path, state: ServiceState) -> Iterator[Callable[[], None]]
         yield held.close
 
 
+class PageClient(TestClient):
+    # An open page reads from its own thread, and the test client serves one thread at a time.
+
+    def __init__(self, app: FastAPI) -> None:
+        super().__init__(app)
+        self.lock = RLock()
+        self.left = False
+
+    def request(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        with self.lock:
+            if self.left:
+                raise RuntimeError("The client has been closed.")
+            return super().request(*args, **kwargs)
+
+    def __exit__(self, *args: object) -> None:
+        with self.lock:
+            self.left = True
+            super().__exit__(*args)
+
+
 @pytest.fixture
 def channels(tmp_path: Path, client: TestClient, service: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> ChannelClient:
     # The owner's calls, with the service running.
     del service  # asked for only to be running
     # The pages open their own connection to the same service.
-    monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(client.app))
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: PageClient(cast(FastAPI, client.app)))
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Review work"]), "# Stone")
     return ChannelClient(PostClient(client, tmp_path))
 
@@ -109,11 +134,11 @@ def program(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
-def add(channels: ChannelClient, client: TestClient, channel: str = "fern", *, name: str = "Fern", mode: Mode = "simple", both: bool = False) -> str:
+def add(channels: ChannelClient, client: TestClient, *, name: str = "Fern", mode: Mode = "simple", both: bool = False) -> str:
     # An own program that has already made its first call. Return its key.
     modes: frozenset[Mode] = frozenset({"simple", "topics"}) if both else frozenset({mode})
     capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=modes)
-    key = channels.add(NewProgram(id=channel, name=name, mode=mode, capabilities=capabilities)).key.get_secret_value()
+    key = channels.add(NewProgram(name=name, mode=mode, capabilities=capabilities)).key.get_secret_value()
     assert client.get("/channel", headers=program(key)).status_code == 200
     return key
 
@@ -138,7 +163,7 @@ def play(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, columns: int
 
 def show(home: Path, screen: io.StringIO) -> None:
     try:
-        open_channels(Stores(home), "legion", color=False)
+        open_channels(Stores(home), color=False)
     except KeyboardInterrupt:
         # The keys ran out before the owner left: fail this test, not the whole run.
         raise AssertionError("Still on a page:\n" + hidden(screen.getvalue()[-2500:])) from None
@@ -175,14 +200,16 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
     client: TestClient,
     channels: ChannelClient,
     caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     caplog.set_level(logging.DEBUG)
     keys: list[str] = []
 
     def connect(screen: Screen) -> None:
-        # Connect a channel, the ID, then down past the name and the capabilities to the key.
-        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
+        screen.step(ENTER, "How this channel is shown in Legion")
+        assert "Name" in screen.output.getvalue()
+        assert not re.search(r"\bID\b", screen.output.getvalue())
+        screen.step(ENTER + "  " + ENTER, "Enter a name")
+        screen.press("\x15Fern_🪴" + ENTER + DOWN * 10 + ENTER)
         keys.append(screen.key())
         assert found(channels).state == "waiting"
         connected = client.get("/channel", headers=program(keys[0])).status_code
@@ -191,7 +218,7 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
         screen.press(ENTER)
         screen.see("Which Guardian?")
         screen.press(ENTER)
-        screen.see("Connected fern")
+        screen.see("Connected Fern_🪴")
         screen.press(ESC)
 
     first = drive(monkeypatch, tmp_path, connect)
@@ -201,7 +228,7 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
     [topic] = found(channels).topics
     assert (topic.purpose, topic.guardians) == ("talk", frozenset({"stone"}))
 
-    # Later pages, the command, the files and the log never show it.
+    # Later pages, files and logs never show it.
     [key] = keys
 
     def look(screen: Screen) -> None:
@@ -212,12 +239,8 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
 
     if key in drive(monkeypatch, tmp_path, look):
         pytest.fail("a later page showed the key")
-    assert run(["--home", str(tmp_path), "channel", "list"]) == 0
-    assert run(["--home", str(tmp_path), "channel", "list", "--json"]) == 0
-    printed = capsys.readouterr()
-    assert "fern" in printed.out
-    if key in printed.out + printed.err + caplog.text:
-        pytest.fail("the command or the log showed the key")
+    if key in caplog.text:
+        pytest.fail("the log showed the key")
     for path in tmp_path.rglob("*"):
         if path.is_file() and path.name != "service.lock":
             assert key.encode() not in path.read_bytes(), path
@@ -243,6 +266,7 @@ def test_follow_takes_repositories_guardians_and_what_to_send(monkeypatch: pytes
         screen.step("only releases" + ESC, "Save the changes?")
         screen.step(ENTER, "only releases")
         screen.step(ESC, "→  shop · Stone  only releases")
+        screen.see("⇄  talk with a Guardian · →  follow the work · ←  leave messages")
         screen.press(ESC)
 
     drive(monkeypatch, tmp_path, follow)
@@ -301,7 +325,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
 
     def take_text_away(screen: Screen) -> None:
         screen.step(ENTER, "Capabilities")
-        screen.step(DOWN * 5 + ENTER, "Stop what the channel is used for?")
+        screen.step(DOWN * 6 + ENTER, "Stop what the channel is used for?")
         screen.see("⇄  Stone")
         screen.step("no" + ENTER, "Capabilities")
         assert "text" in found(channels).channel.capabilities.outgoing
@@ -314,23 +338,41 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
     assert found(channels).channel.capabilities.outgoing == frozenset()
 
 
+@pytest.mark.parametrize("answer_commands", [False])
 def test_both_switches_of_the_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
-    add(channels, client, mode="topics", both=True)
+    access = program(add(channels, client, mode="topics", both=True))
     save_topic(tmp_path, Topic(id="shop", name="shop", purpose="follow"))
     # Name, outside topics, shop, add, mode.
     switch = ENTER + DOWN * 4 + ENTER
-    output = play(monkeypatch, tmp_path, switch + "no" + ENTER + ESC + ESC)
-    assert "Switch to simple mode?" in output
-    assert "Switching back does not restore them." in output
-    assert found(channels).channel.mode == "topics"
 
-    output = play(monkeypatch, tmp_path, switch + "yes" + ENTER + ESC + ESC)
+    def rest(screen: Screen) -> None:
+        screen.step(switch, "1 topic comes back in topics mode")
+        screen.see("waiting for the channel")
+        screen.press(ESC + ESC)
+
+    drive(monkeypatch, tmp_path, rest)
     assert found(channels).channel.mode == "simple"
-    assert found(channels).topics == []
+    assert [topic.name for topic in found(channels).topics] == ["shop"]
 
-    output = play(monkeypatch, tmp_path, ENTER + DOWN * 2 + ENTER + ESC + ESC)
-    assert "Switch to" not in output
-    assert "The channel is now in topics mode" in output
+    def restore(screen: Screen) -> None:
+        screen.step(ENTER, "1 topic comes back")
+        screen.see("waiting for the channel")
+        screen.see("Capabilities")
+        screen.press(DOWN * 2 + ENTER)
+
+        def commands() -> list[dict]:
+            entries = client.get("/channel/entries", headers=access).json()
+            return entries if any(entry.get("mode") == "topics" for entry in entries) else []
+
+        for entry in eventually(commands, "the new mode command"):
+            assert client.post(f"/channel/entries/{entry['id']}/result", json={"status": "done"}, headers=access).status_code == 204
+        screen.see("Add a topic")
+        topics_page = screen.output.getvalue()[screen.mark :].split("Add a topic", 1)[1]
+        assert "waiting for the channel" not in topics_page
+        assert found(channels).commands == []
+        screen.press(ESC + ESC)
+
+    drive(monkeypatch, tmp_path, restore)
     assert found(channels).channel.mode == "topics"
 
 
@@ -405,7 +447,7 @@ def test_a_channel_deleted_in_another_window_says_so(monkeypatch: pytest.MonkeyP
         screen.press(ESC)
 
     output = drive(monkeypatch, tmp_path, delete_elsewhere)
-    assert "No own programs are connected yet." in output
+    assert "No channels are connected yet." in output
 
 
 def test_owner_deletes_a_channel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
@@ -424,20 +466,13 @@ def test_a_stopped_service_is_one_line(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert not (tmp_path / ".legion/service").exists()
 
 
-def test_a_hostile_name_in_a_narrow_window_is_plain_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_hostile_name_in_a_narrow_window_is_plain_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     add(channels, client, name="Bad\x1b]52;c;aGk=\x07\nname")
     output = play(monkeypatch, tmp_path, ENTER + UP * 2 + ENTER + ESC + ESC + ESC, columns=40)
     assert "Delete this channel?" in output
     assert "\x1b]52" not in output
     assert "\x07" not in output
     assert "]52;c;aGk=" in output
-    assert run(["--home", str(tmp_path), "channel", "list", "--width", "30"]) == 0
-    printed = capsys.readouterr().out
-    assert "\x1b" not in printed
-    assert all(len(line) <= 30 for line in printed.splitlines())
-    assert run(["--home", str(tmp_path), "channel", "list", "--json"]) == 0
-    [row] = json.loads(capsys.readouterr().out)["data"]
-    assert (row["id"], row["kind"], row["state"]) == ("fern", "own-program", "connected")
 
 
 def test_start_page_counts_the_channels(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:

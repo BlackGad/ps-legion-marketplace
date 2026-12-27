@@ -2,6 +2,7 @@ import asyncio
 import json
 import shutil
 from collections.abc import Awaitable, Callable, Coroutine
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -79,10 +80,9 @@ class TelegramProgram:
         updates = None
         try:
             if name == "pair":
-                key = await self.call("ask", {"label": "Bot token", "help_text": "Make a bot with @BotFather in Telegram and paste its token here.", "secret_name": BOT_FIELD})
-                assert isinstance(key, str)
+                key = data["secrets"][BOT_FIELD]
                 self.client = Client(key, self.transport, self.wait)
-                reply["result"] = await pair(self.client, self.call)
+                reply["result"] = await pair(self.client, self.call, expected_account=data.get("expected_account"))
             elif name == "open":
                 updates = await self.open(data)
                 reply["result"] = None
@@ -123,6 +123,6 @@ class TelegramProgram:
 
     async def read(self, updates: list[dict]) -> None:
         try:
-            await self.reader.read(self.letter, updates)
+            await self.reader.read(self.letter, updates, partial(self.call, "emoji"))
         except Exception as error:
             await self.call("problem", error_detail(error))

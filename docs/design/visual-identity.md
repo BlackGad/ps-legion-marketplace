@@ -158,7 +158,7 @@ Legion views ──────────────────────�
 | Result | Green, yellow or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
 | Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, letters that need the owner in amber |
-| Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. A line separates Back or Exit from the group above |
+| Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. Leave one blank line above the rule before Back or Exit |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
 | Keys | One line above them. Keys are muted, their words are light blue, and the word of an action that destroys something is red |
@@ -301,6 +301,7 @@ Duties ────────────────────────�
   + Add a duty
 
 Actions ───────────────────────────────────────────────────────────────
+
   Delete this Guardian
 ───────────────────────────────────────────────────────────────────────
   Back
@@ -423,12 +424,12 @@ New session / Which account should River use? ───────────�
 
 ### Actions
 
-**Built.** What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
+**Built.** What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. One blank line follows the heading. Dangerous actions stand last in it, in red.
 
 | Page | Actions |
 | --- | --- |
 | Guardian | Delete |
-| Channel | Send a test message, change the key, delete |
+| Channel | Send a test message, change the key of an own program, delete |
 | Topic | Send a test message, delete |
 | Menu item | Delete |
 | Letter | Give it to a Guardian, put it back if it was taken, delete |
@@ -438,7 +439,7 @@ New session / Which account should River use? ───────────�
 
 ### The danger box
 
-**Built** for session, Guardian, duty, topic and channel deletion, a new key, the switch to simple mode and orders. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the Guardian box are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
+**Built** for session, Guardian, duty, topic and channel deletion, a new key, a mode switch that ends order rights and turning on orders. The session box shows the title, short ID, Guardian and last activity. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -480,7 +481,7 @@ New session / Which account should River use? ───────────�
 ```
 
 - One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item, a duty, a letter or all finished letters, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
-- The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
+- The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - A box taller than the window scrolls with Up and Down.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -507,6 +508,7 @@ Channels ───────────────────────�
   ⇄ talk with a Guardian · → follow the work · ← leave messages
 
   + Connect a channel
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -517,10 +519,12 @@ One channel:
 My test bot · Telegram · @my_test_bot ────────────────────────────────
 
 Channel ──────────────────────────────────────────────────────────────
+
 ❯ Name            My test bot
   ID              my-test-bot
 
 Topics ───────────────────────────────────────────────────────────────
+
   outside topics  ⇄  River
   shop            →  shop  releases and anything that is broken, but…
   reviews         ⇄  Stone  ◆ you can give orders
@@ -536,19 +540,28 @@ Menu ─────────────────────────
   + Add a menu item
 
 Connection ───────────────────────────────────────────────────────────
-  Key             works  checked 2 min ago
+
+  State           Connected
   Messages        none failed
   Mode            topics
 
+Options ──────────────────────────────────────────────────────────────
+
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+
 Capabilities ─────────────────────────────────────────────────────────
+
   To Legion       ✓ text      ✓ files     ✓ menu
   From Legion     ✓ text      ✓ files     ✓ emojis
   Modes           ✓ simple    ✓ topics
 
 Actions ──────────────────────────────────────────────────────────────
+
   Send a test message
-  Change the key
   Delete this channel
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -568,6 +581,7 @@ Used for ───────────────────────�
   Orders          ◆ you can give orders
 
 Actions ──────────────────────────────────────────────────────────────
+
   Send a test message
   Delete this topic
 ──────────────────────────────────────────────────────────────────────
@@ -604,6 +618,7 @@ One item of [the menu](post.md#the-menu):
 My test bot / menu ───────────────────────────────────────────────────
 
 Menu item ────────────────────────────────────────────────────────────
+
   Command         /review
   Description     Check the open pull requests
 ❯ Action          Message
@@ -612,6 +627,7 @@ Menu item ───────────────────────�
                   and why, and what you do next.
 
 Actions ──────────────────────────────────────────────────────────────
+
   Delete this menu item
 ──────────────────────────────────────────────────────────────────────
   Back
@@ -625,22 +641,16 @@ Actions ────────────────────────
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
 - Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. For a channel from a skill the list takes three lines and cannot be changed. For an own program each item has its own line, and Enter changes it.
-- Changing the key and deleting are red and open [the danger box](#the-danger-box).
-- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
+- On an own program's page, Change the key is red and opens [the danger box](#the-danger-box). Delete this channel uses the danger box for both kinds.
+- A channel with both modes shows a Mode row. In simple mode it shows “all messages” and a muted count when named topics will come back. If the switch ends order rights, the [danger box](#the-danger-box) names the affected places.
 
 ```text
-╭─ Switch to simple mode? ─────────────────────────────────────╮
-│                                                              │
-│ Channel     My test bot                                      │
-│                                                              │
-│ ── Will be deleted ───────────────────────────────────────── │
-│                                                              │
-│ Links       shop            →  shop                          │
-│             reviews         ⇄  Stone                         │
-│                                                              │
-│ Switching back does not restore them.                        │
-╰──────────────────────────────────────────────────────────────╯
-❯ Type yes to switch:
+Used for
+  all messages  ⇄  River
+  1 topic comes back in topics mode
+
+Connection
+  Mode          simple
 ```
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
@@ -649,9 +659,28 @@ When space is tight, the double line goes first, then the wide letters of the na
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
 
+#### Channel options
+
+**Built.** On a skill channel's page, Options shows the same fields as Connect, with one blank line between fields. If the schema has no fields or cannot be read, one muted line takes its place.
+
+Enter changes one field. The hidden prompt starts empty. A required field needs a value. An optional field can be cleared to use its default or `none`. Legion checks the values before saving. A refusal appears under the title and the saved values stay on the page.
+
+```text
+My test bot · Telegram · @my_test_bot ──────────────────────
+This belongs to another account. Connect a new channel for it.
+
+…
+
+Options ───────────────────────────────────────────────────
+
+❯ Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+```
+
 ### Connecting a channel
 
-**Built.** With no installed Post channel program the page starts at the ID and capabilities for an own program. A skill channel needs a system safe. The example shows the planned first provider.
+**Built.** With no installed Post channel program the page starts at the name and capabilities for an own program. A channel with hidden values needs a system safe.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 
@@ -660,73 +689,93 @@ Connect a channel ────────────────────�
 
 ❯ Telegram          A bot of yours. You talk to Legion from your phone
   Own program       Any program on this computer that calls Legion
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
 
-Then the ID and the name, the same for every kind:
+The name is the same field for every kind. The skill supplies the other fields in order. Enter edits a field. Its help stands below it. Empty required fields say `required`. Empty optional fields show their default or `none`.
 
 ```text
-Connect a channel / Telegram ─────────────────────────────────────────
+Connect a channel / Telegram ──────────────────────────────
 
-❯ ID              my-test-bot
-  Name            My test bot
+❯ Name            River
+                  How this channel is shown in Legion
 
-  The ID stays forever. The name can be changed at any time.
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
 
-Actions ──────────────────────────────────────────────────────────────
-  Continue
-──────────────────────────────────────────────────────────────────────
+Actions ───────────────────────────────────────────────────
+
+  Connect
+
+───────────────────────────────────────────────────────────
   Back
 ```
 
-A skill brings [its own steps for pairing](post.md#pairing). For Telegram these are the token, which stays hidden, and the code:
+After Connect, the code appears below the same fields.
 
 ```text
-Connect a channel / Telegram ─────────────────────────────────────────
+Connect a channel / Telegram ──────────────────────────────
 
-  Bot             My test bot  @my_test_bot
+  Name            River
+                  How this channel is shown in Legion
 
-Capabilities ─────────────────────────────────────────────────────────
-  To Legion       ✓ text      ✓ files     ✓ menu
-  From Legion     ✓ text      ✓ files     ✓ emojis
-  Modes           ✓ simple    ✓ topics
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
 
-Is it your bot? ──────────────────────────────────────────────────────
-  Your code       482 913
+  River @river_example
 
-  Send this code to the bot from your phone. It works once,
-  for 10 minutes.
+Your code ─────────────────────────────────────────────────
+
+  482 913
+
+  Send this code to the bot in a private chat. Legion does not
+  read other messages to the bot until you finish.
+  It works once, for 10 minutes.
 
   Waiting for the code…
-──────────────────────────────────────────────────────────────────────
+
+───────────────────────────────────────────────────────────
   Back
 ```
 
 ```text
-Connect a channel / Telegram ─────────────────────────────────────────
+Connect a channel / Telegram ──────────────────────────────
 
-  Bot             My test bot  @my_test_bot
-  Code sent by    Alex  @alex_example
+  Name            River
+                  How this channel is shown in Legion
 
-Is this you? ─────────────────────────────────────────────────────────
-❯ Yes, connect      Only this person can write to Legion here
-  No                Nothing is connected. You get a new code
-──────────────────────────────────────────────────────────────────────
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+
+  Account         @river_example
+  Code sent by    Quill (7)
+  Place           9
+
+Is this you? ──────────────────────────────────────────────
+
+❯ Yes, connect     Only this person can write to Legion here
+  No               Nothing is connected. You get a new code
+
+───────────────────────────────────────────────────────────
   Back
 ```
 
-For an own program the owner ticks what it can do, and then makes the key:
+A missing required field gets the pointer and a message naming it. If pairing fails, the fields keep their values and the page shows the reason.
+
+For an own program the owner ticks what it can do, and selects Connect. The key opens on its own page:
 
 ```text
 Connect a channel / Own program ──────────────────────────────────────
 
-  ID              fern
   Name            Fern
 
-  The ID stays forever. Everything else can be changed at any time.
-
 Capabilities ─────────────────────────────────────────────────────────
+
   To Legion       ✓ text
 ❯                 ✓ files
                   – menu
@@ -737,7 +786,9 @@ Capabilities ──────────────────────�
                   – topics
 
 Actions ──────────────────────────────────────────────────────────────
-  Make the key
+
+  Connect
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -768,6 +819,7 @@ Connect a channel / My test bot ────────────────
   ✓ Connected
 
 What is it for? ──────────────────────────────────────────────────────
+
 ❯ ⇄  Talk with a Guardian   You write, a Guardian answers
   →  Follow the work        Guardians tell you what happens
   ←  Leave messages         You write, the letters wait
@@ -821,6 +873,7 @@ Letter ────────────────────────�
   missing, also after a restart.
 
 Actions ───────────────────────────────────────────────────────────────
+
 ❯ Give it to a Guardian
   Delete this letter
 ───────────────────────────────────────────────────────────────────────
@@ -845,6 +898,7 @@ Finished ───────────────────────�
                               River: nothing to do
 
 Actions ───────────────────────────────────────────────────────────────
+
   Delete all finished letters    3 letters, 48 MB
 ───────────────────────────────────────────────────────────────────────
   Back

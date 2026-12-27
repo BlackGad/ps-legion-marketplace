@@ -33,7 +33,7 @@ def account_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     settings = home / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text('{"schemaVersion":1,"agents":[{"id":"claude-a","tool":"claude","configDir":"~/.claude"}],"channels":[]}', encoding="utf-8")
+    settings.write_text('{"schemaVersion":1,"agents":[{"id":"claude-a","tool":"claude","configDir":"~/.claude"}]}', encoding="utf-8")
     return home
 
 
@@ -90,33 +90,10 @@ def test_account_list_color_and_plain_output_match(account_home: Path, capsys: p
     assert capsys.readouterr().out == output
 
 
-def test_channel_list_prints_kind_guardian_and_supported_tools(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _, home = parity_home
-    add_guardian(home)
-    assert run(["--home", str(home), "channel", "list"]) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0].startswith("Channels ─")
-    assert lines[1].split() == ["Channel", "Kind", "Guardian", "Supports"]
-    assert lines[2].split() == ["main", "telegram", "keeper", "claude,", "codex"]
-    assert len(lines) == 3
-
-
-def test_channel_list_json_includes_supported_tools(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _repo, home = parity_home
-    add_guardian(home)
-    expected = [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
-    assert run(["--home", str(home), "channel", "list", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["data"] == expected
-
-
 @pytest.mark.parametrize(
     ("words", "line"),
     [
         (["account", "list"], "No accounts yet. Run {legion} account add to see the tools."),
-        (
-            ["channel", "list"],
-            ("No channels yet. Connect a program in legion, or add one (the Guardian must exist first): {legion} channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
-        ),
         (["guardian", "list"], "No Guardians yet. Run {legion} to set one up."),
         (["session", "list"], "No sessions yet. Run {legion} to start one."),
     ],
@@ -135,19 +112,11 @@ def test_empty_list_is_a_plain_line_with_exit_zero(alternate: bool, tmp_path: Pa
     assert output.err == ""
 
 
-@pytest.mark.parametrize("words", [["account", "list"], ["channel", "list"], ["guardian", "list"], ["session", "list"]])
+@pytest.mark.parametrize("words", [["account", "list"], ["guardian", "list"], ["session", "list"]])
 def test_empty_json_list_is_an_empty_array(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str]) -> None:
     monkeypatch.chdir(tmp_path)
     assert run(["--home", str(tmp_path / "home"), *words, "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "data": [], "warnings": [], "error": None}
-
-
-def test_channel_list_explains_a_missing_guardian(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _, home = parity_home
-    assert run(["--home", str(home), "channel", "list", "--json"]) == 0
-    answer = json.loads(capsys.readouterr().out)
-    assert answer["data"] == []
-    assert any("no usable Guardian profile" in warning for warning in answer["warnings"])
 
 
 def test_json_keeps_the_problem_note_on_stderr(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:

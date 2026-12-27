@@ -78,7 +78,7 @@ class DashboardHome:
         session = store.create_session(guardian, "claude", "claude-a", self.root)
         store.rename_session(session.id, title)
         conversation = session.conversations[0]
-        launch = GuardianLaunch("claude", "claude-a", conversation.id, guardian, self.root.resolve(), "", session_id=session.id, conversation_id=conversation.id)
+        launch = GuardianLaunch("claude", "claude-a", conversation.id, guardian, self.root.resolve(), session_id=session.id, conversation_id=conversation.id)
         publish_launch(self.home, launch)
         write_guardian_registration(self.home, launch.repo, pid=pid or os.getpid(), tool="claude", account="claude-a", launch_id=launch.launch_id, guardian=guardian)
         self.read_places(launch, *projects)

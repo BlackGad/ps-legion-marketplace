@@ -60,7 +60,7 @@ def authorize(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str = "a", *,
     launch_id = letter * 32
     guardian, account = f"guardian-{letter}", f"codex-{letter}"
     session = SessionStore(home).create_session(guardian, "codex", account, repo)
-    publish_launch(home, GuardianLaunch("codex", account, launch_id, guardian=guardian, repo=repo, channel="", session_id=session.id, conversation_id=session.conversations[0].id))
+    publish_launch(home, GuardianLaunch("codex", account, launch_id, guardian=guardian, repo=repo, session_id=session.id, conversation_id=session.conversations[0].id))
     if repo.is_dir():
         read_contexts(home, launch_id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)

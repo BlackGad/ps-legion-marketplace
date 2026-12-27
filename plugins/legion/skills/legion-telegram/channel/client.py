@@ -7,6 +7,7 @@ from .transport import BotTransport, KeyRefusedError
 from .upload import Upload
 
 MB = 1024**2
+FILE_TOO_BIG = "This file is too big. Telegram gives a bot files up to 20 MB."
 type Wait = Callable[[float], Awaitable[None]]
 
 
@@ -83,13 +84,13 @@ class Client:
                 raise UnknownResultError from None
 
     async def updates(self, offset: int, *, poll_seconds: int = 30) -> list[dict]:
-        return await self.call("getUpdates", {"offset": offset, "timeout": poll_seconds, "allowed_updates": ["message", "edited_message"]})
+        return await self.call("getUpdates", {"offset": offset, "timeout": poll_seconds, "allowed_updates": ["message", "edited_message", "message_reaction"]})
 
     async def download(self, file_id: str, block_bytes: int) -> AsyncGenerator[bytes]:
         try:
             info = await self.call("getFile", {"file_id": file_id})
             if info.get("file_size", 0) > 20 * MB:
-                raise FileUnavailableError
+                raise FileUnavailableError(FILE_TOO_BIG)
             async with self.http.stream("GET", "https://api.telegram.org/file/bot/" + info["file_path"]) as response:
                 if response.status_code == 404:
                     raise FileUnavailableError
@@ -99,7 +100,7 @@ class Client:
                 async for chunk in response.aiter_bytes(block_bytes):
                     size += len(chunk)
                     if size > 20 * MB:
-                        raise FileUnavailableError
+                        raise FileUnavailableError(FILE_TOO_BIG)
                     yield chunk
         except RejectedError:
             raise FileUnavailableError from None

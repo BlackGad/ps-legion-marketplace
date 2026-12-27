@@ -1,12 +1,16 @@
+import re
 import sqlite3
 from collections.abc import Callable
 from uuid import uuid4
 
 from legion.services.post._channel_change import ChannelChange
+from legion.services.post._channel_save import ChannelSave
+from legion.services.post._channel_setup import ChannelSetup
 from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders, read_channel
 from legion.services.post._topic_data import (
+    CHANNEL_ID_LIMIT,
     Binding,
     Capabilities,
     Channel,
@@ -14,6 +18,21 @@ from legion.services.post._topic_data import (
     Command,
 )
 from legion.services.post._topics import Topics
+
+OTHER_ACCOUNT = "This belongs to another account. Connect a new channel for it."
+
+
+def new_channel_id(db: sqlite3.Connection, name: str, kind: str) -> str:
+    # The write transaction covers choosing the ID and saving it.
+    base = re.sub(r"[^a-zA-Z0-9-]+", "-", name).lower().strip("-") or kind
+    suffix = ""
+    number = 1
+    while True:
+        candidate = base[: CHANNEL_ID_LIMIT - len(suffix)].rstrip("-") + suffix
+        if not db.execute("SELECT 1 FROM channels WHERE id = ?", [candidate]).fetchone():
+            return candidate
+        number += 1
+        suffix = f"-{number}"
 
 
 class Channels:
@@ -34,37 +53,30 @@ class Channels:
             raise PostError("Choose a channel", code="missing")
         return config
 
-    @staticmethod
-    def _unused(db: sqlite3.Connection, channel: str) -> None:
-        if db.execute("SELECT 1 FROM channels WHERE id = ?", [channel]).fetchone():
-            raise PostError("Choose a new channel ID", code="conflict")
-
-    def check_pairing(self, channel: str, kind: str, *, replace_key: bool) -> None:
-        with self.index.connection() as db:
-            if not replace_key:
-                self._unused(db, channel)
-                return
-            previous = read_channel(db, channel)
-            if previous is None or previous.binding is None or previous.binding.kind != kind:
-                raise PostError("Choose a channel of this kind")
-
-    def connect(self, channel: Channel, *, replace_key: bool) -> Binding | None:
-        binding = channel.binding
-        assert binding is not None
+    def change_options(self, channel: str, binding: Binding, options: dict[str, str], *, revision: str) -> ChannelSave:
         with self.index.transaction() as db:
-            previous = read_channel(db, channel.id)
-            if replace_key:
-                if previous is None or previous.binding is None or previous.binding.kind != binding.kind or previous.binding.account != binding.account:
-                    raise PostError("Choose a key for the same account")
-                channel = previous.model_copy(update={"binding": binding, "writer": channel.writer, "place": channel.place})
-                drop_orders(db, channel.id)
-            else:
-                self._unused(db, channel.id)
-            channel.validate_configuration(check_mode=not replace_key)
-            self._write_channel(db, previous, channel)
-            if previous is None and len(channel.capabilities.modes) == 2:
+            previous = read_channel(db, channel)
+            if previous is None or previous.binding is None or previous.binding.kind != binding.kind:
+                raise PostError("Choose a channel from a skill", code="missing")
+            if previous.binding.account != binding.account:
+                raise PostError(OTHER_ACCOUNT)
+            if previous.binding.revision != revision:
+                raise PostError("The channel options changed.", code="conflict")
+            replaced = binding.reference != previous.binding.reference
+            if replaced:
+                drop_orders(db, channel)
+            updated = previous.model_copy(update={"binding": binding, "options": options})
+            self._write_channel(db, previous, updated)
+            return ChannelSave(channel, previous.binding if replaced else None)
+
+    def connect(self, setup: ChannelSetup) -> ChannelSave:
+        with self.index.transaction() as db:
+            channel = setup.configuration(new_channel_id(db, setup.name, setup.binding.kind))
+            channel.validate_configuration()
+            self._write_channel(db, None, channel)
+            if len(channel.capabilities.modes) == 2:
                 self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), self.clock())
-            return previous.binding if previous else None
+            return ChannelSave(channel.id)
 
     def update_capabilities(self, channel: str, capabilities: Capabilities) -> Channel:
         with self.index.transaction() as db:
@@ -77,83 +89,61 @@ class Channels:
             self._write_channel(db, previous, updated)
             return updated
 
-    def change_channel(self, channel: str, change: ChannelChange) -> None:
+    def change_channel(self, channel: str, change: ChannelChange) -> list[str]:
         with self.index.transaction() as db:
             previous = read_channel(db, channel)
             if previous is None:
                 raise PostError("This channel was deleted.", code="missing")
             updated = change.apply(previous, self.clock())
             updated.validate_configuration()
-            ends = ChannelEnds.between(previous, updated, [item.topic for item in self.topics.saved(db, channel=channel)])
+            topics = self.topics.saved(db, channel=channel)
+            orders = frozenset(item.topic.id for item in topics if item.orders_id is not None)
+            ends = ChannelEnds.between(previous, updated, [item.topic for item in topics], orders)
             self._agreed(ends.ids, change.ends)
             queued = self._write_channel(db, previous, updated)
         if queued:
             self.entries.signal(channel)
+        return queued
 
     @staticmethod
     def _agreed(ends: frozenset[str | None], agreed: frozenset[str | None]) -> None:
         if not ends <= agreed:
             raise PostError("Nothing changed. Another window added to what this ends.", code="conflict")
 
-    def _write_channel(self, db: sqlite3.Connection, previous: Channel | None, channel: Channel) -> bool:
-        # Return whether a command for the program now waits.
+    def _write_channel(self, db: sqlite3.Connection, previous: Channel | None, channel: Channel) -> list[str]:
+        # Return the commands queued for this change.
         db.execute(
             """INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
                data = excluded.data""",
             [channel.id, channel.model_dump_json()],
         )
         if previous is None or previous == channel:
-            return False
+            return []
         if not channel.supports("talk"):
             db.execute("UPDATE topics SET orders_id = NULL WHERE channel = ?", [channel.id])
         caps = channel.capabilities
-        queued = False
+        queued: list[str] = []
         at = self.clock()
-        pairing_changed = previous.writer != channel.writer or previous.place != channel.place
-        if pairing_changed or previous.capabilities != caps or previous.mode != channel.mode or previous.name != channel.name:
+        if previous.capabilities != caps or previous.mode != channel.mode or previous.name != channel.name:
             db.execute("UPDATE topics SET revision = ? WHERE channel = ? AND removed = 0", [uuid4().hex, channel.id])
-        if pairing_changed:
-            db.execute(
-                "UPDATE topics SET epoch = ?, changed_at = ?, last_session = NULL, orders_id = NULL WHERE channel = ? AND removed = 0",
-                [uuid4().hex, at, channel.id],
-            )
-            db.execute(
-                """UPDATE entries SET settled = COALESCE(settled, ?), outcome = CASE WHEN handed THEN 'unconfirmed' ELSE 'failed' END,
-                       result_data = NULL, superseded = NULL, failure_code = 'pairing_changed'
-                   WHERE channel = ? AND (settled IS NULL OR superseded = 'replaced') AND (kind != 'command' OR ?)""",
-                [at, channel.id, previous.place != channel.place],
-            )
         if previous.mode != channel.mode:
-            # The part outside the topics is a different place in another mode.
-            db.execute("UPDATE topics SET orders_id = NULL WHERE channel = ? AND id = ''", [channel.id])
-        if previous.mode != channel.mode and channel.mode == "simple":
-            db.execute(
-                """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
-                       text_id = NULL, provider_id = NULL, established = 0, last_session = NULL, orders_id = NULL
-                   WHERE channel = ? AND id != ''""",
-                [channel.id],
-            )
-            db.execute(
-                """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
-                   WHERE channel = ? AND settled IS NULL AND kind = 'command' AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
-                [at, channel.id],
-            )
-        if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
-            self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
-            queued = True
-        if previous.place != channel.place:
-            db.execute("UPDATE topics SET provider_id = NULL, established = 0 WHERE channel = ?", [channel.id])
-            db.execute("DELETE FROM message_ids WHERE channel = ?", [channel.id])
-            if channel.mode == "topics":
-                for item in self.topics.saved(db, channel=channel.id):
-                    if item.topic.id is not None:
-                        self.entries.queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at)
-                        queued = True
-        # A new place knows no menu yet. A menu that comes back may find an old list there, also when it is empty now.
-        shown = [] if previous.place != channel.place else previous.shown_menu
-        if channel.has_menu and (not previous.has_menu or channel.shown_menu != shown):
-            self.entries.queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
-            queued = True
+            db.execute("UPDATE topics SET orders_id = NULL WHERE channel = ? AND (id = '' OR ?)", [channel.id, channel.mode == "simple"])
+            if channel.mode == "simple":
+                db.execute(
+                    """UPDATE entries SET settled = ?, superseded = 'replaced', outcome = 'failed'
+                       WHERE channel = ? AND settled IS NULL AND kind = 'command'
+                         AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
+                    [at, channel.id],
+                )
+        if previous.mode != channel.mode and len(caps.modes) == 2:
+            queued.append(self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at))
+        if channel.mode == "topics" and previous.mode != channel.mode:
+            for item in self.topics.saved(db, channel=channel.id):
+                if item.topic.id is not None:
+                    queued.append(self.entries.queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at, provider_id=item.provider_id))
+        # A menu that comes back may find an old list on the channel, also when it is empty now.
+        if channel.has_menu and (not previous.has_menu or channel.shown_menu != previous.shown_menu):
+            queued.append(self.entries.queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at))
         return queued
 
     def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> Binding | None:

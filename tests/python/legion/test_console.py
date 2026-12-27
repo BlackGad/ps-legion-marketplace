@@ -10,6 +10,7 @@ from legion.console import (
     Cell,
     Facts,
     Lines,
+    ListPiece,
     Problem,
     Renderer,
     Section,
@@ -62,7 +63,7 @@ def test_limits_align_shared_accounts_and_show_a_date_for_a_distant_reset() -> N
 
 
 def test_shipped_tools_supply_both_account_colors() -> None:
-    tools = load_descriptors(ToolDescriptor, "tool.json")
+    tools = load_descriptors()
     assert tools
     for tool in tools:
         assert tool.account_color, tool.id
@@ -193,11 +194,11 @@ def test_renderer_indents_wrapped_facts_and_separates_problems() -> None:
 @pytest.mark.parametrize("width", [None, 40])
 def test_renderer_extends_headings_to_the_output_width(width: int | None) -> None:
     output = StringIO()
-    view = View([Section("界"), Facts({"Name": "Reading the guide"}), Section("Next")])
+    view = View([Section("界"), Facts({"Name": "Reading the guide"}), Section("Next"), ListPiece([], [[Cell("Open the guide")]])])
 
-    Renderer(width=width).write(view, output)
+    Renderer(width=width).write(view, output, screen=True)
 
     lines = output.getvalue().splitlines()
     edge = width if width is not None else cell_len("Name  Reading the guide")
     assert lines[0] == "界 " + "─" * (edge - 3)
-    assert lines[-1] == "Next " + "─" * (edge - 5)
+    assert lines[-3:] == ["Next " + "─" * (edge - 5), "", "Open the guide"]

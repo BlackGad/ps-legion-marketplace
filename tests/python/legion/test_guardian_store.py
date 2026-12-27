@@ -4,11 +4,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from legion.core import _settings_io
 from legion.core._atomic_write import FileChangedError
-from legion.core._home import settings_path
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._guardian_text import GuardianTextField
 from legion.services.sessions._session_store import SessionStore
@@ -65,7 +63,7 @@ def test_save_guardian_text_keeps_a_newer_edit(tmp_path: Path, field: GuardianTe
     assert GuardianStore(tmp_path).read_guardian_text("river", field).text == "My edit\n"
 
 
-def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> None:
+def test_delete_guardian_clears_its_sessions(tmp_path: Path) -> None:
     stores = Stores(tmp_path)
     guardian = Guardian("river", "River", ["Developer"])
     profile = GuardianStore(tmp_path).create_guardian(guardian, "Character")
@@ -75,21 +73,6 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     SessionStore(tmp_path).save_conversation_thread(own.id, own.conversations[0].id, "conversation-a")
     handoff = SessionStore(tmp_path).sessions_folder() / own.id / "handoff.md"
     handoff.write_text("## Now\nWork to resume.", encoding="utf-8")
-    settings = settings_path(tmp_path)
-    settings.parent.mkdir()
-    settings.write_text(
-        '{"schemaVersion":1,"agents":[],"channels":[{"id":"river-bot","kind":"telegram","target":"123","guardian":"river"},{"id":"stone-bot","kind":"telegram","target":"456","guardian":"stone"}]}',
-        encoding="utf-8",
-    )
-    assert guardian_channel_links(stores.home, "river") == ["river-bot"]
-    valid = settings.read_bytes()
-    settings.write_text("bad settings", encoding="utf-8")
-    with pytest.raises(_settings_io.SettingsError):
-        delete_guardian(stores, "river")
-    assert GuardianStore(tmp_path).list_guardians().guardians["river"] == guardian
-    with pytest.raises(ValueError, match="already exists"):
-        GuardianStore(tmp_path).create_guardian(guardian, "Replacement")
-    settings.write_bytes(valid)
     if sys.platform == "win32":
         handoff.chmod(stat.S_IREAD)
     stores = Stores(tmp_path)
@@ -103,7 +86,6 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="missing or unreadable"):
         SessionStore(tmp_path).read(own.id)
     assert SessionStore(tmp_path).read(peer.id).guardian == "stone"
-    assert [link.id for link in _settings_io.load(tmp_path).channels] == ["stone-bot"]
     SessionStore(tmp_path).save_conversation_thread(own.id, own.conversations[0].id, "late-conversation")
     with pytest.raises(FileChangedError):
         SessionStore(tmp_path).save_handoff(own.id, "## Now\nMore work.", tags=SessionStore(tmp_path).read_handoff(own.id).tags)

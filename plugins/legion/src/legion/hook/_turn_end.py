@@ -1,4 +1,4 @@
-# The turn-end hook finishes Telegram pairing and checks for pending runs and context rereads.
+# The turn-end hook checks for pending runs and context rereads.
 # Anything unclear, late or marked for shutdown allows the turn to end.
 
 from __future__ import annotations
@@ -19,10 +19,7 @@ from legion.core._home import (
 )
 from legion.core._launch_record import (
     LAUNCH_ID,
-    PAIRING,
-    PAIRING_KIND,
     GuardianLaunch,
-    Pairing,
     hook_rule,
     is_member,
     read_guardian_launch,
@@ -63,34 +60,19 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
 
         # The budget starts when the process started, so startup and reading the input spend it too.
         deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
-        answer = _decide(event, Stores(home), environment, deadline, launch)
+        answer = _decide(Stores(home), environment, deadline, launch)
     except Exception:
         answer = {}
     return json.dumps(answer, separators=(",", ":"))
 
 
-def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[str, str], deadline: float, launch: GuardianLaunch) -> dict[str, str]:
+def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, launch: GuardianLaunch) -> dict[str, str]:
     home = stores.home
     from legion.core._place import find_place
-    from legion.services.channels import _channel
-    from legion.services.channels._telegram import finish_pairing
     from legion.services.dispatch import attention, attention_reason
     from legion.services.installation._update import stale_skills
 
     stores.sessions.touch_conversation(launch.session_id, launch.conversation_id)
-    pairing = environment.get(PAIRING, "")
-    if (
-        pairing
-        and launch.pairing == Pairing("telegram", pairing)
-        and environment.get(PAIRING_KIND) == "telegram"
-        and not launch.channel
-        and launch.tool == _channel.channel_descriptor("telegram").pairing_tool
-    ):
-        cwd = event.get("cwd")
-        repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
-        if same_path(find_repo_root(launch.repo), repo):
-            result = finish_pairing(pairing, stores.guardians, launch.guardian)
-            return {"systemMessage": result} if result else {}
     if time.monotonic() >= deadline:
         return {}
     found = attention(home, find_repo_root(launch.repo), guardian=launch.guardian, budget_seconds=deadline - time.monotonic())

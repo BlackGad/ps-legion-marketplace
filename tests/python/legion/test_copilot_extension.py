@@ -9,7 +9,7 @@ from conftest import REPO
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("mode", ["guardian", "unlaunched", "member", "task", "pairing"])
+@pytest.mark.parametrize("mode", ["guardian", "unlaunched", "member", "task"])
 def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     node = shutil.which("node")
     if not node:
@@ -25,12 +25,10 @@ def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     shutil.copyfile(REPO / "tests/fixtures/copilot-letters.mjs", driver)
     monkeypatch.delenv("NODE_OPTIONS", raising=False)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK", "LEGION_PAIRING"):
+    for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK"):
         monkeypatch.delenv(name, raising=False)
     if mode != "unlaunched":
         monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
-    if mode == "pairing":
-        monkeypatch.setenv("LEGION_PAIRING", "fixture")
     if mode == "member":
         monkeypatch.setenv("LEGION_ROLE", "MEMBER")
     if mode == "task":

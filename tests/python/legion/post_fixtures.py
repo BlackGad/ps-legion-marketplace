@@ -21,6 +21,7 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import (
     Binding,
     Channel,
+    ChannelSetup,
     Pick,
     Safe,
     SkillLibrary,
@@ -49,7 +50,9 @@ def open_test_app(
     clock: Callable[[], float] = monotonic,
 ) -> AbstractContextManager[FastAPI]:
     opening = nullcontext(post) if post is None or isinstance(post, PostServices) else post
-    return open_app(state, stop, stores, opening, notices or PostNotices(stores.sessions, lambda *_: False, lambda _: True), events or ProgramEvents(), library or SkillLibrary(), safe, clock)
+    return open_app(
+        state, stop, stores, opening, notices or PostNotices(stores.sessions, lambda *_: False, lambda _: True), events or ProgramEvents(), library or SkillLibrary(stores.home), safe, clock
+    )
 
 
 def open_test_post(
@@ -95,7 +98,7 @@ def set_test_channel(post: PostServices, channel: Channel) -> None:
         db.execute("INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [channel.id, channel.model_dump_json()])
 
 
-TEST_BINDING = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
+TEST_BINDING = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial", hidden_fields=frozenset())
 
 
 def skill_source(post: PostServices, channel: str) -> SkillSource:
@@ -104,9 +107,9 @@ def skill_source(post: PostServices, channel: str) -> SkillSource:
     return SkillSource(channel, binding.revision)
 
 
-def replace_test_pairing(post: PostServices, channel: Channel) -> None:
+def channel_setup(channel: Channel) -> ChannelSetup:
     assert channel.binding is not None
-    post.channels.connect(channel, replace_key=True)
+    return ChannelSetup(channel.name, channel.binding, channel.capabilities, channel.mode, channel.writer or "owner", channel.place or "paired", channel.options)
 
 
 def set_test_topic(post: PostServices, channel: str, topic: Topic) -> None:
@@ -169,7 +172,7 @@ def caller(home: Path, repo: Path, *, guardian: str = "keeper", session: Session
     if open_chat:
         return open_chat_launch(session, conversation)
     identifier = uuid4().hex
-    launch = GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, "", session_id=session.id, conversation_id=conversation.id, thread="fixture-thread")
+    launch = GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, session_id=session.id, conversation_id=conversation.id, thread="fixture-thread")
     publish_launch(home, launch)
     return launch
 

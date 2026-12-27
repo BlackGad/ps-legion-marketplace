@@ -15,9 +15,11 @@ from legion.reports._channel_view import (
     repository_text,
     stopped_text,
     topic_label,
+    command_note,
 )
 from legion.reports._inbox_view import guardian_names
 from legion.cli._page_helpers import (
+    CHANNEL_REFRESH,
     PageStep,
     attempt,
     choose_option,
@@ -66,25 +68,31 @@ class TopicPage:
         selected = message = ""
         orders = False
         while True:
-            channel = self.client.find(channel_id)
-            if channel is None:
-                return "This channel was deleted."
-            topic = self._place(channel, topic_id)
-            if topic is None:
-                return "This topic was deleted."
-            if orders and not topic.orders and not message:
+            topic = self._find(channel_id, topic_id)
+            allowed = topic is not None and topic.orders
+            if orders and not allowed and not message:
                 message = "Orders are off."
-            orders = topic.orders
-            title = [Cell(channel.channel.name, role="channel"), Cell(" / "), Cell(topic_label(channel, topic))]
-            groups = self._groups(channel, topic)
-            page = Page(View([Section(Cell(parts=title))], note=message), groups, color=self.color)
-            action = page.choose(first=False, selected=selected)
+            orders = allowed
+            page = self._page(channel_id, topic_id, message)
+            if not page.groups:
+                return str(page.view.note)
+            action = page.choose(first=False, selected=selected, reload=partial(self._page, channel_id, topic_id, message), every=CHANNEL_REFRESH)
             if action is None:
                 return ""
             step = action() or PageStep()
             if step.left:
                 return step.message
-            selected, message = step.selected or row_of(groups, action), step.message
+            selected, message = step.selected or row_of(page.groups, action), step.message
+
+    def _page(self, channel_id: str, topic_id: str | None, message: str) -> Page[PageStep]:
+        channel = self.client.find(channel_id)
+        if channel is None:
+            return Page(View([Section("Channel")], note="This channel was deleted."), color=self.color)
+        topic = self._place(channel, topic_id)
+        if topic is None:
+            return Page(View([Section(channel.channel.name)], note="This topic was deleted."), color=self.color)
+        title = [Cell(channel.channel.name, role="channel"), Cell(" / "), Cell(topic_label(channel, topic))]
+        return Page(View([Section(Cell(parts=title))], note=message), self._groups(channel, topic), color=self.color)
 
     @staticmethod
     def _place(channel: ChannelOverview, topic_id: str | None) -> TopicStatus | None:
@@ -117,7 +125,7 @@ class TopicPage:
         def row(key: str, label: str, value: Cell, run: Callable[[], PageStep]) -> Action[PageStep]:
             return Action(key, field(label), run, [value], enter="Change")
 
-        purpose = Cell(f"{ARROWS[topic.purpose]}  {PURPOSES[topic.purpose]}") if topic.purpose else Cell("not used yet", role="muted")
+        purpose = Cell(f"{ARROWS[topic.purpose]}{PURPOSES[topic.purpose]}") if topic.purpose else Cell("not used yet", role="muted")
         rows = [row("purpose", "Purpose", purpose, partial(self.choose_purpose, channel.id, topic.id))]
         guardians = Cell(guardian_text(topic, names), role="guardian" if topic.guardians else "muted")
         repository = Cell(
@@ -140,8 +148,8 @@ class TopicPage:
             rows.append(self._text_row(channel.id, topic, "what_comes_in", "empty"))
         if stopped := stopped_text(topic):
             rows.append(Action("stopped", field(""), None, [Cell(stopped, role="low")]))
-        if topic.command_waiting and topic.id is not None:
-            rows.append(Action("waiting", field("Channel"), None, [Cell("waiting for the channel", role="low")]))
+        if topic.id is not None and (note := command_note(channel, "topic_add", topic.id) or command_note(channel, "topic_update", topic.id)):
+            rows.append(Action("waiting", field("Channel"), None, [Cell(note, role="low")]))
         return rows
 
     def _text_row(self, channel_id: str, topic: TopicStatus, name: str, empty: str) -> Action[PageStep]:

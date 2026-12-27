@@ -1,5 +1,4 @@
 {
   "$schema": "<plugin>/schemas/personalisation.schema.json",
-  "agents": [],
-  "channels": []
+  "agents": []
 }

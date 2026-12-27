@@ -58,6 +58,8 @@ class OrderRights:
     def _not_an_order(row: sqlite3.Row, reader: Reader, repository: Path | None) -> str:
         # The owner can write their own word again where Orders is on by now. A topic that
         # changed or that this reader cannot use says nothing.
+        if row["authority"] == "edited":
+            return "The owner sent a newer version of this message, so ask the owner if you are unsure what to do."
         if row["authority"] != "owner_word" or row["source_data"] is None or not Topic.model_validate_json(row["source_data"]).allows(reader.guardian, repository):
             return _NOT_AN_ORDER
         return f"{_NOT_AN_ORDER} Orders is on for its topic now, so ask the owner to write it again there. {orders_count_note(row['allowed_at'])}"

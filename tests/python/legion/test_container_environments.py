@@ -500,11 +500,11 @@ def test_approval_refuses_links_and_exposed_folders(repo: Path, tmp_path: Path, 
         save_lock(repo / "nested-home", repo, NAME, record)
     with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
         save_lock(home, repo, NAME, record, worktree=home)
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "box", "tool": "codex", "worker": "container:analysis", "configDir": str(store)}]})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [{"id": "box", "tool": "codex", "worker": "container:analysis", "configDir": str(store)}]})
     _settings_io.save_locked(home, settings)
     with pytest.raises(ContainerEnvironmentError, match=PRIVATE):
         save_lock(home, repo, NAME, record)
-    _settings_io.save_locked(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": []}))
+    _settings_io.save_locked(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": []}))
     target = tmp_path / "outside"
     target.mkdir()
     make_link(store, target)

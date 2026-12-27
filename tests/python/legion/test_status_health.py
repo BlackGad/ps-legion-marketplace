@@ -174,7 +174,6 @@ def write_configuration(home: Path, *, worker_os: str | None = None, worker_vers
         json.dumps(
             {
                 "schemaVersion": 1,
-                "channels": [],
                 "knowledgeEnabled": False,
                 "agents": [
                     {"id": f"{tool}-a", "tool": tool, "configDir": f"~/.legion/agents/{tool}-a"},
@@ -241,7 +240,7 @@ def test_status_reports_a_failed_channel_read_while_post_is_ready(tmp_path: Path
 def test_status_enter_opens_the_faulty_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     channels = [
         {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": "Connecting"},
-        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Change the key."},
+        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Check Options."},
     ]
     health = Health.model_validate({**running(HostClient(ServiceFolder(tmp_path))).model_dump(), "channels": channels})
     monkeypatch.setattr(HostClient, "health", lambda _: health)
@@ -521,13 +520,13 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
         driving.result()
 
 
-def read_status_screen(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, columns: int = 100, color: bool = False, key: str = "\x1b") -> str:
-    with terminal(monkeypatch, None, columns=columns, rows=32, color=color) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+def read_status_screen(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, columns: int = 100, rows: int = 32, color: bool = False, key: str = "\x1b") -> str:
+    with terminal(monkeypatch, None, columns=columns, rows=rows, color=color) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
         def close() -> None:
             try:
-                eventually(lambda: any(line.startswith("Legion ─") for line in shown(screen.getvalue(), columns, 32)), "Status report loaded", timeout=8)
+                eventually(lambda: any(line.startswith("Legion ─") for line in shown(screen.getvalue(), columns, rows)), "Status report loaded", timeout=8)
             finally:
                 pipe.send_text(key)
 
@@ -690,7 +689,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
 @pytest.mark.parametrize("columns", [100, 80, 40])
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    output = read_status_screen(page, monkeypatch, columns=columns)
+    output = read_status_screen(page, monkeypatch, columns=columns, rows=36)
     for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
         assert word in output
     assert "fixture failure" not in output

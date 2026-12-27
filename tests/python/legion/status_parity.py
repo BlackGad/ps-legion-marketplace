@@ -20,7 +20,6 @@ def status_home(tmp_path: Path) -> tuple[Path, Path]:
                     {"id": "codex-a", "tool": "codex", "configDir": "~/.codex"},
                     {"id": "copilot-box", "tool": "copilot", "worker": "container", "configDir": "~/.legion/agents/copilot-box"},
                 ],
-                "channels": [{"id": "main", "kind": "telegram", "target": "123", "guardian": "keeper"}],
             }
         ),
         encoding="utf-8",

@@ -11,6 +11,7 @@ import test_program_door
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._home import settings_path
+from legion.host._menu_answers import point
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.services import limits as limit_service
 from legion.services.post.channels import Channel, OutsideMessage, Queue
@@ -96,21 +97,21 @@ def letters(store: PostServices) -> list[tuple[Envelope, str]]:
 
 
 @pytest.mark.parametrize("topic", ["talk", "follow", "leave", None])
-@pytest.mark.parametrize(("action", "shown"), [("status", "Status"), ("limits", "No accounts"), ("inbox", "Needs you")])
+@pytest.mark.parametrize(("action", "shown"), [("status", "**Legion"), ("limits", "**No accounts"), ("inbox", "**No letters")])
 def test_a_tapped_or_typed_command_is_answered_in_its_place(door: Door, tmp_path: Path, topic: str | None, action: str, shown: str) -> None:
     owner, _, store = door
     access = connect(owner)
     places(owner, tmp_path, access)
 
-    choices: list[tuple[str, dict[str, str]]] = [("tapped", {"menu": action}), ("typed", {"text": f" /{action} "})]
+    choices = [("tapped", {"menu": action}), ("typed", {"text": f" /{action} "}), ("edited", {"text": f"/{action}", "edits": "typed"})]
     for identifier, extra in choices:
         receipt = send(owner, access, identifier, topic=topic, **extra)
         assert receipt == {"status": "accepted", "letter_id": None, "answer": None}
         [entry] = answers(owner, access)
         assert (entry["kind"], entry["topic"]) == ("message", topic) if topic else (entry["kind"], "topic" in entry) == ("message", False)
-        assert shown in str(entry["text"])
+        assert str(entry["text"]).startswith(shown)
         assert "\x1b" not in str(entry["text"])
-        assert max(len(line) for line in str(entry["text"]).splitlines()) <= 40
+        assert max(len(line) for line in str(entry["text"]).splitlines()) <= 34
 
     assert letters(store) == []
 
@@ -125,7 +126,7 @@ def test_a_repeat_is_answered_once(door: Door) -> None:
     send(owner, access, "next", menu="inbox")
 
     [entry] = answers(owner, access)
-    assert "Needs you" in str(entry["text"])
+    assert entry["text"] == "**No letters need you**"
 
 
 @pytest.mark.parametrize("who", [{"sender": "Alex"}, {"sender": None}, {"sender": ""}, {"sender": " "}, {"forwarded": True}])
@@ -249,15 +250,25 @@ def test_the_whole_menu_reaches_the_program_and_can_be_sent_again(door: Door) ->
     owner, _, _ = door
     access = connect(owner)
     assert owner.get("/channel", headers=access).json()["menu"] == []
-    assert change_menu(owner, "status", add=True, description="What is running") == 204
-    assert change_menu(owner, "review", add=True, description="Review", text="private prepared text") == 204
+    assert change_menu(owner, "status", add=True) == 204
+    assert change_menu(owner, "review", add=True) == 204
+    assert change_menu(owner, "review", text="  Check the pull requests.\nThen close the old ones.  ") == 204
 
     [waiting] = owner.get(_ENTRIES, headers=access).json()
-    items = [{"name": "status", "text": "What is running"}, {"name": "review", "text": "Review"}]
+    items = [{"name": "status", "text": "How Legion is doing"}, {"name": "review", "text": "Check the pull requests. Then close the old ones."}]
     assert (waiting["command"], waiting["items"]) == ("menu_update", items)
     assert owner.get("/channel", headers=access).json()["menu"] == items
-    # What the program does not see changes nothing for it.
+    # A description that equals the default follows the prepared text.
+    assert change_menu(owner, "review", description=items[1]["text"]) == 204
     assert change_menu(owner, "review", text="other") == 204
+    [waiting] = owner.get(_ENTRIES, headers=access).json()
+    assert waiting["items"][1]["text"] == "other"
+
+    # A different description stays when the prepared text changes.
+    assert change_menu(owner, "review", description="Review open requests") == 204
+    [waiting] = owner.get(_ENTRIES, headers=access).json()
+    items[1]["text"] = "Review open requests"
+    assert change_menu(owner, "review", text="new text") == 204
     assert owner.get(_ENTRIES, headers=access).json() == [waiting]
 
     assert owner.post(f"{_ENTRIES}/{waiting['id']}/result", headers=access, json={"status": "failed", "reason": "rejected"}).status_code == 204
@@ -388,7 +399,7 @@ def test_a_choice_that_goes_on_as_text_needs_text_to_legion(door: Door) -> None:
 
     assert letters(store) == []
     assert send(owner, access, "report", topic="talk", menu="status")["status"] == "accepted"
-    assert "Status" in str(answers(owner, access)[0]["text"])
+    assert str(answers(owner, access)[0]["text"]).startswith("**Legion")
 
 
 @pytest.mark.parametrize("topic", ["talk", "follow"])
@@ -428,11 +439,36 @@ def test_a_chat_gets_no_paths_commands_or_errors(door: Door, tmp_path: Path, cap
         [limits] = answers(owner, access)
 
     shown = str(status["text"])
-    assert "Status" in shown
+    assert shown.startswith("**Legion")
     assert [word for word in ["Folder", tmp_path.name, "--home", "legion ", "File:"] if word in shown] == []
     assert limits["text"] == "Legion could not read Limits. Try again."
     assert tmp_path.name not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+def test_limits_explain_problems_and_wrap_account_names(door: Door, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner, _, _ = door
+    access = connect(owner)
+    prefix = "team_with_a_very_long_account_"
+    reports = [
+        limit_service.AccountLimits(account=prefix + "one", tool="codex", running=0, state="unknown", rows=[], reason="account login expired"),
+        limit_service.AccountLimits(account=prefix + "two", tool="codex", running=0, state="unknown", rows=[], reason="check offline"),
+    ]
+    monkeypatch.setattr(limit_service, "configured_accounts", lambda _home: [SimpleNamespace(id=report.account) for report in reports])
+    monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
+
+    send(owner, access, "limits", text="/limits")
+    [entry] = answers(owner, access)
+
+    lines = str(entry["text"]).splitlines()
+    assert max(map(len, lines)) <= 34
+    assert lines.count(f"**{prefix}**") == 2
+    assert lines[3:5] == ["**one**", "- account login expired"]
+    assert lines[7:9] == ["**two**", "- check offline"]
+
+
+def test_a_link_in_an_answer_shows_its_address() -> None:
+    assert point("[Approve here](https://lantern.test/x) → River") == "- [Approve here] (https://lantern.test/x) → River"
 
 
 def change_topic_guardian(owner: TestClient) -> None:
@@ -496,14 +532,16 @@ def test_a_report_tap_from_before_a_topic_change_is_refused(door: Door, tmp_path
 
 def test_a_reply_to_an_answer_is_an_ordinary_message(door: Door, tmp_path: Path) -> None:
     owner, _, store = door
-    access = connect(owner)
+    settings = {**_WITH_MENU, "capabilities": {**_WITH_MENU["capabilities"], "toLegion": ["text", "files", "menu", "emojis"]}}
+    access = connect(owner, settings)
     places(owner, tmp_path, access)
     guardian = Reader("keeper", "guardian-session", "conversation")
     message = PostMessage(id="news", version=store.topic_post.filters(guardian, None).version)
     with store.topic_post.send(guardian, message, Manifest(text="News")):
         pass
     for entry in owner.get(_ENTRIES, headers=access).json():
-        assert owner.post(f"{_ENTRIES}/{entry['id']}/result", headers=access, json={"status": "arrived"}).status_code == 204
+        ids = [f"news-{entry.get('topic')}"]
+        assert owner.post(f"{_ENTRIES}/{entry['id']}/result", headers=access, json={"status": "arrived", "message_ids": ids}).status_code == 204
     send(owner, access, "ask", topic="talk", menu="inbox")
     [waiting] = eventually(lambda: owner.get(_ENTRIES, headers=access).json(), "the answer", timeout=10)
     result = {"status": "arrived", "message_ids": ["p1"]}
@@ -514,6 +552,15 @@ def test_a_reply_to_an_answer_is_an_ordinary_message(door: Door, tmp_path: Path)
     [(letter, text)] = letters(store)
     assert (text, letter.authority, letter.reply_to, letter.answer_missing) == ("Thanks.", "owner_word", None, False)
     assert letter.reply_session == "guardian-session"
+    for message, emoji in [("news-talk", "👍"), ("news-talk", None), ("p1", "🌊"), ("unknown", "👍")]:
+        assert owner.post("/channel/emojis", headers=access, json={"message": message, "emoji": emoji}).status_code == 204
+    assert store.letters.fetch(guardian, letter.letter_id).owner_emojis == []
+    assert len(letters(store)) == 1
+    assert owner.post("/channel/emojis", headers=access, json={"message": "news-talk", "emoji": "🌊"}).status_code == 204
+    taken = store.letters.take(guardian, letter.letter_id)
+    assert [emoji.model_dump() for emoji in taken.owner_emojis] == [{"emoji": "🌊", "message": "News"}]
+    assert taken.envelope.authority == "owner_word"
+    assert store.letters.take(guardian, letter.letter_id).owner_emojis == []
 
 
 def test_waiting_questions_are_read_one_at_a_time_and_dropped_on_stop() -> None:

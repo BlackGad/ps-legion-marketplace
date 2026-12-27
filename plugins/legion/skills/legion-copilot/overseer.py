@@ -37,15 +37,13 @@ def read_request() -> dict:
 
 def start(request: dict, options: OverseerOptions) -> dict:  # noqa: ARG001 - This tool has no overseer options yet.
     saved = request["thread"]
-    channel = request["channel"]
-    separator = [channel["separator"]] if channel["separator"] else []
     if saved and can_resume(Path(request["profile"]), saved):
         thread = saved
         chat = [f"--resume={thread}"]
     else:
         thread = str(uuid4())
         chat = [f"--session-id={thread}", f"--name={request['name']}"]
-    args = [*chat, *request["arguments"], *channel["arguments"], "--experimental", "-i", *separator, request["prompt"]]
+    args = [*chat, *request["arguments"], "--experimental", "-i", request["prompt"]]
     return {"args": args, "thread": thread}
 
 

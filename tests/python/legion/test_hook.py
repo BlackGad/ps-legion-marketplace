@@ -1,21 +1,16 @@
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from launch_fakes import register_launch
-from legion.core import _plugin
 from legion.core._launch_record import (
-    GuardianLaunch,
-    Pairing,
     launch_path,
     read_guardian_launch,
 )
-from legion.core._launch_writer import publish_launch
 from legion.hook import _hook
 from legion.hook._hook import (
     FAILURE,
@@ -30,7 +25,7 @@ HOOK = Path(__file__).resolve().parents[3] / "plugins" / "legion" / "hooks" / "s
 
 
 def run_hook(*args: str, stdin: str = "", cwd: Path, **environment: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "LEGION_ROLE": "", "LEGION_TASK": "", "LEGION_HOME": "", "LEGION_LAUNCH_ID": "", "LEGION_PAIRING": "", "LEGION_PAIRING_KIND": "", **environment}
+    env = {**os.environ, "LEGION_ROLE": "", "LEGION_TASK": "", "LEGION_HOME": "", "LEGION_LAUNCH_ID": "", **environment}
     return subprocess.run([sys.executable, "-I", "-S", str(HOOK), *args], input=stdin, capture_output=True, text=True, cwd=cwd, env=env, check=False)
 
 
@@ -136,7 +131,7 @@ def test_hook_refuses_an_invalid_receipt(tmp_path: Path) -> None:
     launch_id = register_launch(home, repo=tmp_path, session=True)
     path = launch_path(home, launch_id)
     receipt = json.loads(path.read_bytes())
-    path.write_text(json.dumps(receipt | {"channel": "main\nfixture context"}), encoding="utf-8")
+    path.write_text(json.dumps(receipt | {"guardian": "main\nfixture context"}), encoding="utf-8")
     assert run_hook(cwd=tmp_path, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id).stdout == ""
 
 
@@ -175,33 +170,3 @@ def test_failure_prints_one_line_and_exits_zero(monkeypatch: pytest.MonkeyPatch,
     output = capsys.readouterr()
     assert output.err == ""
     assert output.out == (json.dumps({"additionalContext": FAILURE}, separators=(",", ":")) if as_json else FAILURE) + "\n"
-
-
-@pytest.mark.integration
-def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_pairing(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    launch_id = register_launch(home, repo=tmp_path, guardian="admitted")
-    peer = register_launch(home, repo=tmp_path, guardian="peer")
-    publish_launch(home, GuardianLaunch("claude", "owner", launch_id, guardian="admitted", repo=tmp_path, channel="", pairing=Pairing("telegram", "bot")))
-    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
-    expected = "Pairing channel bot. Use legion-telegram to finish pairing."
-    assert expected in run_hook(cwd=tmp_path, **env).stdout.splitlines()
-    assert expected in run_hook(cwd=tmp_path, **env, LEGION_PAIRING="unrelated", LEGION_PAIRING_KIND="fixture-unknown").stdout.splitlines()
-    assert "Pairing channel" not in run_hook(cwd=tmp_path, LEGION_HOME=str(home), LEGION_LAUNCH_ID=peer, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="telegram").stdout
-
-
-def test_pairing_notice_follows_the_channel_tool_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    plugin = tmp_path / "plugin"
-    channel = plugin / "skills/legion-telegram"
-    shutil.copytree(HOOK.parents[1] / "skills/legion-telegram", channel)
-    refs = channel / "references/tools"
-    (refs / "claude.md").replace(refs / "codex.md")
-    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
-    home = tmp_path / "home"
-    env = {"LEGION_HOME": str(home)}
-    codex = register_launch(home, "codex", repo=tmp_path)
-    claude = register_launch(home, "claude", repo=tmp_path)
-    for tool, launch_id in (("codex", codex), ("claude", claude)):
-        publish_launch(home, GuardianLaunch(tool, "owner", launch_id, guardian="fixture-guardian", repo=tmp_path, channel="", pairing=Pairing("telegram", "bot")))
-    assert "Pairing channel bot. Use legion-telegram to finish pairing." in mode_text(env | {"LEGION_LAUNCH_ID": codex}).splitlines()
-    assert mode_text(env | {"LEGION_LAUNCH_ID": claude}) == ""

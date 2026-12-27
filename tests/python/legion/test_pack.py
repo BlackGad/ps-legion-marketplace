@@ -154,16 +154,16 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "channel", "required"),
+    ("tool", "required"),
     [
-        ("claude", "telegram", ["legion-overseer", "legion-personalisation", "legion-claude", "legion-telegram"]),
-        ("codex", None, ["legion-overseer", "legion-personalisation", "legion-codex"]),
-        ("copilot", None, ["legion-overseer", "legion-personalisation", "legion-copilot"]),
+        ("claude", ["legion-overseer", "legion-personalisation", "legion-claude"]),
+        ("codex", ["legion-overseer", "legion-personalisation", "legion-codex"]),
+        ("copilot", ["legion-overseer", "legion-personalisation", "legion-copilot"]),
     ],
 )
-def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, channel: str | None, required: list[str]) -> None:
+def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, required: list[str]) -> None:
     home, *_ = sources
-    pack = build_base_pack(GuardianStore(home), "example", tool=tool, channel=channel)
+    pack = build_base_pack(GuardianStore(home), "example", tool=tool)
     skills = pack.text.split("## Skills\n", 1)[1]
     load_now = skills.splitlines()[1]
     assert re.findall(r"`(legion-[a-z]+)`", load_now) == required

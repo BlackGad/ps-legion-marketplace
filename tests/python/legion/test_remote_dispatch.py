@@ -313,7 +313,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     for root, placement in [(home, {"worker": WORKER}), (worker_home, {"configDir": f"~/.legion/agents/{ACCOUNT}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "claude", **placement}], "channels": []}
+        payload = {"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "claude", **placement}]}
         if root == home:
             payload["workers"] = [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]
         settings.write_text(json.dumps(payload), encoding="utf-8")

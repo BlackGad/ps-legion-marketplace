@@ -307,27 +307,36 @@ def test_start_loads_attention_count(monkeypatch: pytest.MonkeyPatch, app: FastA
         checking.result()
 
 
+@pytest.mark.parametrize("outside", [False, True])
 def test_topic_letter_is_visible_on_pages_and_in_json(
     monkeypatch: pytest.MonkeyPatch,
     app: FastAPI,
     inbox: InboxPage,
     capsys: pytest.CaptureFixture[str],
+    outside: bool,
 ) -> None:
     post: PostServices = app.state.mail
     add_channel(post, "example")
     repo = inbox.client.home / "project"
     repo.mkdir()
-    set_test_topic(post, "example", Topic(id="bug", name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
+    topic = None if outside else "bug"
+    set_test_topic(post, "example", Topic(id=topic, name="Bug reports", purpose="leave", repositories=frozenset({repo}), what_comes_in="Search problems"))
     channel = TestChannel(post, "example")
     channel.establish_topics()
-    message = OutsideMessage(id="reports-1", topic="bug", writer="owner", place="paired", sender="Site forms", written_at=datetime.now(UTC).timestamp())
+    message = OutsideMessage(id="reports-1", topic=topic, writer="owner", place="paired", written_at=datetime.now(UTC).timestamp())
+    if not outside:
+        message = message.model_copy(update={"sender": "Site forms"})
     letter = channel.bring(message, Manifest(text="Search\tresults\u00a0are missing 👩\u200d💻."))
     assert letter.letter_id
 
     with terminal(monkeypatch, "\r" + ESC * 2, rows=28) as screen:
         inbox.show()
     output = screen.getvalue()
-    assert "Site forms · Bug reports" in output
+    if outside:
+        assert "example, outside topics" in output
+        assert "example · example" not in output
+    else:
+        assert "Site forms · Bug reports" in output
     assert "What comes in" in output
     assert "Search problems" in output
     assert "Search results are missing" in output
@@ -336,7 +345,9 @@ def test_topic_letter_is_visible_on_pages_and_in_json(
     monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(app))
     assert run(["--home", str(inbox.client.home), "inbox", "list", "--json"]) == 0
     [row] = json.loads(capsys.readouterr().out)["data"]["letters"]
-    assert (row["source"], row["source_name"], row["topic_name"]) == (None, "Site forms", "Bug reports")
+    assert row["source"] is None
+    assert row["source_name"] == ("example" if outside else "Site forms")
+    assert row["topic_name"] == ("example, outside topics" if outside else "Bug reports")
 
     home = inbox.client.home
     launch = caller(home, mailbox(home, "test-repo"))

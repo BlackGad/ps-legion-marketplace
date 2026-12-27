@@ -1,3 +1,4 @@
+import mimetypes
 import re
 import stat
 from collections.abc import Iterator
@@ -93,6 +94,7 @@ class PostClient:
         params: dict[str, str | int] | None = None,
         json: dict[str, str | float | None] | None = None,
         retry: str = "",
+        timeout: float | None = None,
     ) -> Iterator[httpx.Response]:
         if self.launch is not None and (not self.launch.call_id or not self.launch.conversation_id):
             raise PostError(VERIFIED_GUARDIAN_REQUIRED)
@@ -110,7 +112,15 @@ class PostClient:
         if self.launch is not None and self.launch.call_id is not None:
             headers["Legion-Call-Id"] = self.launch.call_id
         try:
-            with self.http.stream(method, f"http://{state.address}{path}", headers=headers | (extra_headers or {}), content=content, params=params, json=json) as response:
+            with self.http.stream(
+                method,
+                f"http://{state.address}{path}",
+                headers=headers | (extra_headers or {}),
+                content=content,
+                params=params,
+                json=json,
+                timeout=self.http.timeout if timeout is None else timeout,
+            ) as response:
                 yield self.checked_response(response)
         except httpx.ConnectError:
             raise PostError(post_start_hint(self.home), code="unavailable") from None
@@ -131,8 +141,8 @@ class PostClient:
             raise PostError("Use the letter ID from inbox")
         return f"{LETTERS}/{letter_id}"
 
-    def read(self, letter_id: str) -> Letter:
-        with self.request("GET", self.letter_path(letter_id)) as response:
+    def read(self, letter_id: str, *, show_emojis: bool = True) -> Letter:
+        with self.request("GET", self.letter_path(letter_id), params=None if show_emojis else {"emojis": "0"}) as response:
             return Letter.model_validate_json(response.read())
 
     def take(self, letter_id: str) -> Letter:
@@ -248,7 +258,8 @@ def attachment_part(path: Path, part_id: str) -> Part:
             raise OSError
         with path.open("rb") as stream:
             digest = file_digest(stream, "sha256").hexdigest()
-            return Part(part_id=part_id, display_name=path.name, size=stream.tell(), digest=digest)
+            mime = "audio/ogg" if path.suffix.lower() == ".ogg" else mimetypes.guess_type(path.name)[0]
+            return Part(part_id=part_id, display_name=path.name, type=mime or "application/octet-stream", size=stream.tell(), digest=digest)
     except OSError:
         raise PostError(f"Post could not open or read file {int(part_id) + 1}") from None
 

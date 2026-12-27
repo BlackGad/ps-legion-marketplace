@@ -381,7 +381,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     settings = settings_path(home)
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(
-        json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "worker-a", "identity": "a" * 32}]}),
+        json.dumps({"schemaVersion": 1, "agents": accounts, "workers": [{"id": "worker-a", "identity": "a" * 32}]}),
         encoding="utf-8",
     )
     for number in range(51):

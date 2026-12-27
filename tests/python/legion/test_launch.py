@@ -11,7 +11,6 @@ from unittest.mock import Mock
 
 import psutil
 import pytest
-from app_fakes import make_link
 from cli_runner import run
 from foundry_fakes import Bench
 from launch_fakes import ACCOUNT_RUNNER, seed_guardian
@@ -24,7 +23,7 @@ from launcher_fakes import (
     recording_cli,
     shipped_tool,
 )
-from legion.core import _home, _stop_event, _validate
+from legion.core import _home, _stop_event
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent, PersonalisationSettings
@@ -45,7 +44,7 @@ UPDATE_STOP = "legion: stopped for an update; continue from the handoff afterwar
 
 
 def save_agents(home: Path, *agents: Agent) -> None:
-    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [item.model_dump(by_alias=True, exclude_none=True) for item in agents], "channels": []}))
+    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [item.model_dump(by_alias=True, exclude_none=True) for item in agents]}))
 
 
 def guardian_launch(repo: Path, account: str, arguments: list[str], *, tool: str = "claude") -> LaunchPlan:
@@ -71,25 +70,25 @@ def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.Captu
     assert "Your parts: profile.md 49 KiB." in output
 
 
-@pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
+@pytest.mark.parametrize("before_callback", [True, False], ids=["before_callback", "between_before_start_and_popen"])
 @pytest.mark.integration
-def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_receivers: bool) -> None:
+def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.CaptureFixture[str], before_callback: bool) -> None:
     record = tmp_path / "started.json"
     tool = recording_cli(tmp_path / "bin", record)
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", str(tool)))
     launch_id = "a" * 32
-    publish_launch(tmp_path, GuardianLaunch("claude", "claude-a", launch_id, guardian="fixture-guardian", repo=tmp_path, channel=""))
+    publish_launch(tmp_path, GuardianLaunch("claude", "claude-a", launch_id, guardian="fixture-guardian", repo=tmp_path))
     calls: list[bool] = []
 
-    def start_receivers(_environment: dict[str, str]) -> None:
+    def before_start(_environment: dict[str, str]) -> None:
         calls.append(True)
         _stop_event.raise_stop(tmp_path)
 
-    if before_receivers:
+    if before_callback:
         _stop_event.raise_stop(tmp_path)
-    code = run_account("claude-a", [], tmp_path, guardian="fixture-guardian", launch_id=launch_id, before_start=start_receivers)
+    code = run_account("claude-a", [], tmp_path, guardian="fixture-guardian", launch_id=launch_id, before_start=before_start)
     assert code == 0
-    assert calls == ([] if before_receivers else [True])
+    assert calls == ([] if before_callback else [True])
     assert not record.exists()
     captured = capfd.readouterr()
     assert captured.out == ""
@@ -114,7 +113,7 @@ def test_account_command_uses_custom_command(tmp_path: Path) -> None:
     command = account_command(agent("codex-a", tmp_path / "config", command=str(custom)), tmp_path)
     assert command.program == custom
     assert command.words(["--version"]) == [str(custom), "--version"]
-    assert command.set_env == {"CODEX_HOME": str(tmp_path / "config"), "LEGION_HOME": str(tmp_path), "TELEGRAM_STATE_DIR": str(tmp_path / ".legion/channels/telegram/.none")}
+    assert command.set_env == {"CODEX_HOME": str(tmp_path / "config"), "LEGION_HOME": str(tmp_path)}
 
 
 def test_account_command_stock_when_unset(tmp_path: Path, stock: Path) -> None:
@@ -207,96 +206,6 @@ def test_environment_drops_legions_own_virtual_environment_and_keeps_the_callers
     assert "VIRTUAL_ENV" not in environment
     assert environment["CODEX_HOME"] == str(tmp_path / "config")
     assert command.environment({"OWN": "1"}) == {"OWN": "1", **command.set_env}
-
-
-def test_fixture_descriptor_with_unrelated_variable_names_is_stripped_even_when_not_selected(stock: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    skills = tmp_path / "plugin/skills"
-    shutil.copytree(_validate.PLUGIN_ROOT / "skills", skills)
-    shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", skills.parent / "tools.json")
-    fixture = Path(__file__).resolve().parents[2] / "fixtures/channels/legion-fixture-renamed"
-    shutil.copytree(fixture, skills / fixture.name)
-    descriptor = skills / fixture.name / "references/tools/claude.md"
-    text = descriptor.read_text(encoding="utf-8")
-    descriptor.write_text(text.replace('"remove": []', '"remove": ["OTHER_RECEIVER_SECRET"]'), encoding="utf-8")
-    monkeypatch.setattr(_validate, "PLUGIN_ROOT", skills.parent)
-
-    command = account_command(agent("codex-a", tmp_path / "config", command=str(stock)), tmp_path)
-    environment = command.environment({"fixture_CLAUDE_dir": "decoy", "fixture_codex_dir": "decoy", "other_RECEIVER_secret": "decoy", "KEEP": "yes"})
-    assert environment == {
-        "FIXTURE_CODEX_DIR": str(tmp_path / ".legion/channels/fixture-renamed/.none"),
-        "TELEGRAM_STATE_DIR": str(tmp_path / ".legion/channels/telegram/.none"),
-        "CODEX_HOME": str(tmp_path / "config"),
-        "LEGION_HOME": str(tmp_path),
-        "KEEP": "yes",
-    }
-
-
-@pytest.mark.parametrize("member", [False, True])
-@pytest.mark.integration
-def test_every_launch_path_strips_all_descriptor_state_names_case_insensitively(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], member: bool) -> None:
-    fake = tmp_path / "record.py"
-    fake.write_text(
-        "import json, os, sys\nprint(json.dumps([os.environ.get('TELEGRAM_STATE_DIR'), any(key.upper() == 'TELEGRAM_BOT_TOKEN' for key in os.environ), sys.argv[1:]]))",
-        encoding="utf-8",
-    )
-    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=sys.executable))
-    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
-    monkeypatch.setenv("telegram_bot_token", "123:decoy")
-    if member:
-        monkeypatch.setenv("LEGION_ROLE", "member")
-        assert _launch.run_account("codex-a", [str(fake), "--version"], _home.legion_home(tmp_path)) == 0
-    else:
-        assert run(["--home", str(tmp_path), "run", "--account", "codex-a", "--", str(fake), "--version"]) == 0
-    assert json.loads(capfd.readouterr().out) == [str(tmp_path / ".legion/channels/telegram/.none"), False, ["--version"]]
-
-
-def test_contaminated_none_folder_refuses_and_keeps_its_files(stock: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=str(stock)))
-    folder = tmp_path / ".legion/channels/telegram/.none"
-    folder.mkdir(parents=True)
-    decoy = folder / ".env"
-    decoy.write_text("TELEGRAM_BOT_TOKEN=123:decoy", encoding="utf-8")
-    outside = tmp_path / "outside"
-    outside.write_text("keep", encoding="utf-8")
-    assert run(["--home", str(tmp_path), "run", "--account", "codex-a", "--version"]) == 1
-    captured = capsys.readouterr()
-    assert f"{folder} must be empty; move its files out by hand" in captured.err
-    assert captured.out == ""
-    assert decoy.read_text(encoding="utf-8") == "TELEGRAM_BOT_TOKEN=123:decoy"
-    assert outside.read_text(encoding="utf-8") == "keep"
-
-
-@pytest.mark.parametrize("item", ["channel", "token", "none"])
-def test_linked_channel_folder_none_folder_or_token_file_refuses_before_start(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, item: str) -> None:
-    real_which = shutil.which
-    monkeypatch.setattr(shutil, "which", lambda name, **options: None if name == "wt" else real_which(name, **options))
-    fake = fake_cli(tmp_path / "bin", "claude", "CLAUDE_CONFIG_DIR")
-    launch = guardian_launch(tmp_path, "claude-a", ["--version"])
-    binding = {"id": "main", "kind": "telegram", "guardian": launch.guardian, "target": "42"}
-    configured = Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": "~/config", "command": str(fake)})
-    save_settings(tmp_path, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [configured], "channels": [binding]}))
-    parent = tmp_path / ".legion/channels/telegram"
-    parent.mkdir(parents=True)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    token = outside / ".env"
-    token.touch()
-    if item == "token":
-        (parent / "main").mkdir()
-        try:
-            (parent / "main/.env").symlink_to(token)
-        except OSError as error:
-            pytest.skip(f"symlinks unavailable: {error}")
-    else:
-        make_link(parent / ("main" if item == "channel" else ".none"), outside)
-    args = ["--home", str(tmp_path), "--repo", str(tmp_path), "--account", "claude-a"]
-    if item == "none":
-        args += ["--no-channel"]
-    assert run(args) == 1
-    output = capsys.readouterr()
-    assert "link" in output.err
-    assert "arg=--version" not in output.out
-    assert list(outside.iterdir()) == [token]
 
 
 @pytest.mark.usefixtures("stock")
@@ -408,7 +317,7 @@ def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.Captu
 
 @pytest.mark.usefixtures("stock")
 def test_cli_run_refuses_a_remote_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    settings = {"schemaVersion": 1, "agents": [{"id": "codex-remote", "tool": "codex", "worker": "build-box"}], "channels": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}
+    settings = {"schemaVersion": 1, "agents": [{"id": "codex-remote", "tool": "codex", "worker": "build-box"}], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}
     save_settings(tmp_path, PersonalisationSettings.model_validate(settings))
     assert run(["--home", str(tmp_path), "run", "--account", "codex-remote", "--", "x"]) == 1
     assert capsys.readouterr().err.strip() == "Error: account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."
@@ -581,7 +490,7 @@ session = Path({str(tmp_path)!r}) / '.legion/sessions' / receipt.pop('sessionId'
 assert (session / 'conversations' / (receipt.pop('conversationId') + '.json')).is_file()
 assert sys.argv[1] == '--session-id'
 assert receipt.pop('thread') == sys.argv[2]
-assert receipt == {{'tool': 'claude', 'account': 'codex-a', 'launchId': launch_id, 'guardian': 'fixture-guardian', 'repo': receipt['repo'], 'channel': ''}}, receipt
+assert receipt == {{'tool': 'claude', 'account': 'codex-a', 'launchId': launch_id, 'guardian': 'fixture-guardian', 'repo': receipt['repo']}}, receipt
 assert Path(receipt['repo']) == Path.cwd().resolve(), receipt
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
@@ -597,7 +506,7 @@ raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeo
     context_line, result_line = capfd.readouterr().out.splitlines()
     context = json.loads(context_line)["data"]
     assert "Guardian launch: claude/codex-a." in context
-    assert result_line == f"launched codex-a (claude) in {tmp_path}, console only"
+    assert result_line == f"launched codex-a (claude) in {tmp_path}"
 
 
 def test_context_read_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -707,11 +616,11 @@ def test_run_account_result_checks_stop_after_guardian_setup(tmp_path: Path, cap
     python_account(tmp_path)
     launch_id = "a" * 32
 
-    def start_receivers(environment: dict[str, str]) -> None:
+    def before_start(environment: dict[str, str]) -> None:
         assert environment["LEGION_LAUNCH_ID"] == launch_id
         _stop_event.raise_stop(tmp_path)
 
-    result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=start_receivers)
+    result = _launch.run_account_result("codex-a", [], tmp_path, launch_id=launch_id, guardian="fixture-guardian", before_start=before_start)
 
     assert result == _launch.LaunchResult(0, None, UPDATE_STOP)
     captured = capfd.readouterr()

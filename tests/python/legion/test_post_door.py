@@ -88,7 +88,7 @@ def notices() -> list[GuardianLaunch]:
 
 
 @pytest.fixture
-def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, notices: list[GuardianLaunch]) -> Iterator[FastAPI]:
+def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, notices: list[GuardianLaunch], answer_commands: bool) -> Iterator[FastAPI]:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     stores = Stores(tmp_path)
 
@@ -99,8 +99,17 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         return True
 
     post_notices = PostNotices(stores.sessions, wake, lambda _: True)
+
+    def program_ready(channel: str) -> None:
+        if not answer_commands:
+            return
+        for entry in mail.queue.ready(channel):
+            if entry.command is not None:
+                topic_id = f"fixture-{entry.topic}" if entry.command.kind == "topic_add" else None
+                mail.delivery.record(channel, entry.id, Result(status="done", topic_id=topic_id))
+
     with (
-        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
+        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, entries_ready=program_ready) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
     ):
         app.state.mail = mail
@@ -194,10 +203,10 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
             pass
         removed = caller(tmp_path, project, open_chat=True)
         assert upload.letter_id is not None
-        post.index.take(upload.letter_id, removed.guardian, removed.session_id, removed.conversation_id, 1)
+        post.letters.take(Reader("missing", removed.session_id, removed.conversation_id), upload.letter_id)
         sessions.delete(removed.session_id)
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
-        program = post.keys.issue("quill", create=Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
+        program = post.keys.create("Quill", "simple", caps)
         own_program = {"Authorization": f"Bearer {program.value}"}
         view_key = browser_view_key(browser, owner)
         view = {"Authorization": f"Bearer {view_key}"}
@@ -302,7 +311,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
     config = settings_path(tmp_path)
     config.parent.mkdir(parents=True)
     config.write_text(
-        json.dumps({"schemaVersion": 1, "channels": [], "agents": [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in names]}),
+        json.dumps({"schemaVersion": 1, "agents": [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in names]}),
         encoding="utf-8",
     )
     entered, release = Event(), Event()
@@ -379,7 +388,7 @@ def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState
     config = settings_path(tmp_path)
     config.parent.mkdir(parents=True)
     agents = [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in ("codex-a", "codex-b")]
-    config.write_text(json.dumps({"schemaVersion": 1, "channels": [], "agents": agents}), encoding="utf-8")
+    config.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
     entered, release = Event(), Event()
     probes: list[Thread] = []
 
@@ -422,7 +431,7 @@ def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState
         ("Connecting", "Connecting", False),
         ("Installing packages…", "Installing packages…", False),
         ("Waiting for the safe", "Waiting for the safe", True),
-        ("The key was refused. Change the key.", "The key was refused. Change the key.", True),
+        ("The key was refused. Check Options.", "The key was refused. Check Options.", True),
         ("Install the channel skill", "Install the channel skill", True),
         ("Choose a supported mode", "Choose a supported mode", True),
         ("This channel needs a safe. This computer has no safe that Legion can use.", "This channel needs a safe. This computer has no safe that Legion can use.", True),

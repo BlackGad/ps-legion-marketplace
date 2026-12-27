@@ -27,9 +27,8 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID, also after a chat was shortened |
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
 | News from a run | No notice. The Guardian waits in the foreground for a limited time |
-| Owner messages on the old [channels](channels.md) | [Queue and wake](channels.md#queue-and-wake), with Legion's listener. None with a Foundry account |
 
-The start script puts `resume <id>` first when continuing a chat, then the owner's arguments and channel arguments. The channel separator, if supplied, goes immediately before the prompt.
+The start script puts `resume <id>` first when continuing a chat, then the owner's arguments and the prompt.
 
 **The owner approves the hooks once** with `/hooks` in each account, and again when Codex asks after an update. Without this Legion does not learn the ID of a new chat, so that chat cannot be continued or woken. When the hook has not reported, Legion asks the Guardian to tell the owner.
 

@@ -9,13 +9,7 @@ from uuid import uuid4
 def main() -> int:
     launch = os.environ.get("LEGION_LAUNCH_ID", "")
     profile = Path(os.environ.get("CLAUDE_CONFIG_DIR", ""))
-    if (
-        not re.fullmatch(r"[0-9a-f]{32}", launch)
-        or os.environ.get("LEGION_ROLE", "").lower() == "member"
-        or os.environ.get("LEGION_TASK")
-        or os.environ.get("LEGION_PAIRING")
-        or not profile.is_absolute()
-    ):
+    if not re.fullmatch(r"[0-9a-f]{32}", launch) or os.environ.get("LEGION_ROLE", "").lower() == "member" or os.environ.get("LEGION_TASK") or not profile.is_absolute():
         return 0
 
     path = profile / f".legion-wake-{launch}"

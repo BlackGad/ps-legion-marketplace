@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._home import resolve_directory
+from legion.services.post._emoji_notice import EmojiNotice
 from legion.services.post._envelope import Envelope, Letter, MailView
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, envelope
+from legion.services.post._mail_index import MailIndex, envelope, previous_version
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
@@ -117,9 +118,43 @@ class Letters:
             raise missing_letter()
         return row
 
-    def fetch(self, reader: Reader, letter_id: str) -> Letter:
-        row = self._addressed(reader, letter_id, self._index.finished_cutoff())
-        return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
+    def fetch(self, reader: Reader, letter_id: str, *, show_emojis: bool = True) -> Letter:
+        cutoff = self._index.finished_cutoff()
+        row = self._addressed(reader, letter_id, cutoff)
+        return self._letter(reader, row, self._files.manifest(letter_id, row["manifest_digest"]), cutoff, show_emojis=show_emojis)
+
+    def _letter(self, reader: Reader, row: sqlite3.Row, manifest: Manifest, cutoff: float, *, show_emojis: bool = True) -> Letter:
+        item = envelope(row)
+        text = None
+        if item.edits is not None:
+            with suppress(PostError):
+                with self._index.connection() as db:
+                    previous = previous_version(db, row["source_channel"], row["source_topic"], row["source_epoch"], item.edits, cutoff, before=item.sequence)
+                if previous is not None and previous["destination_key"] == row["destination_key"]:
+                    text = self._files.manifest(previous["letter_id"], previous["manifest_digest"]).text
+        return Letter(envelope=item, manifest=manifest, previous_text=text, owner_emojis=self._owner_emojis(reader, item) if show_emojis else [])
+
+    def _owner_emojis(self, reader: Reader, item: Envelope) -> list[EmojiNotice]:
+        if item.source_channel is None:
+            return []
+        with self._index.transaction() as db:
+            target = self._reactions.topics.topic(db, item.source_channel, item.source_topic)
+            if target is None or target.resting:
+                return []
+            rows = db.execute(
+                """SELECT entries.id, entries.emoji, entries.pack, outgoing_packs.digest FROM entries
+                   JOIN outgoing_packs ON outgoing_packs.id = entries.pack
+                   WHERE channel = ? AND topic = ? AND guardian = ? AND emoji IS NOT NULL AND kind IN ('message', 'reply')
+                   ORDER BY entries.rowid""",
+                [item.source_channel, item.source_topic or "", reader.guardian],
+            ).fetchall()
+            notices = []
+            for row in rows:
+                with suppress(PostError):
+                    preview = self._files.manifest(row["pack"], row["digest"]).first_line
+                    notices.append(EmojiNotice(emoji=row["emoji"], message=preview))
+            db.executemany("UPDATE entries SET emoji = NULL WHERE id = ?", ([row["id"]] for row in rows))
+            return notices
 
     def attachment(self, reader: Reader, letter_id: str, part_id: str) -> Attachment:
         row = self._addressed(reader, letter_id, self._index.finished_cutoff())
@@ -130,12 +165,19 @@ class Letters:
         cutoff = self._index.finished_cutoff()
         row = self._addressed(reader, letter_id, cutoff)
         manifest = self._files.manifest(letter_id, row["manifest_digest"])
-        saved = self._index.take(letter_id, reader.guardian, reader.session, reader.conversation, self._clock())
+        channel = row["source_channel"]
+        addresses = self._reactions.topics.addresses(channel) if channel is not None else None
+        at = self._clock()
+        with self._index.transaction() as db:
+            saved = self._index.take(db, letter_id, reader, at)
+            sign = saved is not None and addresses is not None and self._reactions.acknowledge(db, reader.guardian, saved, addresses, at)
+        if sign and channel is not None:
+            self._reactions.entries.signal(channel)
         if saved is None:
             saved = self._addressed(reader, letter_id, cutoff)
             if saved["state"] != "taken" or saved["taken_session"] != reader.session:
                 raise _conflict(saved)
-        return Letter(envelope=envelope(saved), manifest=manifest)
+        return self._letter(reader, saved, manifest, cutoff)
 
     def put_back(self, reader: Reader, letter_id: str, taken_at: float) -> Envelope:
         cutoff = self._index.finished_cutoff()

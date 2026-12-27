@@ -19,7 +19,6 @@ def open_chat_launch(session: Session, conversation: Conversation) -> GuardianLa
         launch_id=conversation.open_launch_id,
         guardian=session.guardian,
         repo=resolve_directory(conversation.folder),
-        channel="",
         session_id=session.id,
         open_chat=True,
         conversation_id=conversation.id,

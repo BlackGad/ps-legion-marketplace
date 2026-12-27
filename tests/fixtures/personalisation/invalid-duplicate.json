@@ -12,6 +12,5 @@
       "tool": "codex",
       "configDir": "~/.legion/agents/codex-a"
     }
-  ],
-  "channels": []
+  ]
 }

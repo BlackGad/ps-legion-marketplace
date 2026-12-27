@@ -35,6 +35,7 @@ class Cell:
     group_message: bool = False
     parts: list["Cell"] = field(default_factory=list)
     below: list["Cell"] = field(default_factory=list)
+    wrap_below: bool = False
     mark: Mark | None = None
     repeat: int = 1
     tool_color: str | None = None

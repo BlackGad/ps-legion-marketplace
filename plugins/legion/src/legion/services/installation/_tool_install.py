@@ -55,7 +55,7 @@ class ToolInstallError(Exception):
 
 
 def load_tools() -> list[ToolDescriptor]:
-    return load_descriptors(ToolDescriptor, "tool.json")
+    return load_descriptors()
 
 
 # Tool descriptors plus the helpers that have no tool skill.

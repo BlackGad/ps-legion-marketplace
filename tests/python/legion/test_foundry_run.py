@@ -292,7 +292,7 @@ def test_a_tool_killed_by_a_signal_is_reported_as_a_shell_would(tmp_path: Path, 
     account = agent("codex-a", tmp_path / "config", command=sys.executable)
     settings = settings_path(tmp_path)
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account.model_dump(by_alias=True, exclude_none=True)], "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account.model_dump(by_alias=True, exclude_none=True)]}), encoding="utf-8")
     monkeypatch.setattr(_launch, "sys", SimpleNamespace(platform="linux", stdout=sys.stdout, stderr=sys.stderr))
     monkeypatch.setattr(_launch.subprocess, "Popen", lambda *_args, **_kwargs: SimpleNamespace(pid=2**30, wait=lambda: -signal.SIGINT, stdout=None, stderr=None))
     assert _launch.run_account("codex-a", [], tmp_path) == 130

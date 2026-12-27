@@ -54,7 +54,7 @@ class StatusPage:
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
         if issue.code == IssueCode.CHANNEL_CONNECTION:
-            open_channels(self.report.stores, self.report.command, self.color, channel_id=issue.item)
+            open_channels(self.report.stores, self.color, channel_id=issue.item)
             return identity
         if issue.fix is None or issue.fix.command is None:
             details: Future[View] = Future()

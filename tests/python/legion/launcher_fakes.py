@@ -27,7 +27,7 @@ PY_CLI = 'import os, sys\nprint("var=" + os.environ["{variable}"])\nfor argument
 
 
 def tool(tool_id: str) -> ToolDescriptor:
-    return next(descriptor for descriptor in load_descriptors(ToolDescriptor, "tool.json") if descriptor.id == tool_id)
+    return next(descriptor for descriptor in load_descriptors() if descriptor.id == tool_id)
 
 
 def agent(account: str, folder: Path, tool_id: str = "codex", command: str | None = None) -> Agent:
@@ -62,10 +62,9 @@ def recording_cli(folder: Path, log: Path) -> Path:
     script.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
-        "names = ('TELEGRAM_STATE_DIR', 'LEGION_LAUNCH_ID', 'LEGION_HOME', 'LEGION_PAIRING', "
-        "'LEGION_PAIRING_KIND', 'CLAUDE_CONFIG_DIR', 'FIXTURE_CLAUDE_DIR', 'FIXTURE_CODEX_DIR')\n"
+        "names = ('LEGION_LAUNCH_ID', 'LEGION_HOME', "
+        "'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME')\n"
         "environment = {key: os.environ[key] for key in names if key in os.environ}\n"
-        "environment['TELEGRAM_BOT_TOKEN'] = 'TELEGRAM_BOT_TOKEN' in os.environ\n"
         "receipt = Path(environment['LEGION_HOME']) / '.legion/run' / (environment['LEGION_LAUNCH_ID'] + '.launch')\n"
         f"Path({str(log)!r}).write_text(json.dumps(dict(argv=sys.argv[1:], cwd=str(Path.cwd()), environment=environment, receipt=json.loads(receipt.read_text()))), encoding='utf-8')\n",
         encoding="utf-8",

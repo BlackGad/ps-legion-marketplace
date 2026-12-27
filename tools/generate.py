@@ -19,7 +19,8 @@ from legion.core._settings_models import (
     ToolDescriptor,
     ToolsCatalog,
 )
-from legion.core._validate import read_channel, read_text
+from legion.core._validate import read_text
+from legion.services.post.channels import Kind, channel_fields
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1] / "plugins" / "legion"
 MAINTENANCE_TOOLS = {
@@ -42,20 +43,6 @@ def _check_skill(path: Path, kind: str, skill_id: str) -> None:
         raise ValueError(f"{kind} id '{skill_id}' does not match its skill directory: {path}")
     if not (path.parent / "SKILL.md").is_file():
         raise ValueError(f"{kind} '{skill_id}' requires SKILL.md: {path}")
-
-
-def _check_channels(skills: Path, tool_ids: set[str]) -> None:
-    for path in _descriptor_paths(skills, "channel.json"):
-        try:
-            channel = read_channel(path)
-            if channel is None:
-                continue
-        except ValueError as error:
-            raise ValueError(f"invalid channel descriptor '{path}': {error}") from error
-        _check_skill(path, "channel", channel.id)
-        for tool_id in channel.tools:
-            if tool_id not in tool_ids:
-                raise ValueError(f"unknown channel tool '{tool_id}': {path}")
 
 
 def _check_helpers(path: Path, tools: dict[str, ToolDescriptor]) -> None:
@@ -113,7 +100,6 @@ def render_tools_index(skills: Path) -> str:
                 skill_error = error
     if skill_error is not None:
         raise skill_error
-    _check_channels(skills, set(tools))
     _check_helpers(skills.parent / "helpers.json", tools)
 
     data = {"schemaVersion": 1, "wiki": WIKI, "tools": [entries[tool_id] for tool_id in sorted(entries)]}
@@ -149,7 +135,7 @@ def _native_outputs(plugin: Path, catalog: bytes) -> dict[Path, bytes | None]:
     return copies
 
 
-def _role_schemas(skills: Path) -> dict[Path, bytes]:
+def _options_schemas(skills: Path) -> dict[Path, bytes]:
     outputs: dict[Path, bytes] = {}
     for descriptor in _descriptor_paths(skills, "tool.json"):
         tool = ToolDescriptor.model_validate_json(read_text(descriptor))
@@ -159,22 +145,37 @@ def _role_schemas(skills: Path) -> dict[Path, bytes]:
                 continue
             script = skill_file(folder, role.script)
             output = folder / role.options
-            if output in outputs or output == descriptor or not owner_path_safe(output, skills.parent) or (output.exists() and not output.is_file()):
-                raise ValueError(f"invalid options schema path: {output}")
-            options = runpy.run_path(str(script)).get(model)
-            if not isinstance(options, type) or not issubclass(options, BaseModel):
-                raise TypeError(f"{script} needs the model {model}")
-            schema = options.model_json_schema()
+            schema = _options_schema(skills, outputs, descriptor, script, output, model)
             for name, field in schema["properties"].items():
                 default = field.get("default")
                 if not ((field.get("type") == "boolean" and isinstance(default, bool)) or (field.get("type") == "string" and isinstance(default, str) and default in field.get("enum", []))):
                     raise ValueError(f"{script}: option {name!r} needs a default and must be a switch or an inline list of string choices")
-            outputs[output] = (json.dumps(schema, ensure_ascii=False, indent=2) + "\n").encode()
+    for descriptor in _descriptor_paths(skills, "channel.json"):
+        kind = Kind.model_validate_json(read_text(descriptor))
+        _check_skill(descriptor, "channel", kind.id)
+        program = skill_file(descriptor.parent / kind.program, "__main__.py").parent
+        output = program / kind.options
+        if output.parent != program:
+            raise ValueError(f"The channel options schema belongs beside options.py: {output}")
+        script = skill_file(program, "options.py")
+        schema = _options_schema(skills, outputs, descriptor, script, output, "ChannelOptions")
+        channel_fields(schema, output)
     return outputs
 
 
+def _options_schema(skills: Path, outputs: dict[Path, bytes], descriptor: Path, script: Path, output: Path, model: str) -> dict:
+    if output in outputs or output == descriptor or not owner_path_safe(output, skills.parent) or (output.exists() and not output.is_file()):
+        raise ValueError(f"invalid options schema path: {output}")
+    options = runpy.run_path(str(script)).get(model)
+    if not isinstance(options, type) or not issubclass(options, BaseModel):
+        raise TypeError(f"{script} needs the model {model}")
+    schema = options.model_json_schema()
+    outputs[output] = (json.dumps(schema, ensure_ascii=False, indent=2) + "\n").encode()
+    return schema
+
+
 @click.command()
-@click.option("--check", is_flag=True, help="Check the tools indexes, native hooks, role options schemas and bootstrap copies without writing files.")
+@click.option("--check", is_flag=True, help="Check the tools indexes, native hooks, options schemas and bootstrap copies without writing files.")
 def main(check: bool) -> None:
     try:
         content = render_tools_index(PLUGIN_ROOT / "skills").encode("utf-8")
@@ -190,7 +191,7 @@ def main(check: bool) -> None:
             if not copy.is_file() or copy.read_text(encoding="utf-8") != script:
                 outputs.append((copy, script.encode(), f"bootstrap copy {name}"))
         outputs.extend(((scripts, script_index, "repository tools index"), (index, content, "tools index")))
-        outputs.extend((path, data, f"{path.name} for {path.parent.name}") for path, data in _role_schemas(PLUGIN_ROOT / "skills").items())
+        outputs.extend((path, data, f"{path.name} for {path.parent.name}") for path, data in _options_schemas(PLUGIN_ROOT / "skills").items())
         if not check:
             _schemas.main(PLUGIN_ROOT / "schemas")
         for path, data, label in outputs:

@@ -25,7 +25,6 @@ from legion.services.post.letters import (
 )
 from post_fixtures import (
     open_test_post,
-    replace_test_pairing,
     set_test_topic,
     skill_source,
 )
@@ -136,6 +135,44 @@ def test_the_session_that_holds_an_open_order_is_allowed(post: PostServices, clo
     assert not orders.allowed(order, reader=_OTHER)
 
 
+@pytest.mark.parametrize("text", ["Do not merge", "ℹ️", "①", "/status"])
+def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, clock: Clock, text: str) -> None:
+    orders = Orders(post, clock)
+    config = post.channels.configuration(orders.id)
+    post.channels.update_capabilities(config.id, config.capabilities.model_copy(update={"incoming": frozenset({"text", "menu"})}))
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    edit = orders.message(edits=original.id)
+    receipt = orders.channel.bring(edit, Manifest(text=text))
+
+    assert orders.level(letter) == "information"
+    result = post.orders.check(_RIVER, letter, None)
+    assert not result.allowed
+    assert "a newer version" in (result.answer or "")
+    if text == "/status":
+        assert receipt.action == "status"
+    else:
+        assert receipt.letter_id is not None
+        assert orders.level(receipt.letter_id) == ("order" if text == "Do not merge" else "information")
+
+
+def test_an_unchanged_edit_does_not_need_room_in_the_inbox(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.waiting_per_topic = 1
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Merge it"))
+
+    assert receipt.status == "dropped"
+    assert orders.level(letter) == "order"
+
+
 def test_a_topic_of_one_repository_covers_only_that_one(post: PostServices, clock: Clock, tmp_path: Path) -> None:
     shop, blog = folder(tmp_path, "shop"), folder(tmp_path, "blog")
     orders = Orders(post, clock, repositories=frozenset({shop}))
@@ -181,14 +218,23 @@ def test_a_worktree_and_another_spelling_are_the_same_repository(tmp_path: Path,
 
 
 @pytest.mark.parametrize(
-    "fields",
-    [{"sender": "Another person"}, {"sender": ""}, {"forwarded": True}],
-    ids=["named sender", "blank name", "forwarded"],
+    ("text", "fields"),
+    [
+        ("Merge it", {"sender": "Another person"}),
+        ("Merge it", {"sender": ""}),
+        ("Merge it", {"forwarded": True}),
+        ("Sticker: 😉", {"informational": True}),
+        ("👍 1️⃣", {}),
+    ],
+    ids=["named sender", "blank name", "forwarded", "sticker", "emojis"],
 )
-def test_only_the_owners_own_word_is_an_order(post: PostServices, clock: Clock, fields: dict[str, Any]) -> None:
+def test_only_the_owners_own_word_is_an_order(post: PostServices, clock: Clock, text: str, fields: dict[str, Any]) -> None:
     orders = Orders(post, clock)
     orders.allow()
-    assert orders.level(orders.write(**fields)) == "information"
+    letter = orders.write(text, **fields)
+    assert orders.level(letter) == "information"
+    post.letters.take(_RIVER, letter)
+    assert not orders.allowed(letter)
 
 
 def test_an_order_is_written_a_minute_after_the_right_and_at_most_three_days_ago(post: PostServices, clock: Clock) -> None:
@@ -201,6 +247,8 @@ def test_an_order_is_written_a_minute_after_the_right_and_at_most_three_days_ago
     clock.now += 10 * _DAY
     assert orders.level(orders.write(age=3 * _DAY - 61)) == "order"
     assert orders.level(orders.write(age=3 * _DAY - 60)) == "owner_word"
+    assert orders.level(orders.write("Merge the edit", edits="m1")) == "order"
+    assert orders.level(orders.write("Merge the old edit", age=3 * _DAY, edits="m1")) == "owner_word"
 
 
 def test_the_owners_word_without_a_right_says_to_write_it_again_when_orders_is_on(post: PostServices, clock: Clock) -> None:
@@ -325,7 +373,7 @@ def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: PostServices, cl
     assert orders.level(orders.write("/merge", menu="merge")) == "order"
 
 
-Act = Callable[[Orders, Path], None]
+Act = Callable[[Orders, Path], object]
 
 
 def _topic(change: TopicChange) -> Act:
@@ -334,11 +382,6 @@ def _topic(change: TopicChange) -> Act:
 
 def _another_repository(orders: Orders, home: Path) -> None:
     _topic(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(orders, home)
-
-
-def _pair_again(orders: Orders, _: Path) -> None:
-    config = orders.post.channels.configuration(orders.id)
-    replace_test_pairing(orders.post, config.model_copy(update={"writer": "another"}))
 
 
 def _remove_channel(orders: Orders, _: Path) -> None:
@@ -355,7 +398,6 @@ ENDS: dict[str, Act] = {
     "guardian": _topic(TopicChange(guardians=Pick(action="only", value="stone"))),
     "repository": _another_repository,
     "purpose": _topic(TopicChange(purpose="follow")),
-    "pairing": _pair_again,
     "capability": lambda orders, _: _switch_text_back(orders, False),
     "topic removed": lambda orders, _: orders.post.topics.remove_topic(orders.id, "talk"),
     "channel removed": _remove_channel,
@@ -443,7 +485,7 @@ def test_a_letter_given_to_a_guardian_is_no_longer_an_order(post: PostServices, 
     assert not orders.allowed(order)
 
 
-Change = Callable[[PostServices, Path], None]
+Change = Callable[[PostServices, Path], object]
 
 
 def _outside(change: TopicChange) -> Change:
@@ -456,7 +498,6 @@ def _channel(change: ChannelChange) -> Change:
 
 SHOWN: dict[str, Change] = {
     "mode": _channel(ChannelChange(mode="simple", ends=frozenset({"talk"}))),
-    "pairing": lambda post, _: replace_test_pairing(post, post.channels.configuration("example").model_copy(update={"writer": "another"})),
     "capability": _channel(ChannelChange(capability=CapabilitySwitch(group="incoming", value="files", on=False))),
     "guardian": _outside(TopicChange(guardians=Pick(action="only", value="stone"))),
     "repository": lambda post, home: _outside(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(post, home),
@@ -488,7 +529,7 @@ def test_a_change_of_mode_ends_the_right_outside_the_topics(post: PostServices, 
     message = orders.message().model_copy(update={"topic": None})
     order = orders.bring(message)
     assert orders.level(order) == "order"
-    post.channels.change_channel("example", ChannelChange(mode=mode, ends=frozenset({"talk"})))
+    post.channels.change_channel("example", ChannelChange(mode=mode, ends=frozenset({None})))
     assert orders.level(order) == "information"
     assert not any(topic.orders for topic in post.topics.topic_statuses("example"))
 

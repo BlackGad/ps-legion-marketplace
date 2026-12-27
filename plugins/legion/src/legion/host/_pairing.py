@@ -8,7 +8,8 @@ from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import (
     LOCKED,
     Binding,
-    Channel,
+    ChannelSave,
+    ChannelSetup,
     Kind,
     PairPage,
     PairRequest,
@@ -44,19 +45,19 @@ class Pairing:
         library: SkillLibrary,
         safe: Safe,
         environment: SkillEnvironment,
-        failed: Callable[[str], None],
-        secrets: dict[str, str] | None = None,
+        options: dict[str, str],
+        secrets: dict[str, str],
     ) -> None:
         self.kind = kind
-        self.request = request.model_copy(update={"answer": None})
+        self.request = request
         self.page = PairPage(session=uuid4().hex)
         self.clock = clock
         self.expires = clock() + 600  # A code starts them again. A closed window ends here.
-        self.pending: asyncio.Future[str] | None = None
         self.approval: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        self.secrets = secrets if secrets is not None else {}
-        self.channel: Channel | None = None
-        self.task: asyncio.Task[bool | None] = asyncio.create_task(self.run(library, safe, environment, failed))
+        self.options = options
+        self.secrets = secrets
+        self.channel: ChannelSetup | None = None
+        self.task: asyncio.Task[ChannelSave] | asyncio.Task[None] = asyncio.create_task(self.run(library, safe, environment))
 
     def approve(self) -> None:
         if self.page.step != "packages" or self.approval.done():
@@ -64,28 +65,6 @@ class Pairing:
         self.expires = self.clock() + 600
         self.page = PairPage(session=self.page.session, text="Installing packages…")
         self.approval.set_result(None)
-
-    async def ask(self, label: str, help_text: str, *, secret_name: str | None = None) -> str:
-        if secret_name is not None:
-            if not secret_name.strip():
-                raise ValueError
-            if secret_name in self.secrets:
-                return self.secrets[secret_name]
-        self.pending = asyncio.get_running_loop().create_future()
-        self.page = self.page.model_copy(update={"step": "ask", "label": plain(label, self.secrets.values()), "text": plain(help_text, self.secrets.values()), "secret": secret_name is not None})
-        try:
-            value = await self.pending
-            if secret_name is not None:
-                self.secrets[secret_name] = value
-            return value
-        finally:
-            self.pending = None
-
-    def answer(self, value: str) -> None:
-        if self.pending is None or self.pending.done() or self.page.step != "ask" or not value:
-            raise PostError("This question has ended")
-        self.pending.set_result(value)
-        self.page = self.page.model_copy(update={"step": "wait", "label": "", "text": "Checking…", "secret": False})
 
     def show(self, text: str) -> None:
         self.page = self.page.model_copy(update={"shown": plain(text, self.secrets.values())})
@@ -102,10 +81,6 @@ class Pairing:
     async def step(self, name: str, data: object, paths: object) -> object:
         if not isinstance(data, dict):
             raise TypeError
-        if name == "ask":
-            if self.pending is not None:
-                raise ValueError
-            return await self.ask(**data)
         if name == "code":
             return self.code(**data)
         if name == "show":
@@ -116,20 +91,17 @@ class Pairing:
             raise ValueError
         return None
 
-    async def run(self, library: SkillLibrary, safe: Safe, environment: SkillEnvironment, failed: Callable[[str], None]) -> None:
+    async def run(self, library: SkillLibrary, safe: Safe, environment: SkillEnvironment) -> None:
         try:
             python = environment.installed(self.kind.id, self.kind.dependencies)
             if python is None:
-                if self.request.replace:
-                    self.wait("Installing packages…")
-                else:
-                    self.page = PairPage(session=self.page.session, step="packages", packages=self.kind.dependencies)
-                    await self.approval
+                self.page = PairPage(session=self.page.session, step="packages", packages=self.kind.dependencies)
+                await self.approval
                 python = await environment.python(self.kind.id, self.kind.dependencies)
                 self.expires = self.clock() + 600
                 self.wait("Connecting…")
-            # Find out whether the safe is usable before asking for a key.
-            while True:
+            # Check the safe before opening the provider when there are hidden fields.
+            while self.secrets:
                 try:
                     await asyncio.to_thread(safe.read, self.page.session)
                     break
@@ -138,7 +110,7 @@ class Pairing:
                     await asyncio.sleep(2)
             pipe = await ChannelPipe.start(library.program(self.kind), self.step, python=python)
             try:
-                proof = Proof.model_validate(await pipe.call("pair"))
+                proof = Proof.model_validate(await pipe.call("pair", {"options": self.options, "secrets": self.secrets}))
             finally:
                 await pipe.close()
             if self.clock() >= self.expires or not self.page.code or proof.code.replace(" ", "") != self.page.code.replace(" ", ""):
@@ -146,23 +118,31 @@ class Pairing:
                 return
             secrets_used = self.secrets.values()
             fields = [proof.account, proof.writer, proof.place]
-            if not self.secrets or any(not value.strip() or len(value) > 256 or one_line(value) != value or any(secret in value for secret in secrets_used) for value in fields):
+            if any(not value.strip() or len(value) > 256 or one_line(value) != value or any(secret in value for secret in secrets_used) for value in fields):
                 raise ValueError
-            binding = Binding(kind=self.kind.id, title=self.kind.name, account=proof.account, address=short_name(plain(proof.address, secrets_used)), reference=uuid4().hex, revision=uuid4().hex)
-            self.channel = Channel(
-                id=self.request.id,
-                name=self.request.name or self.request.id,
+            binding = Binding(
+                kind=self.kind.id,
+                title=self.kind.name,
+                account=proof.account,
+                address=short_name(plain(proof.address, secrets_used)),
+                reference=uuid4().hex if self.secrets else None,
+                revision=uuid4().hex,
+                hidden_fields=frozenset(self.secrets),
+            )
+            assert self.request.name is not None
+            self.channel = ChannelSetup(
+                name=self.request.name,
+                options=self.options,
                 binding=binding,
                 writer=proof.writer,
                 place=proof.place,
                 capabilities=self.kind.capabilities,
                 mode="simple" if "simple" in self.kind.capabilities.modes else "topics",
             )
-            self.page = PairPage(session=self.page.session, step="confirm", address=binding.address, person=f"{short_name(plain(proof.person, secrets_used))} ({proof.writer})", place=proof.place)
+            person = short_name(plain(proof.person, secrets_used))
+            self.page = PairPage(session=self.page.session, step="confirm", address=binding.address, person=f"{person} ({proof.writer})", place=proof.place)
         except Exception as error:
-            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.secrets.values(), pairing=not self.request.replace))
+            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.secrets.values(), pairing=True))
         finally:
             if self.channel is None:
                 self.secrets.clear()
-            if self.page.step == "error":
-                failed(self.page.session)

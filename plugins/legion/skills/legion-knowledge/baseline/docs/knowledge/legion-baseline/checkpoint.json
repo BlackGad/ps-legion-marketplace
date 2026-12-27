@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:0a078e69af59dd94ccb7bf37b17c50f4400ed07cba3de7791cc5fe075978a64a",
+  "checkpoint_id": "sha256:1d4b3eaae0e37358db050087c9c50cfff43b05b6178766f2b1dc99801511270c",
   "coverage": {
-    "knowledge_word_count": 10766,
+    "knowledge_word_count": 10735,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.886,
+    "retention_ratio": 0.8859,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -98,7 +98,7 @@
         ]
       }
     ],
-    "source_word_count": 12151
+    "source_word_count": 12118
   },
   "created_at": "2026-11-29T18:07:00Z",
   "exclusions": [
@@ -112,7 +112,7 @@
     },
     {
       "path": "project-knowledge.md",
-      "sha256": "92eebc11ae7e0ac85231fe82d1e9e1fb8b13608b18fa1d753067a3e248642f31"
+      "sha256": "e3063ccad155f5cad57069e136b8d4dc57bbc3ae22d269cc0184783b18e04c9a"
     },
     {
       "path": "sources.md",
@@ -185,9 +185,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-format-replies.md",
       "reason": "Covers the format used for channel messages.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "50d6e21d0b4b88df971d37e07c8821ae50fb743359352fa74b85f6c2bb09b6a2",
+      "sha256": "8a7451c4b8e99204ea3835f7d7dfb762b4ad5a44df9d19e3999fd03455c27c38",
       "wiki": "legion-baseline",
-      "words": 83
+      "words": 80
     },
     {
       "access": "public",
@@ -207,9 +207,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md",
       "reason": "Covers responsive waits and owner questions.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "6a9620a3f943450cd62d1f06cd73e7775f69bcd56bd8b2604fec55e1645de536",
+      "sha256": "457bfb92c543643ccc329bc5b5e1d34f7f946db2505855c3eed8acee9a014c6f",
       "wiki": "legion-baseline",
-      "words": 117
+      "words": 87
     },
     {
       "access": "public",

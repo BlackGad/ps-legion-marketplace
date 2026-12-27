@@ -63,7 +63,11 @@ class TopicPost:
     def current(self, reader: Reader, repository: Path | None, counts: ReceiptCounts, topics: list[SavedTopic], *, failures: list[FailedMessage] | None = None) -> Filters:
         return Filters(
             version=fingerprint(reader.guardian, os.path.normcase(str(repository)) if repository is not None else None, *(item.revision for item in topics)),
-            texts=[FilterText(id=item.text_id, text=item.topic.what_to_send) for item in topics if item.text_id is not None and item.topic.what_to_send is not None],
+            texts=[
+                FilterText(id=item.text_id, text=item.topic.what_to_send, channel_kind=item.channel.binding.kind if item.channel.binding else None)
+                for item in topics
+                if item.text_id is not None and item.topic.what_to_send is not None
+            ],
             failures=failures,
             **counts,
         )
@@ -96,6 +100,8 @@ class TopicPost:
             topics = self.topics.refresh(db, addresses)
             counts = self.history.counts(db, reader.guardian)
             route = None
+            original = None
+            resting = []
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
                 current = self.current(reader, repository, counts, reachable)
@@ -103,6 +109,15 @@ class TopicPost:
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
                     return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
+                resting = [
+                    SkippedTopic(**item.ref.model_dump(), reason="This topic rests in simple mode.")
+                    for item in topics
+                    if item.resting
+                    and item.topic.purpose in {"talk", "follow"}
+                    and (item.text_id is None or item.text_id in message.text_ids)
+                    and item.topic.allows(reader.guardian, repository)
+                    and item.usable(addresses, reader.guardian, repository)
+                ]
             else:
                 original = held_letter(db, reader, message.reply_to)
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
@@ -113,7 +128,7 @@ class TopicPost:
                 targets = [route]
             skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
             targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
-            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)
+            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=[*skipped, *resting], **counts)
             if not targets and skipped:
                 return receipt
             at = self.clock()
@@ -136,6 +151,7 @@ class TopicPost:
                             purpose=None if is_reply else item.topic.purpose,
                             text_id=None if is_reply else item.text_id,
                             message_id=message.id,
+                            provider_id=(original["reply_to"] or original["message_id"]) if original is not None else None,
                             epoch=item.epoch,
                             needs_text=bool(manifest.text),
                             needs_files=bool(manifest.parts),

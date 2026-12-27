@@ -34,7 +34,7 @@ The first three share one view. An interactive page adds a pointer, keys and act
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
-**Built** in colour and plain text for status, limits, account, channel, Guardian and session lists, and the goals and backlog reads. The [dashboard](dashboard.md) has colour, plain text, JSON and HTML. JSON uses the reports and rows directly.
+**Built** in colour and plain text for status, limits, account, Guardian and session lists, and the goals and backlog reads. The [dashboard](dashboard.md) has colour, plain text, JSON and HTML. JSON uses the reports and rows directly.
 
 ## How a view becomes output
 
@@ -53,6 +53,8 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
+**Built.** Channels, one channel and one topic read their data again every two seconds and keep the pointer on its row. When a reading fails, the last view stays with `Read failed.` until the next success.
+
 **Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine.
 
 ## The pieces
@@ -70,7 +72,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
 
-An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
+An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. Pages show a blank line below headings followed by rows. The engine also leaves a blank line before facts that follow another piece and between consecutive problems.
 
 ## Text with and without colour
 
@@ -80,7 +82,7 @@ Colour is on only when all of these are true:
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-**Built** for status, limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Each tool supplies its account colour. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
+**Built** for status, limits, the account, Guardian and session lists, and the goals and backlog reads. Each tool supplies its account colour. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
 
 There is no way to force colour into a file.
 
@@ -124,7 +126,7 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 **Built** in all three forms. Each subscription gets one set of quota values. In the table, shared accounts begin on the reset row. In the stacked form, they follow the quotas. A subscription or standalone account without a reading shows only `unknown` in the quota fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
 
-**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status displays the default Legion folder as `~/.legion` and shows the path for an alternate home. JSON keeps the original path.
+**Built** for status, detailed limits, the account, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status displays the default Legion folder as `~/.legion` and shows the path for an alternate home. JSON keeps the original path.
 
 The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
 
@@ -148,7 +150,6 @@ Each interactive page that shows something has a command with the same view:
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
 | Status | `legion status` | **Built**, with Legion, accounts, channels, the container engine, workers and typed issues in `--json` |
-| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md) and for Post channels with their topics |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
@@ -202,7 +203,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Left and Right also move along the Goal timeline. Enter opens an entry or its details. Esc closes details, returns to All work or goes back |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
-| One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
+| One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, its state, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, edit a skill channel's [Options](post.md#changing-a-skill-channels-options), change the key of an own program, delete it |
 | One menu item | **Built.** Its command, description, action and, for Message, the prepared text | Enter changes one of them. The text opens on [the text page](#the-text-page). [The page](visual-identity.md#connecting-a-channel) |
 | One topic | **Built.** Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the [time they are kept](post.md#looking-back), filtered by days, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |
@@ -242,7 +243,7 @@ Pages follow the same rules everywhere:
 - What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
 - An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians, duties, channels and orders. The box names what will be deleted and asks for `yes`. Guardian deletion includes any channel links. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
+- Every deletion, a new key and the right to give orders ask in one [danger box](visual-identity.md#the-danger-box). A request to give orders names the full Guardian, repository and topic. **Built** for sessions, Guardians, duties, channels and orders. The box names what will be deleted and asks for `yes`. After deletion the pointer moves to the next row, or the previous one if the deleted row was last.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls, with a rule above when there is room. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are grey. Only the caption for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.

@@ -27,9 +27,8 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID, also after `/clear` and after a chat was shortened |
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
 | News from a run | A background command reports by itself when it ends |
-| Owner messages on the old [channels](channels.md) | [Push](channels.md#push), through the provider's own plugin |
 
-The start script puts the chat and name first, then the owner's arguments and channel arguments. The channel separator, if supplied, goes immediately before the prompt.
+The start script puts the chat and name first, then the owner's arguments and the prompt.
 
 ## Waking
 

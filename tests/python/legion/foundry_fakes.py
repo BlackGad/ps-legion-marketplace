@@ -45,7 +45,7 @@ class Bench:
             {"id": "subscription", "tool": "claude", "configDir": "~/.legion/agents/subscription"},
         ]
         settings_path(self.home).parent.mkdir(parents=True)
-        settings_path(self.home).write_text(json.dumps({"schemaVersion": 1, "agents": agents if with_agents else [], "channels": []}), encoding="utf-8")
+        settings_path(self.home).write_text(json.dumps({"schemaVersion": 1, "agents": agents if with_agents else []}), encoding="utf-8")
         self.answers({ACCESS_CALL: TOKEN_ANSWER})
         write_executable(self.bin, "az", {})
         for tool in ("claude", "codex", "copilot"):

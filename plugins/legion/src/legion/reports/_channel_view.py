@@ -22,7 +22,8 @@ from legion.services.post.channels import (
 )
 from legion.services.sessions._session import activity_text
 
-ARROWS = {"talk": "⇄", "follow": "→", "leave": "←"}
+# Some terminals draw an arrow across a second cell. Leave a space beyond it.
+ARROWS = {"talk": "⇄  ", "follow": "→  ", "leave": "←  "}
 PURPOSES = {"talk": "Talk with a Guardian", "follow": "Follow the work", "leave": "Leave messages for a repository"}
 PURPOSE_HINTS = {
     "talk": ("Talk with a Guardian", "You write, a Guardian answers"),
@@ -30,7 +31,7 @@ PURPOSE_HINTS = {
     "leave": ("Leave messages", "You write, the letters wait for a repository"),
 }
 MENU_ACTIONS: dict[MenuAction, str] = {"status": "Status", "limits": "Limits", "inbox": "Inbox", "message": "Message"}
-LEGEND = "⇄ talk with a Guardian · → follow the work · ← leave messages"
+LEGEND = f"{ARROWS['talk']}talk with a Guardian · {ARROWS['follow']}follow the work · {ARROWS['leave']}leave messages"
 CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tuple[str, ...]], ...] = (
     ("To Legion", "incoming", get_args(ToLegion)),
     ("From Legion", "outgoing", get_args(FromLegion)),
@@ -54,9 +55,16 @@ def topic_label(channel: ChannelOverview, topic: Topic) -> str:
 def places(channel: ChannelOverview) -> list[TopicStatus]:
     # The places of a channel as the owner sees them: the part outside the topics first.
     outside = next((topic for topic in channel.topics if topic.id is None), None)
-    outside = outside or TopicStatus(name=channel.channel.name, stopped=False, reason=None, command_waiting=False)
+    outside = outside or TopicStatus(name=channel.channel.name, stopped=False, reason=None)
     named = [topic for topic in channel.topics if topic.id is not None] if channel.channel.mode == "topics" else []
     return [outside, *named]
+
+
+def command_note(channel: ChannelOverview, kind: str, topic: str | None = None) -> str:
+    for entry in channel.commands:
+        if entry.command and entry.command.kind == kind and entry.topic == topic:
+            return "the channel will try again" if entry.result and entry.result.status == "retry" else "waiting for the channel"
+    return ""
 
 
 def repository_text(topic: Topic) -> str:
@@ -79,7 +87,7 @@ def target_cell(topic: TopicStatus, names: dict[str, str]) -> Cell:
     # The arrow of a purpose and who is on the other side.
     if topic.purpose is None:
         return Cell("–  not used yet", role="muted")
-    parts = [Cell(f"{ARROWS[topic.purpose]}  ", role="running")]
+    parts = [Cell(ARROWS[topic.purpose], role="running")]
     repository = Cell(repository_text(topic), role="id" if topic.repositories else "muted")
     guardians = Cell(guardian_text(topic, names), role="guardian" if topic.guardians else "muted")
     if topic.purpose == "talk":
@@ -245,5 +253,5 @@ def purpose_actions(purposes: list[str]) -> list[Action[str]]:
     actions = []
     for purpose in purposes:
         title, hint = PURPOSE_HINTS[purpose]
-        actions.append(Action(purpose, Cell(f"{ARROWS[purpose]}  {title}"), partial(str, purpose), [Cell(hint, role="side")], enter="Choose"))
+        actions.append(Action(purpose, Cell(f"{ARROWS[purpose]}{title}"), partial(str, purpose), [Cell(hint, role="side")], enter="Choose"))
     return actions

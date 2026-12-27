@@ -547,7 +547,7 @@ def post() -> None:
 
 def the_place(state: State, address: str, topic: str | None) -> Place:
     if address not in state.pairs:
-        stop(f"I don't know {address}. See: legion channel list")
+        stop(f"I don't know {address}. Open Channels on the start page.")
     if topic and not state.channel(address).topics:
         stop(f"{state.channel(address).name} has no topics. Leave --topic out.")
     return state.find(address, topic) or state.add(address, topic)
@@ -580,7 +580,7 @@ def use(address: str, topic: str | None, purpose: str, guardians: list[str], rep
     if any(repo not in look.DEMO_REPOS for repo in repos):
         stop(r"Enter an absolute demo repository: X:\demo\shop or X:\demo\blog.")
     state = State.load()
-    channel = state.channel(address) if address in state.pairs else stop(f"I don't know {address}. See: legion channel list")
+    channel = state.channel(address) if address in state.pairs else stop(f"I don't know {address}. Open Channels on the start page.")
     if purpose == "talk" and (len(guardians) != 1 or len(repos) > 1 or send):
         stop("To talk, give one --guardian and at most one --repo.")
     if purpose == "mail" and (len(repos) != 1 or guardians or send):
@@ -609,7 +609,7 @@ def use(address: str, topic: str | None, purpose: str, guardians: list[str], rep
 def rename(address: str, topic: str, name: str) -> None:
     """Give a topic another name."""
     state = State.load()
-    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. See: legion channel list")
+    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. Open Channels on the start page.")
     if state.find(address, name):
         stop(f"The topic “{name}” already exists.")
     state.replace(replace(place, topic=name))
@@ -622,7 +622,7 @@ def rename(address: str, topic: str, name: str) -> None:
 def remove(address: str, topic: str) -> None:
     """Remove a topic from Legion."""
     state = State.load()
-    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. See: legion channel list")
+    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. Open Channels on the start page.")
     state.end_orders(place)
     state.prepared.pop(place.id, None)
     state.places.remove(place)
@@ -634,7 +634,7 @@ def remove(address: str, topic: str) -> None:
 @click.argument("address")
 def unpair(address: str) -> None:
     """Remove a channel, its key and everything set up in it."""
-    do_unpair(address) if address in State.load().pairs else stop(f"I don't know {address}. See: legion channel list")
+    do_unpair(address) if address in State.load().pairs else stop(f"I don't know {address}. Open Channels on the start page.")
 
 
 @post.command()
@@ -654,7 +654,7 @@ def revoke_orders(address, topic) -> None:
     state = State.load()
     place = state.find(address, topic)
     if not place:
-        stop("No such topic. See legion channel list.")
+        stop("No such topic. Open Channels on the start page.")
     state.end_orders(place)
     state.save()
     click.echo("Orders are off.")

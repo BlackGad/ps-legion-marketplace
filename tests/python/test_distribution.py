@@ -9,7 +9,6 @@ from click.core import Group
 from click.testing import CliRunner
 
 from conftest import fence_git
-from legion.core._plugin import packaged_skills
 from legion.core._run import run_command
 
 
@@ -19,34 +18,15 @@ MAINTAINER_NAMES = {"tests", "conftest.py"}
 MAINTAINER_PATTERNS = ("*.Tests.ps1", "test_*.py", "*_test.py")
 
 
-def maintainer_files(paths: list[Path], tool_ids: set[str]) -> list[Path]:
-    # Channel skills ship one Markdown reference per supported CLI here.
-    channel_tool_dirs = {path.parent / "references/tools" for path in paths if path.name == "channel.json" and path.parent.parent == Path("skills") and path.parent.name.startswith("legion-")}
-    reference_names = {f"{tool_id}.md" for tool_id in tool_ids}
+def maintainer_files(paths: list[Path]) -> list[Path]:
     return [
         path
         for path in paths
         if MAINTAINER_NAMES & set(path.parts)
-        or ("tools" in path.parts and (path.parent not in channel_tool_dirs or path.name not in reference_names))
+        or "tools" in path.parts
         or any(fnmatch(path.name, pattern) for pattern in MAINTAINER_PATTERNS)
         or (path.name == "pyproject.toml" and path != Path("pyproject.toml"))
     ]
-
-
-def test_maintainer_files_allows_channel_tool_references() -> None:
-    references = Path("skills/legion-telegram/references/tools")
-    shipped = [references / "claude.md", references / "codex.md", references.parent.parent / "channel.json"]
-    maintainer = [
-        Path("tools/generate.py"),
-        Path("skills/legion-codex/references/tools/codex.md"),
-        references / "AGENTS.md",
-        references / "CODEX.md",
-        references / "nested/notes.md",
-        references / "generate.py",
-        references / "test_fixture.py",
-        references / "pyproject.toml",
-    ]
-    assert maintainer_files(shipped + maintainer, {"claude", "codex"}) == maintainer
 
 
 def test_repo_tool_config_stays_outside_the_client_project() -> None:
@@ -75,7 +55,7 @@ def test_plugin_tree_has_no_maintainer_files(monkeypatch: pytest.MonkeyPatch) ->
     assert listing.exit_code == 0, listing.error
     tracked = [Path(name).relative_to("plugins/legion") for name in listing.output.splitlines()]
     assert tracked
-    assert maintainer_files(tracked, set(packaged_skills(PLUGIN))) == []
+    assert maintainer_files(tracked) == []
 
 
 def test_distributed_cli_exposes_root_help() -> None:

@@ -8,6 +8,8 @@ from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
 
+from pydantic import ValidationError
+
 from legion.core import _stop_event
 from legion.core._home import (
     home_path,
@@ -25,7 +27,12 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._skill_limits import load_limits, tool_label
-from legion.core._validate import read_text
+from legion.core._validate import (
+    RETIRED_CHANNELS,
+    check_text,
+    problem_line,
+    read_text,
+)
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
@@ -124,9 +131,15 @@ def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
     if not file.is_file():
         raise LimitsError(missing_settings_message(file))
     try:
-        settings = PersonalisationSettings.model_validate_json(read_text(file))
+        text = read_text(file)
     except (OSError, ValueError) as error:
         raise LimitsError("legion settings are not valid: " + str(error).splitlines()[0]) from None
+    try:
+        settings = PersonalisationSettings.model_validate_json(text)
+    except ValidationError as error:
+        _, problems = check_text(PersonalisationSettings, text, references=False)
+        message = problem_line(RETIRED_CHANNELS) if RETIRED_CHANNELS in problems else str(error).splitlines()[0]
+        raise LimitsError("legion settings are not valid: " + message) from None
     seen: set[str] = set()
     for agent in settings.agents:
         if agent.id in seen:

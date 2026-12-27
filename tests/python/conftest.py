@@ -160,3 +160,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         fence.check()
     finally:
         fence.remove(base)
+
+
+@pytest.fixture
+def answer_commands() -> bool:
+    return False

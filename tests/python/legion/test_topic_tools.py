@@ -97,7 +97,7 @@ def add_topics(post: PostServices, *topics: tuple[str, str, str | None]) -> None
 
 def text_only_channel(post: PostServices) -> None:
     capabilities = Capabilities(outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
-    set_test_channel(post, Channel(id="plain", name="plain", mode="topics", writer="owner", place="paired", capabilities=capabilities))
+    set_test_channel(post, Channel(id="plain", name="plain", mode="topics", writer="owner", place="paired", capabilities=capabilities, own_program=True))
 
 
 def establish(post: PostServices, *channels: str) -> None:
@@ -114,7 +114,7 @@ def names(receipt: dict[str, Any], field: str = "topics") -> list[str]:
 
 
 def test_a_session_reads_the_texts_and_sends_one_message_with_a_file(post: PostServices, session: Session) -> None:
-    add_channel(post, "example")
+    channel = add_channel(post, "example")
     text_only_channel(post)
     add_topics(post, ("example", "broken", BROKEN), ("plain", "news", "releases"), ("example", "money", "bills"))
     # A talk topic of another Guardian takes nothing from this one.
@@ -122,11 +122,15 @@ def test_a_session_reads_the_texts_and_sends_one_message_with_a_file(post: PostS
     establish(post, "example", "plain")
     (session.launch.repo / "log.txt").write_text("trace", encoding="utf-8")
     listing = session.data("inbox", action="topics")
+    assert channel.binding is not None
+    assert {item["text"]: item.get("channel_kind") for item in listing["texts"]} == {BROKEN: channel.binding.kind, "bills": channel.binding.kind, "releases": None}
     context = session.context_with("Topic list version")
     assert f"Topic list version: {listing['version']}" in context
     assert "Topics for general news" in context
     assert DATA_RULE in context
-    assert all(f'- {item["id"]} · "{item["text"]}"' in context for item in listing["texts"])
+    for item in listing["texts"]:
+        kind = f" ({item['channel_kind']})" if "channel_kind" in item else ""
+        assert f'- {item["id"]}{kind} · "{item["text"]}"' in context
 
     log = session.launch.repo / "log.txt"
     receipt = session.data(

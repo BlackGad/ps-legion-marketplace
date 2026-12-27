@@ -152,7 +152,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     )
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [], "workers": [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]}), encoding="utf-8")
     workers = Workers(tmp_path)
     worker_home = workers.add(WORKER, legion=WORKER_SCRIPT)
     root = worker_home / ".legion/run/remote"

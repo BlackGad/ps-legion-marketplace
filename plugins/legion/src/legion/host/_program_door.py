@@ -22,6 +22,7 @@ from legion.services.post.channels import (
     Delivery,
     OutsideMessage,
     OutsideReceipt,
+    OwnerEmoji,
     ProgramGrant,
     ProgramKeys,
     Queue,
@@ -54,6 +55,7 @@ class ProgramDoor:
         entry = f"{entries}/{{entry}}"
         app.add_api_route("/channel", self.state, methods=["GET"])
         app.add_api_route("/channel/letters", self.bring, methods=["POST"])
+        app.add_api_route("/channel/emojis", self.emoji, methods=["POST"])
         app.add_api_route(entries, self.ready, methods=["GET"])
         app.add_api_route(entry, self.fetch, methods=["GET"])
         app.add_api_route(f"{entry}/files/{{part}}", self.file, methods=["GET"])
@@ -95,6 +97,11 @@ class ProgramDoor:
         if receipt.receipt.action is not None:
             self.replies.ask(MenuQuestion(grant.channel, topic, receipt.receipt.epoch, receipt.receipt.action))
         return receipt.receipt
+
+    async def emoji(self, request: Request) -> Response:
+        data = await read_post_data(request, OwnerEmoji)
+        await self.work(partial(self.channel.owner_emoji, self.grant(request), data))
+        return Response(status_code=204)
 
     async def ready(self, request: Request) -> list[dict[str, object]]:
         entries = await self.work(partial(self.queue.ready, self.grant(request).channel))

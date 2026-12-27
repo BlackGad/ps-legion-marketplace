@@ -811,7 +811,6 @@ def record(home: Path, *, account_ids: list[str] | None = None, identity: str = 
     settings = {
         "schemaVersion": 1,
         "agents": [{"id": name, "tool": "claude", "worker": ssh_selector(alias)} for name in account_ids or []],
-        "channels": [],
         "workers": [{"id": alias, "identity": identity, "os": "linux"}],
     }
     save_settings(home, PersonalisationSettings.model_validate(settings))
@@ -1303,7 +1302,7 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, tr
 
 @pytest.mark.parametrize("system", ["windows", "linux", "macos"])
 def test_add_remote_checks_copilot_placement(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: WorkerSystem) -> None:
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
     save_settings(home, settings)
     monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe(system, git_version=transport.git))
     transport.reply(hello=hello(IDENTITY, os=system, copilot=True), account_add=Reply(0, b"added", None))
@@ -1532,7 +1531,7 @@ def test_removing_a_container_account_keeps_its_folder_without_ssh(home: Path, t
     folder.mkdir(parents=True)
     (folder / ".credentials.json").touch()
     box = Agent.model_validate({"id": "claude-box", "tool": "claude", "configDir": str(folder), "worker": "container"})
-    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [box.model_dump(by_alias=True, exclude_none=True)], "channels": []}))
+    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [box.model_dump(by_alias=True, exclude_none=True)]}))
     assert _remove.remove(home, box.id) == [f"Config folder kept at {folder}."]
     assert stored(home).agents == []
     assert (folder / ".credentials.json").is_file()
@@ -1576,7 +1575,6 @@ def remote_copilot_pin(home: Path) -> Path:
                 "schemaVersion": 1,
                 "agents": [{"id": "copilot-remote", "tool": "copilot", "worker": "build-box"}],
                 "workers": [{"id": "build-box", "identity": IDENTITY, "os": "linux"}],
-                "channels": [],
             }
         ),
         encoding="utf-8",

@@ -33,6 +33,5 @@
       "configDir": "~/.legion/agents/codex-custom",
       "command": "~/bin/codex-custom"
     }
-  ],
-  "channels": []
+  ]
 }

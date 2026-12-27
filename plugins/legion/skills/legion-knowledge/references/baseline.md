@@ -22,7 +22,7 @@ Use the hub from the base context or resolve it as in [consult.md](consult.md). 
 
 ## Report the result
 
-Record the result in the handoff. For a pending import, record the reason and what will let it resume. Continue research using [the same lookup order](consult.md). Use the console and connected channels as the owner directs.
+Record the result in the handoff. For a pending import, record the reason and what will let it resume. Continue research using [the same lookup order](consult.md). Report in the current chat, by answering the letter or through the owner's news topics as directed.
 
 - **Success** Say `Legion baseline <id> imported.` if the owner's notes ask for knowledge updates.
 - **Pending** Tell the owner which step is waiting or failed. Point to [setup](llm-wiki-setup.md) for a missing hub. A session with the wiki plugin can resume once the blocker clears.

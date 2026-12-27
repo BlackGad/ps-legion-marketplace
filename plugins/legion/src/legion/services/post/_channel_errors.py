@@ -15,7 +15,7 @@ class KeyRefusedError(ChannelError):
 
 NO_SAFE = "This channel needs a safe. This computer has no safe that Legion can use."
 LOCKED = "Waiting for the safe"
-REFUSED = "The key was refused. Change the key."
+REFUSED = "The key was refused. Check Options."
 FAILED = "The channel could not connect. Try again."
 CONNECTING = "Connecting"
 INSTALLING = "Installing packages…"

@@ -186,7 +186,7 @@ def mail_and_output(output, pictures):
     assert gone.handled and first.id in [letter.id for letter in state.open_letters()]
     run = CliRunner().invoke
     for command, word in ((["session", "list"], "7c1e"), (["guardian", "list"], "river"),
-                          (["channel", "list"], "@my_test_bot"), (["inbox", "list"], "101a"),
+                          (["inbox", "list"], "101a"),
                           (["status"], "Service"), (["limits"], "codex-a")):
         wide = run(legion.legion, [*command, "--no-color", "--width", "120"])
         narrow = run(legion.legion, [*command, "--width", "28"])

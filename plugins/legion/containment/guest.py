@@ -69,7 +69,7 @@ def probe(deadline: str, program: str) -> None:
     seconds = min(PROBE_SECONDS, float(deadline) - time.time())
     if seconds < 0.001:
         raise SystemExit(124)
-    for tool in load_descriptors(ToolDescriptor, "tool.json"):
+    for tool in load_descriptors():
         if program == f"{GUEST_BIN}/{tool.command}" and not placement_refusal(tool, "container"):
             load_limits(tool.id, "probe_guest").probe_guest(program, seconds)
             return

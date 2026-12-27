@@ -35,7 +35,7 @@ def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> Non
     opened = SessionStore(tmp_path).create_session("river", "codex", "", tmp_path, open_chat=True)
     launch_id = "a" * 32
     record = SessionStore(tmp_path).create_session("stone", "codex", "codex-a", tmp_path)
-    publish_launch(tmp_path, GuardianLaunch("codex", "codex-a", launch_id, guardian="stone", repo=tmp_path, channel="", session_id=record.id, conversation_id=record.conversations[0].id))
+    publish_launch(tmp_path, GuardianLaunch("codex", "codex-a", launch_id, guardian="stone", repo=tmp_path, session_id=record.id, conversation_id=record.conversations[0].id))
     call_id = open_chat_launch(opened, opened.conversations[0]).call_id
 
     assert GuardianCaller(SessionStore(tmp_path), {}).find() is None

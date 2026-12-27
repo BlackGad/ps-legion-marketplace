@@ -59,11 +59,6 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
     launch = read_guardian_launch(home, launch_id)
     if launch is None:
         return ""
-    if launch.pairing:
-        from legion.core._plugin import channel_pairing_tool
-
-        pairing = launch.pairing
-        return f"Pairing channel {pairing.channel}. Use legion-{pairing.kind} to finish pairing." if launch.tool == channel_pairing_tool(pairing.kind) else ""
     if not launch.call_id:
         return ""
     if event:

@@ -9,7 +9,6 @@ from legion.core import _launch_record
 from legion.core._atomic_write import FileChangedError
 from legion.core._home import find_repo_root
 from legion.core._launch_record import GuardianLaunch
-from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import load_descriptors
 from legion.mcp._bridge import JsonObject
 from legion.mcp._context_view import read_context
@@ -44,7 +43,7 @@ def _client_tool(ctx: Context) -> str:
     name = client.clientInfo.name.lower() if client else ""
     if name == "legion-shell":
         return "shell"
-    for tool in load_descriptors(ToolDescriptor, "tool.json"):
+    for tool in load_descriptors():
         for prefix in (tool.id, *tool.mcp_client_aliases):
             if name == prefix or name.startswith((f"{prefix}-", f"{prefix} ")):
                 return tool.id

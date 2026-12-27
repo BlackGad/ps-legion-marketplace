@@ -176,7 +176,7 @@ def qualification_dispatch(qualification_home: Path, monkeypatch: pytest.MonkeyP
     git(repo, "worktree", "add", "-qb", "fixture", str(worktree))
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)
-    settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+    settings.write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
     launch = register_launch(home, "codex", "owner", repo=repo)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.delenv("LEGION_TASK", raising=False)

@@ -94,7 +94,7 @@ def test_target_keeps_the_file_name_as_it_is_on_disk(home: Path, stock: Path, mo
 
 def test_a_remote_account_is_refused_by_the_program_lookup(home: Path) -> None:
     remote = Agent.model_validate({"id": "codex-remote", "tool": "codex", "worker": "build-box"})
-    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}))
+    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}))
     with pytest.raises(_launchers.LauncherError) as refusal:
         _launchers.target(remote, codex(), home)
     assert str(refusal.value) == "account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."

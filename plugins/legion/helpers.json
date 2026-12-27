@@ -123,47 +123,5 @@
       "commands": [["sh", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"]],
       "docs": ""
     }
-  },
-  "bun": {
-    "check": [
-      "bun",
-      "--version"
-    ],
-    "windows": {
-      "wingetId": "Oven-sh.Bun",
-      "portableCommand": "bun.exe",
-      "download": {
-        "msi": {
-          "kind": "script",
-          "url": "https://bun.sh/install.ps1"
-        },
-        "zip": {
-          "kind": "script",
-          "url": "https://bun.sh/install.ps1"
-        }
-      }
-    },
-    "macos": {
-      "needs": [],
-      "commands": [
-        [
-          "bash",
-          "-c",
-          "curl -fsSL https://bun.com/install | bash"
-        ]
-      ],
-      "docs": ""
-    },
-    "linux": {
-      "needs": [],
-      "commands": [
-        [
-          "bash",
-          "-c",
-          "curl -fsSL https://bun.com/install | bash"
-        ]
-      ],
-      "docs": ""
-    }
   }
 }

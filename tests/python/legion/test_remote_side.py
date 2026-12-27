@@ -148,7 +148,7 @@ def test_copilot_inventory_and_placement(worker_home: Path, identity: str, monke
     settings = _home.settings_path(worker_home)
     settings.parent.mkdir(parents=True, exist_ok=True)
     agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}
-    configured = json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []})
+    configured = json.dumps({"schemaVersion": 1, "agents": [agent]})
     settings.write_text(configured, encoding="utf-8")
 
     account = remote(worker_home, "account", identity, ACCOUNT)
@@ -280,7 +280,7 @@ def test_account_returns_the_actual_tool_and_detects_nonstock_accounts(worker_ho
     settings = _home.settings_path(worker_home)
     settings.parent.mkdir(parents=True, exist_ok=True)
     agent = {"id": ACCOUNT, "tool": "claude", "configDir": f"~/.legion/agents/{ACCOUNT}", **overrides}
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent]}), encoding="utf-8")
     listed = remote(worker_home, "accounts", identity, "claude")
     assert listed.exit_code == 0, listed.output
     assert json.loads(listed.stdout) == {"accounts": [] if overrides else [ACCOUNT]}
@@ -564,7 +564,7 @@ def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, ident
         settings = _home.settings_path(worker_home)
         settings.parent.mkdir(parents=True, exist_ok=True)
         agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}
-        settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
+        settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent]}), encoding="utf-8")
         reason = f"Copilot CLI does not support SSH workers running {SYSTEM}; its skill lists: none."
     root = worker_home / ".legion/run/remote" / TOKEN
     (root / "repo").mkdir(parents=True)
