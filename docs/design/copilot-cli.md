@@ -74,11 +74,11 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 ## Options
 
-**Built.** Both roles have empty options. A member cannot run `git push` from its shell and reads only the folders it was given. The [rules for members](members.md) still apply. A window uses the owner's own Copilot settings.
+**Built.** Member Mode can be Full access or Limited and defaults to Full access. A member cannot run `git push` from its shell. A window uses the owner's own Copilot settings.
 
 ## Limits
 
-**Not built.** The mode [Limited](safety.md) for members: `--sandbox`, with one `--add-dir` for each place. Seen in a trial on Windows 11:
+**Built.** The mode [Limited](safety.md) for local members, including on resume. Legion passes `--sandbox`, `--no-ask-user` and one `--add-dir` for each writable place. It also grants the run folder to make the brief and inbox readable. That grant allows writes. Seen in a trial on Windows 11:
 
 | | |
 | --- | --- |

@@ -80,11 +80,11 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Built.** Member Mode can be Full access or Limited on Windows. Full access is the default. A window uses the owner's own `config.toml`.
+**Built.** Member Mode can be Full access or Limited. Full access is the default. A window uses the owner's own `config.toml`.
 
 ## Limits
 
-**Built.** The choice [Limited](safety.md) for local members on Windows. It applies to new and continued sessions.
+**Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions. Legion makes the build commit on every system.
 
 ```text
 codex <settings without Legion's server> -c sandbox_mode="workspace-write"
@@ -105,7 +105,7 @@ codex <settings without Legion's server> -c sandbox_mode="workspace-write"
 
 Before starting the member, Legion runs `codex` with the same `-c` settings and `sandbox -- <system cmd.exe> /d /c exit 0` to check that the limits start.
 
-A limited program sees another folder for its own data, so the caches of NuGet, npm and uv must be named in its environment.
+On macOS and Linux the launch uses `sandbox_workspace_write.exclude_slash_tmp=true` in place of `windows.sandbox` and checks with `sandbox -- /usr/bin/true`. Legion sets the run temp and selected cache paths in the environment on each system.
 
 Codex still marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS, Linux, and Windows without this mode.
 

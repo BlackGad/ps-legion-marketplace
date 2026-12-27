@@ -46,6 +46,7 @@ from legion.core import (
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
+from legion.core._member_mode import MODE_OPTION
 from legion.core._role_script import run_role_script
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._settings_models import (
@@ -169,6 +170,7 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     stdin: Literal["brief", "none"]
     fallback: Literal["report", "stdout", "last"]
     session: str | None = None
+    limited: bool = False
     commits: Literal["member", "legion"] = "member"
     check: list[str] | None = None
 
@@ -254,12 +256,15 @@ def _normalize(request: Request) -> Request:
 def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, placement: Placement, caches: Mapping[str, str | None]) -> _Plan:
     assert tool.member is not None
     directory = Path(layout.directory)
+    options = tool_options(settings, tool, "member")
+    if placement == "local" and settings.member_mode is not None and MODE_OPTION in options:
+        options[MODE_OPTION] = settings.member_mode
     payload: dict[str, object] = {
         "call": "start",
         "run": str(layout.directory),
         "model": request.model,
         "resume": session,
-        "options": tool_options(settings, tool, "member", local=placement == "local"),
+        "options": options,
         "writable": writable_places(directory, caches) if placement == "local" else None,
     }
     if placement == "container":
@@ -287,7 +292,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
 
 
 def _plan_caches(home: Path, settings: PersonalisationSettings, request: Request, layout: RunLayout, *, enabled: bool) -> dict[str, str | None]:
-    if not enabled or sys.platform != "win32":
+    if not enabled:
         return {}
     accounts = [_home.home_path(account.config_dir, home) for account in settings.agents]
     protected = [home, *accounts, request.repo or request._checkout, request._checkout, Path(layout.directory)]
@@ -623,6 +628,16 @@ def _check_brief(request: Request, target: _target_git.Target, *, root: Path) ->
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
 
+def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destination: Placement, caches: Mapping[str, str | None]) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    if plan.limited and destination == "local":
+        temp = str(layout.directory / "tmp")
+        fields["environment"] = {**caches, "TEMP": temp, "TMP": temp, "TMPDIR": temp, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    if plan.commits == "legion":
+        fields.update(commits=plan.commits, commit_title=request.task or request.id)
+    return fields
+
+
 def _reserve_and_spawn(
     home: Path,
     request: Request,
@@ -675,11 +690,8 @@ def _reserve_and_spawn(
         "remote": "pending",
         "run_token": layout.directory.name,
         **plan.model_dump(include={"session", "check"}, exclude_none=True),
+        **_limited_launch(plan, request, layout, destination, caches),
     }
-    if plan.commits == "legion":
-        temp = str(layout.directory / "tmp")
-        environment = {**caches, "TEMP": temp, "TMP": temp, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"} if destination == "local" else {}
-        launch.update(commits=plan.commits, environment=environment, commit_title=request.task or request.id)
     if container is not None:
         assert folder is not None
         directories = placement_directories(placement_repo, folder)
@@ -973,7 +985,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         layout = run_layout(_exchange.local_run_base(home), token)
                 plan_start = partial(_plan, tool, settings, request, session, layout, placement=destination)
                 plan = plan_start(caches={})
-                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.commits == "legion")
+                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
                 plan = plan_start(caches=caches) if any(caches.values()) else plan
                 if destination == "container":
                     _require_no_update(home)

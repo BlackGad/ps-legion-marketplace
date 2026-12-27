@@ -1,5 +1,16 @@
 {
-  "properties": {},
+  "properties": {
+    "mode": {
+      "default": "Full access",
+      "description": "On Windows, Limited restricts file edits. Shell commands keep full access.",
+      "enum": [
+        "Full access",
+        "Limited"
+      ],
+      "title": "Mode",
+      "type": "string"
+    }
+  },
   "title": "MemberOptions",
   "type": "object"
 }

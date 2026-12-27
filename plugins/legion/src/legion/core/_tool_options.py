@@ -2,7 +2,6 @@ import json
 from dataclasses import dataclass
 from typing import Literal
 
-from legion.core._member_mode import MODE_OPTION
 from legion.core._plugin import tool_file
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 
@@ -19,7 +18,7 @@ class ToolOption:
     lost: bool  # The saved choice is no longer allowed.
 
 
-def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"], *, local: bool = True) -> list[ToolOption] | None:
+def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"]) -> list[ToolOption] | None:
     section = tool.member if role == "member" else tool.overseer
     if section is None:
         return None
@@ -41,13 +40,11 @@ def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, r
             choice = saved.get(name, default)
             known = isinstance(choice, bool) if switch else isinstance(choice, str) and choice in choices
             value = choice if known and isinstance(choice, str | bool) else default
-            if local and role == "member" and name == MODE_OPTION and settings.member_mode is not None:
-                value, known = settings.member_mode, True
             options.append(ToolOption(name, field["title"], field.get("description", ""), switch, choices, default, value, not known))
     except (KeyError, TypeError):
         return []
     return options
 
 
-def tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"], *, local: bool = True) -> dict[str, str | bool]:
-    return {option.name: option.value for option in read_tool_options(settings, tool, role, local=local) or []}
+def tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, role: Literal["overseer", "member"]) -> dict[str, str | bool]:
+    return {option.name: option.value for option in read_tool_options(settings, tool, role) or []}

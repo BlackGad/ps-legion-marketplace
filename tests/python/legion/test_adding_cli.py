@@ -1040,7 +1040,7 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     access, role, letters_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
     assert access.heading == "Local members"
     assert role.heading == request.param.removesuffix(" only")
-    assert [row.label.text.strip() for row in role.actions] == ["Quill", "No options"]
+    assert [row.label.text.strip() for row in role.actions] == ["Quill", "Mode" if request.param == "Member only" else "No options"]
     assert letters_group.heading == "Letters"
     program = tmp_path / "bin/quill"
     program.parent.mkdir(exist_ok=True)

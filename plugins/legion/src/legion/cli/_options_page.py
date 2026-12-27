@@ -84,7 +84,7 @@ class OptionsPage:
                 for option in options:
                     key = f"{role}:{tool.id}:{option.name}"
                     if role == "member" and option.name == MODE_OPTION and settings.member_mode is not None:
-                        rows.append(Action(key, Cell(f"  {option.title}".ljust(width), role="side"), None, [Cell(str(option.value), role="side")]))
+                        rows.append(Action(key, Cell(f"  {option.title}".ljust(width), role="side"), None, [Cell(settings.member_mode, role="side")]))
                         continue
                     editor = ToolOptionEditor(self.home, tool, role, option, color=self.color)
                     rows.append(self.option_row(key, editor, width, readable=readable))

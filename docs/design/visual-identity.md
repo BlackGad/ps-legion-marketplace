@@ -867,7 +867,7 @@ Options ────────────────────────
 
 Local members ─────────────────────────────────────────────────────────
 ❯ Access                  Limited
-      Agents write only in their own places. Some work may fail.
+      Agents write only in their own places, as far as their tool can keep this. Some work may fail.
 
 Member ────────────────────────────────────────────────────────────────
   Claude Code
