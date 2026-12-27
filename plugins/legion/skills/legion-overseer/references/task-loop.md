@@ -51,7 +51,7 @@ Use the cheapest tier whose capability covers the task. Step up after a failure.
 - **Strong** holds the whole system in view for research, design, planning, reviews, and unclear failures.
 - **Frontier** tackles the hardest open problems, only on the owner's word.
 
-The milestone Judge's provider rule is in [default routing](#default-routing). Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
+Use [default routing](#default-routing) to choose the account for the milestone Judge. Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
 
 Research and design use the strong tier the owner allowed so the scope and design reflect the whole system. Launch with the account and model selected in the routing line. If the owner's named research model is unavailable, say so before spending on a substitute. Use an account default only when it fits the allowed tier and the owner's model choice.
 
@@ -139,9 +139,9 @@ List the task's operating system, GPU or other hardware, driver, tool and servic
 
 Owner notes win for the roles they name and for any model they specify. Follow the owner's recorded review preferences for every review. After applying the rules below, use task tier, capacity and cost to choose among the remaining eligible accounts. Say which account you chose.
 
-The reviewer is never the author. For task and ad hoc reviews left open by the owner's notes, prefer an eligible reviewer on a different provider from the builder. If none is eligible, use a distinct eligible account on the builder's provider.
+Use a fresh session for every review. For all reviews, including the Judge, prefer an eligible account on another provider from the work under review when the notes leave the choice open. If none is eligible, choose another account on the same provider. If none is eligible, use the eligible account that did the work in a fresh session.
 
-Choose the Judge, including one the owner's notes name, on another provider than the work it judges where one is eligible. If the notes require otherwise, no distinct account can review, a binding instruction cannot be met, or the Judge has no eligible account on another provider, record the limitation and ask the owner before launching.
+Sharing the account needs no extra approval. In the report to the owner, say that the same provider's model did the review when it does. If a binding instruction cannot be met, record the limitation and ask the owner before launching.
 
 ## First legion dispatch
 

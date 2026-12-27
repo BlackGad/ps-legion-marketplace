@@ -6,7 +6,7 @@ Use [legion-overseer](../../legion-overseer/SKILL.md) to read account settings a
 
 ## Approve setup
 
-Give the owner one actionable plan in plain words. When starting setup, ask which accounts to add and ask once for approval of the installs on the displayed plan. Reuse approval already given for those installs. A local or container add that needs no install can proceed on the owner's add request. An SSH add or deploy needs the owner's yes to the preview. Explain any blocker and report setup as incomplete if a required install fails or is declined.
+Give the owner one actionable plan in plain words. One local account can lead the work and run members. Ask which supported tool the owner wants for their first account and ask once for approval of the installs on the displayed plan. Reuse approval already given for those installs. A local or container add that needs no install can proceed on the owner's add request. An SSH add or deploy needs the owner's yes to the preview. Explain any blocker and report setup as incomplete if a required install fails or is declined.
 
 ## Account commands
 

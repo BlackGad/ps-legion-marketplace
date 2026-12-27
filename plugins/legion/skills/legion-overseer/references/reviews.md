@@ -2,7 +2,7 @@
 
 The Judge in [milestone-flow.md](milestone-flow.md) is the milestone end review. Use the same frozen review route for the Judge and every read-only review.
 
-Start each review with the [dispatch checklist](task-loop.md#dispatch-checklist), which leads to [default routing](task-loop.md#default-routing) for reviewer selection. Use an installed review skill for the review method when present. Legion owns dispatch and synthesis.
+Start each review as a fresh dispatch with the [dispatch checklist](task-loop.md#dispatch-checklist), which leads to [default routing](task-loop.md#default-routing) for reviewer selection. Use an installed review skill for the review method when present. Legion owns dispatch and synthesis.
 
 ## Frozen review route
 
