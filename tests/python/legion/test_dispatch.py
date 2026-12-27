@@ -807,6 +807,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 (
                     f"Read the staged brief at {dispatch.private / 'brief.md'} to the end and follow its task. "
                     f"If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}."
+                    " Create a folder and enter it in two separate commands."
                 ),
                 "-s",
                 "--allow-all-tools",

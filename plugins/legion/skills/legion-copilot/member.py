@@ -33,6 +33,8 @@ def start(request: dict, options: MemberOptions) -> dict:
     run = request["run"]
     folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
     words = f"Read the staged brief at {folder / 'brief.md'} to the end and follow its task. If a read is refused, name the refused path in the report at {folder / 'out' / 'report.md'}."
+    # Copilot asks before a command enters a folder that is not there yet, and nobody can answer.
+    words += " Create a folder and enter it in two separate commands."
     if resume:
         words = "This reopened session has a new task and a new staged brief. " + words
     writable = request["writable"] if options.mode == "Limited" else None

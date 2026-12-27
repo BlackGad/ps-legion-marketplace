@@ -51,7 +51,7 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 | Legion needs | Copilot's way |
 | --- | --- |
-| The task | The words name the file with the task and the place of the report |
+| The task | The words name the file with the task and the place of the report. They also ask for two commands where a folder is created and entered: Copilot refuses to enter a folder that is not there yet |
 | No questions | `--allow-all-tools` |
 | Reading outside its own folder | `--add-dir` for the run folder, and in a container for the two folders with Legion's skills |
 | No Legion tools | `--disable-mcp-server legion` |

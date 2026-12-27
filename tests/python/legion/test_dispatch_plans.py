@@ -31,7 +31,7 @@ SENTINEL = "LEGION_PLAN_PARENT_SENTINEL"
 
 
 def refused_read(report: object) -> str:
-    return f" If a read is refused, name the refused path in the report at {report}."
+    return f" If a read is refused, name the refused path in the report at {report}. Create a folder and enter it in two separate commands."
 
 
 def run_plan(script: Path, request: object, raw: str | None = None) -> subprocess.CompletedProcess[str]:
