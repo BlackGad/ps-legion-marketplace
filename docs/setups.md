@@ -8,7 +8,7 @@ To add yours, tell us in [#251](https://github.com/BlackGad/ps-legion-marketplac
 - **Machines:** a Windows 11 desktop runs the overseer and the members. Two test workers check Legion itself: a Linux container on the desktop and a Windows laptop over SSH, prepared with one `remote.ps1` run.
 - **Subscriptions and tools:** two Claude, two Codex and one Copilot subscription. The overseer prefers Claude Code with Opus. Builds and reviews go to different providers, so every change gets a second opinion from another vendor's model; Copilot adds Google's Gemini and xAI's Grok. Mostly driven from a phone over Telegram, sometimes by voice, transcribed offline.
 - **What it solved:** work keeps moving when one subscription runs low, and independent tasks run side by side. The owner steers from the phone while away.
-- **Watch out for:** keep the overseer's own subscription for the overseer and send builds and reviews to the others, or the session that leads the work runs dry first. Several accounts signed in to one subscription share one quota; `legion limits` shows them as one pool.
+- **Watch out for:** in this setup, the owner reserves the overseer's subscription and sends builds and reviews to the others so the overseer has room left. Several accounts signed in to one subscription share one quota; `legion limits` shows them as one pool.
 - **Legion version:** 0.43.1
 - **Source:** [comment in #251](https://github.com/BlackGad/ps-legion-marketplace/issues/251#issuecomment-7630919700)
 
