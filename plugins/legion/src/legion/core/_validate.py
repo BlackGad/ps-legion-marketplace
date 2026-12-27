@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
@@ -55,6 +56,13 @@ class DuplicateKeyError(ValueError):
     pass
 
 
+@dataclass(frozen=True)
+class PersonalisationDocument:
+    original: bytes
+    data: object
+    retired: dict[str, object]
+
+
 def problem_line(problem: Problem) -> str:
     return f"{problem['problem'].rstrip('.')}. Fix: {problem['fix'].rstrip('.')}."
 
@@ -73,11 +81,20 @@ def _unique_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return data
 
 
-def personalisation_data(text: str) -> tuple[object, dict[str, object]]:
+def personalisation_data(source: str | bytes) -> PersonalisationDocument:
+    original = source.encode("utf-8") if isinstance(source, str) else source
+    text = source if isinstance(source, str) else decode_text(source)[0]
     data = json.loads(text, object_pairs_hook=_unique_json_keys)
     # All retired paths currently name root settings.
     retired = {path: data.pop(path) for path in RETIRED_SETTINGS if path in data} if isinstance(data, dict) else {}
-    return data, retired
+    return PersonalisationDocument(original, data, retired)
+
+
+def has_retired_settings(text: str) -> bool:
+    try:
+        return bool(personalisation_data(text).retired)
+    except (ValueError, RecursionError):
+        return False
 
 
 def _row_label(data: object, location: tuple[str | int, ...]) -> str:
@@ -303,14 +320,13 @@ def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
     return settings_reference_problems(settings, tools)
 
 
-def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True, retired_paths: list[str] | None = None) -> tuple[Settings | None, list[Problem]]:
+def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
         if file == "personalisation.json":
-            data, retired = personalisation_data(text)
-            if retired:
-                if retired_paths is not None:
-                    retired_paths.extend(retired)
+            document = personalisation_data(text)
+            data = document.data
+            if document.retired:
                 text = json.dumps(data)
         else:
             data = json.loads(text, object_pairs_hook=_unique_json_keys)

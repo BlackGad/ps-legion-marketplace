@@ -21,6 +21,7 @@ def report_overseer(context: click.Context, request: "LaunchRequest", *, show_st
     no_color = context.find_root().color is False
 
     interactive_page = show_start and sys.stdin.isatty() and sys.stdout.isatty()
+
     from functools import partial
 
     from legion.cli._session_launch import launch_selected

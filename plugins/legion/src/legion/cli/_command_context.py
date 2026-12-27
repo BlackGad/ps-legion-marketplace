@@ -9,13 +9,12 @@ import click
 from legion.core import _home
 from legion.core._launch_record import is_member
 from legion.core._output import error_line
-from legion.core._settings_io import repair_home
 
 if TYPE_CHECKING:
     from legion.services.stores import Stores
 
 
-def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool = False, start: bool = False) -> None:
+def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool = False, start: bool = False, repair: bool = True) -> None:
     try:
         selected_home = _home.checked_home(context.meta["explicit_home"])
     except ValueError as error:
@@ -26,8 +25,10 @@ def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool 
         exit_with_error(context, str(error))
     home = _home.legion_home(selected_home)
     context.meta["session_home"] = home
-    if dry_run or is_member(os.environ):
+    if not repair or dry_run or is_member(os.environ):
         return
+    from legion.core._settings_io import repair_home
+
     notices = repair_home(home)
     if start and sys.stdin.isatty() and sys.stdout.isatty():
         context.meta["repair_notice"] = "\n".join(notices)

@@ -56,5 +56,6 @@ def test_every_shipped_personal_setting_is_live_or_retired() -> None:
     schema = json.loads((REPO / "plugins/legion/schemas/personalisation.schema.json").read_bytes())
     live = set(paths(schema, schema["$defs"]))
     retired = set(RETIRED_SETTINGS)
+    assert all(path and not any(character in path for character in ".[]") for path in retired), "Only root settings can be retired"
     assert live.isdisjoint(retired)
     assert live | retired == SHIPPED_SETTINGS

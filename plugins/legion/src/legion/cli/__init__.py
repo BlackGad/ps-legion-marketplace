@@ -131,7 +131,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
     if command in {"mcp", "dashboard", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "install", "uninstall", "update", "container", "account", "service"}:
         return
-    select_home(context, start=command is None)
+    select_home(context, start=command is None, repair=command != "_turn-end")
     if command is None:
         from legion.services.launch._request import LaunchRequest
 

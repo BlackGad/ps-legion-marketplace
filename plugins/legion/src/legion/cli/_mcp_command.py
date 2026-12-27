@@ -42,7 +42,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
     from legion.cli._answer import emit_answer, exit_with_error
 
     calling = tool is not None and not show_help
-    select_home(context, as_json=calling)
+    select_home(context, as_json=calling, repair=calling)
     try:
         from legion.mcp.server import call
         from legion.mcp.server import main as serve

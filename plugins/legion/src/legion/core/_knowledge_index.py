@@ -16,7 +16,7 @@ CHECKPOINT_ID = re.compile(r"sha256:([0-9a-f]{12})[0-9a-f]{52}")
 def knowledge_hub(configured_home: str | None) -> Path | None:
     try:
         home = Path(configured_home) if configured_home else Path.home()
-        settings, _ = personalisation_data(read_text(settings_path(home)))
+        settings = personalisation_data(read_text(settings_path(home))).data
         if not isinstance(settings, dict) or settings.get("knowledgeEnabled") is not True:
             return None
         pointer = read_json(home / ".config" / "llm-wiki" / "config.json")
