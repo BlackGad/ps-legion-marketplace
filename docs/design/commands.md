@@ -208,6 +208,11 @@ status report and `action` selects what to do. `context`, `limits` and
 | `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
 | `inbox_owner` | On the owner’s word, list, open, give, put back or delete a letter across Guardians. |
 
+`goals_write add` requires `item.description` for every work kind.
+`backlog_write pick_up` requires `target.description` for the new work.
+The action guide lists both fields. Each description is one nonblank line of
+1 to 200 characters and appears in goal reads when present.
+
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
 `goals_write`, `backlog` and `backlog_write`, `channel` and

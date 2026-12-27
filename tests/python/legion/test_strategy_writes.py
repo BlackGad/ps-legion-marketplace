@@ -225,7 +225,7 @@ def move_item(current: dict[str, Any], status: str) -> dict[str, Any]:
 
 
 ADDS_BY_TOOL = {
-    "goals_write": {"action": "add", "item": {"title": "Park it"}, "target": {"kind": "goal"}, "intent": "Park the request."},
+    "goals_write": {"action": "add", "item": {"title": "Park it", "description": "Track the request."}, "target": {"kind": "goal"}, "intent": "Park the request."},
     "backlog_write": {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}, "intent": "Park the request."},
 }
 
@@ -260,6 +260,7 @@ def test_roadmap_reuses_a_read_task_and_its_parent(shared_repo: Path) -> None:
     assert milestone.tasks is not None
     task = next(item for item in milestone.tasks if item.id == "2")
     payload = task.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert "description" not in task.model_dump(mode="json", by_alias=True)
     mcp_refuse(shared_repo, "goals_write", "target.goalId", action="set", item=payload, target={"kind": "task", "goalId": SIDE}, tags=shown.tags)
     result = mcp_write(shared_repo, "goals_write", action="set", item={**payload, "title": "New task title"}, target={"goalId": GOAL}, tags=shown.tags)
     assert result["item"]["title"] == "New task title"
@@ -269,6 +270,7 @@ def test_roadmap_reuses_a_read_task_and_its_parent(shared_repo: Path) -> None:
     assert (snapshot(shared_repo), commits(shared_repo)) == before
     moved = mcp_write(shared_repo, "goals_write", action="move", item=desired, tags=result["tags"])
     assert moved["item"]["status"] == "done"
+    assert "description" not in moved["item"]
     shown = goals_show(shared_repo, GOAL)
     closed = mcp_write(
         shared_repo,
@@ -312,7 +314,13 @@ def test_roadmap_calls_follow_the_published_action_guide(shared_repo: Path) -> N
                 return result.structuredContent
 
             goals = "goals_write"
-            task = await send(goals, "add task", goals_list(shared_repo).tags, item={"title": "Guide task"}, target={"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"})
+            task = await send(
+                goals,
+                "add task",
+                goals_list(shared_repo).tags,
+                item={"title": "Guide task", "description": "Check the published action guide."},
+                target={"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"},
+            )
             task = await send(goals, "set", task["tags"], item={**task["item"], "title": "Edited task"})
             task = await send(goals, "move", task["tags"], item={**task["item"], "status": "done"}, why=None)
             goal_tags = goals_show(shared_repo, GOAL).tags
@@ -328,7 +336,14 @@ def test_roadmap_calls_follow_the_published_action_guide(shared_repo: Path) -> N
             parked = await send(backlog, "move", parked["tags"], item={**parked["item"], "status": "planned"}, why=None)
             parked_id = parked["item"]["id"]
             await send(backlog, "reorder", backlog_list(shared_repo).tags, target={"order": [parked_id, ITEM_TWO]})
-            await send(backlog, "pick_up goal", backlog_list(shared_repo).tags | backlog_show(shared_repo, parked_id).tags, item=parked["item"], target={"kind": "goal"}, why=None)
+            await send(
+                backlog,
+                "pick_up goal",
+                backlog_list(shared_repo).tags | backlog_show(shared_repo, parked_id).tags,
+                item=parked["item"],
+                target={"kind": "goal", "description": "Deliver the parked request."},
+                why=None,
+            )
             await send(backlog, "close", backlog_list(shared_repo).tags | backlog_show(shared_repo, ITEM_TWO).tags, item=stored(shared_repo, f"backlog/{ITEM_TWO}.json"), why="Settled")
             assert exercised == {(name, action) for name in (goals, backlog) for action in tools[name].inputSchema["properties"]["action"]["enum"]}
 
@@ -412,7 +427,7 @@ def test_each_action_publishes_one_commit(repo: Path, mode: Mode) -> None:
         return git(owner, "show", "--format=", "--name-only", name)
 
     before = commits(owner)
-    goal = mcp_write(repo, "goals_write", action="add", item={"title": "New goal"}, target={"kind": "goal"}, intent="Start a new goal.", tags={})
+    goal = mcp_write(repo, "goals_write", action="add", item={"title": "New goal", "description": "Track the next release."}, target={"kind": "goal"}, intent="Start a new goal.", tags={})
     assert commits(owner) == before + 1
     assert subject(owner) == 'goals: add "New goal"'
     path = Path(goal["markdown"])
@@ -433,7 +448,15 @@ def test_each_action_publishes_one_commit(repo: Path, mode: Mode) -> None:
 
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
     before = commits(owner)
-    mcp_write(repo, "backlog_write", action="pick_up", item=source, target={"kind": "goal"}, why="the owner chose it", tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags)
+    mcp_write(
+        repo,
+        "backlog_write",
+        action="pick_up",
+        item=source,
+        target={"kind": "goal", "description": "Deliver the parked request."},
+        why="the owner chose it",
+        tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags,
+    )
     assert commits(owner) == before + 1
     files = changed("HEAD")
     assert f"backlog/{ITEM_ONE}.json" in files
@@ -686,8 +709,12 @@ def test_move_milestone_to_a_new_goal_with_its_tasks(plain: Path) -> None:
     numbers = stored(plain, f"{relative}/tasks/order.json")
     tasks = {number: stored(plain, f"{relative}/tasks/{number}.json") for number in numbers}
     (folder / "milestone.md").write_text("Keep the plan.\n", encoding="utf-8")
-    goal = write(plain, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"}, intent="Extract the milestone.", tags={})["item"]
-    sibling = write(plain, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Add the first milestone.")["item"]
+    goal = write(
+        plain, "goals_write", action="add", item={"title": "Extracted goal", "description": "Track the extracted milestone."}, target={"kind": "goal"}, intent="Extract the milestone.", tags={}
+    )["item"]
+    sibling = write(
+        plain, "goals_write", action="add", item={"title": "First", "description": "Ship the first milestone."}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Add the first milestone."
+    )["item"]
     write(plain, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [sibling["id"]]})
     target = {"kind": "milestone", "goalId": goal["id"]}
 
@@ -730,10 +757,19 @@ def test_move_reparents_a_waiting_milestone_by_id_and_updates_its_reason(plain: 
     assert not (state / relative).exists()
 
 
-def test_a_title_at_the_limit_is_accepted(plain: Path) -> None:
+def test_a_title_and_description_at_the_limit_are_accepted(plain: Path) -> None:
     task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
-    item = {**task, "title": "x" * TITLE_LIMIT}
-    assert write(plain, "goals_write", action="set", item=item, target={"kind": "task"})["item"]["title"] == "x" * TITLE_LIMIT
+    assert "description" not in task
+    item = {**task, "title": "x" * TITLE_LIMIT, "description": "x" * 200}
+    updated = write(plain, "goals_write", action="set", item=item, target={"kind": "task"})["item"]
+    assert updated == {**item, "revision": task["revision"] + 1}
+    assert stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json") == updated
+
+
+@pytest.mark.parametrize("description", ["x" * 201, "First line\nSecond line", "First line\u2028Second line", " \t", None])
+def test_set_refuses_an_invalid_description(plain: Path, description: str | None) -> None:
+    task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
+    refuse(plain, "goals_write", "item.description:", action="set", item={**task, "description": description})
 
 
 def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> None:
@@ -761,7 +797,7 @@ def test_task_write_refuses_external_tag(plain: Path, action: str) -> None:
     target = {"kind": "task"}
     if action == "add":
         target.update(goalId=GOAL, milestoneId=DOCS, number="4")
-        task = {"title": "New task"}
+        task = {"title": "New task", "description": "Add the next step."}
     else:
         task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
 
@@ -771,10 +807,10 @@ def test_task_write_refuses_external_tag(plain: Path, action: str) -> None:
 @pytest.mark.parametrize(
     ("tool", "arguments", "companion"),
     [
-        ("goals_write", {"item": {"title": "New goal"}, "target": {"kind": "goal"}}, "goals/{id}/goal.md"),
+        ("goals_write", {"item": {"title": "New goal", "description": "Track the next release."}, "target": {"kind": "goal"}}, "goals/{id}/goal.md"),
         (
             "goals_write",
-            {"item": {"title": "New milestone"}, "target": {"kind": "milestone", "goalId": GOAL}},
+            {"item": {"title": "New milestone", "description": "Deliver the first part."}, "target": {"kind": "milestone", "goalId": GOAL}},
             f"goals/{GOAL}/milestones/{{id}}/milestone.md",
         ),
         ("backlog_write", {"item": {"title": "Idea", "origin": "owner", "reason": "later"}}, "backlog/{id}.md"),
@@ -807,22 +843,56 @@ def test_existing_items_without_companions_still_read(plain: Path) -> None:
     assert backlog_show(plain, ITEM_ONE).items[0].id == ITEM_ONE
 
 
+@pytest.mark.parametrize(
+    ("target", "extra"),
+    [
+        ({"kind": "goal"}, {"intent": "Track the work."}),
+        ({"kind": "milestone", "goalId": GOAL}, {"intent": "Track the work."}),
+        ({"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"}, {}),
+    ],
+    ids=["goal", "milestone", "task"],
+)
+def test_add_requires_a_description(plain: Path, target: dict[str, str], extra: dict[str, str]) -> None:
+    refuse(plain, "goals_write", "item.description: required; send this field", action="add", item={"title": "New work"}, target=target, **extra)
+    description = "Explain how to use the tool."
+    result = write(plain, "goals_write", action="add", item={"title": "New work", "description": description}, target=target, **extra)
+    goal = goals_show(plain, result["item"].get("goalId", result["item"]["id"])).goal
+    assert goal is not None
+    if target["kind"] == "goal":
+        assert goal.description == description
+    else:
+        milestone_id = result["item"].get("milestoneId", result["item"]["id"])
+        milestone = next(item for item in goal.milestones or [] if item.id == milestone_id)
+        if target["kind"] == "milestone":
+            assert milestone.description == description
+        else:
+            task = next(item for item in milestone.tasks or [] if item.id == target["number"])
+            assert task.description == description
+
+
 def test_add_set_and_reorder_decide_one_change_each(plain: Path) -> None:
-    created = act(plain, "goals_write", action="add", item={"title": "New goal"}, target={"kind": "goal"}, intent="Start a new goal.")
+    created = act(plain, "goals_write", action="add", item={"title": "New goal", "description": "Track the next release."}, target={"kind": "goal"}, intent="Start a new goal.")
     goal = data(created)["item"]
     assert (goal["status"], goal["revision"]) == ("planned", 1)
     assert created.subject == 'goals: add "New goal"'
     assert (plain / ".legion/state/goals" / goal["id"] / "goal.md").read_bytes() == b"> Start a new goal.\n"
     assert goal["id"] not in stored(plain, "goals/order.json")
-    milestone = write(plain, "goals_write", action="add", item={"title": "New milestone"}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Start a new milestone.")["item"]
+    milestone = write(
+        plain,
+        "goals_write",
+        action="add",
+        item={"title": "New milestone", "description": "Deliver the first part."},
+        target={"kind": "milestone", "goalId": goal["id"]},
+        intent="Start a new milestone.",
+    )["item"]
     assert milestone["goalId"] == goal["id"]
     base = {"kind": "task", "goalId": GOAL, "milestoneId": DOCS}
-    task = act(plain, "goals_write", action="add", item={"title": "Inserted"}, target={**base, "number": "2.2"})
+    task = act(plain, "goals_write", action="add", item={"title": "Inserted", "description": "Add the missing task."}, target={**base, "number": "2.2"})
     assert not task.change.companions
     assert stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/order.json") == ["1", "2", "2.1", "2.2", "3"]
-    refuse(plain, "goals_write", "task 2.2 already exists", action="add", item={"title": "Again"}, target={**base, "number": "2.2"})
-    refuse(plain, "goals_write", "target.goalId: required", action="add", item={"title": "Lost"}, target={"kind": "milestone"})
-    refuse(plain, "goals_write", "target.order: not accepted", action="add", item={"title": "Odd"}, target={"kind": "goal", "order": []})
+    refuse(plain, "goals_write", "task 2.2 already exists", action="add", item={"title": "Again", "description": "Check duplicate numbers."}, target={**base, "number": "2.2"})
+    refuse(plain, "goals_write", "target.goalId: required", action="add", item={"title": "Lost", "description": "Check the required parent."}, target={"kind": "milestone"})
+    refuse(plain, "goals_write", "target.order: not accepted", action="add", item={"title": "Odd", "description": "Check unsupported fields."}, target={"kind": "goal", "order": []})
     refuse(plain, "goals_write", "item: not accepted", action="reorder", item={"title": "x"}, target={"kind": "goal", "order": []})
     added = act(plain, "backlog_write", action="add", item={"title": "Idea", "origin": "owner", "reason": "later"}, intent="Park this idea.")
     entry = data(added)["item"]
@@ -860,10 +930,13 @@ def test_pick_up_into_each_kind(plain: Path, target: dict[str, Any], companion: 
         source_markdown.write_bytes(source_note)
     source = stored(plain, f"backlog/{ITEM_ONE}.json")
     source = write(plain, "backlog_write", action="set", item={**source, "external": {"provider": "github", "id": "142"}})["item"]
-    outcome = act(plain, "backlog_write", action="pick_up", item=source, target=target, why="the owner chose it")
+    refuse(plain, "backlog_write", "target.description: required; send this field", action="pick_up", item=source, target=target)
+    description = "Show how to format a title."
+    outcome = act(plain, "backlog_write", action="pick_up", item=source, target={**target, "description": description}, why="the owner chose it")
     created = data(outcome)["item"]
     assert (created["status"], created["fromBacklog"], created["revision"]) == ("planned", ITEM_ONE, 1)
     assert created["title"] == target.get("title", source["title"])
+    assert created["description"] == description
     if companion is None:
         assert not outcome.change.companions
     else:
@@ -886,9 +959,16 @@ def test_pick_up_into_each_kind(plain: Path, target: dict[str, Any], companion: 
 
 def test_pick_up_with_a_bad_parent_or_number_changes_nothing(plain: Path) -> None:
     source = stored(plain, f"backlog/{ITEM_ONE}.json")
-    refuse(plain, "backlog_write", "not found", action="pick_up", item=source, target={"kind": "milestone", "goalId": "20261109-000000-ffff"})
-    refuse(plain, "backlog_write", "task 1 already exists", action="pick_up", item=source, target={"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "1"})
-    refuse(plain, "backlog_write", "changed since you read it", action="pick_up", item={**source, "revision": 3}, target={"kind": "goal"})
+    refuse(plain, "backlog_write", "not found", action="pick_up", item=source, target={"kind": "milestone", "goalId": "20261109-000000-ffff", "description": "Document the workflow."})
+    refuse(
+        plain,
+        "backlog_write",
+        "task 1 already exists",
+        action="pick_up",
+        item=source,
+        target={"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "1", "description": "Document the workflow."},
+    )
+    refuse(plain, "backlog_write", "changed since you read it", action="pick_up", item={**source, "revision": 3}, target={"kind": "goal", "description": "Document the workflow."})
 
 
 def test_close_removes_only_owned_paths(plain: Path, tmp_path: Path) -> None:
@@ -1043,7 +1123,9 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     git(owner, "add", "-A")
     git(owner, "commit", "--quiet", "-m", "Record a cut without a reason")
     if status == "done":
-        goal = mcp_write(repo, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"}, intent="Extract the milestone.", tags={})["item"]
+        goal = mcp_write(
+            repo, "goals_write", action="add", item={"title": "Extracted goal", "description": "Track the extracted milestone."}, target={"kind": "goal"}, intent="Extract the milestone.", tags={}
+        )["item"]
         before = commits(owner)
         tags = goals_show(repo, GOAL).tags
         request = {"action": "move", "item": milestone, "target": {"goalId": goal["id"]}}
@@ -1087,8 +1169,10 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
 
 def test_goal_closes_once_its_milestones_are_closed(plain: Path) -> None:
     history_file = f"goals-{datetime.now(UTC).year}.md"
-    goal = write(plain, "goals_write", action="add", item={"title": "Ship it"}, target={"kind": "goal"}, intent="Ship the goal.")["item"]
-    milestone = write(plain, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Ship the first milestone.")["item"]
+    goal = write(plain, "goals_write", action="add", item={"title": "Ship it", "description": "Deliver the new work."}, target={"kind": "goal"}, intent="Ship the goal.")["item"]
+    milestone = write(
+        plain, "goals_write", action="add", item={"title": "First", "description": "Ship the first milestone."}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Ship the first milestone."
+    )["item"]
     write(plain, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [milestone["id"]]})
     milestone = finish(plain, milestone, {"kind": "milestone"})
     refuse(plain, "goals_write", "has unclosed milestones", action="move", item=move_item(goal, "dropped"), why="gone", target={"kind": "goal"})
@@ -1105,9 +1189,13 @@ def test_goal_closes_once_its_milestones_are_closed(plain: Path) -> None:
 
 
 def test_goal_with_an_open_sibling_milestone_cannot_close(plain: Path) -> None:
-    goal = write(plain, "goals_write", action="add", item={"title": "Ship it"}, target={"kind": "goal"}, intent="Ship the goal.")["item"]
-    first = write(plain, "goals_write", action="add", item={"title": "First"}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Ship the first milestone.")["item"]
-    second = write(plain, "goals_write", action="add", item={"title": "Second"}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Ship the next milestone.")["item"]
+    goal = write(plain, "goals_write", action="add", item={"title": "Ship it", "description": "Deliver the new work."}, target={"kind": "goal"}, intent="Ship the goal.")["item"]
+    first = write(
+        plain, "goals_write", action="add", item={"title": "First", "description": "Ship the first milestone."}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Ship the first milestone."
+    )["item"]
+    second = write(
+        plain, "goals_write", action="add", item={"title": "Second", "description": "Ship the next milestone."}, target={"kind": "milestone", "goalId": goal["id"]}, intent="Ship the next milestone."
+    )["item"]
     write(plain, "goals_write", action="reorder", target={"kind": "milestone", "goalId": goal["id"], "order": [first["id"], second["id"]]})
     first = finish(plain, first, {"kind": "milestone"})
     write(plain, "goals_write", action="close", item=first, why="shipped", target={"kind": "milestone", "historyFile": f"goals-{datetime.now(UTC).year}.md"})
@@ -1169,7 +1257,7 @@ def test_concurrent_writers_get_one_winner(tmp_path: Path, monkeypatch: pytest.M
     tags = backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags
     arguments = [
         ("backlog_write", {"action": "close", "item": source, "why": "gone", "tags": tags, "repo": str(repo)}),
-        ("backlog_write", {"action": "pick_up", "item": source, "target": {"kind": "goal"}, "tags": tags, "repo": str(repo)}),
+        ("backlog_write", {"action": "pick_up", "item": source, "target": {"kind": "goal", "description": "Deliver the parked request."}, "tags": tags, "repo": str(repo)}),
     ]
     try:
         for host in hosts:
@@ -1307,7 +1395,7 @@ def test_planned_goal_refuses_a_file_where_milestones_belong(plain: Path) -> Non
 
 
 IDEA = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}}
-NEW_TASK = {"action": "add", "item": {"title": "New"}, "target": {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2"}}
+NEW_TASK = {"action": "add", "item": {"title": "New", "description": "Add the next step."}, "target": {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2"}}
 
 
 def add_idea(repo: Path) -> dict[str, Any]:
@@ -1406,7 +1494,7 @@ def test_pickup_into_task_refuses_unsaved_source_markdown(repo: Path, mode: Mode
     created = add_idea(repo)
     make_unsaved(owner_of(repo, mode), repo / f".legion/state/backlog/{created['id']}.md", "edited")
     before = snapshot(repo)
-    target = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2"}
+    target = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2", "description": "Document the workflow."}
 
     mcp_refuse(
         repo,
@@ -1787,10 +1875,10 @@ def closing_repo(shared_repo: Path) -> Path:
 @pytest.mark.parametrize(
     ("group", "action", "source", "fields", "target", "needed"),
     [
-        pytest.param("goals", "add", None, {"title": "New"}, GOAL_TARGET, (), id="add-goal"),
-        pytest.param("goals", "add", None, {"title": "New"}, ORDER_TARGET, (), id="add-milestone"),
+        pytest.param("goals", "add", None, {"title": "New", "description": "Add the next step."}, GOAL_TARGET, (), id="add-goal"),
+        pytest.param("goals", "add", None, {"title": "New", "description": "Add the next step."}, ORDER_TARGET, (), id="add-milestone"),
         pytest.param("backlog", "add", None, IDEA["item"], {}, (), id="add-backlog"),
-        pytest.param("goals", "add", None, {"title": "New"}, TASK_TARGET, (REVIEW_ORDER,), id="add-task"),
+        pytest.param("goals", "add", None, {"title": "New", "description": "Add the next step."}, TASK_TARGET, (REVIEW_ORDER,), id="add-task"),
         pytest.param("goals", "set", f"goals/{GOAL}/goal.json", {"title": "Edited"}, GOAL_TARGET, (f"goals/{GOAL}/goal.json",), id="set"),
         pytest.param("backlog", "move", BACKLOG_ITEM, {"status": "open"}, {}, (BACKLOG_ITEM,), id="move-status"),
         pytest.param("goals", "reorder", None, {}, {**ORDER_TARGET, "order": [REVIEW, DOCS]}, (MILESTONE_ORDER,), id="reorder"),
@@ -1825,8 +1913,10 @@ def closing_repo(shared_repo: Path) -> Path:
             (f"{MILESTONES}/{REVIEW}/milestone.json", REVIEW_ORDER, f"{MILESTONES}/{REVIEW}/tasks/1.json", MILESTONE_ORDER),
             id="move-milestone",
         ),
-        pytest.param("backlog", "pick_up", BACKLOG_ITEM, {}, GOAL_TARGET, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER), id="pick-up-goal"),
-        pytest.param("backlog", "pick_up", BACKLOG_ITEM, {}, TASK_TARGET, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER, REVIEW_ORDER), id="pick-up-task"),
+        pytest.param("backlog", "pick_up", BACKLOG_ITEM, {}, {**GOAL_TARGET, "description": "Deliver the parked request."}, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER), id="pick-up-goal"),
+        pytest.param(
+            "backlog", "pick_up", BACKLOG_ITEM, {}, {**TASK_TARGET, "description": "Deliver the parked request."}, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER, REVIEW_ORDER), id="pick-up-task"
+        ),
     ],
 )
 def test_tags_needed_per_write(
@@ -1897,7 +1987,11 @@ def other_launch(repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None
 @pytest.mark.integration
 @pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
 def test_write_without_a_guardian_launch_is_refused_through_mcp(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
-    arguments = IDEA if tool == "backlog_write" else {"action": "add", "item": {"title": "Follow up"}, "target": {"kind": "goal"}, "intent": "Follow up on this", "tags": {}}
+    arguments = (
+        IDEA
+        if tool == "backlog_write"
+        else {"action": "add", "item": {"title": "Follow up", "description": "Track the follow-up."}, "target": {"kind": "goal"}, "intent": "Follow up on this", "tags": {}}
+    )
     other_launch(shared_repo, monkeypatch, "none")
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
     mcp_refuse(shared_repo, tool, f"no Guardian launch for {shared_repo}", **arguments)
@@ -1956,7 +2050,7 @@ def test_add_goal_with_empty_tags_succeeds(shared_repo: Path) -> None:
         shared_repo,
         "goals",
         "add",
-        {"title": "New"},
+        {"title": "New", "description": "Add the next step."},
         target=Target.model_validate(GOAL_TARGET),
         intent="Owner wants this.",
         tags={},
@@ -1973,11 +2067,13 @@ def test_first_task_add_needs_explicit_none_for_order_file(shared_repo: Path) ->
     git(repo, "commit", "--quiet", "-am", "Review has no tasks yet")
     task = Target.model_validate(TASK_TARGET)
     with pytest.raises(StrategyError, match=rf"^read {re.escape(REVIEW_ORDER)} first$"):
-        write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={}, home=repo.parent, caller=fixture_caller(repo.parent))
+        write_strategy(repo, "goals", "add", {"title": "New", "description": "Add the next step."}, target=task, tags={}, home=repo.parent, caller=fixture_caller(repo.parent))
     assert not order_file.exists()
     first_order_tag = goals_list(repo).tags[REVIEW_ORDER]
     assert first_order_tag == "none"
-    assert write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={REVIEW_ORDER: first_order_tag}, home=repo.parent, caller=fixture_caller(repo.parent))["tags"]
+    assert write_strategy(
+        repo, "goals", "add", {"title": "New", "description": "Add the next step."}, target=task, tags={REVIEW_ORDER: first_order_tag}, home=repo.parent, caller=fixture_caller(repo.parent)
+    )["tags"]
 
 
 def test_stale_tag_is_refused_with_paths_and_log_tag(tagged_repo: Path) -> None:
