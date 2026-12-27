@@ -131,6 +131,7 @@ environment, so either one alone is enough to apply the boundary.
 
 ## Related designs
 
+- [Limits for members](safety.md) for what a member may change on the computer.
 - [Commands and answers](commands.md) for the shell bridge and its answers.
 - [Coordination between overseers](coordination.md) for what overseers
   share with each other.
