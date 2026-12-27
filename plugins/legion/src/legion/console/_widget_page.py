@@ -87,7 +87,17 @@ class WidgetPage:
         keys.bind("enter", "Open", self._open, hint=False)
         keys.bind("escape", "Back", self._back, eager=True, hint=False)
         keys.cancel()
-        keys.hints.append(lambda: [Cell("[↑↓] Move  [Esc] Close" if self.opened else "[↑↓←→] Move  [Enter] Open  [Esc] Back", role="hint"), Cell()])
+
+        def hints() -> list[Cell]:
+            if not self.reading.attempted:
+                text = "[Esc] Back"
+            elif self.opened:
+                text = "[↑↓] Move  [Esc] Close"
+            else:
+                text = "[↑↓←→] Move  [Enter] Open  [Esc] Back"
+            return [Cell(text, role="hint"), Cell()]
+
+        keys.hints.append(hints)
         body = Window(FormattedTextControl(self._screen, focusable=True), always_hide_cursor=True, wrap_lines=False)
 
         def start(app: Application[None]) -> None:
@@ -299,7 +309,7 @@ class WidgetPage:
         size = get_app().output.get_size()
         width, height = size.columns, max(1, size.rows - (2 if size.rows >= 8 else 1))
         renderer = page_renderer(width, self.color)
-        if self.reading.loading:
+        if not self.reading.attempted:
             return ANSI(renderer.inline([Cell("Loading…", role="muted")]))
         side = _sidebar_width(width)
         wide = bool(side)
