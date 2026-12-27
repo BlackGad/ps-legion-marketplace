@@ -16,7 +16,7 @@ from legion.services.runs._named_run import Launch, commit_changes
 
 
 @pytest.mark.parametrize("resume", [None, "fixture-session"])
-@pytest.mark.parametrize(("mode", "placement"), [pytest.param("Full rights", "local"), pytest.param("Limited", "local"), pytest.param("Limited", "other")])
+@pytest.mark.parametrize(("mode", "placement"), [pytest.param("Full access", "local"), pytest.param("Limited", "local"), pytest.param("Limited", "other")])
 def test_codex_start_words(mode: str, placement: str, resume: str | None) -> None:
     skill = Path(__file__).resolve().parents[3] / "plugins/legion/skills/legion-codex/member.py"
     code = runpy.run_path(str(skill))
@@ -58,7 +58,7 @@ def test_codex_mode_is_offered_only_on_windows(platform: str, monkeypatch: pytes
         assert options is not None
         assert len(options) == 1
         assert options[0].value == "Limited"
-        assert options[0].default == "Full rights"
+        assert options[0].default == "Full access"
     else:
         assert options == []
 

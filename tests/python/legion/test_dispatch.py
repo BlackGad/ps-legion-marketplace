@@ -919,7 +919,7 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
 
 
-def test_full_rights_has_no_limits_check_environment_or_brief_text(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_full_access_has_no_limits_check_environment_or_brief_text(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DOTNET_CLI_TELEMETRY_OPTOUT", raising=False)
     member_triggers(dispatch, "read-launch", "record-environment")
     dispatch.start("full", tool="codex")

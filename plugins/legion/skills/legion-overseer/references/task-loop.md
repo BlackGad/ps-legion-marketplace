@@ -71,7 +71,7 @@ Cancelling while a start waits for another start or worker update ends the wait 
 
 Local dispatch needs a fresh run folder. If admission reports a leftover folder or a link in the run path, tell the owner which path Legion refused and relay the correction in the message.
 
-If a Limited member reports a refused write, tell the owner which path and step were refused. Offer to do that step or let the owner choose Full rights for the next run.
+If a Limited member reports a refused write, tell the owner which path and step were refused. Offer to do that step or let the owner choose Full access for the next run.
 
 For a container run, follow [container dispatch](contained.md#dispatch-on-a-container-account). Obtain the owner's approval before retrying a named-base approval refusal. For pending cleanup, follow [container recovery](contained.md#pending-container-cleanup), including the owner step if the engine is permanently gone. For SSH, verify the tool version under [placement rules](#placement-rules) before launch. [Remote workers](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers)
 

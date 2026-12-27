@@ -59,7 +59,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 | Legion needs | Codex's way |
 | --- | --- |
 | The task | Standard input |
-| No questions | `--dangerously-bypass-approvals-and-sandbox` in Full rights, `approval_policy="never"` in Limited |
+| No questions | `--dangerously-bypass-approvals-and-sandbox` in Full access, `approval_policy="never"` in Limited |
 | No Legion tools | Settings on the command line switch Legion's server off |
 | Something to read when the member wrote no report | `-o` writes the last answer to a file, and Legion keeps it beside the missing report |
 | The session ID | Read from the output |
@@ -80,7 +80,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Built.** Member Mode can be Full rights or Limited on Windows. Full rights is the default. A window uses the owner's own `config.toml`.
+**Built.** Member Mode can be Full access or Limited on Windows. Full access is the default. A window uses the owner's own `config.toml`.
 
 ## Limits
 

@@ -1,10 +1,10 @@
 {
   "properties": {
     "mode": {
-      "default": "Full rights",
+      "default": "Full access",
       "description": "What a member may write on this computer.",
       "enum": [
-        "Full rights",
+        "Full access",
         "Limited"
       ],
       "platforms": [

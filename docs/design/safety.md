@@ -2,27 +2,37 @@
 
 **Built** for local Codex members on Windows. Other tools and systems are listed in [Order](#order).
 
-A [member](members.md) works without a person beside it. With Full rights, one wrong command can reach everything the owner's login can reach. Limited narrows writes for eligible members on the owner's computer.
+A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
 ## What the owner chooses
 
-The [Options page](tool-roles.md#options) gets one choice for the members of a tool:
+There are two modes. They have the same names for every tool:
 
-| Mode | What a member may do |
+| Mode | What a member may do | What the owner should know |
+| --- | --- | --- |
+| Full access | Everything the owner's login may do | Everything works |
+| Limited | Write only in its own places and in the package caches, as far as its tool can keep this | A member can meet problems: a build or a program may need more than it gets |
+
+**One mode for all.** The first install asks once and explains both modes as above. It names no tools. An install where nobody can answer uses Full access and says so.
+
+The [Options page](visual-identity.md#options) has the same choice under "Local members":
+
+| Access | Effect |
 | --- | --- |
-| Full rights | Everything the owner's login may do |
-| Limited | Read as before. Write only in its own places and in the package caches |
+| Full access or Limited | Every tool uses it. The modes of the single tools show it and cannot be changed |
+| Per tool | Each tool has its own mode, Full access until the owner changes it |
 
-- A tool shows the choice only when its skill can keep it.
-- Full rights are the default at first. Limited becomes the default of a tool once the owner has seen it work on real projects.
 - A new choice counts from the next start.
-- Containers and SSH workers have no limits of this kind. They already run apart from the owner's computer.
+- The choice is for members on the owner's computer. Windows in which the owner talks to a Guardian keep the settings of their tool. Containers and SSH workers already run apart from the owner's computer.
+- Someone who updates Legion is not asked. Their members keep Full access until they choose.
+
+**What Limited means differs a little per tool,** because each uses the protection it ships. The page of the tool says what is protected on which system. On some system a tool may limit its file edits, but not its shell commands. The Options page shows such a gap in the help line of the tool's mode.
 
 ## What Limited protects
 
 | | A member must not | Protected |
 | --- | --- | --- |
-| 1 | Change files outside its own places | Yes |
+| 1 | Change files outside its own places | Yes, as far as its tool can |
 | 2 | Give itself more rights, or change Legion and its settings | Yes, as part of rule 1 |
 | 3 | Act in the owner's name: push, merge, send messages | Partly. Its copy of the repository has no remote (**Built**). A program that is still signed in can act |
 | 4 | Read passwords, keys and sign-ins | No |
@@ -60,21 +70,25 @@ sequenceDiagram
 ```
 
 1. **The tool sets the limits.** Legion uses the protection that a tool already ships. Only the script of the tool knows its words. Legion gives it the places to open.
-2. **Legion makes the commit.** The Git folder is closed, so a limited member changes files and writes the commit message beside its report. Once the build's process tree is confirmed gone, Legion commits changes outside `.legion/` that the private checkout does not ignore. A missing, empty or unreadable message falls back to the task or run name. Failed, stopped and usage-limited builds return their commits in the unimported bundle. If Git fails, Legion reports Git's reason and keeps the private run folder. The owner can remove that folder after recovering the files. A new path ignored only by the owner's Git settings still blocks import. Reviews need no commit.
+2. **Legion makes the commit where the tool closes the Git folder.** The member then changes files and writes the commit message beside its report. After the run, whether it ended well or not, Legion commits every change that the repository does not ignore, except in `.legion/`. So no work is lost. Without a usable message it takes the task or run name. When Git fails, the run folder stays, and the reason names it. Reviews need no commit.
 3. **A refused write is a normal error.** The member does not work around it. It names the path in its report and goes on. The Guardian tells the owner.
-4. **The tool checks the limits before starting the member.** When the script supplies a check, Legion runs it with the member's environment and checkout for up to 30 seconds, and reports the tool's reason if it fails. The owner can then choose Full rights.
+4. **Legion does not raise the access by itself.** A tool can name a check. Legion runs it before the member starts. When the limits cannot start, the run fails and says why. The owner can then choose Full access.
 
 ## In the skill
 
+**The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`. Legion knows these two words and nothing else about a tool's limits. There is no shared class, and no skill imports another. A check fails when a tool's schema lacks the option or spells a value in another way.
+
+Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, every member script gets this value as its `mode`. Without it, the script gets the tool's own choice. A value other than the two names is reported like any wrong setting.
+
 The start call gets one more field, `writable`: the list of the places above. In a container and on a worker it is `null`, and the script starts the member as today.
 
-The answer gets one more field, `commits`: `member` or `legion`. It says who makes the commit.
+The answer gets one more field, `commits`: `member` or `legion`. It says who makes the commit. A tool whose limits leave the Git folder open lets the member commit.
 
 ## Order
 
-1. Codex, on Windows. [What its limits do](codex.md#limits).
-2. Codex on macOS and Linux.
-3. Claude Code. On Windows it limits only file edits, so its page must say this.
-4. Copilot CLI.
+1. Codex on Windows. [What its limits do](codex.md#limits).
+2. The mode for all, with the question at the first install.
+3. Copilot CLI and Claude Code on Windows.
+4. All tools on macOS and Linux.
 
-A tool gets the choice on a system only after a trial with real builds there.
+A tool's limits on a system are tried with real builds there before a release offers them.

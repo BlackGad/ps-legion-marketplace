@@ -16,7 +16,7 @@ LEGION_SERVER = (
 
 
 class MemberOptions(BaseModel):
-    mode: Literal["Full rights", "Limited"] = Field("Full rights", title="Mode", description="What a member may write on this computer.", json_schema_extra={"platforms": ["win32"]})
+    mode: Literal["Full access", "Limited"] = Field("Full access", title="Mode", description="What a member may write on this computer.", json_schema_extra={"platforms": ["win32"]})
 
 
 def read_request() -> dict:

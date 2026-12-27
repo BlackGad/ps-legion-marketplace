@@ -488,7 +488,7 @@ Legion validates executable basenames in packaged commands. A skill's `versionBa
 | JSON by code, Markdown by agents | Structured state stays valid; prose stays free | Two files per item to keep together |
 | Each strategy write is its own Git commit | Concurrent writers cannot lose work; history is in Git | Many small commits in the state repository |
 | Private `.legion` Git repository by default | Notes and history stay out of the code repository | A second history; dismissing removes it |
-| Local members use the owner's installed tools | Their checks run on the host setup | Full rights uses the owner's host access. Limited on Windows constrains local Codex writes. Contained can isolate member work in a separate Linux checkout |
+| Local members use the owner's installed tools | Their checks run on the host setup | Full access uses the owner's host access. Limited on Windows constrains local Codex writes. Contained can isolate member work in a separate Linux checkout |
 | One-commit exchange for every placement | The same checked import works with a fresh checkout on each run | Tasks that need older history get it from the overseer in their brief |
 | Integer exchange protocol | Host and worker verify the protocol on every exchange command | Wire changes to a released protocol require a new protocol number |
 | One config folder per account | Many logins of one CLI side by side | Each folder is logged in and updated separately |
