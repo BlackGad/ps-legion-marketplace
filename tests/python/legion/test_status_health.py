@@ -240,7 +240,7 @@ def test_status_reports_a_failed_channel_read_while_post_is_ready(tmp_path: Path
 def test_status_enter_opens_the_faulty_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     channels = [
         {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": "Connecting"},
-        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Change the key."},
+        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Check Options."},
     ]
     health = Health.model_validate({**running(HostClient(ServiceFolder(tmp_path))).model_dump(), "channels": channels})
     monkeypatch.setattr(HostClient, "health", lambda _: health)

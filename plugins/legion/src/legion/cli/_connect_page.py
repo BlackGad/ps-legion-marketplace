@@ -1,7 +1,8 @@
 from functools import partial
 
+from legion.cli._channel_options import option_rows, read_option
 from legion.cli._key_page import KEY_CHANGED, KeyPage
-from legion.cli._page_helpers import PageStep, choose_option, row_of
+from legion.cli._page_helpers import PageStep, row_of
 from legion.cli._pair_page import PairPageFlow
 from legion.cli._topic_page import TopicPage
 from legion.console import (
@@ -25,7 +26,6 @@ from legion.reports._channel_view import (
 from legion.services.post.channels import (
     Capabilities,
     CapabilitySwitch,
-    ChannelOverview,
     Kind,
     switched,
 )
@@ -51,16 +51,15 @@ class ConnectPage:
         choice = Page(View([Section("Connect a channel")]), [ActionGroup(actions)], color=self.color).choose(first=False)
         return (choice() or "") if choice else ""
 
-    def identity(self, kind: Kind | None, *, replace: ChannelOverview | None = None) -> str:
+    def identity(self, kind: Kind | None) -> str:
         self.kind = kind
-        self.replacement = replace
-        self.name = replace.channel.name if replace else ""
-        self.values = dict(replace.channel.options) if replace else {}
-        self.title = ("Change the key / " if replace else _TITLE) + (kind.name if kind else "Own program")
+        self.name = ""
+        self.values: dict[str, str] = {}
+        self.title = _TITLE + (kind.name if kind else "Own program")
         if kind and kind.schema_error:
             return kind.schema_error
         self.capabilities = Capabilities(incoming=frozenset({"text", "files"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
-        selected = "" if replace else "name"
+        selected = "name"
         message = ""
         try:
             while True:
@@ -85,42 +84,17 @@ class ConnectPage:
 
     def fields(self) -> list[Action[PageStep]]:
         name = Cell(self.name or "required", role="channel" if self.name else "muted", below=[Cell("How this channel is shown in Legion", role="muted")], wrap_below=True)
-        rows = [Action("name", field("Name"), None if self.replacement else self.ask_name, [name], enter="Change")]
+        rows = [Action("name", field("Name"), self.ask_name, [name], enter="Change")]
         if self.kind:
-            for key, option in self.kind.fields.items():
-                value = self.values.get(key) or ("" if key in self.kind.required else option.default)
-                shown = "••••••••••••" if value and option.write_only else value
-                display = Cell(
-                    shown or ("required" if key in self.kind.required else "none"), role=None if self.values.get(key) else "muted", below=[Cell(option.description, role="muted")], wrap_below=True
-                )
-                rows.append(Action(f"option:{key}", field(option.title), partial(self.edit, key), [display], enter="Change"))
+            rows.extend(option_rows(self.kind, self.values, {key for key, value in self.values.items() if value}, self.edit))
         return rows
 
     def edit(self, key: str) -> PageStep:
         assert self.kind is not None
-        option = self.kind.fields[key]
-        required = key in self.kind.required
-        if option.enum:
-            choices = {str(index): value for index, value in enumerate(option.enum)}
-            if not required:
-                choices[""] = "Clear"
-            current = self.values.get(key) or option.default
-            selected = next((index for index, value in choices.items() if value == current), "") if not option.write_only else ""
-            picked = choose_option(option.title, choices, color=self.color, selected=selected)
-            if picked is None:
-                return PageStep()
-            value = choices[picked] if picked else ""
-            try:
-                option.check(value, required=required)
-            except PostError as error:
-                return PageStep(str(error))
-        else:
-            value = Page(View([Section(option.title), Lines([Cell(option.description, role="muted")])]), color=self.color).read(
-                "" if option.write_only else self.values.get(key, ""),
-                prefill=True,
-                secret=option.write_only,
-                validate=lambda value: option.check(value, required=required),
-            )
+        try:
+            value = read_option(self.kind, key, self.values.get(key, ""), color=self.color)
+        except PostError as error:
+            return PageStep(str(error))
         if value is not None:
             self.values[key] = value
         return PageStep()
@@ -150,10 +124,8 @@ class ConnectPage:
         rows = [[Cell(parts=[Cell("  "), action.label]), *action.cells] for action in self.fields()]
         view = View([Section(self.title), ListPiece([], rows, separate_rows=True)])
         try:
-            paired = PairPageFlow(self.client, self.kind, color=self.color).show(view, self.values, name=self.name, replace=self.replacement.id if self.replacement else None)
+            paired = PairPageFlow(self.client, self.kind, color=self.color).show(view, self.values, name=self.name)
             if paired:
-                if self.replacement:
-                    return PageStep(paired.text or "Key changed", left=True)
                 assert paired.id is not None
                 return PageStep(self.ask_purpose(paired.id, self.name, None), left=True)
         except PostError as error:

@@ -91,7 +91,8 @@ class SkillRunner:
                     self.state = UNSUPPORTED_MODE
                     await asyncio.sleep(2)
                     continue
-                secrets = await asyncio.to_thread(self.storage.read, channel.binding.reference)
+                assert config.binding
+                secrets = await asyncio.to_thread(self.storage.read, config.binding.reference)
                 await self.connect(kind, secrets, config)
             except Exception as error:
                 state = problem(error, secrets.values())

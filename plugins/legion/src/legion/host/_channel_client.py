@@ -46,6 +46,10 @@ class ChannelClient:
         with self.client.request("GET", CHANNELS) as response:
             return TypeAdapter(list[ChannelOverview]).validate_json(response.read())
 
+    def edit_option(self, channel: str, field: str, value: str) -> str:
+        with self.client.request("PATCH", f"{CHANNELS}/{channel}/options", json={"field": field, "value": value}, timeout=90) as response:
+            return TypeAdapter(str).validate_json(response.read())
+
     def find(self, channel: str) -> ChannelOverview | None:
         return next((item for item in self.channels() if item.id == channel), None)
 

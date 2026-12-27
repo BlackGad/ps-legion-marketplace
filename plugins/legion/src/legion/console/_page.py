@@ -236,10 +236,10 @@ class Page[T]:
             content = View([Section(group.heading)]) if group.heading else None
             if not group.actions and content is None and not group.empty:
                 continue
+            if fragments:
+                fragments.append(("", "\n"))
             if group.rule:
                 fragments.extend(ANSI(renderer.rule()).__pt_formatted_text__())
-                fragments.append(("", "\n"))
-            elif fragments:
                 fragments.append(("", "\n"))
             if content is not None:
                 fragments.extend(ANSI(self._render(content, width)).__pt_formatted_text__())
@@ -312,7 +312,7 @@ class Page[T]:
         return result
 
     # Shows the view until `done` answers yes or the owner goes back.
-    def watch(self, done: Callable[[], bool]) -> None:
+    def watch(self, done: Callable[[], bool], *, cancellable: bool = True) -> None:
         keys = PageKeys()
 
         def back(event: KeyPressEvent) -> None:
@@ -320,10 +320,12 @@ class Page[T]:
 
         body = self._scrolling(keys, lambda width: self._render(self.view, width))
         body.dont_extend_height = Always()
-        keys.bind("enter", "", back, hint=False)
-        keys.bind("escape", "Back", back, eager=True)
+        footer = [Window(height=1), self._back_row()] if cancellable else []
+        if cancellable:
+            keys.bind("enter", "", back, hint=False)
+            keys.bind("escape", "Back", back, eager=True)
         keys.cancel()
-        layout = Layout(HSplit([body, self._back_row(), Window(), keys.window(self.color)]), focused_element=body)
+        layout = Layout(HSplit([body, *footer, Window(), keys.window(self.color)]), focused_element=body)
 
         async def wait() -> None:
             app = get_app()

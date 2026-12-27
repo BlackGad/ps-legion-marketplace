@@ -76,6 +76,7 @@ def anyio_backend() -> str:
 class Telegram(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.key = str(42) + ":" + "".join(choice(ascii_letters) for _ in range(32))
+        self.new_key = ""
         self.calls: list[str] = []
         self.updates: list[dict] = []
         self.sent: list[dict] = []
@@ -121,7 +122,7 @@ class Telegram(httpx.AsyncBaseTransport):
         method = request.url.path.split("/")[-1]
         if method != "getUpdates":
             self.calls.append(method)
-        if request.url.path not in {"/bot" + self.key + "/" + method, "/file/bot" + self.key + "/" + method}:
+        if request.url.path not in {f"{prefix}{key}/{method}" for key in (self.key, self.new_key) if key for prefix in ("/bot", "/file/bot")}:
             return failure(401)
         body = await self.body(request)
         if method == "sendMessage":
@@ -345,6 +346,12 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         assert post.read(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
                         assert post.take(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
                         assert "legion-telegram" in post.summary(None)
+                        bot.new_key = "42:" + "".join(choice(ascii_letters) for _ in range(32))
+                        changed = client.patch(BASE + "/fern/options", json={"field": "bot_token", "value": bot.new_key})
+                        assert changed.json() == ""
+                        assert [sent["text"] for sent in bot.sent] == ["The code is right. Continue in Legion."]
+                        if bot.new_key in client.get(BASE).text + caplog.text:
+                            pytest.fail("The replacement token escaped")
                     else:
                         post.take(letter.letter_id)
                         paths = [tmp_path / name for name in ("shot.png", "spoken.OGG", "music.mp3")]

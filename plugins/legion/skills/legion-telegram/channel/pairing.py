@@ -15,9 +15,11 @@ def person(user: dict) -> str:
     return f"{name} @{user['username']}" if user.get("username") else name
 
 
-async def pair(client: Client, call: Callable[[str, dict], Awaitable[object]]) -> dict:
+async def pair(client: Client, call: Callable[[str, dict], Awaitable[object]], *, expected_account: str | None = None) -> dict:
     bot = await client.call("getMe", {})
     address = "@" + bot["username"]
+    if expected_account is not None:
+        return {"account": str(bot["id"]), "address": address}
     await call("show", {"text": person(bot)})
     expected = await call("code", {"instructions": "Send this code to the bot in a private chat. Legion does not read other messages to the bot until you finish."})
     await call("wait", {"text": "Waiting for the code…"})

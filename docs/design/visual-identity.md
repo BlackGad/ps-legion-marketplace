@@ -158,7 +158,7 @@ Legion views ──────────────────────�
 | Result | Green, yellow or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
 | Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, letters that need the owner in amber |
-| Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. A line separates Back or Exit from the group above |
+| Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. Leave one blank line above the rule before Back or Exit |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
 | Keys | One line above them. Keys are muted, their words are light blue, and the word of an action that destroys something is red |
@@ -508,6 +508,7 @@ Channels ───────────────────────�
   ⇄ talk with a Guardian · → follow the work · ← leave messages
 
   + Connect a channel
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -518,6 +519,7 @@ One channel:
 My test bot · Telegram · @my_test_bot ────────────────────────────────
 
 Channel ──────────────────────────────────────────────────────────────
+
 ❯ Name            My test bot
   ID              my-test-bot
 
@@ -543,6 +545,12 @@ Connection ───────────────────────
   Messages        none failed
   Mode            topics
 
+Options ──────────────────────────────────────────────────────────────
+
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+
 Capabilities ─────────────────────────────────────────────────────────
 
   To Legion       ✓ text      ✓ files     ✓ menu
@@ -552,8 +560,8 @@ Capabilities ──────────────────────�
 Actions ──────────────────────────────────────────────────────────────
 
   Send a test message
-  Change the key
   Delete this channel
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -633,7 +641,7 @@ Actions ────────────────────────
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
 - Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. For a channel from a skill the list takes three lines and cannot be changed. For an own program each item has its own line, and Enter changes it.
-- Changing the key and deleting are red and open [the danger box](#the-danger-box).
+- On an own program's page, Change the key is red and opens [the danger box](#the-danger-box). Delete this channel uses the danger box for both kinds.
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text
@@ -659,17 +667,22 @@ JSON holds data only. Files, logs and chat text have the same words and lines wi
 
 #### Channel options
 
-**Not built.** On a skill channel's page, Options shows the same fields as Connect.
+**Built.** On a skill channel's page, Options shows the same fields as Connect, with one blank line between fields. If the schema has no fields or cannot be read, one muted line takes its place.
+
+Enter changes one field. The hidden prompt starts empty. A required field needs a value. An optional field can be cleared to use its default or `none`. Legion checks the values before saving. A refusal appears under the title and the saved values stay on the page.
 
 ```text
+My test bot · Telegram · @my_test_bot ──────────────────────
+This belongs to another account. Connect a new channel for it.
+
+…
+
 Options ───────────────────────────────────────────────────
 
-  Bot token       ••••••••••••
+❯ Bot token       ••••••••••••
                   Make a bot with @BotFather in Telegram
                   and paste its token here
 ```
-
-Enter replaces a hidden value. A required field needs a value. An optional field can be cleared to use its default or `none`. Legion checks the values before saving.
 
 ### Connecting a channel
 
@@ -682,6 +695,7 @@ Connect a channel ────────────────────�
 
 ❯ Telegram          A bot of yours. You talk to Legion from your phone
   Own program       Any program on this computer that calls Legion
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -701,6 +715,7 @@ Connect a channel / Telegram ─────────────────
 Actions ───────────────────────────────────────────────────
 
   Connect
+
 ───────────────────────────────────────────────────────────
   Back
 ```
@@ -717,17 +732,18 @@ Connect a channel / Telegram ─────────────────
                   Make a bot with @BotFather in Telegram
                   and paste its token here
 
-River @river_example
+  River @river_example
 
 Your code ─────────────────────────────────────────────────
 
-482 913
+  482 913
 
-Send this code to the bot in a private chat. Legion does not
-read other messages to the bot until you finish.
-It works once, for 10 minutes.
+  Send this code to the bot in a private chat. Legion does not
+  read other messages to the bot until you finish.
+  It works once, for 10 minutes.
 
-Waiting for the code…
+  Waiting for the code…
+
 ───────────────────────────────────────────────────────────
   Back
 ```
@@ -750,6 +766,7 @@ Is this you? ──────────────────────�
 
 ❯ Yes, connect     Only this person can write to Legion here
   No               Nothing is connected. You get a new code
+
 ───────────────────────────────────────────────────────────
   Back
 ```
@@ -777,6 +794,7 @@ Capabilities ──────────────────────�
 Actions ──────────────────────────────────────────────────────────────
 
   Connect
+
 ──────────────────────────────────────────────────────────────────────
   Back
 ```

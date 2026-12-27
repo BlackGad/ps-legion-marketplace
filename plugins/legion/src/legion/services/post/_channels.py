@@ -20,6 +20,9 @@ from legion.services.post._topic_data import (
 from legion.services.post._topics import Topics
 
 
+OTHER_ACCOUNT = "This belongs to another account. Connect a new channel for it."
+
+
 def new_channel_id(db: sqlite3.Connection, name: str, kind: str) -> str:
     # The write transaction covers choosing the ID and saving it.
     base = re.sub(r"[^a-zA-Z0-9-]+", "-", name).lower().strip("-") or kind
@@ -51,12 +54,23 @@ class Channels:
             raise PostError("Choose a channel", code="missing")
         return config
 
-    def replacement_name(self, channel: str, kind: str) -> str:
-        with self.index.connection() as db:
+    def change_options(self, channel: str, binding: Binding, options: dict[str, str], *, keep: Binding | None) -> ChannelSave:
+        with self.index.transaction() as db:
             previous = read_channel(db, channel)
-            if previous is None or previous.binding is None or previous.binding.kind != kind:
-                raise PostError("Choose a channel of this kind")
-            return previous.name
+            if previous is None or previous.binding is None or previous.binding.kind != binding.kind:
+                raise PostError("Choose a channel from a skill", code="missing")
+            if previous.binding.account != binding.account:
+                raise PostError(OTHER_ACCOUNT)
+            if keep is not None and keep.reference == previous.binding.reference:
+                discard = binding
+                binding = binding.model_copy(update={"reference": keep.reference})
+            else:
+                discard = previous.binding
+                if binding.reference != previous.binding.reference:
+                    drop_orders(db, channel)
+            updated = previous.model_copy(update={"binding": binding, "options": options})
+            self._write_channel(db, previous, updated)
+            return ChannelSave(channel, discard)
 
     def connect(self, setup: ChannelSetup, *, replace: str | None = None) -> ChannelSave:
         binding = setup.binding

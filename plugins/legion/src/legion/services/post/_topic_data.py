@@ -89,6 +89,7 @@ class Binding(PostData):
     address: str
     reference: str | None = Field(pattern=r"^[0-9a-f]{32}$")
     revision: str
+    hidden_fields: frozenset[str] | None = None
 
 
 class Channel(PostData):

@@ -94,6 +94,7 @@ class PostClient:
         params: dict[str, str | int] | None = None,
         json: dict[str, str | float | None] | None = None,
         retry: str = "",
+        timeout: float | None = None,
     ) -> Iterator[httpx.Response]:
         if self.launch is not None and (not self.launch.call_id or not self.launch.conversation_id):
             raise PostError(VERIFIED_GUARDIAN_REQUIRED)
@@ -111,7 +112,15 @@ class PostClient:
         if self.launch is not None and self.launch.call_id is not None:
             headers["Legion-Call-Id"] = self.launch.call_id
         try:
-            with self.http.stream(method, f"http://{state.address}{path}", headers=headers | (extra_headers or {}), content=content, params=params, json=json) as response:
+            with self.http.stream(
+                method,
+                f"http://{state.address}{path}",
+                headers=headers | (extra_headers or {}),
+                content=content,
+                params=params,
+                json=json,
+                timeout=self.http.timeout if timeout is None else timeout,
+            ) as response:
                 yield self.checked_response(response)
         except httpx.ConnectError:
             raise PostError(post_start_hint(self.home), code="unavailable") from None

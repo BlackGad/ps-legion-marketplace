@@ -422,7 +422,7 @@ def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState
         ("Connecting", "Connecting", False),
         ("Installing packages…", "Installing packages…", False),
         ("Waiting for the safe", "Waiting for the safe", True),
-        ("The key was refused. Change the key.", "The key was refused. Change the key.", True),
+        ("The key was refused. Check Options.", "The key was refused. Check Options.", True),
         ("Install the channel skill", "Install the channel skill", True),
         ("Choose a supported mode", "Choose a supported mode", True),
         ("This channel needs a safe. This computer has no safe that Legion can use.", "This channel needs a safe. This computer has no safe that Legion can use.", True),

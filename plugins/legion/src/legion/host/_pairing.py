@@ -45,7 +45,6 @@ class Pairing:
         library: SkillLibrary,
         safe: Safe,
         environment: SkillEnvironment,
-        failed: Callable[[str], None],
         options: dict[str, str],
         secrets: dict[str, str],
     ) -> None:
@@ -58,7 +57,7 @@ class Pairing:
         self.options = options
         self.secrets = secrets
         self.channel: ChannelSetup | None = None
-        self.task: asyncio.Task[ChannelSave | None] = asyncio.create_task(self.run(library, safe, environment, failed))
+        self.task: asyncio.Task[ChannelSave] | asyncio.Task[None] = asyncio.create_task(self.run(library, safe, environment))
 
     def approve(self) -> None:
         if self.page.step != "packages" or self.approval.done():
@@ -92,15 +91,12 @@ class Pairing:
             raise ValueError
         return None
 
-    async def run(self, library: SkillLibrary, safe: Safe, environment: SkillEnvironment, failed: Callable[[str], None]) -> None:
+    async def run(self, library: SkillLibrary, safe: Safe, environment: SkillEnvironment) -> None:
         try:
             python = environment.installed(self.kind.id, self.kind.dependencies)
             if python is None:
-                if self.request.replace:
-                    self.wait("Installing packages…")
-                else:
-                    self.page = PairPage(session=self.page.session, step="packages", packages=self.kind.dependencies)
-                    await self.approval
+                self.page = PairPage(session=self.page.session, step="packages", packages=self.kind.dependencies)
+                await self.approval
                 python = await environment.python(self.kind.id, self.kind.dependencies)
                 self.expires = self.clock() + 600
                 self.wait("Connecting…")
@@ -131,6 +127,7 @@ class Pairing:
                 address=short_name(plain(proof.address, secrets_used)),
                 reference=uuid4().hex if self.secrets else None,
                 revision=uuid4().hex,
+                hidden_fields=frozenset(self.secrets),
             )
             assert self.request.name is not None
             self.channel = ChannelSetup(
@@ -145,9 +142,7 @@ class Pairing:
             person = short_name(plain(proof.person, secrets_used))
             self.page = PairPage(session=self.page.session, step="confirm", address=binding.address, person=f"{person} ({proof.writer})", place=proof.place)
         except Exception as error:
-            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.secrets.values(), pairing=not self.request.replace))
+            self.page = PairPage(session=self.page.session, step="error", text=problem(error, self.secrets.values(), pairing=True))
         finally:
             if self.channel is None:
                 self.secrets.clear()
-            if self.page.step == "error":
-                failed(self.page.session)

@@ -22,7 +22,7 @@ from legion.services.post._channel_overview import (
 )
 from legion.services.post._channel_save import ChannelSave
 from legion.services.post._channel_setup import ChannelSetup
-from legion.services.post._channels import Channels
+from legion.services.post._channels import OTHER_ACCOUNT, Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History
 from legion.services.post._mail_index import offline_channels
@@ -119,6 +119,7 @@ __all__ = [
     "orders_count_note",
     "OutsideMessage",
     "OutsideReceipt",
+    "OTHER_ACCOUNT",
     "PairPage",
     "PairRequest",
     "Pick",

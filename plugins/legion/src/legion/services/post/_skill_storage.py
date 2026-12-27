@@ -1,6 +1,6 @@
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -9,8 +9,6 @@ from legion.core._home import owner_path_safe
 from legion.core._service_contract import SERVICE_FOLDER
 from legion.services.post._channel_errors import KeyRefusedError
 from legion.services.post._channel_save import ChannelSave
-from legion.services.post._channel_setup import ChannelSetup
-from legion.services.post._channels import Channels
 from legion.services.post._error import PostError
 from legion.services.post._safe import Safe
 from legion.services.post._topic_data import Binding
@@ -68,15 +66,16 @@ class SkillStorage:
         except ValueError:
             raise KeyRefusedError from None
 
-    def save(self, channels: Channels, setup: ChannelSetup, secrets: Mapping[str, str], channel: str | None) -> ChannelSave:
-        if setup.binding.reference is not None:
-            self.safe.save(setup.binding.reference, json.dumps(dict(secrets)))
+    def save(self, binding: Binding, secrets: Mapping[str, str], commit: Callable[[], ChannelSave]) -> ChannelSave:
+        if binding.reference is not None:
+            self.safe.save(binding.reference, json.dumps(dict(secrets)))
         try:
-            saved = channels.connect(setup, replace=channel)
+            saved = commit()
         except Exception:
-            if not self.delete_key(setup.binding):
+            if not self.delete_key(binding):
                 raise PostError(CLEANUP_WARNING) from None
             raise
         if saved.previous is not None and not self.delete_key(saved.previous):
-            return replace(saved, warning=CLEANUP_WARNING)
+            warning = "An unused copy of a key may still be in the safe." if saved.previous.reference == binding.reference else CLEANUP_WARNING
+            return replace(saved, warning=warning)
         return saved

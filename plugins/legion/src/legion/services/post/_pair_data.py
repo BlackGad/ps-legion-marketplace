@@ -10,7 +10,6 @@ class PairRequest(PostData):
     session: str = ""
     name: ChannelName | None = None
     kind: str = ""
-    replace: ChannelId | None = None
     values: dict[str, SecretStr] = Field(default_factory=dict, repr=False)
 
 

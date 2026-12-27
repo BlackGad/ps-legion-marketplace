@@ -5,7 +5,6 @@ from legion.console import (
     Cell,
     Facts,
     Lines,
-    ListPiece,
     Section,
     View,
 )
@@ -22,8 +21,8 @@ class PairPageFlow:
         self.kind = kind
         self.color = color
 
-    def show(self, fields: View, values: dict[str, str], *, name: str, replace: str | None = None) -> PairPage | None:
-        page = self.client.pair(action="start", kind=self.kind.id, name=name, replace=replace, values=values)
+    def show(self, fields: View, values: dict[str, str], *, name: str) -> PairPage | None:
+        page = self.client.pair(action="start", kind=self.kind.id, name=name, values=values)
         try:
             while page.step != "connected":
                 if page.step == "error":
@@ -70,15 +69,16 @@ class PairPageFlow:
             result = current
             return True
 
-        view = View([*fields.pieces, Lines([page.shown, page.text or "Connecting…"])])
+        status = f"  {page.text or 'Connecting…'}"
+        shown = [f"  {page.shown}"] if page.shown else []
+        view = View([*fields.pieces, Lines([*shown, status])])
         if page.code:
             view = View(
                 [
                     *fields.pieces,
-                    Lines([page.shown]),
+                    Lines(shown),
                     Section("Your code"),
-                    ListPiece([], [[Cell(page.code)]]),
-                    Lines([page.instructions, "It works once, for 10 minutes.", "", page.text]),
+                    Lines(["", f"  {page.code}", "", f"  {page.instructions}", "  It works once, for 10 minutes.", "", status]),
                 ]
             )
         Page(view, color=self.color).watch(changed)

@@ -86,7 +86,7 @@ class TelegramProgram:
             if name == "pair":
                 key = data["secrets"][BOT_FIELD]
                 self.client = Client(key, self.transport, self.wait)
-                reply["result"] = await pair(self.client, self.call)
+                reply["result"] = await pair(self.client, self.call, expected_account=data.get("expected_account"))
             elif name == "open":
                 updates = await self.open(data)
                 reply["result"] = None

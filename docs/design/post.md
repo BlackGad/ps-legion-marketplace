@@ -629,7 +629,37 @@ sequenceDiagram
     L->>O: What is it for?
 ```
 
-Messages from anyone else are counted and dropped without an answer. See [Changing a key](#changing-a-key) for a replacement.
+Messages from anyone else are counted and dropped without an answer. To pair with another account, connect a new channel.
+
+### Changing a skill channel's options
+
+**Built.** Options shows the same fields as Connect. Enter changes one field. A required field needs a value. Clear an optional field to use its default or `none`. A saved hidden value shows as dots and its prompt starts empty. If the schema has no fields or cannot be read, the page shows one line in place of Options.
+
+The program checks all proposed values with the provider and returns the actual account ID. Legion saves only when the account matches. The writer and place stay paired. The running channel keeps its old values during the check and on a refusal. After a save it opens with the new values. If two windows edit the same channel, the last successful save counts.
+
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    participant L as legion
+    participant K as Skill program
+    participant V as Provider
+    participant P as Post
+    O->>L: change one field in Options
+    L->>K: pair with options, secrets and expected_account
+    K->>V: check values and identify the account
+    V-->>K: account or refusal
+    K-->>L: actual account or error
+    alt same account
+        L->>P: save the checked values
+        P->>P: make open orders information if hidden values changed
+        P->>K: open with the saved values
+        L-->>O: Options saved
+    else other account or refusal
+        L-->>O: show the reason on the channel page
+    end
+```
+
+A changed hidden value makes open orders from the channel information. The topics keep their right to orders for new messages. If the old secret could not be removed from the safe, the page tells the owner to stop it at the provider.
 
 ### An own program
 
@@ -885,9 +915,7 @@ Post stores the other options with the channel. Legion keeps provider secrets ou
 
 ### Changing a key
 
-**Built.** An own program gets a new key through its channel page. Until the Options editor is available, a skill channel accepts new values through Change the key and asks for a new pairing code. The account ID must match.
-
-**Not built.** In Options, enter a replacement for a hidden value and save. Legion checks the values with the provider while the old values stay saved. For the same account Legion saves the values without a new code. For another account it refuses the change and tells the owner to connect a new channel.
+**Built.** An own program gets a new key through its channel page. For a channel from a skill, use [Options](#changing-a-skill-channels-options).
 
 A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
@@ -913,7 +941,6 @@ sequenceDiagram
 - The old key ends every open line and unfinished call that uses it. The channel is off until the program has the new key. Messages wait meanwhile.
 - Orders that came with the old key and are still open become information, because somebody else may have sent them. The topics keep their right to orders for new messages.
 - Topics, purposes, the menu and waiting messages stay.
-- For a channel from a skill, the owner enters every secret again. The channel pauses during pairing. Post accepts the replacement only for the same account. It saves all secrets under one new reference and switches to that reference before deleting the old one. If a secret is missing or refused, or the commit fails, the channel resumes with its previous secrets. If the safe keeps the old secrets, the page tells the owner to stop the old key at the provider.
 - A program cannot change its own key, because then a stolen key could lock the owner out.
 
 ## Protecting the door
@@ -945,10 +972,11 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | Call | Meaning |
 | --- | --- |
 | `GET /post/owner/channels/kinds` | List installed skill manifests without loading their code |
-| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `name` and a `values` object keyed by field name. To change a key, send the existing channel ID as `replace`. Send the returned `session` with `poll`, `install`, `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. The `connected` answer gives the channel ID and warns in `text` if the old key could not be removed |
-| `GET /post/owner/channels` | List channels and their state |
+| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `name` and a `values` object keyed by field name. Send the returned `session` with `poll`, `install`, `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. The `connected` answer gives the channel ID |
+| `GET /post/owner/channels` | List channels and their state. For a skill channel, `channel.binding.hidden_fields` lists saved hidden field names when known |
 | `POST /post/owner/channels` | Add an own program with `name`, `mode` and `capabilities`. The answer gives the generated `id` |
 | `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
+| `PATCH /post/owner/channels/{channel}/options` | Change one field of a skill channel with `field` and `value`. Send an empty value to clear an optional field. On success, the answer is an empty string or a warning from the safe |
 | `POST /post/owner/channels/{channel}/key` | Replace an own program key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409. Success returns 204, or 200 with a `warning` if the key or folder could not be removed |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |

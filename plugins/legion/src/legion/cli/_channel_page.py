@@ -1,7 +1,7 @@
 from functools import partial
 from uuid import uuid4
 
-from legion.cli._connect_page import ConnectPage
+from legion.cli._channel_options import option_rows, read_option
 from legion.reports._channel_view import (
     MENU_ACTIONS,
     capability_group,
@@ -31,6 +31,7 @@ from legion.console import (
     Action,
     Cell,
     DangerBox,
+    Lines,
     Section,
     View,
 )
@@ -43,6 +44,7 @@ from legion.services.post.channels import (
     ChannelChange,
     ChannelEnds,
     ChannelOverview,
+    Kind,
     Mode,
     TopicChange,
     TopicStatus,
@@ -91,6 +93,8 @@ class ChannelPage:
         if config.has_menu:
             groups.append(self._menu(channel))
         groups.append(self._connection(channel))
+        if config.binding:
+            groups.append(self._options(channel))
         if messages := failed_messages(channel):
             groups.append(ActionGroup(failed_actions(channel, messages, partial(self.topic.resend, channel.id)), "Failed messages"))
         if channel.unconfirmed:
@@ -147,9 +151,41 @@ class ChannelPage:
         if receivers := [topic for topic in places(channel) if topic.receives_text(channel.channel, stopped=topic.stopped)]:
             one = [Cell(f"to {topic_label(channel, receivers[0])}", role="muted")] if len(receivers) == 1 else []
             actions.append(Action("test", Cell("Send a test message", role="hint"), partial(self.test, channel, receivers), one, enter="Send"))
-        actions.append(Action("new-key", Cell("Change the key", role="danger"), partial(self.change_key, channel), enter="Change"))
+        if not channel.channel.binding:
+            actions.append(Action("new-key", Cell("Change the key", role="danger"), partial(self.change_key, channel), enter="Change"))
         actions.append(Action("delete", Cell("Delete this channel", role="danger"), partial(self.delete, channel.id), enter="Delete"))
         return ActionGroup(actions, "Actions")
+
+    def _options(self, channel: ChannelOverview) -> ActionGroup[PageStep]:
+        binding = channel.channel.binding
+        assert binding is not None
+        kind = next((item for item in self.client.kinds() if item.id == binding.kind), None)
+        if not kind or kind.schema_error or not kind.fields:
+            text = "This channel has no options." if kind and not kind.schema_error else "Channel options are unavailable."
+            return ActionGroup([Action("no-options", Cell(text, role="muted"), None)])
+        rows = option_rows(kind, channel.channel.options, binding.hidden_fields or (), partial(self.edit_option, channel, kind))
+        return ActionGroup(rows, "Options", separate_rows=True)
+
+    def edit_option(self, channel: ChannelOverview, kind: Kind, key: str) -> PageStep:
+        try:
+            value = read_option(kind, key, channel.channel.options.get(key, ""), color=self.color)
+        except PostError as error:
+            return PageStep(str(error))
+        if value is None:
+            return PageStep()
+        message = ""
+
+        def save() -> bool:
+            nonlocal message
+            try:
+                message = self.client.edit_option(channel.id, key, value) or "Options saved."
+            except PostError as error:
+                message = str(error)
+            return True
+
+        view = View([Section(kind.fields[key].title), Lines(["", "  Checking channel options…"])])
+        Page(view, color=self.color).watch(save, cancellable=False)
+        return PageStep(message)
 
     def open_topic(self, channel_id: str, topic_id: str | None) -> PageStep:
         return PageStep(self.topic.show(channel_id, topic_id))
@@ -227,17 +263,12 @@ class ChannelPage:
         box = DangerBox(
             "Change the key?",
             {"Channel": Cell(channel.channel.name, role="channel")},
-            "Pair the same account again. The old key stops when you confirm." if channel.channel.binding else "The old key stops working at once. The channel is off until the new key is in place.",
+            "The old key stops working at once. The channel is off until the new key is in place.",
             "change the key",
         )
         if not confirm_danger(box, color=self.color):
             return PageStep()
         try:
-            if channel.channel.binding:
-                kind = next((item for item in self.client.kinds() if item.id == channel.kind), None)
-                if not kind:
-                    return PageStep("Install the channel skill")
-                return PageStep(ConnectPage(self.client, self.key, self.topic, color=self.color).identity(kind, replace=channel))
             access = self.client.replace_key(channel.id)
         except PostError as error:
             return PageStep(str(error))

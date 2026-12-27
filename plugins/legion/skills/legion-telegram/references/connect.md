@@ -3,3 +3,7 @@
 Only one program can read a Telegram bot at a time. Stop any other reader for this bot before pairing it in Legion.
 
 Enter the name you want to see in Legion and paste the bot token in its hidden field. Select Connect and send the code to the bot in a private chat. Confirm the person and place in Legion. Send any messages from before the code again after connecting.
+
+## Replace the token
+
+Open the channel's page. In **Options**, select **Bot token** and enter the new token. Legion saves it for the same bot without asking for a code. If the page shows a refusal, the saved token stays in place. For another bot, connect a new channel.

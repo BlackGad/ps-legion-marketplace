@@ -93,13 +93,14 @@ A channel from a skill needs a few things that an own program does not have:
 
 | Call | From | Data | Answer |
 | --- | --- | --- | --- |
-| `pair` | Legion | `options` and `secrets` by name | `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show |
+| `pair` | Legion | `options` and `secrets` by name. When editing options, also `expected_account`, the currently paired account ID | For a new channel, `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show. With `expected_account`, check the values with the provider and return its actual `account` and optionally its `address` as soon as known, without calling `show`, `code` or `wait` |
 | `code` | Program, while pairing | `instructions` | The six digits to wait for |
 | `show`, `wait` | Program, while pairing | `text` | `null` |
 | `open` | Legion | `options` and `secrets` by name, `folder`, `writer`, `place` | `null` when it is connected, within a minute |
 | `problem` | Program | `code`, `detail` | `null`. The connection is lost, for example during a long wait for messages |
 
 Legion makes and checks the code and asks "Is this you?" itself during [pairing](post.md#pairing).
+When [editing options](post.md#changing-a-skill-channels-options), Legion compares the account IDs and keeps the existing writer and place.
 
 ```mermaid
 sequenceDiagram
