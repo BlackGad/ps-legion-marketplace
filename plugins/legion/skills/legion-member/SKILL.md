@@ -36,8 +36,8 @@ Do not start interactive programs or real agent CLIs. Keep credentials out of fi
 2. Inspect the relevant code and tests, then follow the branch that matches the brief.
    - **Build:** add a meaningful failing test first, then implement only the assigned change. Follow the [build guidance](references/task.md#build-guidance) and use an installed method skill when present.
    - **Review:** keep the checkout and its Git state frozen. Run only targeted, read-only checks that the brief names and allows. If it says “report only” or names no checks, inspect and report without running checks. Keep any check output in [authorized scratch](references/task.md#machine-and-folder-safeguards). Skip step 3 and write only the staged report.
-3. Run focused and task-required checks for the build. If the build needs no changes, leave HEAD as admitted and explain why in the report. Before committing, follow the [documentation and commit checks](references/task.md#build-guidance). Commit locally as directed.
-4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the commit hash. So the overseer can act on a material discovery, give its evidence and consequence in the report and continue within scope (Constructive Dissent). If stopped before a commit, still write the report with the evidence and reason.
+3. Run focused and task-required checks for the build. If the build needs no changes, leave HEAD as admitted and explain why in the report. For changes, follow the [documentation and commit checks](references/task.md#build-guidance). Commit locally as directed unless the staged brief says Legion makes the commit.
+4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the hash of any commit you made. So the overseer can act on a material discovery, give its evidence and consequence in the report and continue within scope (Constructive Dissent). If stopped before a commit, still write the report with the evidence and reason.
 
 ## Stop conditions
 
@@ -50,6 +50,6 @@ Stop and put the question in the assigned report if a needed file is outside sco
 - [ ] Changed files match the task scope; the handoff and unrelated modules are untouched.
 - [ ] Tests used repository fakes and fenced tool configuration. Scratch stayed under `.legion/temp/`.
 - [ ] Build: tests were observed failing for the intended reason, then passing; required checks are recorded. If no tests were added or changed, the report says so and that only the checks the brief allows were run.
-- [ ] Build: the changed work is committed locally, or the report explains the unchanged head. Nothing was pushed or rewritten.
+- [ ] Build: commit the changes locally unless the staged brief says Legion makes the commit. Explain in the report if HEAD is unchanged. Nothing was pushed or rewritten.
 - [ ] Review: the checkout and Git state are unchanged at the requested commit. The staged report records any permitted checks and their results, or why none ran.
 - [ ] The assigned report has every required section.

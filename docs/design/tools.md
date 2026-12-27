@@ -259,7 +259,7 @@ sequenceDiagram
     participant M as Member process
     C->>L: dispatch (MCP)
     L->>L: Role, resume record, local or SSH version checks
-    L->>P: stdin {call, run, model, resume, options}
+    L->>P: stdin {call, run, model, resume, options, writable}
     P-->>L: {args, stdin, fallback, session}
     L->>L: Container checks, stage attachments,<br/>check the fallback, start the runner
     L->>L: Runner: sign-in and quota checks, then stage<br/>the brief and private checkout
@@ -621,12 +621,13 @@ In `member.py`, answer the dispatch:
 import json
 import sys
 from pathlib import PurePosixPath, PureWindowsPath
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MemberOptions(BaseModel):
-    pass
+    mode: Literal["Full access", "Limited"] = Field("Full access", title="Mode", description="What a member may write on this computer.")
 
 
 def start(request: dict, options: MemberOptions) -> dict:
@@ -652,7 +653,8 @@ if __name__ == "__main__":
 - [ ] **Start.** Follow [the member start call](tool-roles.md#a-member-starts).
   The member starts in the staged repository and reads the staged brief
   for task details and attachments.
-- [ ] **Options.** Follow [Options](tool-roles.md#options) and see [Sample Studio](../../tests/fixtures/tools/legion-fixture/member.py) for a choice used in `start`.
+- [ ] **Options.** Follow [Options](tool-roles.md#options). Every member tool declares `mode` with exactly `Full access` and `Limited`, defaulting to `Full access`.
+- [ ] **Local limits.** Apply the tool's limits only when `mode` is `Limited` and `writable` is present. Return `limited: true` and say who commits. Check fresh and continued starts and try real builds on each supported system before release. [Member limits](safety.md)
 - [ ] **Report.** A real run writes the report at the given path and
   exits. Not built: turning the tool's own result envelope into the
   report after exit.

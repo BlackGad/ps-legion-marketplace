@@ -58,7 +58,7 @@ codex <settings without Legion's server> exec resume [-m <model>]
 | Legion needs | Codex's way |
 | --- | --- |
 | The task | Standard input |
-| No questions | `--dangerously-bypass-approvals-and-sandbox` |
+| No questions | `--dangerously-bypass-approvals-and-sandbox` in Full access, `approval_policy="never"` in Limited |
 | No Legion tools | Settings on the command line switch Legion's server off |
 | Something to read when the member wrote no report | `-o` writes the last answer to a file, and Legion keeps it beside the missing report |
 | The session ID | Read from the output |
@@ -79,7 +79,34 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 ## Options
 
-**Built.** Both roles have empty options. A member works without Codex's sandbox. The [rules for members](members.md) still apply. A window uses the owner's own `config.toml`.
+**Built.** Member Mode can be Full access or Limited. Full access is the default. A window uses the owner's own `config.toml`.
+
+## Limits
+
+**Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions. Legion makes the build commit on every system.
+
+```text
+codex <settings without Legion's server> -c sandbox_mode="workspace-write"
+      -c approval_policy="never" -c windows.sandbox="mxc"
+      -c sandbox_workspace_write.network_access=true
+      -c sandbox_workspace_write.writable_roots=[<places>] exec [resume] ...
+```
+
+| Seen in a trial on Windows 11 | |
+| --- | --- |
+| Builds with the installed .NET, node and uv, with new packages | Work, with the owner's caches open |
+| A normal .NET build at the same time | Works |
+| Writes outside, by commands and by Codex's own edits | Refused |
+| Protected top-level folders | `.git`, `.agents`, `.codex` and `.aws` are closed to writes |
+| Links to files and folders | Refused. uv copies packages instead |
+| The unit tests of Legion itself | 4,558 pass, 33 fail, nearly all because they link files |
+| Codex's own MCP servers | Outside the limits, from its source |
+
+Before starting the member, Legion runs `codex` with the same `-c` settings and `sandbox -- <system cmd.exe> /d /c exit 0` to check that the limits start.
+
+On macOS and Linux the launch uses `sandbox_workspace_write.exclude_slash_tmp=true` in place of `windows.sandbox` and checks with `sandbox -- /usr/bin/true`. Legion sets the run temp and selected cache paths in the environment on each system.
+
+Codex still marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS, Linux, and Windows without this mode.
 
 ## In the desktop app
 

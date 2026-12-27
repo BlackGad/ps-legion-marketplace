@@ -31,7 +31,11 @@ from typing import (
 )
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    model_validator,
+)
 
 from legion.core import (
     _exchange_archive,
@@ -42,6 +46,7 @@ from legion.core import (
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
+from legion.core._member_mode import MODE_OPTION
 from legion.core._role_script import run_role_script
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._settings_models import (
@@ -78,6 +83,7 @@ from legion.services.dispatch._contained_engine import guest_layout, placement_d
 from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._lock_wait import wait_for_lock
+from legion.services.dispatch._member_places import package_caches, writable_places
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import require_local_member_version, require_member_version
@@ -164,6 +170,14 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     stdin: Literal["brief", "none"]
     fallback: Literal["report", "stdout", "last"]
     session: str | None = None
+    limited: bool = False
+    minimum_version: str | None = None
+    commits: Literal["member", "legion"] = "member"
+    check: list[str] | None = None
+
+    def require_local_version(self, tool: ToolDescriptor, program: Path | None) -> None:
+        if program is not None and self.limited and self.minimum_version is not None:
+            require_local_member_version(tool, program, minimum=self.minimum_version)
 
 
 @dataclass(frozen=True)
@@ -244,16 +258,24 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
+def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, placement: Placement, caches: Mapping[str, str | None]) -> _Plan:
     assert tool.member is not None
+    local = placement == "local"
+    directory = _home.resolve_directory(Path(layout.directory)) if local else layout.directory
+    python = caches.get("UV_PYTHON_INSTALL_DIR")
+    options = tool_options(settings, tool, "member")
+    if local and settings.member_mode is not None and MODE_OPTION in options:
+        options[MODE_OPTION] = settings.member_mode
     payload: dict[str, object] = {
         "call": "start",
-        "run": str(layout.directory),
+        "run": str(directory),
         "model": request.model,
         "resume": session,
-        "options": tool_options(settings, tool, "member"),
+        "options": options,
+        "writable": writable_places(directory, caches) if local else None,
+        "readable": ([python] if python is not None else []) if local else None,
     }
-    if contained:
+    if placement == "container":
         payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
     try:
         plan = run_role_script(tool.id, tool.member.script, request._checkout, payload, _Plan)
@@ -275,6 +297,14 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
     except ValueError:
         raise _RefusalError(f"{tool.id} plan failed: invalid plan") from None
     return plan
+
+
+def _plan_caches(home: Path, settings: PersonalisationSettings, request: Request, layout: RunLayout, *, enabled: bool) -> dict[str, str | None]:
+    if not enabled:
+        return {}
+    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents]
+    protected = [home, *accounts, request.repo or request._checkout, request._checkout, Path(layout.directory)]
+    return package_caches(Path.home(), os.environ, protected=protected)
 
 
 def _git(worktree: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -606,12 +636,32 @@ def _check_brief(request: Request, target: _target_git.Target, *, root: Path) ->
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
 
+def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destination: Placement, caches: Mapping[str, str | None]) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    if plan.limited and destination == "local":
+        temp = str(layout.directory / "tmp")
+        fields["environment"] = {
+            **caches,
+            "TEMP": temp,
+            "TMP": temp,
+            "TMPDIR": temp,
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "commit.gpgsign",
+            "GIT_CONFIG_VALUE_0": "false",
+        }
+    if plan.commits == "legion":
+        fields.update(commits=plan.commits, commit_title=request.task or request.id)
+    return fields
+
+
 def _reserve_and_spawn(
     home: Path,
     request: Request,
     agent: Agent,
     worker: ResolvedWorker,
     plan: _Plan,
+    caches: dict[str, str | None],
     previous: Mapping[str, object] | None,
     guardian: GuardianLaunch,
     container: _contained.Container | None,
@@ -656,7 +706,8 @@ def _reserve_and_spawn(
         "stdin": plan.stdin == "brief",
         "remote": "pending",
         "run_token": layout.directory.name,
-        **plan.model_dump(include={"session"}, exclude_none=True),
+        **plan.model_dump(include={"session", "check"}, exclude_none=True),
+        **_limited_launch(plan, request, layout, destination, caches),
     }
     if container is not None:
         assert folder is not None
@@ -930,6 +981,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 request, session, previous = _resume_record(home, request, worker, bound_account)
                 generated = _build_folder(request, previous)
                 token = _exchange.run_token(os.path.normcase(str(review_tree or generated or request._checkout)))
+                program = None
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
@@ -949,7 +1001,11 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan = _plan(tool, settings, request, session, layout, contained=destination == "container")
+                plan_start = partial(_plan, tool, settings, request, session, layout, placement=destination)
+                plan = plan_start(caches={})
+                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
+                plan = plan_start(caches=caches) if any(caches.values()) else plan
+                plan.require_local_version(tool, program)
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector
@@ -986,6 +1042,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         agent,
                         worker,
                         plan,
+                        caches,
                         previous,
                         guardian,
                         container,

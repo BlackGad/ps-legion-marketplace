@@ -51,7 +51,7 @@ Use the cheapest tier whose capability covers the task. Step up after a failure.
 - **Strong** holds the whole system in view for research, design, planning, reviews, and unclear failures.
 - **Frontier** tackles the hardest open problems, only on the owner's word.
 
-The milestone Judge's provider rule is in [default routing](#default-routing). Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
+Use [default routing](#default-routing) to choose the account for the milestone Judge. Keep model names in owner notes and the knowledge hub. Do not discover models or offer model lists for subscription accounts. Pass the full versioned name when selecting a model. Omit the flag when notes name none and the account default fits.
 
 Research and design use the strong tier the owner allowed so the scope and design reflect the whole system. Launch with the account and model selected in the routing line. If the owner's named research model is unavailable, say so before spending on a substitute. Use an account default only when it fits the allowed tier and the owner's model choice.
 
@@ -70,6 +70,8 @@ If dispatch says a tool cannot run as a member, choose a member account for that
 Cancelling while a start waits for another start or worker update ends the wait before a run is reserved. Once Legion has the admission lock, it finishes admission even if the call is cancelled. Retry with the same ID and inputs to recover the receipt if the run was reserved.
 
 Local dispatch needs a fresh run folder. If admission reports a leftover folder or a link in the run path, tell the owner which path Legion refused and relay the correction in the message.
+
+If a Limited member reports a refused write, tell the owner which path and step were refused. Offer to do that step or let the owner choose Full access for the next run.
 
 For a container run, follow [container dispatch](contained.md#dispatch-on-a-container-account). Obtain the owner's approval before retrying a named-base approval refusal. For pending cleanup, follow [container recovery](contained.md#pending-container-cleanup), including the owner step if the engine is permanently gone. For SSH, verify the tool version under [placement rules](#placement-rules) before launch. [Remote workers](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers)
 
@@ -139,14 +141,14 @@ List the task's operating system, GPU or other hardware, driver, tool and servic
 
 Owner notes win for the roles they name and for any model they specify. Follow the owner's recorded review preferences for every review. After applying the rules below, use task tier, capacity and cost to choose among the remaining eligible accounts. Say which account you chose.
 
-The reviewer is never the author. For task and ad hoc reviews left open by the owner's notes, prefer an eligible reviewer on a different provider from the builder. If none is eligible, use a distinct eligible account on the builder's provider.
+Use a fresh session for every review. For all reviews, including the Judge, prefer an eligible account on another provider from the work under review when the notes leave the choice open. If none is eligible, choose another account on the same provider. If none is eligible, use the eligible account that did the work in a fresh session.
 
-Choose the Judge, including one the owner's notes name, on another provider than the work it judges where one is eligible. If the notes require otherwise, no distinct account can review, a binding instruction cannot be met, or the Judge has no eligible account on another provider, record the limitation and ask the owner before launching.
+Sharing the account needs no extra approval. In the report to the owner, say that the same provider's model did the review when it does. If a binding instruction cannot be met, record the limitation and ask the owner before launching.
 
 ## First legion dispatch
 
 Read notes and the current conversation for the owner's legion access answer. If an explicit answer exists, follow it and record it in notes if missing. Never ask again. If no answer exists, explain and ask before the first dispatch:
 
-Describe the placement of the selected account and the access the task needs. Local members use the owner's host rights and installed tools. SSH members use the worker login's rights and tools. Container members use an image for the selected tool built from the default base or a named base approved by the owner. They have a dedicated account mount and public network access. Each gets a private one-commit checkout. Ask whether the owner allows Legion work with those rights. [Member placement](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#member-placement)
+Describe the placement of the selected account and the access the task needs. Local members use the owner's installed tools and the access set on the Options page. For Limited, describe the writable places, including the shared package caches, and the selected tool's protections for that system. SSH members use the worker login's rights and tools. Container members use an image for the selected tool built from the default base or a named base approved by the owner. They have a dedicated account mount and public network access. Each gets a private one-commit checkout. Ask whether the owner allows Legion work with those rights. [Member security](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#member-security)
 
 Wait for the answer. Record approval or refusal as a plain sentence in owner notes, then re-read them. Reuse an explicit answer already given in the conversation. A refusal leaves legion unused; follow the execution fallback above. Only an explicit later change from the owner replaces the recorded answer. Add no JSON setting.

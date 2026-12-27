@@ -222,6 +222,13 @@
       },
       "type": "object"
     },
+    "member_mode": {
+      "enum": [
+        "Full access",
+        "Limited"
+      ],
+      "type": "string"
+    },
     "reread_hours": {
       "default": 2,
       "description": "Hours between overseer context rereads. Zero disables periodic rereads.",

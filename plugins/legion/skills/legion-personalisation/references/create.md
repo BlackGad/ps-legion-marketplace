@@ -6,7 +6,7 @@ Use [legion-overseer](../../legion-overseer/SKILL.md) to read account settings a
 
 ## Approve setup
 
-Give the owner one actionable plan in plain words. When starting setup, ask which accounts to add and ask once for approval of the installs on the displayed plan. Reuse approval already given for those installs. A local or container add that needs no install can proceed on the owner's add request. An SSH add or deploy needs the owner's yes to the preview. Explain any blocker and report setup as incomplete if a required install fails or is declined.
+Give the owner one actionable plan in plain words. One local account can lead the work and run members. Ask which supported tool the owner wants for their first account and ask once for approval of the installs on the displayed plan. Reuse approval already given for those installs. A local or container add that needs no install can proceed on the owner's add request. An SSH add or deploy needs the owner's yes to the preview. Explain any blocker and report setup as incomplete if a required install fails or is declined.
 
 ## Account commands
 
@@ -24,6 +24,8 @@ For a Guardian that needs its name and duty, start that Guardian in a terminal. 
 5. Remove an account with `legion account remove <id>` (add `--forget` for a lost worker) and rename it with `legion account rename <id> <new-id>`. Rename and remove keep the config folder and print its location. Removal clears the verified sign-in pin when Legion knows the binding. Ask before changing or deleting that folder. For Foundry account creation and changes, use [model mapping](foundry-models.md). To remove Legion itself, use `legion uninstall`, then read the results table and any reported handover log. The table names the Legion plugin setup removed from each CLI folder. Use `legion uninstall --purge` when the owner asks to remove the `.legion` data folder after uv succeeds. Purge always asks separately about the knowledge hub. The standard CLI folders can still contain caches managed by their CLIs.
 
 When install reports that the installed command is unavailable on PATH, follow the printed instructions. If an account blocks `legion install --no-knowledge`, knowledge stays on. Fix or remove the named account and repeat the command.
+
+When install creates personalisation in the owner's terminal, the owner chooses local member access after approving the plan. Full access is preselected. Everything works and agents can change all that the owner can. Under Limited, agents write only in their own places, as far as their tool can keep this, and some work may fail. With `--yes` or without a terminal, install reports Full access and leaves the choice unset. The owner can change it under Options → Local members → Access. A repeat install or update skips the question.
 
 The install plan includes starting the Legion service at login when setup is needed and login start is available. If the command lacks the service or its libraries, the plan includes replacing the command even at the same version. Legion prints one skip line when login start is unavailable. A direct `legion service register` exits 11 in that case. If Legion prints a service registration warning, tell the owner to run the retry command from their login session. It includes `--home` for a custom home. If only registration is needed, their open sessions stay open. Uninstall stops if it cannot remove an existing service from login start.
 

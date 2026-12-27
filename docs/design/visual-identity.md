@@ -867,21 +867,24 @@ Actions ────────────────────────
 ```text
 Options ───────────────────────────────────────────────────────────────
 
-Overseer ──────────────────────────────────────────────────────────────
-  Claude Code
-❯   Mode                  safer
-      What this window may do on this computer.
-  Codex
-    Mode                  full rights
-  Copilot CLI
-    No options
+Local members ─────────────────────────────────────────────────────────
+❯ Access                  Limited
+      Agents write only in their own places, as far as their tool can keep this. Some work may fail.
 
 Member ────────────────────────────────────────────────────────────────
   Claude Code
-    Mode                  safer
+    Mode                  Limited
   Codex
-    Mode                  safer
+    Mode                  Limited
     Reasoning             medium
+  Copilot CLI
+    Mode                  Limited
+
+Overseer ──────────────────────────────────────────────────────────────
+  Claude Code
+    No options
+  Codex
+    No options
   Copilot CLI
     No options
 
@@ -893,12 +896,13 @@ Letters ────────────────────────
 ↑/↓ Move · [Enter] Change · [Esc] Back
 ```
 
+- Access is Full access, Limited or Custom for [all local members](safety.md). With one of the first two, the modes of the tools show it in grey italic, and the pointer skips them. With Custom the owner chooses the mode of each tool.
 - Overseer is for the windows in which you talk to a Guardian. Member is for the runs that a Guardian starts.
 - Every tool stands below each role that it has.
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.
 - A switch shows `on` or `off`, and Enter turns it. Enter on a choice shows the choices on a page of their own, with the present one selected and the default marked. Esc keeps it.
 - The help line stands below the current row. After a change of a tool's option the page says "Counts from the next start."
-- A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note.
+- A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 
 ## Where the look lives

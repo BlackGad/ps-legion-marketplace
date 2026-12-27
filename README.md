@@ -12,7 +12,7 @@
   <a href="https://github.com/BlackGad/ps-legion-marketplace/releases"><img alt="release" src="https://img.shields.io/github/v/release/BlackGad/ps-legion-marketplace"></a>
 </p>
 
-Your AI coding agent is fast until it hits a limit, forgets the plan or quietly approves its own mistakes. Legion turns your AI coding tools into one team that finishes real work on its own: an **overseer** keeps the plan and the record, **members** on your other subscriptions do the tasks, and you step in only for the decisions that are yours.
+Your AI coding agent is fast until it hits a limit, forgets the plan or quietly approves its own mistakes. Legion turns it into a team that finishes real work on its own: an **overseer** keeps the plan and the record, **members** do the tasks, and you step in only for the decisions that are yours. One subscription is enough. Add more, and the team gets more room and a second opinion from another provider.
 
 **Built for professionals.** If you are an experienced developer, Legion multiplies you. It is not a factory that builds projects for you: you keep the ideas, the direction and the architecture, and Legion takes the mechanical work off your hands and keeps it moving. Your experience is what keeps the product sound; without it, quality drifts no matter how many agents run. With it, you get a team that brings your ideas to life at your pace, not theirs.
 
@@ -32,7 +32,7 @@ I did not want a machine that writes software instead of me. I wanted my experie
 
 ### Work keeps moving across subscriptions
 
-Bring every subscription you have, from any supported tool: today Claude Code, Codex CLI and Copilot CLI, with more on the way. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
+Start with one subscription of a supported tool: today Claude Code, Codex CLI or Copilot CLI, with more on the way. When you have others, bring them too. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
 
 Each account on this machine also stays an ordinary CLI you can open yourself, outside the overseer and its members, for example to sign in or add a plugin to that one account. [Run an account's tool directly](docs/reference.md#run-an-accounts-tool-directly)
 
@@ -56,9 +56,9 @@ Several Guardians can oversee one repository.
 
 The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
 
-### A second opinion from another provider
+### A second opinion on every result
 
-Each result gets a fresh pair of eyes: a separate member reviews it before the work lands. By default, when you have an eligible account with another provider, the review goes there, so the blind spots of one model are caught by another. Otherwise, a separate account on the same provider reviews it.
+Each result gets a fresh pair of eyes: a separate member reviews it before the work lands. With one account, that is a new session that did not do the work. By default, when you have an eligible account with another provider, the review goes there, so the blind spots of one model are caught by another.
 
 ![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
 
@@ -144,7 +144,6 @@ Legion grows with the way I work. Next on the road:
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.
 - **A safer default:** members confined to the folders, tools and sites you approve.
-- **One subscription is enough:** the full flow on a single account.
 - **Beyond GitHub:** GitLab and Azure DevOps.
 
 ## Security
