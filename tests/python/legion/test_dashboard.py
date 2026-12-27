@@ -408,7 +408,13 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
     for number in range(40):
         shop = place.project(f"shop-{number:02}")
         place.run(f"run-{number}", "river", shop, "會議🐈❤️" * 18, minutes=number)
-    page = DashboardPage(report(place), color=False, interval=30)
+    release = Event()
+
+    def inbox() -> InboxListing:
+        eventually(release.is_set, "the driver saw the loading screen", timeout=5)
+        return place.inbox()
+
+    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=30)
     with terminal(monkeypatch, None, columns=50, rows=20) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -417,6 +423,10 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
 
         def visit() -> None:
             try:
+                see("Loading…")
+                assert "All work" not in screen.getvalue()
+                assert "[Enter] Open" not in screen.getvalue()
+                release.set()
                 see("❯ All work")
                 pipe.send_text("\x1b[6~" * 4)
                 see("❯ River")
@@ -431,6 +441,7 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
                 pipe.send_text("\x1b")
                 see("❯ All work")
             finally:
+                release.set()
                 pipe.send_text("\x03")
 
         visiting = driver.submit(visit)
