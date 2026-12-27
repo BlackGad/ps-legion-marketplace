@@ -86,6 +86,8 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 | Writes outside, by commands and by Copilot's own edits | Refused |
 | Reading outside its places and the folders of its tools | Refused, the home folder included |
 | Asking to run a command outside the limits | Refused, because nobody can answer |
-| The Git folder | Open except its settings and hooks, so the member commits |
+| The Git folder | Open except its settings and hooks |
 
-**Not tried:** a computer where the limits cannot start, macOS and Linux.
+On Ubuntu 24.04, Copilot's file tool refuses writes outside the allowed places. A shell command that writes to the home folder or `/tmp` can report success. The file stays inside the sandbox and disappears after the run.
+
+If the limits cannot start, Copilot runs without executing any shell command. It exits successfully. Only the member's report says that shell commands could not run. See the [Linux requirements](../reference.md#limited-on-linux). **Not tried:** macOS.

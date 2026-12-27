@@ -62,7 +62,7 @@ def start(request: dict, options: MemberOptions) -> dict:
     ]
     answer = {"args": args, "stdin": "brief", "fallback": "stdout", **({"session": request["resume"]} if resume else {})}
     if writable is not None:
-        answer.update(limited=True, commits="member", minimum_version="2.1.314")
+        answer.update(limited=True, minimum_version="2.1.314")
     return answer
 
 

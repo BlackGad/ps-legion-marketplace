@@ -53,9 +53,8 @@ class Launch(BaseModel):
     mode: Literal["build", "review"]
     author: tuple[str, str]
     session: str | None = None
-    commits: Literal["member", "legion"] = "member"
     environment: dict[str, str | None] = {}
-    commit_title: str = "Member build"
+    commit_title: str | None = None
     check: list[str] | None = None
 
 
@@ -302,10 +301,16 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
 
 
 def commit_changes(root: Path, launch: Launch) -> str | None:
-    if launch.commits != "legion" or launch.mode != "build":
+    if launch.commit_title is None or launch.mode != "build":
         return None
     repo = root / "repo"
     try:
+        try:
+            exchange.git(repo, "symbolic-ref", "--quiet", "HEAD", stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:
+                raise ValueError("the member left its branch") from None
+            raise
         exchange.git(repo, "add", "--all", stderr=subprocess.PIPE)
         exchange.git(repo, "reset", "--quiet", "--", ":(icase).legion", stderr=subprocess.PIPE)
         if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout:
