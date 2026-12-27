@@ -117,7 +117,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open. Member starts read `tool_options.member`.
 
-Under **Local members**, set **Access** to **Full access**, **Limited** or **Per tool**. Full access and Limited mute each member tool's Mode row and mark it “set for all”. Per tool restores the saved tool choices. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
+Under **Local members**, set **Access** to **Full access**, **Limited** or **Per tool**. With Full access or Limited, the Mode row of each member tool shows this choice in grey italic and cannot be changed. Per tool restores the saved tool choices. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 

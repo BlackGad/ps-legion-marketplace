@@ -55,7 +55,7 @@ def _ask_member_mode(yes: bool) -> MemberMode | None:
         return None
     for mode, help_line in MODE_HELP.items():
         click.echo(f"{mode}: {help_line}")
-    return click.prompt("Access for local members", type=click.Choice(MEMBER_MODES), default=FULL_ACCESS)
+    return click.prompt("Access for local members", type=click.Choice(MEMBER_MODES, case_sensitive=False), default=FULL_ACCESS)
 
 
 def _initialize_notes(home: Path, notes: Path, say: Say) -> str:

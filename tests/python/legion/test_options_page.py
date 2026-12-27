@@ -172,17 +172,17 @@ def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tm
 
 
 @pytest.mark.usefixtures("quill")
-def test_member_access_mutes_and_skips_tool_mode_until_per_tool_returns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_member_access_locks_tool_mode_until_per_tool_returns(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     choose_options(tmp_path, {"member": {"fixture": {"mode": "Limited"}}})
     access_page = "Options / Local members / Access"
-    press_after_a_change(monkeypatch, tmp_path, "\r", access_page, lambda: None, UP * 2 + "\r", "set for all")
+    press_after_a_change(monkeypatch, tmp_path, "\r", access_page, lambda: None, UP * 2 + "\r", "Counts from the next start.")
     settings = settings_path(tmp_path)
     assert json.loads(settings.read_text(encoding="utf-8"))["member_mode"] == "Full access"
     member = options(PostClient(Mock(), tmp_path)).groups()[1]
     mode = next(row for row in member.actions if row.id.endswith(":mode"))
-    assert mode.label.role == "muted"
+    assert mode.label.role == "side"
     assert mode.run is None
-    assert [(cell.text, cell.role) for cell in mode.cells] == [("Full access", "muted"), ("set for all", "muted")]
+    assert [(cell.text, cell.role) for cell in mode.cells] == [("Full access", "side")]
     walk_options(monkeypatch, tmp_path, DOWN + "\r")
     assert saved_options(tmp_path) == {"member": {"fixture": {"mode": "Limited", "quiet": True}}}
     press_after_a_change(monkeypatch, tmp_path, "\r", access_page, lambda: None, DOWN * 2 + "\r", "Counts from the next start.")
