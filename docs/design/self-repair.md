@@ -22,7 +22,7 @@ If you are unsure between two classes, take the later one. Legion removes retire
 
 ```mermaid
 flowchart TD
-    C["A command starts"] --> H["Repair the home:<br/>just do it"]
+    C["An owner command starts"] --> H["Repair the home:<br/>just do it"]
     H --> L["One line for each repair"]
     H --> W["The command works with the home"]
     W --> S["Status checks each part"]
@@ -35,10 +35,10 @@ flowchart TD
 ```
 
 - `legion status` is the one check. `legion install` is the one repair command. There is no third command to know.
-- The check itself only reads. The repair of the home runs before it, as before every other command. A dry run repairs nothing.
+- The check itself only reads. Owner commands try to repair the home first. Coding-tool hooks and the MCP server leave out retired settings as they read. A dry run repairs nothing.
 - No repair adds a new refusal. If a repair is not possible, the rest of Legion works as far as it can.
 
-**Built.** The repair of retired settings before a command, the checks of Status and the plan of `legion install`. **Not built.** The Repair row.
+**Built.** The repair of retired settings before an owner command, the checks of Status and the plan of `legion install`. Individual Status problems can open that plan. **Not built.** One shared Repair row on Start and Status.
 
 ### An update from an older home
 
@@ -74,12 +74,13 @@ If the installed release cannot read the home at all, its own `legion update` ca
 - A check that fails becomes a problem without a `fix`, and Enter checks again. It does not stop the other checks.
 - A check starts no coding CLI and contacts no worker.
 - **Not built.** No problem sends the owner to a file. Today some open a page that only says which file to change.
+- **Not built.** Status does not say when the Legion plugin of an account is missing, off or old.
 
 ### Repairs
 
 | Class | Where it lives | State |
 | --- | --- | --- |
-| Just do it, for the home | One function that `select_home` in `cli/_command_context.py` calls, because every command that uses the home passes there | **Built** for retired settings |
+| Just do it, for the home | One function that `select_home` in `cli/_command_context.py` calls for owner commands | **Built** for retired settings |
 | Just do it, for one session, run or repository | Where that file is read. The roadmap tag record in `services/strategy/_activity.py` is the example | **Built** for that record |
 | Ask once | A `Step` in the plan of `legion install`, in `services/lifecycle/`. It shares the plan, the question, the dry run and the result line | **Built** for plugins, settings that are missing, account profiles, knowledge and the command. **Not built** for damaged settings, the letter store, the run history and an old `~/.legion/channels` |
 | Only a person | The action of its issue on the Status page | **Built** for sign-in, channels and a Guardian without an identity record. The Guardian question asks for its duty and uses the name from its profile |
@@ -96,13 +97,13 @@ Legion's own code names no single tool or channel. A skill brings the facts, and
 | --- | --- | --- |
 | Tool | `tool.json` names the sign-in file, the plugin listing and the words for approving hooks. `account.py` describes the entries that an account profile needs, and install repairs them | **Built** |
 | Channel | The program reports a lost connection with [`problem`](skill-programs.md#the-contract-through-the-pipe). The channel's own page shows its reason | **Built** |
-| Channel | Status shows that reason too. Today it says only "The channel could not connect. Try again." for a reason it does not know | **Not built** |
+| Channel | Status shows the same reason and opens that channel's page | **Built** |
 
 The reason that a skill gives is one plain sentence without keys or raw answers from the provider.
 
 ## What the owner sees
 
-**Built.** The line after removing a retired setting and the Status text if it is still present. **Not built.** The Repair row.
+**Built.** The line after removing a retired setting and **Check again** in Status when it is still present. The action tries the home repair again before reading Status. Individual repair rows open the install plan for an unfinished command replacement, a missing saved PATH entry on Windows and knowledge repairs. A failed uninstall has its own message. If the packaged tool descriptions are unreadable, Status and install give the install line for a fresh release. The installed command reports an older running service and offers **Restart** when login start is available. Otherwise it explains how to restart the service by hand. **Not built.** The shared Repair row.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 
@@ -122,7 +123,7 @@ Legion removed the old channel settings and kept a copy. To connect Telegram aga
 ❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
 ```
 
-**When a repair of the home fails**, nothing changes and the other repairs go on. The next command tries it again. Status says only what it can see itself, not why another command failed.
+**When a repair of the home fails**, the settings stay as they were and Legion removes the copy for that attempt. The next owner command tries again. Status reports a retired setting it can still see in the file.
 
 ```text
   Settings    An old setting is still in the file
@@ -132,11 +133,11 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Built** for retired settings. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. **Not built.** Moving other files or folders that the owner gives up.
+**Built** for retired settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
 
 **Settings. Not built.** Every write of the settings first keeps the file that it replaces, if that file was valid. When the file is damaged, `legion install` offers the last good copy. Without one it offers new defaults and keeps the damaged file.
 
-- A copy is the whole file, with the same rights as the settings file.
+- A copy contains the whole file and is private to the owner.
 - If the settings path is a link, Legion repairs nothing.
 
 **Letter store and run history.** Moving one aside is a step of `legion install`, for a store that is confirmed damaged or has another format. A busy store is neither.
@@ -177,7 +178,7 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 | On Legion's retired list | **Built.** Reads leave the setting out. The writer removes it after keeping a copy and says so in one line |
 | Unknown | Leaves it, and Status reports it. It can be a typing mistake or a secret in the wrong place |
 
-- **The list. Built.** Each entry in `core/_validate.py` holds the full path and the sentence for the owner. The current entry is `channels`. A path such as `workers[].old` identifies a setting inside each worker when a nested setting is retired.
+- **The list. Built** for root settings. Each entry in `core/_validate.py` holds the full path and the sentence for the owner. The current entry is `channels`. **Not built.** Retiring a nested setting such as `workers[].old`.
 - **Reading. Built.** Readers leave out the retired settings before checking the rest. Dry runs, the service and commands after a failed repair can still use the settings.
 - **Removing. Built.** The copy, the removal and the line are one operation of the settings writer in `core/_settings_io.py`, under its lock. Every write of the settings goes through it. If the copy fails, the setting stays in the file, also after an ordinary save.
 - A key that stands twice in the file is still an error. Legion never repairs it away.

@@ -64,7 +64,7 @@ class SkillLibrary:
                     fields = channel_fields(schema, schema_path)
                     kind = kind.model_copy(update={"fields": fields})
                 except (ValueError, OSError):
-                    kind = kind.model_copy(update={"schema_error": f"Invalid channel options schema: {program / kind.options}"})
+                    kind = kind.model_copy(update={"schema_error": "Legion could not read this channel's options."})
                 found[kind.id] = kind
             except (ValueError, OSError):
                 continue

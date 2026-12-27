@@ -435,7 +435,7 @@ def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState
         ("Install the channel skill", "Install the channel skill", True),
         ("Choose a supported mode", "Choose a supported mode", True),
         ("This channel needs a safe. This computer has no safe that Legion can use.", "This channel needs a safe. This computer has no safe that Legion can use.", True),
-        ("fixture private provider detail", "The channel could not connect. Try again.", True),
+        ("Another program is using this channel.", "Another program is using this channel.", True),
     ],
 )
 def test_service_status_exposes_only_channel_connection_health(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch, detail: str, label: str, fault: bool) -> None:

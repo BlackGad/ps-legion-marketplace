@@ -367,7 +367,7 @@ def test_ordinary_save_keeps_a_copy_or_keeps_the_retired_setting(tmp_path: Path,
         assert copy.read_bytes() == OLD_SETTINGS
         assert "Legion removed the old channel settings and kept a copy." in capsys.readouterr().err
         if os.name != "nt":
-            assert stat.S_IMODE(copy.stat().st_mode) == 0o640
+            assert stat.S_IMODE(copy.stat().st_mode) == 0o600
             assert stat.S_IMODE(backup.stat().st_mode) == 0o700
 
 

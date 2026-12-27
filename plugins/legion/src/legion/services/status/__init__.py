@@ -8,6 +8,7 @@ from legion.services.dispatch._contained import CommandTimeoutError
 from legion.services.dispatch._container_base import BaseEngine, EngineNotRunningError
 from legion.services.dispatch._security import SecurityError
 from legion.services.guardians._guardian_store import missing_guardian_record
+from legion.services.installation._uv_tool import descriptor_recovery
 from legion.services.post.channels import offline_channels
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
@@ -36,7 +37,7 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
         for problem in configuration.problems:
             checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}. File: {settings_path(home)}")
         if not configuration.descriptors_ready:
-            checks.manual(IssueCode.DESCRIPTORS_INVALID, "Descriptors", "Legion's bundled descriptors could not be read", "Check the Legion installation")
+            checks.manual(IssueCode.DESCRIPTORS_INVALID, "Descriptors", descriptor_recovery())
 
     guardians = checks.read("Guardians", stores.guardians.list_guardians)
     if guardians:

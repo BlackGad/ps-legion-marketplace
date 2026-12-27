@@ -51,7 +51,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 **Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A successful read replaces the view and actions together. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. After a failed opening read, the first success moves the pointer from Back to the first issue when there is one. Enter uses the action on screen.
 
-A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. [Checks and repairs](self-repair.md#what-the-owner-sees)
+A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. **Check again** retries that repair. **Repair** leaves the page and runs the install plan so command replacement can finish. [Checks and repairs](self-repair.md#what-the-owner-sees)
 
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
@@ -179,6 +179,8 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Kind of problem | Example | Enter on the page |
 | --- | --- | --- |
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
+| Legion can fix it | The installed command is missing from saved PATH on Windows | Leaves Status and opens the install plan |
+| Legion can fix it | A retired setting is still present | Retries the home repair and reads Status again |
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Only a person can finish it | A channel has a connection problem | Opens that channel's page |
 | Only a person can finish it | A Guardian needs a duty | Asks for the duty and uses the name from the Guardian's profile |

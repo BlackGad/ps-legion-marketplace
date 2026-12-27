@@ -16,7 +16,10 @@ class IssueCode(StrEnum):
     GUARDIAN_INVALID = "guardian.invalid"
     GUARDIAN_NEEDS_DUTY = "guardian.needs_duty"
     HANDOVER_FAILED = "version.handover_failed"
+    REMOVAL_FAILED = "version.removal_failed"
+    COMMAND_NOT_ON_PATH = "command.not_on_path"
     SERVICE_STOPPED = "service.stopped"
+    SERVICE_OUTDATED = "service.outdated"
     POST_UNAVAILABLE = "post.unavailable"
     KNOWLEDGE_UNAVAILABLE = "knowledge.unavailable"
     ACCOUNT_SIGNED_OUT = "account.signed_out"
@@ -67,6 +70,7 @@ class ServiceStatus(BaseModel, frozen=True):
 
 class ServiceReading(BaseModel, frozen=True):
     service: ServiceStatus
+    login_start_available: bool = True
     post_available: bool | None = None
     post_error: str | None = None
     message: str = ""
