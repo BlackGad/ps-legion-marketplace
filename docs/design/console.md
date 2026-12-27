@@ -183,6 +183,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Only a person can finish it | The container engine is unavailable | Shows the reason or repair for that engine check |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
+- [Checks and repairs](self-repair.md) says who repairs what. **Not built.** One Repair row for every problem that needs only a yes, and an action in place of each text that names a file to change.
 - Each issue appears beside its item. Use the session list for conversation activity.
 - Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
 - `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
