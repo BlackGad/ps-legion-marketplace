@@ -10,4 +10,4 @@ In simple mode named topics rest. They return in topics mode. After a switch, re
 
 ## Replace the token
 
-Open the channel's page. In **Options**, select **Bot token** and enter the new token. Legion saves it for the same bot without asking for a code. If the page shows a refusal, the saved token stays in place. For another bot, connect a new channel.
+Open the channel's page. In **Options**, select **Bot token** and enter the new token. Legion saves it for the same bot without asking for a code. Use the same steps if the safe no longer has the token. If the page shows a refusal, any saved token stays in place. For another bot, connect a new channel.

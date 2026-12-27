@@ -98,7 +98,7 @@ def set_test_channel(post: PostServices, channel: Channel) -> None:
         db.execute("INSERT INTO channels(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [channel.id, channel.model_dump_json()])
 
 
-TEST_BINDING = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial")
+TEST_BINDING = Binding(kind="fixture", title="Fixture", account="fixture", address="fixture", reference="a" * 32, revision="initial", hidden_fields=frozenset())
 
 
 def skill_source(post: PostServices, channel: str) -> SkillSource:
@@ -110,10 +110,6 @@ def skill_source(post: PostServices, channel: str) -> SkillSource:
 def channel_setup(channel: Channel) -> ChannelSetup:
     assert channel.binding is not None
     return ChannelSetup(channel.name, channel.binding, channel.capabilities, channel.mode, channel.writer or "owner", channel.place or "paired", channel.options)
-
-
-def replace_test_pairing(post: PostServices, channel: Channel) -> None:
-    post.channels.connect(channel_setup(channel), replace=channel.id)
 
 
 def set_test_topic(post: PostServices, channel: str, topic: Topic) -> None:

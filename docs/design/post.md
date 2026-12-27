@@ -246,7 +246,7 @@ An edit arrives as a new letter with the whole text and files. The envelope's `e
 
 ### When a topic changes
 
-A topic changes when its Guardian, repository, purpose or pairing changes. This cuts it off from everything before:
+A topic changes when its Guardian, repository or purpose changes. This cuts it off from everything before:
 
 - A message written before the change is not delivered. Neither is a reply to a message Post still keeps from before it. Post tells the writer: "This topic changed. Please send it again."
 - The right to orders ends.
@@ -638,7 +638,11 @@ Messages from anyone else are counted and dropped without an answer. To pair wit
 
 **Built.** Options shows the same fields as Connect. Enter changes one field. A required field needs a value. Clear an optional field to use its default or `none`. A saved hidden value shows as dots and its prompt starts empty. If the schema has no fields or cannot be read, the page shows one line in place of Options.
 
-The program checks all proposed values with the provider and returns the actual account ID. Legion saves only when the account matches. The writer and place stay paired. The running channel keeps its old values during the check and on a refusal. After a save it opens with the new values. If two windows edit the same channel, the last successful save counts.
+The program checks all proposed values with the provider and returns the actual account ID. Legion saves the checked values when the account matches. The writer and place stay paired. The running channel keeps its old values during the check and on a refusal. After a save it opens with the new values.
+
+If another window saves during a check, Legion applies your field to the latest values and checks them all again. Different fields keep both edits, and the later save counts for the same field.
+
+If the safe entry is missing or damaged, enter the required hidden values in Options. The page names the next field it needs. Legion checks the full set and opens the channel once all required fields are there.
 
 ```mermaid
 sequenceDiagram
@@ -830,7 +834,7 @@ A program gets the owner's changes as entries too:
 - The channel answers `done`, `retry` or `failed`. A page waits up to two seconds for the commands it just sent before drawing. It shows “waiting for the channel” before an answer and “the channel will try again” after a retry. After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it. A menu sent again is the present list.
 - Messages for a new topic wait until its `topic_add` is done.
 - A channel carries out one command for a topic, records the result and then asks for the next one.
-- The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic. Pairing a new place clears the old IDs and adds the topics there.
+- The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic.
 - A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
 - The program of [a channel from a skill](#a-channel-from-a-skill) gets the same commands and turns them into calls of its provider.
 
@@ -982,15 +986,15 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | --- | --- |
 | `GET /post/owner/channels/kinds` | List installed skill manifests without loading their code |
 | `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `name` and a `values` object keyed by field name. Send the returned `session` with `poll`, `install`, `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. The `connected` answer gives the channel ID |
-| `GET /post/owner/channels` | List channels and their state. For a skill channel, `channel.binding.hidden_fields` lists saved hidden field names when known |
+| `GET /post/owner/channels` | List channels and their state. For a skill channel, `channel.binding.hidden_fields` lists saved hidden field names |
 | `POST /post/owner/channels` | Add an own program with `name`, `mode` and `capabilities`. The answer gives the generated `id` |
 | `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the places that the owner agreed to stop or take orders away from. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
-| `PATCH /post/owner/channels/{channel}/options` | Change one field of a skill channel with `field` and `value`. Send an empty value to clear an optional field. On success, the answer is an empty string or a warning from the safe |
+| `PATCH /post/owner/channels/{channel}/options` | Change one field of a skill channel with `field` and `value`. Send an empty value to clear an optional field. On success, the answer can name the next required hidden field or carry a warning from the safe. Otherwise it is an empty string |
 | `POST /post/owner/channels/{channel}/key` | Replace an own program key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409. Success returns 204, or 200 with a `warning` if the key or folder could not be removed |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic |
-| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is the `revision` of the topic that the owner saw. It changes with the topic's name, purpose, Guardian and repository, and with the channel's name, mode, pairing and capabilities. When it is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
+| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is the `revision` of the topic that the owner saw. It changes with the topic's name, purpose, Guardian and repository, and with the channel's name, mode and capabilities. When it is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
 | `DELETE /post/owner/channels/{channel}/orders?id={topic}` | Switch orders off |
 | `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
 | `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics. `mode` is the mode that the owner saw. If it changed, nothing is sent |
@@ -1044,7 +1048,7 @@ class ChannelOptions(BaseModel):
     key: str = Field(title="Key", description="Paste the key for your workspace", json_schema_extra={"writeOnly": True})
 ```
 
-Run `tools/generate.py` in the repository's Python environment. It generates the schema and `--check` checks it. Every field is a string. The schema uses titles, descriptions, required fields, `writeOnly`, choices, defaults and patterns. A field with a default can be left empty. The generator shares its schema code with [tool role options](tool-roles.md#options).
+Run `tools/generate.py` in the repository's Python environment. It generates the schema and `--check` checks it. Every field is a string. The schema uses titles, descriptions, required fields, `writeOnly`, choices, defaults and patterns. An optional visible field can use a default. A hidden field cannot have a default. The generator shares its schema code with [tool role options](tool-roles.md#options).
 
 
 To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.

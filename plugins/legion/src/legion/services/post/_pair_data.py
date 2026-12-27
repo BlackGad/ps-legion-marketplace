@@ -10,7 +10,7 @@ class PairRequest(PostData):
     session: str = ""
     name: ChannelName | None = None
     kind: str = ""
-    values: dict[str, SecretStr] = Field(default_factory=dict, repr=False)
+    values: dict[str, SecretStr] = Field(default_factory=dict)
 
 
 class PairPage(PostData):

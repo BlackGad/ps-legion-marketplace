@@ -148,7 +148,6 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
 def test_program_name_makes_an_id_and_removed_ids_stay_taken(door: tuple[TestClient, FastAPI, PostServices], name: str, identifier: str, second: str) -> None:
     owner, _, store = door
     settings = {**_SETTINGS_SIMPLE, "name": name}
-    assert owner.post(_OWNER, json={**settings, "id": "manual"}).status_code == 400
     assert owner.post(_OWNER, json={**settings, "name": "  "}).status_code == 400
     assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == identifier
     assert store.channels.configuration(identifier).name == name

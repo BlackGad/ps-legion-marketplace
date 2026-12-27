@@ -51,6 +51,8 @@ In Channels, enter a name and fill in the fields for the channel you chose. Sele
 
 For a channel supplied by an installed Post skill, the service starts the skill's program when the channel connects. If the skill needs Python packages and its environment is missing, a new pairing shows a scrollable package list and asks before installing those packages and what they need. Connected channels prepare missing environments automatically as they start. The package source comes from uv's settings. [Channel program contract](design/skill-programs.md)
 
+If a skill channel loses its entry in the safe, open **Options** on its channel page and enter the required hidden values. The page names the next field it needs. Legion checks the values with the provider when all required fields are filled. [Channel options](design/post.md#changing-a-skill-channels-options)
+
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active. Their plans show the session stop step. Only an approved removal waits for sessions. Update and uninstall wait for the dispatch admission lock before raising the stop event.

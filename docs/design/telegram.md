@@ -17,7 +17,7 @@ The manifest offers “Telegram” with the description “A bot of yours. You t
 - The bot brings the paired person’s newest emoji on a Guardian message. It also brings removals. Post shows the emoji when the Guardian next reads or takes a letter from the same topic.
 - A sticker appears as text such as “Sticker: 😉”. A still sticker also brings its WebP picture. An animated or video sticker brings its emoji as text. A sticker without a usable picture or emoji gets a refusal. Location, contact and poll messages get a refusal. Stickers and emoji alone carry no approval.
 
-**Not built.** The Bot token field in Options will accept a replacement for the same bot without a new code. To use another bot, connect a new channel.
+**Built.** The Bot token field in Options accepts a replacement for the same bot without a new code. To use another bot, connect a new channel.
 
 ## Sending
 

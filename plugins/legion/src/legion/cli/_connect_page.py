@@ -2,7 +2,7 @@ from functools import partial
 
 from legion.cli._channel_options import option_rows, read_option
 from legion.cli._key_page import KEY_CHANGED, KeyPage
-from legion.cli._page_helpers import PageStep, row_of
+from legion.cli._page_helpers import PageStep, read_name, row_of
 from legion.cli._pair_page import PairPageFlow
 from legion.cli._topic_page import TopicPage
 from legion.console import (
@@ -100,13 +100,7 @@ class ConnectPage:
         return PageStep()
 
     def ask_name(self) -> PageStep:
-        def validate(value: str) -> None:
-            if not value.strip():
-                raise ValueError("Enter a name")
-
-        entered = Page(View([Section("Name")]), color=self.color).read(self.name, prefill=True, validate=validate)
-        if entered is not None:
-            self.name = entered
+        read_name("Name", self.name, partial(setattr, self, "name"), color=self.color, verbatim=True)
         return PageStep()
 
     def toggle(self, switch: CapabilitySwitch) -> PageStep:
@@ -118,9 +112,9 @@ class ConnectPage:
             return PageStep("Enter Name", selected="name")
         if self.kind is None:
             return self.make_key()
-        for key in self.kind.required:
-            if not self.values.get(key):
-                return PageStep(f"Enter {self.kind.fields[key].title}", selected=f"option:{key}")
+        for key, option in self.kind.fields.items():
+            if option.required and not self.values.get(key):
+                return PageStep(f"Enter {option.title}", selected=f"option:{key}")
         rows = [[Cell(parts=[Cell("  "), action.label]), *action.cells] for action in self.fields()]
         view = View([Section(self.title), ListPiece([], rows, separate_rows=True)])
         try:

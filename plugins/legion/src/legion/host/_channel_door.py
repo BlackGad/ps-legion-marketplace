@@ -19,13 +19,10 @@ from legion.services.post.channels import (
     Ends,
     History,
     IssuedKey,
-    KeyRefusedError,
     OrderConsent,
     OrderRights,
     ProgramKeys,
     Queue,
-    SafeLockedError,
-    SafeMissingError,
     TopicChange,
     Topics,
     channel_health,
@@ -73,16 +70,11 @@ class ChannelDoor:
         channels = []
         # The topics first: a yes to a channel that changes in between then names an old revision.
         topics = {config.id: self.topics.topic_statuses(config.id) for config in self.channels.channel_list()}
-        for saved in self.channels.channel_list():
-            config = saved
+        for config in self.channels.channel_list():
             pending = self.queue.pending(config.id)
             history = self.history.settled(config.id)
             key = self.keys.status(config.id)
             detail = self.skills.state(config.id) if config.binding else ""
-            if (binding := config.binding) and binding.hidden_fields is None:
-                with suppress(KeyRefusedError, SafeLockedError, SafeMissingError):
-                    fields = frozenset(self.skills.storage.read(binding.reference))
-                    config = config.model_copy(update={"binding": binding.model_copy(update={"hidden_fields": fields})})
             channels.append(
                 ChannelOverview(
                     channel=config,

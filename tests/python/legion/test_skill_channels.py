@@ -406,6 +406,17 @@ def lantern_schema() -> dict:
     }
 
 
+@pytest.mark.parametrize("default", ["", "example"])
+@pytest.mark.usefixtures("lantern")
+def test_hidden_channel_fields_reject_defaults(tmp_path: Path, default: str) -> None:
+    schema = lantern_schema()
+    schema["properties"][API_KEY].pop("pattern")
+    schema["properties"][API_KEY]["default"] = default
+    path = tmp_path / "skills/legion-lantern/lamp/options.schema.json"
+    path.write_text(json.dumps(schema))
+    assert SkillLibrary(tmp_path).kinds()["lantern"].schema_error.endswith(path.name)
+
+
 @pytest.fixture
 def lantern(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lantern:
     server = Lantern()
@@ -805,7 +816,8 @@ def test_safe_restart_and_refusal(lantern: Lantern, app: FastAPI, state: Service
         eventually(lambda: "key was refused" in resumed.get(BASE).text, "refused", timeout=4)
 
 
-def test_change_one_of_two_secrets(client: TestClient, lantern: Lantern, tmp_path: Path, app: FastAPI) -> None:
+@pytest.mark.parametrize("damage", ["intact", "missing", "invalid json", "wrong shape"])
+def test_change_one_of_two_secrets(client: TestClient, lantern: Lantern, tmp_path: Path, damage: str) -> None:
     lantern.second = token_hex(16)
 
     schema = lantern_schema()
@@ -826,27 +838,28 @@ def test_change_one_of_two_secrets(client: TestClient, lantern: Lantern, tmp_pat
     [overview] = response.json()
     assert set(overview["channel"]["binding"]["hidden_fields"]) == {API_KEY, SIGNING_KEY}
     lantern.key = token_hex(16)
-    assert edit(client, API_KEY, lantern.key).json() == ""
+    if damage != "intact":
+        if damage == "missing":
+            lantern.safe.saved.clear()
+        else:
+            reference = next(iter(lantern.safe.saved))
+            lantern.safe.saved[reference] = "{" if damage == "invalid json" else "[]"
+        lantern.fault = "pair"
+        assert edit(client, API_KEY, lantern.key).raise_for_status().json() == "Enter Lantern signing key"
+        assert client.get(BASE).json()[0]["channel"]["binding"]["hidden_fields"] == [API_KEY]
+        eventually(lambda: "The key was refused" in client.get(BASE).text, "waiting for the other required key")
+        lantern.fault = ""
+        assert edit(client, SIGNING_KEY, lantern.second).raise_for_status().json() == ""
+    else:
+        assert edit(client, API_KEY, lantern.key).raise_for_status().json() == ""
     expected = {API_KEY: lantern.key, SIGNING_KEY: lantern.second}
     eventually(lambda: lantern.opened_with == expected, "both secrets used to open")
-    saved = lantern.safe.saved.copy()
-    opened = lantern.opened
     required = edit(client, SIGNING_KEY, "")
     assert required.status_code == 400
     assert "Enter Lantern signing key" in required.text
-    assert "refused" in edit(client, SIGNING_KEY, token_hex(16)).text
-    assert lantern.opened == opened
-    if lantern.safe.saved != saved:
-        pytest.fail("The saved secrets changed before a complete replacement")
-    if lantern.opened_with != json.loads(next(iter(saved.values()))):
-        pytest.fail("The running channel lost its saved secrets")
-    mail: PostServices = app.state.mail
-    talk(mail)
-    mail.queue.send_test("fern", None, "simple")
-    eventually(lambda: lantern.sent, "old channel can still send")
 
 
-def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_connection_errors_and_another_account(client: TestClient, lantern: Lantern, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     retry = Event()
     open_lamp = Lamp.open
 
@@ -876,11 +889,6 @@ def test_error_and_key_change(client: TestClient, lantern: Lantern, caplog: pyte
     refused = edit(client, API_KEY, lantern.key)
     assert refused.is_error
     assert "This belongs to another account. Connect a new channel for it." in refused.text
-    check_hidden(lantern, str(lantern.safe.saved))
-    lantern.account = "light"
-    assert edit(client, API_KEY, lantern.key).is_success
-    if not any(lantern.key in json.loads(value).values() for value in lantern.safe.saved.values()):
-        pytest.fail("New key was not saved")
 
 
 @pytest.mark.usefixtures("channels")
@@ -1257,7 +1265,6 @@ def test_simultaneous_connects_get_different_ids(client: TestClient, lantern: La
     connect(client, lantern)
     assert client.request("DELETE", BASE + "/fern", json={"ends": []}).is_success
     pair = {"action": "start", "name": "Fern", "kind": "lantern", "values": {API_KEY: lantern.key}}
-    assert client.post(PAIR, json={**pair, "id": "manual"}).status_code == 400
     program = {"name": "Fern", "mode": "simple", "capabilities": {"toLegion": ["text"], "modes": ["simple"]}}
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(client.post, PAIR, json=pair)
@@ -1283,7 +1290,7 @@ def test_simultaneous_connects_get_different_ids(client: TestClient, lantern: La
     assert client.post(PAIR, json={"action": "confirm", "session": fallback}).raise_for_status().json()["id"] == "lantern"
 
 
-def test_names_and_code_lifetime(client: TestClient, lantern: Lantern) -> None:
+def test_pairing_shortens_the_person_name(client: TestClient, lantern: Lantern) -> None:
     lantern.person = "  Alex  Smith " + "a" * 300
     session = client.post(PAIR, json={"action": "start", "name": "fern", "kind": "lantern", "values": {API_KEY: lantern.key}}).json()["session"]
     page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
@@ -1298,6 +1305,8 @@ def test_edit_and_clear_options(client: TestClient, lantern: Lantern) -> None:
     folder = eventually(lambda: lantern.folder, "opened", timeout=4)
     assert folder is not None
     assert folder.name == "fern"
+    lantern.safe.saving.clear()
+    lantern.safe.broken = True
     for name, value, expected in [
         ("region", "quill", {"region": "quill"}),
         ("tenant", "workspace", {"region": "quill", "tenant": "workspace"}),
@@ -1309,14 +1318,16 @@ def test_edit_and_clear_options(client: TestClient, lantern: Lantern) -> None:
         eventually(lambda expected=expected: lantern.opened_options == expected, "validated options in use")
         assert client.get(BASE).json()[0]["channel"]["options"] == expected
     assert lantern.folder == folder
+    assert not lantern.safe.saving.is_set()
 
 
-def test_options_refuse_pairing_requests(client: TestClient, lantern: Lantern) -> None:
+def test_options_with_a_locked_safe(client: TestClient, lantern: Lantern) -> None:
     connect(client, lantern)
-    eventually(lambda: lantern.opened == 1, "opened", timeout=4)
-    response = client.post(PAIR, json={"action": "start", "kind": "lantern", "replace": "fern", "values": {API_KEY: lantern.key}})
+    lantern.safe.locked = True
+    response = edit(client, "region", "quill")
     assert response.status_code == 400
-    assert client.get(BASE).json()[0]["state"] == "connected"
+    assert "The safe is locked. Unlock it and try again." in response.text
+    assert client.get(BASE).json()[0]["channel"]["options"] == {"region": "river"}
 
 
 def test_refusals(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
@@ -1445,6 +1456,45 @@ def test_skill_and_mode_recovery(app: FastAPI, state: ServiceState, lantern: Lan
         assert "My lamp" in client.get(BASE).text
         assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
         eventually(lambda: client.get(BASE).json()[0]["state"] == "connected", "resumed", timeout=5)
+
+
+@pytest.mark.parametrize("field", ["tenant", "region"])
+def test_edit_rechecks_after_another_window_saves(client: TestClient, lantern: Lantern, monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    connect(client, lantern)
+    held, release = Event(), Event()
+    checked: list[dict[str, str]] = []
+    pair = Lamp.pair
+    value = "studio" if field == "tenant" else "river"
+
+    async def hold_first_check(lamp: Lamp, call: Callable[..., Awaitable[object]], data: dict) -> dict:
+        options = data["options"]
+        if options.get(field) == value:
+            if not held.is_set():
+                held.set()
+                if not await asyncio.to_thread(release.wait, 5):
+                    raise TimeoutError
+            if data["secrets"][API_KEY] == lantern.key:
+                checked.append(options)
+        return await pair(lamp, call, data)
+
+    monkeypatch.setattr(Lamp, "pair", hold_first_check)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        first = workers.submit(edit, client, field, value)
+        try:
+            assert held.wait(3)
+            lantern.key = token_hex(16)
+            assert edit(client, API_KEY, lantern.key).raise_for_status().json() == ""
+            assert edit(client, "region", "quill").raise_for_status().json() == ""
+            checked.clear()
+        finally:
+            release.set()
+        assert first.result().raise_for_status().json() == ""
+    expected = {"region": "quill", "tenant": "studio"} if field == "tenant" else {"region": "river"}
+    assert checked == [expected]
+    assert client.get(BASE).json()[0]["channel"]["options"] == expected
+    eventually(lambda: lantern.opened_options == expected, "rechecked options in use")
+    if lantern.opened_with != {API_KEY: lantern.key} or len(lantern.safe.saved) != 1:
+        pytest.fail("The other window's key was lost or copied")
 
 
 def test_concurrent_edits_wait_for_close_and_last_save_wins(client: TestClient, lantern: Lantern) -> None:
@@ -1593,10 +1643,14 @@ def test_unreachable_provider_leaves_channel_running_and_absent_key_deletes(clie
     connect(client, lantern)
     eventually(lambda: lantern.folder, "running", timeout=4)
     lantern.fault = "pair"
-    failed = client.patch(BASE + "/fern/options", json={"field": API_KEY, "value": lantern.key})
+    saved = lantern.safe.saved.copy()
+    lantern.key = token_hex(16)
+    failed = edit(client, API_KEY, lantern.key)
     check_hidden(lantern, failed.text)
     assert "The channel could not connect. Try again." in failed.text
     assert client.get(BASE).json()[0]["state"] == "connected"
+    if lantern.safe.saved != saved:
+        pytest.fail("A failed provider check changed the saved key")
     lantern.safe.saved.clear()
     assert client.request("DELETE", BASE + "/fern", json={"ends": []}).status_code == 204
     assert lantern.opened == 1

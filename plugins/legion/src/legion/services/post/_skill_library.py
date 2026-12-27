@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import Field, field_validator
@@ -22,9 +23,11 @@ class Kind(PostData):
     program: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")
     options: str
     fields: dict[str, ChannelOption] = Field(default_factory=dict)
-    required: list[str] = Field(default_factory=list)
     schema_error: str = ""
     dependencies: list[str] = Field(default_factory=list, strict=True)
+
+    def missing_secrets(self, secrets: Mapping[str, str]) -> list[str]:
+        return [name for name, option in self.fields.items() if option.write_only and option.required and name not in secrets]
 
     @field_validator("dependencies")
     @classmethod
@@ -59,7 +62,7 @@ class SkillLibrary:
                     schema_path = skill_file(program, kind.options)
                     schema = json.loads(schema_path.read_bytes())
                     fields = channel_fields(schema, schema_path)
-                    kind = kind.model_copy(update={"fields": fields, "required": schema.get("required", [])})
+                    kind = kind.model_copy(update={"fields": fields})
                 except (ValueError, OSError):
                     kind = kind.model_copy(update={"schema_error": f"Invalid channel options schema: {program / kind.options}"})
                 found[kind.id] = kind

@@ -5,7 +5,7 @@ from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .client import MB, Client, ChannelError, KeyRefusedError, FileUnavailableError, OfflineError, RejectedError, UnknownResultError
+from .client import FILE_TOO_BIG, MB, Client, ChannelError, KeyRefusedError, FileUnavailableError, OfflineError, RejectedError, UnknownResultError
 from .pairing import person
 from .state import Storage
 from .upload import BLOCK_BYTES
@@ -119,7 +119,7 @@ class Reader:
             if kind == "sticker" and (file.get("is_animated") or file.get("is_video") or not file.get("file_id") or not file.get("file_unique_id")):
                 return None
         if file.get("file_size", 0) > 20 * MB:
-            raise FileUnavailableError("The file exceeds Telegram's 20 MB download limit.")
+            raise FileUnavailableError(FILE_TOO_BIG)
         default = {"photo": "image/jpeg", "voice": "audio/ogg", "audio": "audio/mpeg", "video": "video/mp4", "video_note": "video/mp4", "sticker": "image/webp"}
         name = file.get("file_name") or {"photo": "photo.jpg", "voice": "voice.ogg", "video_note": "video-note.mp4", "sticker": "sticker.webp"}.get(kind, kind)
         return {

@@ -197,7 +197,7 @@ Post uses a verified Guardian session. Open chats pass `session`. The place cont
 
 Own programs read the local service address from `<home>/.legion/service/address.json` and call `/channel` with their own bearer key. If the connection fails, they read the address file again. Owner channel management uses the host key and rejects a Guardian call ID. Adding an own program returns an ID. A skill pairing starts with a session and returns its generated ID on `connected`. [Program and owner calls](docs/design/post.md#calls-for-an-own-program)
 
-The owner changes a skill channel field in **Options**. The program checks all options and returns the account through `pair` with `expected_account`. Legion saves only for the paired account, without a code. Channel reads report which hidden fields are saved. [Channel options](docs/design/post.md#changing-a-skill-channels-options)
+The owner changes a skill channel field in **Options**. The program checks all options and returns the account through `pair` with `expected_account`. Legion saves checked options for the paired account without a code. If a safe entry is missing or damaged, the owner can enter required hidden fields one at a time. The check runs once the set is complete. Channel reads report which hidden fields are saved. [Channel options](docs/design/post.md#changing-a-skill-channels-options)
 
 Post returns the current filter list for a send with a stale list. The receipt lists accepted and skipped topics. Each accepted destination reports delivery separately. [Letter tools](plugins/legion/skills/legion-overseer/references/inbox.md)
 

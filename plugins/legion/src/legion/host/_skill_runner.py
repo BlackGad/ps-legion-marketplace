@@ -94,6 +94,8 @@ class SkillRunner:
                     continue
                 assert config.binding
                 secrets = await asyncio.to_thread(self.storage.read, config.binding.reference)
+                if kind.missing_secrets(secrets):
+                    raise KeyRefusedError
                 await self.connect(kind, secrets, config)
             except Exception as error:
                 state = problem(error, secrets.values())

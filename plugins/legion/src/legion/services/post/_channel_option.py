@@ -14,8 +14,9 @@ class ChannelOption(PostData):
     title: str = Field(min_length=1)
     description: str = ""
     write_only: bool = Field(default=False, alias="writeOnly")
+    required: bool = False
     enum: list[str] = Field(default_factory=list)
-    default: str = ""
+    default: str | None = None
     pattern: str = ""
 
     @model_validator(mode="after")
@@ -24,13 +25,15 @@ class ChannelOption(PostData):
             raise ValueError("Choose distinct values for the field")
         if self.pattern:
             re.compile(self.pattern)
+        if self.write_only and self.default is not None:
+            raise ValueError("A hidden field cannot have a default")
         if self.default:
-            self.check(self.default, required=False)
+            self.check(self.default)
         return self
 
-    def check(self, value: str, *, required: bool) -> None:
+    def check(self, value: str) -> None:
         if not value:
-            if required:
+            if self.required:
                 raise PostError(f"Enter {self.title}")
             return
         if self.enum and value not in self.enum:
@@ -49,21 +52,21 @@ def channel_fields(schema: object, path: Path) -> dict[str, ChannelOption]:
         required = schema.get("required", [])
         if not isinstance(properties, dict) or not isinstance(required, list) or any(name not in properties for name in required):
             raise ValueError
-        if any(isinstance(field, dict) and field.get("enum") == [] for field in properties.values()):
+        if any(not isinstance(field, dict) or "required" in field or field.get("enum") == [] or field.get("default", "") is None for field in properties.values()):
             raise ValueError
-        return {name: ChannelOption.model_validate(field, strict=True) for name, field in properties.items()}
+        return {name: ChannelOption.model_validate({**field, "required": name in required}, strict=True) for name, field in properties.items()}
     except (KeyError, TypeError, ValueError, re.error):
         raise ValueError(f"Invalid channel options schema: {path}") from None
 
 
-def channel_values(fields: Mapping[str, ChannelOption], required: list[str], values: Mapping[str, SecretStr]) -> dict[str, str]:
+def channel_values(fields: Mapping[str, ChannelOption], values: Mapping[str, SecretStr]) -> dict[str, str]:
     if values.keys() - fields.keys():
         raise PostError("Choose fields from this channel's options")
     result = {}
     for name, field in fields.items():
         entered = values.get(name)
         value = entered.get_secret_value() if entered is not None else ""
-        field.check(value, required=name in required)
-        if value or field.default:
-            result[name] = value or field.default
+        field.check(value)
+        if resolved := value or field.default:
+            result[name] = resolved
     return result

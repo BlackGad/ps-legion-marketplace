@@ -90,7 +90,7 @@ class Binding(PostData):
     address: str
     reference: str | None = Field(pattern=r"^[0-9a-f]{32}$")
     revision: str
-    hidden_fields: frozenset[str] | None = None
+    hidden_fields: frozenset[str]
 
 
 class Channel(PostData):
@@ -114,10 +114,10 @@ class Channel(PostData):
     def shown_menu(self) -> list[ProgramMenuItem]:
         return [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu] if self.has_menu else []
 
-    def validate_configuration(self, *, check_mode: bool = True) -> None:
+    def validate_configuration(self) -> None:
         if not self.capabilities.modes or not (self.capabilities.incoming or self.capabilities.outgoing):
             raise PostError("A channel needs a direction and mode")
-        if check_mode and self.mode not in self.capabilities.modes:
+        if self.mode not in self.capabilities.modes:
             raise PostError("The channel cannot use that mode")
 
     def supports(self, purpose: str) -> bool:

@@ -429,7 +429,7 @@ New session / Which account should River use? ───────────�
 | Page | Actions |
 | --- | --- |
 | Guardian | Delete |
-| Channel | Send a test message, change the key, delete |
+| Channel | Send a test message, change the key of an own program, delete |
 | Topic | Send a test message, delete |
 | Menu item | Delete |
 | Letter | Give it to a Guardian, put it back if it was taken, delete |

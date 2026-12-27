@@ -7,12 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from .client import (
-    ChannelError,
-    Client,
-    KeyRefusedError,
-    Wait,
-)
+from .client import ChannelError, Client, KeyRefusedError, Wait
 from .pairing import pair
 from .reader import Reader
 from .sender import Sender

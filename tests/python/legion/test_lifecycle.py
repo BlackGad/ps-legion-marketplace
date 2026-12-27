@@ -1560,7 +1560,7 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     monkeypatch.setattr(_http, "get_bytes", lambda _url, _timeout: str(STORE_FORMAT).encode("ascii"))
     with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
-        binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first") if skill_channel else None
+        binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first", hidden_fields=frozenset()) if skill_channel else None
         channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding)
         set_test_channel(post, channel)
 

@@ -20,7 +20,9 @@ from legion.services.post.channels import (
     CONNECTING,
     OTHER_ACCOUNT,
     Binding,
+    Channel,
     Channels,
+    KeyRefusedError,
     Kind,
     PairPage,
     PairRequest,
@@ -126,7 +128,7 @@ class SkillChannels:
             raise PostError("Choose a channel kind")
         if kind.schema_error:
             raise PostError(kind.schema_error)
-        values = channel_values(kind.fields, kind.required, data.values)
+        values = channel_values(kind.fields, data.values)
         secrets = {name: value for name, value in values.items() if kind.fields[name].write_only}
         options = {name: value for name, value in values.items() if not kind.fields[name].write_only}
         if not data.name:
@@ -182,62 +184,107 @@ class SkillChannels:
 
     async def edit_options(self, request: Request, channel: str) -> str:
         edit = await read_post_data(request, OptionEdit)
-        config = await self.work(partial(self.channels.configuration, channel))
-        binding = config.binding
         kinds = await self.work(self.library.kinds)
-        kind = kinds.get(binding.kind) if binding else None
-        if binding is None or kind is None or kind.schema_error:
-            raise PostError("Channel options are unavailable.")
-        if edit.field not in kind.fields:
-            raise PostError("Choose a field from this channel's options")
-        kind.fields[edit.field].check(edit.value.get_secret_value(), required=edit.field in kind.required)
-        python = self.environment.installed(kind.id, kind.dependencies)
-        if python is None:
-            raise PostError("Wait for the channel's packages to be ready. Then try again.")
-        old_secrets: dict[str, str] = {}
-        secrets: dict[str, str] = {}
-        try:
-            old_secrets = await asyncio.to_thread(self.storage.read, binding.reference)
-            fields = {name: SecretStr((old_secrets if option.write_only else config.options).get(name, "")) for name, option in kind.fields.items()}
-            fields[edit.field] = edit.value
-            values = channel_values(kind.fields, kind.required, fields)
-            secrets = {name: value for name, value in values.items() if kind.fields[name].write_only}
-            options = {name: value for name, value in values.items() if not kind.fields[name].write_only}
-            pipe = await ChannelPipe.start(self.library.program(kind), reject_pair_prompt, python=python)
+        while True:
+            config = await self.work(partial(self.channels.configuration, channel))
+            binding = config.binding
+            kind = kinds.get(binding.kind) if binding else None
+            if binding is None or kind is None or kind.schema_error:
+                raise PostError("Channel options are unavailable.")
             try:
-                proof = await pipe.call("pair", {"options": options, "secrets": secrets, "expected_account": binding.account}, seconds=60)
-            finally:
-                await pipe.close()
-            if not isinstance(proof, dict) or not isinstance(proof.get("account"), str):
-                raise TypeError
-            if proof["account"] != binding.account:
-                raise PostError(OTHER_ACCOUNT)
-            address = proof.get("address", binding.address)
-            if not isinstance(address, str):
-                raise TypeError
-            updated = binding.model_copy(
-                update={
-                    "address": short_name(plain(address, {*old_secrets.values(), *secrets.values()})),
-                    "reference": uuid4().hex if secrets else None,
-                    "revision": uuid4().hex,
-                    "hidden_fields": frozenset(secrets),
-                }
-            )
-            keep = binding if secrets == old_secrets else None
-            commit = partial(self.channels.change_options, channel, updated, options, keep=keep)
-            saved = await self.work(partial(self.storage.save, updated, secrets, commit))
-        except PostError:
-            raise
-        except Exception as error:
-            hidden = {edit.value.get_secret_value(), *old_secrets.values(), *secrets.values()} - {""}
-            raise PostError(problem(error, hidden)) from None
+                message = await self.apply_option(config, binding, kind, edit)
+            except SafeLockedError:
+                raise PostError("The safe is locked. Unlock it and try again.") from None
+            except PostError as error:
+                if error.code == "conflict":
+                    continue
+                raise
+            break
         runner = self.runners.get(channel)
         if runner is not None:
             await stop_task(runner.task)
             if self.runners.get(channel) is runner:
                 self.launch(channel)
         logging.getLogger("legion.post").info("Channel options saved")
-        return saved.warning
+        return message
+
+    async def apply_option(self, config: Channel, binding: Binding, kind: Kind, edit: OptionEdit) -> str:
+        option = kind.fields.get(edit.field)
+        if option is None:
+            raise PostError("Choose a field from this channel's options")
+        value = edit.value.get_secret_value()
+        option.check(value)
+        old_secrets: dict[str, str] = {}
+        secrets: dict[str, str] = {}
+        reference = binding.reference
+        try:
+            try:
+                old_secrets = await asyncio.to_thread(self.storage.read, reference)
+            except KeyRefusedError:
+                reference = None
+            options = config.options.copy()
+            secrets = old_secrets.copy()
+            changed = secrets if option.write_only else options
+            if value:
+                changed[edit.field] = value
+            else:
+                changed.pop(edit.field, None)
+            missing = kind.missing_secrets(secrets)
+            message = ""
+            address = binding.address
+            if missing:
+                message = f"Enter {kind.fields[missing[0]].title}"
+                if not (option.write_only and option.required):
+                    raise PostError(message)
+            else:
+                fields = {name: SecretStr((secrets if field.write_only else options).get(name, "")) for name, field in kind.fields.items()}
+                values = channel_values(kind.fields, fields)
+                secrets = {name: value for name, value in values.items() if kind.fields[name].write_only}
+                options = {name: value for name, value in values.items() if not kind.fields[name].write_only}
+                address = await self.check_options(kind, binding, options, secrets)
+                address = short_name(plain(address, {*old_secrets.values(), *secrets.values()}))
+        except SafeLockedError:
+            raise
+        except Exception as error:
+            current = await self.work(partial(self.channels.configuration, config.id))
+            if current.binding and current.binding.revision != binding.revision:
+                raise PostError("The channel options changed.", code="conflict") from None
+            if isinstance(error, PostError):
+                raise
+            hidden = {value, *old_secrets.values(), *secrets.values()} - {""}
+            raise PostError(problem(error, hidden)) from None
+        if secrets != old_secrets:
+            reference = uuid4().hex if secrets else None
+        updated = binding.model_copy(update={"address": address, "reference": reference, "revision": uuid4().hex, "hidden_fields": frozenset(secrets)})
+        commit = partial(self.channels.change_options, config.id, updated, options, revision=binding.revision)
+        save = commit if reference == binding.reference else partial(self.storage.save, updated, secrets, commit)
+        try:
+            saved = await self.work(save)
+        except (PostError, SafeLockedError):
+            raise
+        except Exception as error:
+            raise PostError(problem(error)) from None
+        if message and saved.warning:
+            return f"{message} {saved.warning}"
+        return message or saved.warning
+
+    async def check_options(self, kind: Kind, binding: Binding, options: dict[str, str], secrets: dict[str, str]) -> str:
+        python = self.environment.installed(kind.id, kind.dependencies)
+        if python is None:
+            raise PostError("Wait for the channel's packages to be ready. Then try again.")
+        pipe = await ChannelPipe.start(self.library.program(kind), reject_pair_prompt, python=python)
+        try:
+            proof = await pipe.call("pair", {"options": options, "secrets": secrets, "expected_account": binding.account}, seconds=60)
+        finally:
+            await pipe.close()
+        if not isinstance(proof, dict) or not isinstance(proof.get("account"), str):
+            raise TypeError
+        if proof["account"] != binding.account:
+            raise PostError(OTHER_ACCOUNT)
+        address = proof.get("address", binding.address)
+        if not isinstance(address, str):
+            raise TypeError
+        return address
 
 
 async def reject_pair_prompt(_name: str, _data: object, _paths: object) -> object:

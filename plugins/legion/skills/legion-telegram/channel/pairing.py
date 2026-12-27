@@ -1,13 +1,7 @@
 from contextlib import suppress
-
 from collections.abc import Awaitable, Callable
 
-from .client import (
-    Client,
-    OfflineError,
-    RejectedError,
-    UnknownResultError,
-)
+from .client import Client, OfflineError, RejectedError, UnknownResultError
 
 
 def person(user: dict) -> str:

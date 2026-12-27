@@ -171,7 +171,7 @@ class ChannelPage:
         if not kind or kind.schema_error or not kind.fields:
             text = "This channel has no options." if kind and not kind.schema_error else "Channel options are unavailable."
             return ActionGroup([Action("no-options", Cell(text, role="muted"), None)])
-        rows = option_rows(kind, channel.channel.options, binding.hidden_fields or (), partial(self.edit_option, channel, kind))
+        rows = option_rows(kind, channel.channel.options, binding.hidden_fields, partial(self.edit_option, channel, kind))
         return ActionGroup(rows, "Options", separate_rows=True)
 
     def edit_option(self, channel: ChannelOverview, kind: Kind, key: str) -> PageStep:

@@ -25,7 +25,6 @@ from legion.services.post.letters import (
 )
 from post_fixtures import (
     open_test_post,
-    replace_test_pairing,
     set_test_topic,
     skill_source,
 )
@@ -347,11 +346,6 @@ def _another_repository(orders: Orders, home: Path) -> None:
     _topic(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(orders, home)
 
 
-def _pair_again(orders: Orders, _: Path) -> None:
-    config = orders.post.channels.configuration(orders.id)
-    replace_test_pairing(orders.post, config.model_copy(update={"writer": "another"}))
-
-
 def _remove_channel(orders: Orders, _: Path) -> None:
     assert orders.post.channels.remove_channel(orders.id, frozenset({"talk"})) is None
 
@@ -366,7 +360,6 @@ ENDS: dict[str, Act] = {
     "guardian": _topic(TopicChange(guardians=Pick(action="only", value="stone"))),
     "repository": _another_repository,
     "purpose": _topic(TopicChange(purpose="follow")),
-    "pairing": _pair_again,
     "capability": lambda orders, _: _switch_text_back(orders, False),
     "topic removed": lambda orders, _: orders.post.topics.remove_topic(orders.id, "talk"),
     "channel removed": _remove_channel,
@@ -467,7 +460,6 @@ def _channel(change: ChannelChange) -> Change:
 
 SHOWN: dict[str, Change] = {
     "mode": _channel(ChannelChange(mode="simple", ends=frozenset({"talk"}))),
-    "pairing": lambda post, _: replace_test_pairing(post, post.channels.configuration("example").model_copy(update={"writer": "another"})),
     "capability": _channel(ChannelChange(capability=CapabilitySwitch(group="incoming", value="files", on=False))),
     "guardian": _outside(TopicChange(guardians=Pick(action="only", value="stone"))),
     "repository": lambda post, home: _outside(TopicChange(repositories=Pick(action="only", value=str(folder(home, "shop")))))(post, home),

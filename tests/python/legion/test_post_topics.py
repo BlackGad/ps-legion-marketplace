@@ -34,7 +34,6 @@ from post_fixtures import (
     channel_setup,
     dropped_messages,
     open_test_post,
-    replace_test_pairing,
     set_test_channel,
     set_test_topic,
     skill_source,
@@ -584,9 +583,9 @@ def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path
         filters.result(timeout=5)
 
 
-def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_path: Path) -> None:
+def test_topic_deleted_during_add_and_another_topic_rests_in_simple_mode(tmp_path: Path) -> None:
     with open_test_post(tmp_path, session_exists=lambda _: True) as post:
-        config = add_channel(post, "example")
+        add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         add = post.queue.ready("example")[0]
         post.topics.remove_topic("example", "one")
@@ -601,15 +600,6 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         set_test_topic(post, "example", Topic(id="two", name="Two", purpose="follow"))
         old = post.queue.ready("example")[0]
         post.delivery.record("example", old.id, Result(status="done", topic_id="remote-two"))
-        replace_test_pairing(post, config.model_copy(update={"place": "new-place"}))
-        submit(post, _RIVER, "waits-for-new-place")
-        mode, new = post.queue.ready("example")
-        assert mode.command == Command(kind="mode_update", mode="topics")
-        assert new.command == Command(kind="topic_add", topic="two", name="Two")
-        assert new.provider_topic is None
-        post.delivery.record("example", new.id, Result(status="done", topic_id="new-two"))
-        assert [entry.provider_topic for entry in post.queue.ready("example")] == [None, "new-two"]
-
         set_test_topic(post, "example", Topic(name="Outer", purpose="follow"))
         post.channels.change_channel("example", ChannelChange(mode="simple"))
         receipt = submit(post, _RIVER, "outer")
@@ -618,7 +608,7 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         assert all(entry.topic is None for entry in post.queue.ready("example"))
         post.channels.change_channel("example", ChannelChange(mode="topics"))
         restored = next(entry for entry in post.queue.ready("example") if entry.topic == "two")
-        assert restored.provider_topic == "new-two"
+        assert restored.provider_topic == "remote-two"
         assert [item.name for item in submit(post, _RIVER, "both").topics] == ["Two", "Outer"]
         paired = post.channels.configuration("example")
         post.channels.remove_channel("example", frozenset(topic.id for topic in post.topics.saved_topics("example")))
@@ -627,27 +617,18 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         assert post.channels.connect(channel_setup(paired)).id == "example-2"
 
 
-def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path) -> None:
+def test_old_messages_stay_out_of_a_changed_topic(tmp_path: Path) -> None:
     clock = Clock()
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
-        config = add_channel(post, "example")
+        add_channel(post, "example")
         talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
         set_test_topic(post, "example", talk)
         channel = TestChannel(post, "example")
         channel.establish_topics()
-        assert submit(post, _RIVER, "question").message_id == "question"
-        post.delivery.record("example", post.queue.ready("example")[0].id, Result(status="arrived", message_ids=["7"]))
-
         late = OutsideMessage(id="late", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="unknown")
         clock.now += 10
         set_test_topic(post, "example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
         assert channel.bring(late).status == "changed"
-
-        replace_test_pairing(post, config.model_copy(update={"place": "new-place"}))
-        clock.now += 10
-        reply = channel.bring(late.model_copy(update={"id": "new", "place": "new-place", "written_at": clock.now, "answers": "7"}))
-        assert reply.letter_id is not None
-        assert post.letters.fetch(_STONE, reply.letter_id).envelope.answer_missing
 
 
 def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None:

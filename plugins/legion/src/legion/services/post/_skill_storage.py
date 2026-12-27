@@ -62,9 +62,12 @@ class SkillStorage:
         if not saved:
             raise KeyRefusedError
         try:
-            return json.loads(saved)
+            values = json.loads(saved)
         except ValueError:
             raise KeyRefusedError from None
+        if not isinstance(values, dict) or any(not isinstance(value, str) or not value for value in values.values()):
+            raise KeyRefusedError
+        return values
 
     def save(self, binding: Binding, secrets: Mapping[str, str], commit: Callable[[], ChannelSave]) -> ChannelSave:
         if binding.reference is not None:
@@ -76,6 +79,5 @@ class SkillStorage:
                 raise PostError(CLEANUP_WARNING) from None
             raise
         if saved.previous is not None and not self.delete_key(saved.previous):
-            warning = "An unused copy of a key may still be in the safe." if saved.previous.reference == binding.reference else CLEANUP_WARNING
-            return replace(saved, warning=warning)
+            return replace(saved, warning=CLEANUP_WARNING)
         return saved

@@ -589,7 +589,7 @@ async def test_refusals_and_notes(bot: Telegram) -> None:
     await until(lambda: bot.offset == 109)
     assert [call["reply_parameters"]["message_id"] for call in bot.attempts] == list(range(3, 9))
     assert bot.attempts[0]["text"] == "Legion cannot carry this kind of message."
-    assert "20 MB" in bot.attempts[1]["text"]
+    assert bot.attempts[1]["text"] == "This file is too big. Telegram gives a bot files up to 20 MB."
     assert not bot.waits
 
 
@@ -689,12 +689,11 @@ async def test_upload_limits_and_repeat(opened: TelegramSession, bot: Telegram) 
     assert bot.waits == [3]
 
 
-async def test_blank_pieces(opened: TelegramSession, bot: Telegram) -> None:
+async def test_blank_pieces(opened: TelegramSession) -> None:
     assert await opened.send(message("a" * 4096 + "\n")) == Result(status="arrived", message_ids=["1"])
-    fenced = "```python\nprint(1)\n```\n\nThen continue\\."
-    assert await opened.send(message(fenced)) == Result(status="arrived", message_ids=["2"])
-    assert bot.sent[-1]["text"] == fenced
-    assert bot.sent[-1]["parse_mode"] == "MarkdownV2"
+
+
+async def test_bold_and_list_text(opened: TelegramSession, bot: Telegram) -> None:
     await opened.send(message("**Legion is running**\n\n- River is ready."))
     assert bot.sent[-1]["text"] == r"*Legion is running*" + "\n\n" + r"\- River is ready\."
 

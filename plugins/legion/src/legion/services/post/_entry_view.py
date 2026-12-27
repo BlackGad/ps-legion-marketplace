@@ -11,7 +11,6 @@ FAILURE_TEXT = {
     "topic_changed": "The topic changed",
     "message_unsupported": "The channel cannot carry this message",
     "interrupted": "The connection ended during delivery",
-    "pairing_changed": "The pairing changed",
     "discarded": "The owner deleted it from the Inbox",
     "replaced": "Replaced by a newer one",
     "resent": "Sent again",
