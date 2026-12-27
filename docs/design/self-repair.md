@@ -38,7 +38,7 @@ flowchart TD
 - The check itself only reads. The repair of the home runs before it, as before every other command. A dry run repairs nothing.
 - No repair adds a new refusal. If a repair is not possible, the rest of Legion works as far as it can.
 
-**Built.** The repair of retired settings before a command, the checks of Status and the plan of `legion install`. **Not built.** The Repair row.
+**Built.** The repair of retired settings before a command, the checks of Status and the plan of `legion install`. Individual Status problems can open that plan. **Not built.** One shared Repair row on Start and Status.
 
 ### An update from an older home
 
@@ -96,13 +96,13 @@ Legion's own code names no single tool or channel. A skill brings the facts, and
 | --- | --- | --- |
 | Tool | `tool.json` names the sign-in file, the plugin listing and the words for approving hooks. `account.py` describes the entries that an account profile needs, and install repairs them | **Built** |
 | Channel | The program reports a lost connection with [`problem`](skill-programs.md#the-contract-through-the-pipe). The channel's own page shows its reason | **Built** |
-| Channel | Status shows that reason too. Today it says only "The channel could not connect. Try again." for a reason it does not know | **Not built** |
+| Channel | Status shows the same reason and opens that channel's page | **Built** |
 
 The reason that a skill gives is one plain sentence without keys or raw answers from the provider.
 
 ## What the owner sees
 
-**Built.** The line after removing a retired setting and the Status text if it is still present. **Not built.** The Repair row.
+**Built.** The line after removing a retired setting and **Check again** in Status when it is still present. The action tries the home repair again before reading Status. Individual repair rows on Status open the install plan for an unfinished command replacement, a missing PATH entry, unreadable tool descriptions and incomplete knowledge. An older running service offers **Restart** through service registration. **Not built.** The shared Repair row.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 

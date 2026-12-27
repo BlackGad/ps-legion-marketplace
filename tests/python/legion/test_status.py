@@ -495,7 +495,10 @@ def test_damaged_descriptor_keeps_the_status_report(tmp_path: Path, monkeypatch:
     assert [row.id for row in report.accounts] == ["claude-a", "codex-a"]
     assert report.legion.version
     [issue] = [issue for issue in report.issues if issue.code == "descriptors.invalid"]
-    assert "bundled descriptors could not be read" in issue.message
+    assert issue.message == "Legion could not read its tool descriptions."
+    assert issue.fix is not None
+    assert issue.fix.command is not None
+    assert issue.fix.command.endswith(" install")
 
 
 def test_account_list_notes_failed_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -520,6 +523,10 @@ def test_status_ignores_replacement_failures_before_a_success(tmp_path: Path) ->
     write(log, f"{failed}Legion updated.\n{failed}")
     [issue] = status(Stores(tmp_path), read_service).issues
     assert issue.code == "version.handover_failed"
+    assert issue.message == "Legion could not finish updating."
+    assert issue.fix is not None
+    assert issue.fix.command is not None
+    assert issue.fix.command.endswith(" install")
 
 
 def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

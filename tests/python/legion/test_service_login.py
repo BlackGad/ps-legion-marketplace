@@ -17,6 +17,7 @@ from legion.cli import main
 from legion.host import __main__ as cli
 from legion.host import _container
 from legion.host._health import Health
+from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 
@@ -115,6 +116,16 @@ def test_register_leaves_a_running_host_alone(
     with FileLock(paths.lock, preserve_lock_file=True):
         assert command("register", monkeypatch, capsys) == (code, message)
     assert login.mock_calls == [call.status()]
+
+
+def test_register_restarts_an_older_registered_service(login: Mock, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    login.status.return_value = ServiceStatus.REGISTERED
+    login.stop.side_effect = published_lock.release
+    health = Health(pid=42, started_at=datetime.now(UTC), version="0.1.0")
+    monkeypatch.setattr(HostClient, "health", lambda _: health)
+    with published_lock:
+        assert command("register", monkeypatch, capsys) == (0, "Legion service registered to start at login")
+    assert login.mock_calls == [call.status(), call.stop(), call.register()]
 
 
 @pytest.mark.parametrize(

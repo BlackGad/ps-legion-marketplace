@@ -82,7 +82,15 @@ def _open_status(home: Path, report: StatusReport, color: bool) -> None:
     from legion.cli._status_commands import run_page_command
     from legion.cli._status_page import StatusPage
 
-    StatusPage(report, partial(run_page_command, home, page="Status"), color=color).show()
+    def run(args: list[str]) -> None:
+        if args == ["install"]:
+            from legion.cli import main
+
+            # On Windows, the replacement waits for this process to exit.
+            raise click.exceptions.Exit(main.main(["--home", str(home), *args], standalone_mode=False) or 0)
+        run_page_command(home, args, "Status")
+
+    StatusPage(report, run, color=color).show()
 
 
 def _open_dashboard(stores: Stores, color: bool) -> None:

@@ -27,6 +27,7 @@ UV_WAIT_SECONDS = 60
 WINDOWS_DELETE_ATTEMPTS = 30
 FAILURE_PREFIX = "legion handover failed:"
 UPDATE_COMPLETE = "Legion updated."
+INSTALL_COMPLETE = "Legion installed."
 UPDATE_INSTALL_SECONDS = 180
 
 
@@ -206,6 +207,8 @@ def main() -> int:
             _register_service(register, stream, flags)
         if update_version and not result:
             print(UPDATE_COMPLETE, file=stream, flush=True)
+        elif not result and command[1:3] == ["tool", "install"]:
+            print(INSTALL_COMPLETE, file=stream, flush=True)
     if result:
         return result
     for path in map(Path, purge):

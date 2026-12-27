@@ -5,6 +5,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
 
@@ -19,6 +20,7 @@ from legion.cli import main
 from legion.cli._channel_page import ChannelPage
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
+from legion.core import _validate
 from legion.core._run import RunResult
 from legion.reports._report import Reading
 from legion.reports._status import StatusReport
@@ -28,7 +30,7 @@ from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.dispatch import _contained
-from legion.services.installation import _tool_install
+from legion.services.installation import _tool_install, _user_path, _uv_tool
 from legion.services.post.channels import Capabilities, Channel
 from legion.services.status._models import StatusReport as StatusData
 from legion.services.stores import Stores
@@ -220,7 +222,81 @@ def test_status_uses_recorded_versions_and_compares_releases(tmp_path: Path, mon
 
 def running(_host: HostClient) -> Health:
     yesterday = datetime.now().date() - timedelta(days=1)
-    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version="0.1.0", post_available=True, channels=[])
+    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version=version("legion"), post_available=True, channels=[])
+
+
+def test_status_offers_to_restart_an_older_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(HostClient, "health", lambda client: running(client).model_copy(update={"version": "0.1.0"}))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    [issue] = json.loads(result.output)["data"]["issues"]
+    assert issue["code"] == "service.outdated"
+    assert issue["fix"]["command"].endswith(" service register")
+    commands = []
+    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch, answers="y\n")
+    assert "Older version" in output
+    assert "Restart" in output
+    assert commands == [["service", "register"]]
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_status_checks_the_path_for_new_terminals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: bool) -> None:
+    tool_bin = tmp_path / "tool-bin"
+    (tmp_path / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=str(tmp_path)))
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(tool_bin)] if saved else [])
+    monkeypatch.setattr(_uv_tool.shutil, "which", lambda name: "fake-uv" if name == "uv" else None)
+    monkeypatch.setattr(_uv_tool, "run_command", lambda *_: RunResult(exit_code=0, output=str(tool_bin), error="", timed_out=False))
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    issues = json.loads(result.output)["data"]["issues"]
+    if saved:
+        assert issues == []
+        return
+    [issue] = issues
+    assert issue["code"] == "command.not_on_path"
+    assert issue["fix"]["command"].endswith(" install")
+    commands = []
+    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
+    assert "New terminals cannot find the Legion command." in output
+    assert "Repair" in output
+    assert commands == [["install"]]
+
+
+def test_status_check_again_retries_retired_settings_repair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"schemaVersion":1,"channels":[],"agents":[]}', encoding="utf-8")
+    page = StatusPage(StatusReport(Stores(tmp_path)), lambda _: pytest.fail("expected a home repair"), color=False)
+    output = select_issue(page, monkeypatch)
+    assert "An old setting is still in the file" in output
+    assert "Check again" in output
+    assert "channels" not in json.loads(path.read_bytes())
+    assert page.report.read().data.issues == []
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [("knowledge.unavailable", "The knowledge hub is incomplete or damaged."), ("descriptors.invalid", "Legion could not read its tool descriptions.")],
+)
+def test_status_opens_install_for_damaged_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, message: str) -> None:
+    if code == "knowledge.unavailable":
+        path = tmp_path / ".legion/configuration/personalisation.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"schemaVersion":1,"knowledgeEnabled":true,"agents":[]}', encoding="utf-8")
+        (tmp_path / ".legion/knowledge").mkdir()
+    else:
+        monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path / "broken-install")
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    [issue] = json.loads(result.output)["data"]["issues"]
+    assert issue["code"] == code
+    assert issue["fix"]["command"].endswith(" install")
+    commands = []
+    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
+    assert message in output
+    assert "Repair" in output
+    assert commands == [["install"]]
 
 
 def test_status_reports_a_failed_channel_read_while_post_is_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,7 +316,7 @@ def test_status_reports_a_failed_channel_read_while_post_is_ready(tmp_path: Path
 def test_status_enter_opens_the_faulty_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     channels = [
         {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": "Connecting"},
-        {"id": "quill", "name": "Quill", "kind": "quill", "state": "The key was refused. Check Options."},
+        {"id": "quill", "name": "Quill", "kind": "quill", "state": "Another program is using this channel."},
     ]
     health = Health.model_validate({**running(HostClient(ServiceFolder(tmp_path))).model_dump(), "channels": channels})
     monkeypatch.setattr(HostClient, "health", lambda _: health)
@@ -252,11 +328,13 @@ def test_status_enter_opens_the_faulty_channel(tmp_path: Path, monkeypatch: pyte
     data = json.loads(result.output)["data"]
     assert data["channels"] == channels[::-1]
     assert [issue["code"] for issue in data["issues"]] == ["channel.connection"]
+    assert data["issues"][0]["message"].startswith(channels[1]["state"])
     output = select_issue(StatusPage(report, lambda _: pytest.fail("expected a channel page"), color=False), monkeypatch)
     opened.assert_called_once_with("quill")
     assert "Status / 1 problem" in output
     assert output.index("Quill") < output.index("Lantern")
     assert "Open channel" in output
+    assert "Another program is using this channel." in output
 
 
 @pytest.mark.parametrize("answer", ["y\n", "n\n", "\x03"])
@@ -682,7 +760,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
     [issue] = report.issues
     assert issue.code == "post.unavailable"
     assert issue.message == (post_error or "The service reports that Post is unavailable")
-    assert report.legion.service.version == "0.1.0"
+    assert report.legion.service.version == version("legion")
     assert report.legion.post == "Unavailable"
 
 
@@ -690,7 +768,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
     output = read_status_screen(page, monkeypatch, columns=columns, rows=36)
-    for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
+    for word in ("3 problems", "Running", "Signed out", "Sign in", "Ready", "Older version", "Update", "Repair"):
         assert word in output
     assert "fixture failure" not in output
     if columns >= 80:
@@ -704,11 +782,18 @@ def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pyte
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 
 
-def test_status_page_opens_manual_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_page_repairs_the_unfinished_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    output = select_issue(page, monkeypatch, details="Check the replacement log before retrying.", columns=400)
-    assert "Show details" in output
-    assert "Legion handover failed." in output
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    [issue] = [issue for issue in json.loads(result.output)["data"]["issues"] if issue["code"] == "version.handover_failed"]
+    assert issue["fix"]["command"].endswith(" install")
+    commands: list[list[str]] = []
+    page.run = commands.append
+    output = select_issue(page, monkeypatch, columns=160)
+    assert "Repair" in output
+    assert "Legion could not finish updating." in output
+    assert commands == [["install"]]
 
 
 def status_with_three_problems(home: Path, monkeypatch: pytest.MonkeyPatch, *, color: bool) -> StatusPage:

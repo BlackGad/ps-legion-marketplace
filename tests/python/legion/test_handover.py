@@ -103,7 +103,7 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
     assert not stop.exists()
     assert purge_root.exists() is (not purge or exit_code != 0)
     monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
-    assert any("Legion handover failed" in issue.message and str(log) in issue.message for issue in status(Stores(tmp_path), read_service).issues) is (exit_code != 0)
+    assert any(issue.message == "Legion could not finish updating." for issue in status(Stores(tmp_path), read_service).issues) is (exit_code != 0)
     if purge_root.exists():
         output = log.read_text(encoding="utf-8")
         if exit_code is None:
@@ -143,11 +143,11 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     last_line = log.read_text(encoding="utf-8").splitlines()[-1]
     if receipt_fails:
         assert last_line.startswith(f"{_handover.FAILURE_PREFIX} could not record the installed source")
-        assert _uv_tool.handover_failure(tmp_path) is not None
+        assert _uv_tool.handover_failed(tmp_path)
     else:
         assert last_line == "Legion updated."
         assert receipt.read_text(encoding="utf-8") == "test source"
-        assert _uv_tool.handover_failure(tmp_path) is None
+        assert not _uv_tool.handover_failed(tmp_path)
 
 
 @pytest.mark.parametrize(("install_exit", "register_exit"), [(0, 0), (0, 2), (2, 0), (2, 2), (0, 11)])

@@ -36,7 +36,7 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
         for problem in configuration.problems:
             checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}. File: {settings_path(home)}")
         if not configuration.descriptors_ready:
-            checks.manual(IssueCode.DESCRIPTORS_INVALID, "Descriptors", "Legion's bundled descriptors could not be read", "Check the Legion installation")
+            checks.repair(IssueCode.DESCRIPTORS_INVALID, "Descriptors", "Legion could not read its tool descriptions.", "install")
 
     guardians = checks.read("Guardians", stores.guardians.list_guardians)
     if guardians:

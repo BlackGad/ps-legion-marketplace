@@ -3749,6 +3749,22 @@ def test_purge_keeps_legion_files_after_uv_failure(lifecycle: Lifecycle, monkeyp
     lifecycle.await_removal(lifecycle.home / ".legion")
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_retries_an_unfinished_command_replacement(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    log = lifecycle.home / _uv_tool.HANDOVER_LOG
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("legion handover failed: fixture failure\n", encoding="utf-8")
+    args = ("install", "--source", str(lifecycle.source))
+    ordered(lifecycle.invoke(*args, "--dry-run").output, "Refresh the legion command", "Nothing changed (dry run).")
+    ordered(lifecycle.invoke(*args, answer="n\n").output, QUESTION, "Nothing changed.")
+    assert _uv_tool.handover_failed(lifecycle.home)
+    assert "Legion could not finish updating." in lifecycle.invoke("status").output
+    lifecycle.install()
+    assert not _uv_tool.handover_failed(lifecycle.home)
+    assert "Legion could not finish updating." not in lifecycle.invoke("status").output
+
+
 @pytest.mark.parametrize("verb", ["install", "update"])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_same_version_checkout_is_applied(lifecycle: Lifecycle, verb: str) -> None:
@@ -3937,7 +3953,7 @@ def test_first_install_repairs_the_original_shell_path(lifecycle: Lifecycle, mon
 
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_windows_ignores_bootstrap_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=sys.prefix))
     monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", "")
     write_shim(lifecycle.bin_dir, "legion", Path(__file__))
     monkeypatch.setattr(_user_path, "persistent_folders", list)

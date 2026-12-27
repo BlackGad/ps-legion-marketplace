@@ -7,9 +7,11 @@ from ps.service import Service, ServiceError, ServiceStatus
 
 from legion.core import _service_contract
 from legion.host._host import Host
+from legion.host._health import Health
 from legion.host._host_client import HostClient
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._service_folder import ServiceFolder
+from legion.services.installation._update import older_version
 
 
 LOGIN_LABELS = {
@@ -60,13 +62,17 @@ class HostCommands:
             service = self.service()
             status = service.status()
             failure_code = _service_contract.COMMAND_FAILED
-            if self.folder.held():
-                if status is ServiceStatus.REGISTERED:
+            restart = status is ServiceStatus.OUTDATED
+            if self.folder.held() and not restart:
+                if status in (ServiceStatus.REGISTERED, ServiceStatus.NOT_REGISTERED):
+                    health = self.client.health()
+                    restart = isinstance(health, Health) and older_version(health.version, version("legion"))
+                if not restart and status is ServiceStatus.REGISTERED:
                     return Result(code=0, message="skip: Legion service login entry (already registered)")
-                if status is ServiceStatus.NOT_REGISTERED:
+                if not restart and status is ServiceStatus.NOT_REGISTERED:
                     return Result(code=_service_contract.COMMAND_FAILED, message="Stop the running Legion service before registering login start")
-            if status is ServiceStatus.OUTDATED:
-                stopped = self._stop_login(service)
+            if restart:
+                stopped = self.client.stop() if status is ServiceStatus.NOT_REGISTERED else self._stop_login(service)
                 if stopped.code != 0:
                     return stopped
             service.register()

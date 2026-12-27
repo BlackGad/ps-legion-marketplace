@@ -49,6 +49,13 @@ def compare_versions(left: str, right: str) -> int:
     return (a > b) - (a < b)
 
 
+def older_version(actual: str | None, installed: str | None) -> bool:
+    if actual and installed:
+        with contextlib.suppress(ValueError):
+            return compare_versions(actual, installed) < 0
+    return False
+
+
 @dataclass(frozen=True)
 class UpdateCache:
     source: str

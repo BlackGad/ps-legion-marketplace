@@ -25,7 +25,7 @@ If the lock is held and the state file is missing, status asks you to try again 
 
 ## Start at login
 
-- `legion service register` enables start at login and starts the service when it is stopped. With a running host and a current entry, it prints `skip:`. With an outdated entry, it stops the host before replacing the entry and starting the host again. If there is no entry and the host is running, stop the hand-started copy first.
+- `legion service register` enables start at login and starts the service when it is stopped. With a current entry and a current running host, it prints `skip:`. With an outdated entry or a host answering with an older Legion version, it stops the host before registering or starting it again. A hand-started copy of the current version with no login entry still needs to be stopped first.
 - With a current or outdated login entry, `stop` and `unregister` use the login manager alone and exit 2 if the lock is still held afterward. `stop` keeps the entry and cancels a pending restart even when the lock is free. The next login or `register` starts the host again. If you run the host by hand while an entry is retained, stop it in its terminal.
 - With no login entry, both commands use authenticated local HTTP to stop a running host. If the login manager is unavailable, `stop` still works for a terminal host and `unregister` exits 2 because removal cannot be confirmed.
 - The entry belongs to one Legion home and uses the Python environment that registered it. Keep that environment available for login start. The entry contains the command and its arguments. The service key stays in the running host's state file.

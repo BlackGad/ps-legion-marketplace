@@ -34,6 +34,7 @@ from legion.core._run import (
 )
 from legion.core._service_contract import login_fenced
 from legion.core._settings_models import PluginManifest
+from legion.core._validate import validation_descriptors
 from legion.services.dispatch import (
     DispatchError,
     dispatch_lock,
@@ -269,21 +270,21 @@ def _hand_over(
     _handover.start(command, cleanup, purge=purge, log=log, receipt=receipt, update_version=update_version, register=register)
 
 
-def handover_failure(home: Path) -> str | None:
+def handover_failed(home: Path) -> bool:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
-        return None
+        return False
     try:
         with log.open("rb") as stream:
             stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
             for line in reversed(stream.read(4096).splitlines()):
-                if line == _handover.UPDATE_COMPLETE.encode("ascii"):
+                if line in (_handover.UPDATE_COMPLETE.encode("ascii"), _handover.INSTALL_COMPLETE.encode("ascii")):
                     break
                 if line.startswith(_handover.FAILURE_PREFIX.encode("ascii")):
-                    return f"Legion handover failed. See {log} for details."
+                    return True
     except OSError:
         pass
-    return None
+    return False
 
 
 def _has_bootstrap_path() -> bool:
@@ -296,8 +297,15 @@ def reachable() -> bool:
     return shutil.which(TOOL, path=launch_environment().get("PATH", "")) is not None or (sys.platform == "win32" and shutil.which(TOOL, path=_saved_path()) is not None)
 
 
+def command_path_missing() -> bool:
+    # A project environment or a plugin hook can run Legion without an installed command.
+    if (Path(sys.prefix) / "uv-receipt.toml").is_file() and (uv := find_uv()):
+        return path_missing(uv)
+    return False
+
+
 def path_repair_needed(uv: str) -> bool:
-    return not reachable() and path_missing(uv)
+    return (not reachable() or (Path(sys.prefix) / "uv-receipt.toml").is_file()) and path_missing(uv)
 
 
 def path_notice(uv: str, version: str) -> str | None:
@@ -324,7 +332,9 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
     extras = ["mcp"] if worker else ["mcp", "host"]
     service = _service_for(uv, home) if "host" in extras else None
     path = home / SOURCE_RECEIPT
-    refresh = receipt is not None and (not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt)
+    refresh = update_shell and (handover_failed(home) or validation_descriptors() is None)
+    if not refresh and receipt is not None:
+        refresh = not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
         refresh = shutil.which(TOOL, path=str(folder)) is None
     if refresh:
@@ -369,11 +379,17 @@ def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[
     check_home_path(home)
     with _settings_io.writer(home, require_existing=False):
         if settings_path(home).is_file():
-            _settings_io.load(home)
+            if plan.replace and plan.update_shell and validation_descriptors() is None:
+                _settings_io.load_unchecked(home)
+            else:
+                _settings_io.load(home)
     uv, version = plan.uv, plan.version
     if plan.replace:
         if scheduled := _replace(root, home, plan, progress):
             return Result("scheduled", (scheduled,))
+        if handover_failed(home):
+            with (home / HANDOVER_LOG).open("a", encoding="utf-8") as stream:
+                print(f"\n{_handover.INSTALL_COMPLETE}", file=stream)
         instruction = _path_result(uv, version, update_shell=plan.update_shell)
         return Result("not on PATH", (instruction,)) if instruction else Result("installed", (f"legion command {version} installed",))
     service_result = None

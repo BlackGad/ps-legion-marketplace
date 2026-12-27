@@ -4,6 +4,7 @@ from pathlib import Path
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor, placement
 from legion.services.installation import _knowledge_hub, _uv_tool
+from legion.services.installation._update import older_version
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle._catalog import load_catalog
 from legion.services.status._checks import Checks
@@ -19,9 +20,13 @@ from legion.services.status._models import (
 
 def legion_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks, reading: ServiceReading | None, *, settings_known: bool) -> LegionStatus:
     installed = checks.read("Version", lambda: _version(home, checks))
+    if checks.read("Command", _uv_tool.command_path_missing):
+        checks.repair(IssueCode.COMMAND_NOT_ON_PATH, "Command", "New terminals cannot find the Legion command.", "install")
     service = reading.service if reading else ServiceStatus()
     post = "Unknown"
     if reading and service.state == "running":
+        if older_version(service.version, installed):
+            checks.repair(IssueCode.SERVICE_OUTDATED, "Service", f"Legion {installed} is installed, but the service is still running {service.version}.", "service register", needs_person=True)
         post = "Ready" if reading.post_available else "Unavailable"
         if not reading.post_available:
             checks.issues.append(Issue(code=IssueCode.POST_UNAVAILABLE, item="Post", message=reading.post_error or "The service reports that Post is unavailable"))
@@ -41,8 +46,8 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
 
 
 def _version(home: Path, checks: Checks) -> str:
-    if failure := _uv_tool.handover_failure(home):
-        checks.manual(IssueCode.HANDOVER_FAILED, "Version", failure, "Check the replacement log before retrying")
+    if _uv_tool.handover_failed(home):
+        checks.repair(IssueCode.HANDOVER_FAILED, "Version", "Legion could not finish updating.", "install")
     return version("legion")
 
 
@@ -52,7 +57,7 @@ def _knowledge(home: Path, settings: PersonalisationSettings | None, tools: list
         return KnowledgeStatus(state="off" if enabled is False else "not asked")
     hub = _knowledge_hub.hub_status(home)
     if hub == "invalid":
-        checks.manual(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "The knowledge hub is invalid", "Check the knowledge hub folder and its configuration")
+        checks.repair(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "The knowledge hub is incomplete or damaged.", "install")
     elif hub == "missing":
         checks.repair(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "The knowledge hub is missing", "install")
     descriptors = {tool.id: tool for tool in tools}
