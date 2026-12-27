@@ -45,14 +45,14 @@ class StartPage:
         self.show_all = False
         self.code: int | None = None
 
-    def show(self) -> int:
+    def show(self, *, notice: Cell | None = None) -> int:
         while self.code is None:
             reading = self.sessions.read()
             shown = reading.data if self.show_all else reading.data[:RECENT]
             if self.actions.selected in {row.id for row in reading.data} - {row.id for row in shown}:
                 self.show_all = True
                 continue
-            view = session_list_view(show_all=self.show_all, message=self.actions.message, warnings=reading.warnings, command=self.command)
+            view = session_list_view(show_all=self.show_all, message=self.actions.message, warnings=reading.warnings, command=self.command, notice=notice)
             groups = self._groups(shown, more=len(reading.data) > len(shown), show_empty=not reading.warnings)
             action = Page(view, groups, color=self.color).choose(
                 first=not self.show_all,
@@ -60,6 +60,7 @@ class StartPage:
                 previews=None if self.show_all else self.previews.values,
                 load_previews=None if self.show_all else self.previews.refresh,
             )
+            notice = None
             self.actions.message = ""
             if action is not None:
                 action()

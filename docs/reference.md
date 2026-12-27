@@ -370,7 +370,7 @@ Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-c
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
-From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
+From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. When a Guardian needs its first duty, select it in **Guardians** or choose **Add duty** in **Status**. Legion uses the name from its character profile. Press Esc after editing character, notes or an existing duty to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
 
 The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 

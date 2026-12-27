@@ -1472,7 +1472,7 @@ def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.
     error = capsys.readouterr().err
     assert error.startswith("Error: legion settings are not valid: ")
     if retired:
-        assert "channels is no longer used. Fix: Delete it from this file." in error
+        assert "channels is no longer used. Fix: Open Legion to remove the old channel settings and keep a copy." in error
         assert "private-extra" not in error
 
 

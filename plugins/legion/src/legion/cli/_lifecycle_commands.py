@@ -60,7 +60,12 @@ def _run_lifecycle(
 ) -> None:
     from legion.core._apply import apply
     from legion.core._run import bound_commands
-    from legion.core._settings_io import load_or_empty
+    from legion.core._settings_io import (
+        CHANNELS_REMOVED,
+        SettingsError,
+        load_or_empty,
+        remove_retired_channels,
+    )
     from legion.services.installation import _tool_install
     from legion.services.lifecycle import _install_plan, _plugins, _uninstall
     from legion.services.lifecycle._account_guidance import account_guidance
@@ -71,7 +76,13 @@ def _run_lifecycle(
 
     home = context.meta["session_home"]
 
-    if intent in ("uninstall", "purge"):
+    if intent in ("install", "update") and not dry_run:
+        try:
+            if remove_retired_channels(home):
+                click.echo(CHANNELS_REMOVED)
+        except SettingsError as error:
+            raise click.ClickException(str(error)) from None
+    elif intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...", err=True)
     commands = bound_commands(_plugins.COMMAND_SECONDS) if intent == "update" else nullcontext()
     errors = INSTALL_ERRORS if intent == "install" else ERRORS

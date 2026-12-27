@@ -15,8 +15,10 @@ from legion.services.sessions._session_row import SessionRow
 SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last activity"]
 
 
-def session_list_view(*, show_all: bool, message: str, warnings: list[str], command: str) -> View:
-    notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
+def session_list_view(*, show_all: bool, message: str, warnings: list[str], command: str, notice: Cell | None = None) -> View:
+    notes: list[str | Cell] = [notice] if notice is not None else []
+    if message:
+        notes.append(Cell(message, role="danger"))
     notes.extend(warnings[:1])
     if len(warnings) > 1:
         notes.append(f"{len(warnings) - 1} more: {command} session list")

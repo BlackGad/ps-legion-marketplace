@@ -15,12 +15,23 @@ LAUNCH_HELP = "Open the start page or launch a session"
 
 
 def report_overseer(context: click.Context, request: "LaunchRequest", *, show_start: bool = False) -> None:
+    from legion.console import Cell
+    from legion.core._settings_io import CHANNELS_REMOVED, SettingsError, remove_retired_channels
+
     stores = command_stores(context)
 
     owner_command = owner_hint(context)
     no_color = context.find_root().color is False
 
     interactive_page = show_start and sys.stdin.isatty() and sys.stdout.isatty()
+    notice = None
+    try:
+        if remove_retired_channels(stores.home):
+            notice = Cell(CHANNELS_REMOVED, role="done")
+    except SettingsError as error:
+        if not interactive_page:
+            raise click.ClickException(str(error)) from None
+        notice = Cell(str(error), role="danger")
 
     from functools import partial
 
@@ -37,8 +48,10 @@ def report_overseer(context: click.Context, request: "LaunchRequest", *, show_st
     if interactive_page:
         from legion.cli._page_builders import start_page
 
-        code = start_page(stores, owner_command, no_color=no_color, launch=launch).show()
+        code = start_page(stores, owner_command, no_color=no_color, launch=launch).show(notice=notice)
     else:
+        if notice is not None:
+            click.echo(notice.text)
         code = launch(None)
     context.exit(code or 0)
 

@@ -125,7 +125,7 @@ The CLI, Status page and MCP overview use the same [status model](plugins/legion
 
 `channels` lists `id`, `name`, `kind` and a display `state`. Use the issue code to detect faults. When live state is unavailable, saved channels show `Unknown`. A failed read adds `check.failed` for `Channels` if the service is running and Post is ready. For an own program, `Connected` records the first use of its current key and can remain visible after the program stops. `containers` is null when no configured account uses a local container. Otherwise its `state` is `running`, `not running` when Docker reports the daemon is stopped, or `not available` when the check cannot confirm a working Linux engine.
 
-An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
+An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means the person follows the message or uses the issue's console action. A null fix means Status has no repair to offer.
 
 | Code | Meaning |
 | --- | --- |
@@ -133,6 +133,7 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `settings.invalid` | The personalisation file could not be read or a field failed validation. |
 | `descriptors.invalid` | Legion could not load its bundled tool descriptors. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
+| `guardian.needs_duty` | A Guardian with a profile is missing its identity record. `item` is the Guardian ID and `fix` has `command: null` and `needs_person: true`. Enter prompts for a duty in Status. |
 | `version.handover_failed` | The command replacement log records a failure after its last successful update. |
 | `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
 | `post.unavailable` | The service is running and reports Post unavailable. |

@@ -3,6 +3,7 @@ from dataclasses import replace
 from functools import partial
 
 from legion.cli._duty_editor import TEXT_CHANGED, DutyEditor
+from legion.cli._new_session_page import NewSessionPage
 from legion.cli._page_actions import PageActions
 from legion.console import (
     Action,
@@ -19,7 +20,7 @@ from legion.console._text_page import TextPage
 from legion.core._atomic_write import FileChangedError
 from legion.services.guardians._guardian import validate_name
 from legion.services.guardians._guardian_delete import delete_guardian
-from legion.services.guardians._guardian_store import GuardianDetails
+from legion.services.guardians._guardian_store import GuardianDetails, missing_guardian_record
 from legion.services.guardians._guardian_text import GuardianTextField
 from legion.services.stores import Stores
 
@@ -56,6 +57,9 @@ class GuardianPage:
 
         while not deleted:
             details = self.stores.guardians.read_guardian_details(guardian)
+            if details.problem == missing_guardian_record(guardian):
+                NewSessionPage(self.stores.guardians, color=self.color).repair_guardian(guardian)
+                return False
             name = details.guardian.name if details.guardian else guardian
             groups = [
                 self._fields(guardian, name, details, actions),

@@ -7,6 +7,7 @@ from legion.core._settings_models import placement
 from legion.services.dispatch._contained import CommandTimeoutError
 from legion.services.dispatch._container_base import BaseEngine, EngineNotRunningError
 from legion.services.dispatch._security import SecurityError
+from legion.services.guardians._guardian_store import missing_guardian_record
 from legion.services.post.channels import offline_channels
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
@@ -36,8 +37,11 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
 
     guardians = checks.read("Guardians", stores.guardians.list_guardians)
     if guardians:
-        for problem in guardians.problems.values():
-            checks.manual(IssueCode.GUARDIAN_INVALID, "Guardians", problem["problem"], problem["fix"])
+        for guardian, problem in guardians.problems.items():
+            if problem == missing_guardian_record(guardian):
+                checks.manual(IssueCode.GUARDIAN_NEEDS_DUTY, guardian, problem["problem"], problem["fix"])
+            else:
+                checks.manual(IssueCode.GUARDIAN_INVALID, "Guardians", problem["problem"], problem["fix"])
 
     reading = checks.read("Service", lambda: read_service(home))
     legion = legion_status(home, settings, tools, checks, reading, settings_known=configuration is not None and not configuration.problems)

@@ -25,6 +25,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._home import settings_path
+from legion.core._settings_io import load
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
@@ -45,6 +46,116 @@ from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from vt_screen import shown
 from waiting import eventually
+
+
+CHANNELS_REMOVED = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
+
+
+@pytest.mark.parametrize("retired", [[{"kind": "example"}], [], "wrong type"])
+def test_opening_legion_removes_retired_channels_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, retired: object) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    settings = {"schemaVersion": 1, "agents": [], "knowledgeEnabled": False}
+    original = json.dumps({**settings, "channels": retired}).encode()
+    path.write_bytes(original)
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    assert json.loads(path.read_bytes()) == settings
+    assert load(tmp_path).agents == []
+    [copy] = set(path.parent.iterdir()) - {path}
+    assert copy.read_bytes() == original
+    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in (path, copy)}
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED not in screen.getvalue()
+    assert {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in path.parent.iterdir()} == before
+
+
+def test_opening_legion_keeps_other_settings_problems(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'\xef\xbb\xbf{\r\n  "channels": null,\r\n  "schemaVersion" : 1,\r\n  "agents" : false\r\n}\r\n')
+    with terminal(monkeypatch, "\x1b[A\r", columns=150) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    assert run(["--home", str(tmp_path), "status", "--json"]) == 0
+    [issue] = json.loads(capsys.readouterr().out)["data"]["issues"]
+    assert issue["message"].startswith("personalisation.json agents: Input should be a valid array.")
+    assert path.read_bytes() == b'\xef\xbb\xbf{\r\n  "schemaVersion" : 1,\r\n  "agents" : false\r\n}\r\n'
+
+
+def test_failed_channels_removal_keeps_settings_and_an_existing_copy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"channels":[],"agents":[]}'
+    path.write_bytes(original)
+    replace_path = Path.replace
+
+    def blocked(source: Path, target: Path) -> Path:
+        if target == path:
+            raise PermissionError("fixture write denied")
+        return replace_path(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", blocked)
+        with terminal(patch, "\x1b[A\r", columns=150) as screen:
+            assert run(["--home", str(tmp_path)]) == 0
+    assert "Legion could not remove the old channel settings. Check that Legion can write to its settings folder, then try again." in screen.getvalue()
+    assert CHANNELS_REMOVED not in screen.getvalue()
+    assert path.read_bytes() == original
+    [copy] = set(path.parent.iterdir()) - {path}
+    assert copy.read_bytes() == original
+    saved = copy.stat().st_mtime_ns
+
+    newer = original.replace(b"[]", b"null", 1)
+    path.write_bytes(newer)
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    assert copy.read_bytes() == original
+    assert copy.stat().st_mtime_ns == saved
+    [new_copy] = set(path.parent.iterdir()) - {path, copy}
+    assert new_copy.read_bytes() == newer
+
+
+def test_channels_removal_retries_when_settings_change(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"channels":[],"schemaVersion":1,"agents":[]}'
+    latest = b'{"channels":[],"schemaVersion":1,"agents":[],"reread_hours":17}'
+    path.write_bytes(original)
+    fsync = os.fsync
+
+    def change_during_write(file_descriptor: int) -> None:
+        if list(path.parent.glob(".personalisation.json.*.tmp")) and path.read_bytes() == original:
+            path.write_bytes(latest)
+        fsync(file_descriptor)
+
+    monkeypatch.setattr(os, "fsync", change_during_write)
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    assert path.read_bytes() == b'{"schemaVersion":1,"agents":[],"reread_hours":17}'
+    assert latest in {copy.read_bytes() for copy in set(path.parent.iterdir()) - {path}}
+
+
+def test_status_and_member_start_leave_retired_channel_settings_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[]}'
+    path.write_bytes(original)
+    words = ["--home", str(tmp_path)]
+    assert run([*words, "status", "--json"]) == 0
+    [issue] = json.loads(capsys.readouterr().out)["data"]["issues"]
+    assert issue["code"] == "settings.invalid"
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    assert run(words) == 1
+    assert "Legion members cannot run legion commands" in capsys.readouterr().err
+    assert path.read_bytes() == original
+    assert list(path.parent.iterdir()) == [path]
 
 
 def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -46,7 +46,7 @@ DESCRIPTOR_PROBLEM = finding(
     "Legion could not load its tool descriptors",
     "Replace this Legion installation with a clean copy from a trusted release and restart the session",
 )
-RETIRED_CHANNELS = finding("personalisation.json: channels is no longer used", "Delete it from this file")
+RETIRED_CHANNELS = finding("personalisation.json: channels is no longer used", "Open Legion to remove the old channel settings and keep a copy")
 
 
 class _DuplicateKeyError(ValueError):
@@ -62,7 +62,7 @@ def read_text(path: Path) -> str:
 
 
 # JSON allows a key twice and keeps the last value; legion settings reject it.
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def unique_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     data: dict[str, object] = {}
     for key, value in pairs:
         if key in data:
@@ -299,7 +299,7 @@ def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
 def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
-        data = json.loads(text, object_pairs_hook=_unique_keys)
+        data = json.loads(text, object_pairs_hook=unique_json_keys)
     except json.JSONDecodeError as error:
         return None, [_invalid_json(file, f" at line {error.lineno}, column {error.colno}")]
     except _DuplicateKeyError:

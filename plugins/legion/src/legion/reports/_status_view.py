@@ -40,6 +40,8 @@ def status_title(report: StatusReport) -> str:
 def issue_action(issue: Issue) -> str:
     if issue.code == IssueCode.CHANNEL_CONNECTION:
         return "Open channel"
+    if issue.code == IssueCode.GUARDIAN_NEEDS_DUTY:
+        return "Add duty"
     if issue.fix is None:
         return "Check again"
     if issue.fix.command is None:
@@ -65,6 +67,7 @@ def _problem_state(issue: Issue) -> Cell:
         IssueCode.SETTINGS_INVALID: "Damaged",
         IssueCode.DESCRIPTORS_INVALID: "Damaged",
         IssueCode.GUARDIAN_INVALID: "Damaged",
+        IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
         IssueCode.HANDOVER_FAILED: "Update failed",
         IssueCode.SERVICE_STOPPED: "Not running",
         IssueCode.POST_UNAVAILABLE: "Unavailable",

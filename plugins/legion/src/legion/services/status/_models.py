@@ -13,6 +13,7 @@ class IssueCode(StrEnum):
     SETTINGS_INVALID = "settings.invalid"
     DESCRIPTORS_INVALID = "descriptors.invalid"
     GUARDIAN_INVALID = "guardian.invalid"
+    GUARDIAN_NEEDS_DUTY = "guardian.needs_duty"
     HANDOVER_FAILED = "version.handover_failed"
     SERVICE_STOPPED = "service.stopped"
     POST_UNAVAILABLE = "post.unavailable"

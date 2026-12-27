@@ -288,7 +288,7 @@ def test_remove_validates_remaining_settings(world: World, capsys: pytest.Captur
     assert world.settings_bytes() == before
 
 
-@pytest.mark.parametrize(("field", "message"), [("unexpected", "unexpected setting"), ("channels", "channels is no longer used. Fix: Delete it from this file.")])
+@pytest.mark.parametrize(("field", "message"), [("unexpected", "unexpected setting"), ("channels", "channels is no longer used. Fix: Open Legion to remove the old channel settings and keep a copy.")])
 def test_add_refuses_unknown_settings(world: World, capsys: pytest.CaptureFixture[str], field: str, message: str) -> None:
     write_settings(world.home, {"schemaVersion": 1, "agents": [], field: []})
     before = world.settings_bytes()

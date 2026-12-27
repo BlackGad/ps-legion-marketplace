@@ -10,7 +10,9 @@ from cli_runner import run, terminal
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
+from legion.cli._status_page import StatusPage
 from legion.reports._guardians import GuardiansReport
+from legion.reports._status import StatusReport
 from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian import Guardian
@@ -18,6 +20,7 @@ from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_row import guardian_rows
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
+from legion.services.status._models import ServiceReading, ServiceStatus
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -40,7 +43,7 @@ def guardians_page(home: Path) -> GuardiansPage:
     )
 
 
-def exercise_page(monkeypatch: pytest.MonkeyPatch, page: Callable[[], bool], steps: Callable[[PipeInput, Callable[[], str]], None]) -> str:
+def exercise_page(monkeypatch: pytest.MonkeyPatch, page: Callable[[], object], steps: Callable[[PipeInput, Callable[[], str]], None]) -> str:
     with terminal(monkeypatch, None, rows=25) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -73,6 +76,43 @@ def test_enter_opens_a_guardian_and_renames_it(monkeypatch: pytest.MonkeyPatch, 
         assert run(["--home", str(tmp_path)]) == 0
     assert GuardianStore(tmp_path).read_guardian("river") == Guardian("river", "River Keeper", ["Review changes"])
     assert "Rename Guardian" in screen.getvalue()
+
+
+@pytest.mark.parametrize("page", ["status", "guardians"])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_opening_a_guardian_without_duties_asks_for_the_duty(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: str, cancel: bool) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    store = GuardianStore(tmp_path)
+    profile = store.guardian_profile("river")
+    profile.parent.mkdir(parents=True)
+    profile.write_bytes(b"\xef\xbb\xbf# River Keeper\r\n\r\nPlain and short.\r\n")
+    notes = store.guardian_notes("river")
+    notes.write_bytes(b"Keep this note.\r\n")
+    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in (profile, notes)}
+    if page == "status":
+        view = StatusPage(StatusReport(Stores(tmp_path)), lambda _: pytest.fail("expected a duty question"), color=False).show
+        ready = "Add duty"
+        returned = "Refresh"
+    else:
+        view = guardians_page(tmp_path).show
+        ready = "Needs repair"
+        returned = "New Guardian"
+
+    def repair(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        eventually(lambda: ready in screen(), "Guardian repair row", timeout=5)
+        pipe.send_text("\r")
+        eventually(lambda: "Guardian duty" in screen(), "duty question", timeout=5)
+        entered = len(screen())
+        pipe.send_text(ESC if cancel else "Review changes\r")
+        eventually(lambda: returned in screen()[entered:], "return to the list", timeout=5)
+        pipe.send_text(ESC)
+
+    output = exercise_page(monkeypatch, view, repair)
+    assert "River Keeper" in output
+    assert "Guardian river needs a duty." in output
+    assert "Guardian name" not in output
+    assert store.read_guardian("river") == (None if cancel else Guardian("river", "River Keeper", ["Review changes"]))
+    assert {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in before} == before
 
 
 def test_guardian_list_creates_and_renames_without_a_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
