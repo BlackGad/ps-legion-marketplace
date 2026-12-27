@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._page_helpers import choose_option
 from legion.cli._tool_option_editor import ToolOptionEditor
 from legion.console import (
     Action,
@@ -14,11 +15,19 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core import _settings_io
+from legion.core._member_mode import (
+    FULL_ACCESS,
+    MEMBER_MODES,
+    MODE_HELP,
+    MODE_OPTION,
+)
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._tool_options import read_tool_options
 
 
-_ROLES: tuple[Literal["overseer", "member"], ...] = ("overseer", "member")
+_ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
+_CUSTOM = "Custom"
+_ACCESS_HELP = {**MODE_HELP, _CUSTOM: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
 
 
 class OptionsPage:
@@ -54,7 +63,16 @@ class OptionsPage:
         # One width, so the values of all groups stand in one column.
         width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for by_tool in found.values() for options in by_tool.values() for option in options)])) + 1
 
-        groups = []
+        access = settings.member_mode or _CUSTOM
+        access_row = Action(
+            "access",
+            Cell("Access".ljust(width), role="hint"),
+            partial(self.run_row, "access", partial(self.change_access, access)),
+            [Cell(access if readable else "unknown", role="side")],
+            enter="Change",
+            help=f"    {_ACCESS_HELP[access]}" if readable else "",
+        )
+        groups = [ActionGroup([access_row], "Local members")]
         for role in _ROLES:
             rows: list[Action[str]] = []
             for tool_id, options in found[role].items():
@@ -64,8 +82,12 @@ class OptionsPage:
                 if not options:
                     rows.append(Action(f"{role}:{tool.id}:none", Cell("  No options", role="muted"), None))
                 for option in options:
+                    key = f"{role}:{tool.id}:{option.name}"
+                    if role == "member" and option.name == MODE_OPTION and settings.member_mode is not None:
+                        rows.append(Action(key, Cell(f"  {option.title}".ljust(width), role="side"), None, [Cell(settings.member_mode, role="side")]))
+                        continue
                     editor = ToolOptionEditor(self.home, tool, role, option, color=self.color)
-                    rows.append(self.option_row(f"{role}:{tool.id}:{option.name}", editor, width, readable=readable))
+                    rows.append(self.option_row(key, editor, width, readable=readable))
             if rows:
                 groups.append(ActionGroup(rows, role.title()))
 
@@ -73,6 +95,21 @@ class OptionsPage:
         run = partial(self.run_row, letters.id, letters.change)
         row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), run, [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
         return [*groups, ActionGroup([row], "Letters")]
+
+    def change_access(self, access: str) -> str:
+        try:
+            _settings_io.load_or_empty(self.home)
+            labels = {mode: mode for mode in MEMBER_MODES}
+            labels[_CUSTOM] = f"{_CUSTOM} (default)"
+            chosen = choose_option("Options / Local members / Access", labels, color=self.color, selected=access)
+            if chosen is None or chosen == access:
+                return ""
+            with _settings_io.writer(self.home, require_existing=False):
+                settings = _settings_io.load_or_empty(self.home)
+                _settings_io.save_locked(self.home, settings.model_copy(update={"member_mode": None if chosen == _CUSTOM else chosen}))
+        except _settings_io.SettingsError as error:
+            return str(error)
+        return "Counts from the next start."
 
     def option_row(self, key: str, editor: ToolOptionEditor, width: int, *, readable: bool) -> Action[str]:
         option = editor.option

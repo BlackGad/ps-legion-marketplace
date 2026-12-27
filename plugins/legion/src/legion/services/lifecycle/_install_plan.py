@@ -48,6 +48,7 @@ def plan(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    yes: bool = False,
     finishing: bool = False,
 ) -> Plan:
     updating = intent == "update"
@@ -66,7 +67,7 @@ def plan(
         click.echo(f"Source: {label}")
     else:
         changes.source_label = label
-        add_home_steps(changes, home)
+        add_home_steps(changes, home, yes=yes)
     command_planner = LegionCommandPlanner(changes, home, origin, finishing=finishing)
     planner = InstallPlanner(changes, home, settings, catalog, origin, command_planner, finishing=finishing)
     planner.add_steps(knowledge)

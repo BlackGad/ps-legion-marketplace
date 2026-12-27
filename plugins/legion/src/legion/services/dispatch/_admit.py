@@ -46,6 +46,7 @@ from legion.core import (
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
+from legion.core._member_mode import MODE_OPTION
 from legion.core._role_script import run_role_script
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._settings_models import (
@@ -262,12 +263,15 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
     local = placement == "local"
     directory = _home.resolve_directory(Path(layout.directory)) if local else layout.directory
     python = caches.get("UV_PYTHON_INSTALL_DIR")
+    options = tool_options(settings, tool, "member")
+    if local and settings.member_mode is not None and MODE_OPTION in options:
+        options[MODE_OPTION] = settings.member_mode
     payload: dict[str, object] = {
         "call": "start",
         "run": str(directory),
         "model": request.model,
         "resume": session,
-        "options": tool_options(settings, tool, "member"),
+        "options": options,
         "writable": writable_places(directory, caches) if local else None,
         "readable": ([python] if python is not None else []) if local else None,
     }

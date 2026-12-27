@@ -1037,7 +1037,8 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     assert result.exit_code == 0, result.output
     tool = get_tool("quill")
     letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
-    role, letters_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
+    access, role, letters_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
+    assert access.heading == "Local members"
     assert role.heading == request.param.removesuffix(" only")
     assert [row.label.text.strip() for row in role.actions] == ["Quill", "Mode" if request.param == "Member only" else "No options"]
     assert letters_group.heading == "Letters"
@@ -1193,14 +1194,16 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
 
 
 @pytest.mark.parametrize(
-    ("member", "overseer", "keys", "damaged_schemas", "member_args", "overseer_args"),
+    ("member", "overseer", "keys", "damaged_schemas", "member_args", "overseer_args", "access", "expected_mode"),
     [
-        ({}, {}, "", False, [], []),
-        ({"format": "compact"}, {"compact": True}, "", False, ["--compact"], ["--compact"]),
-        ({"format": "removed"}, {"compact": "removed", "old_option": True}, "", False, [], []),
-        ({"format": "compact"}, {"compact": True}, "", True, [], []),
-        # On the Options page: turn the switch, go down to the choice, open it, take the value below, leave.
-        ({}, {}, "\r\x1b[B\r\x1b[B\r\x1b", False, ["--compact"], ["--compact"]),
+        ({"mode": "Full access"}, {}, "", False, [], [], "Limited", "Limited"),
+        ({"mode": "Limited"}, {}, "", False, [], [], None, "Limited"),
+        ({"format": "compact"}, {"compact": True}, "", False, ["--compact"], ["--compact"], None, "Full access"),
+        ({"format": "removed"}, {"compact": "removed", "old_option": True}, "", False, [], [], None, "Full access"),
+        # A tool that offers no mode gets none.
+        ({"format": "compact"}, {"compact": True}, "", True, [], [], "Limited", None),
+        # On the Options page: go down to the member choice, pick compact, then turn the overseer switch.
+        ({}, {}, "\x1b[B\r\x1b[B\r\x1b[B\x1b[B\r\x1b", False, ["--compact"], ["--compact"], None, "Full access"),
     ],
 )
 def test_fixture_plans_use_saved_role_options(
@@ -1214,6 +1217,8 @@ def test_fixture_plans_use_saved_role_options(
     damaged_schemas: bool,
     member_args: list[str],
     overseer_args: list[str],
+    access: str | None,
+    expected_mode: str | None,
 ) -> None:
     if damaged_schemas:
         for role in ("member", "overseer"):
@@ -1224,6 +1229,8 @@ def test_fixture_plans_use_saved_role_options(
     sample = sample.model_copy(update={"command": str(program)})
     write_settings(tmp_path, sample)
     test_tools_index.edit_json(settings_path(tmp_path), "tool_options", {"member": {sample.tool: member}, "overseer": {sample.tool: overseer}})
+    if access is not None:
+        test_tools_index.edit_json(settings_path(tmp_path), "member_mode", access)
     if keys:
         tool = _validate.load_tool_descriptor(sample.tool)
         assert tool is not None
@@ -1232,8 +1239,12 @@ def test_fixture_plans_use_saved_role_options(
             OptionsPage(tmp_path, [tool], letters, color=False).show()
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
+    role_script = Mock(wraps=_admit.run_role_script)
+    monkeypatch.setattr(_admit, "run_role_script", role_script)
     request = member_request(repo, worktree, sample)
     start(Stores(tmp_path), request, fixture_caller(tmp_path))
+    sent = role_script.call_args.args[3]["options"]
+    assert sent.get("mode") == expected_mode
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     assert json.loads(row["request"])["fallback"] == f"{request.report}.stdout.md"

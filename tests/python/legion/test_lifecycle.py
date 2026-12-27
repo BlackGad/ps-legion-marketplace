@@ -85,6 +85,7 @@ from legion.services.lifecycle import (
     _account_profile,
     _catalog,
     _first_run,
+    _home_files,
     _install_plan,
     _plugins,
     _targets,
@@ -1632,6 +1633,7 @@ def test_fresh_install_without_a_cli(lifecycle: Lifecycle) -> None:
         "Install plan:",
         "Start the Legion service now and at every login",
         QUESTION + "\n",
+        "Local members have Full access. Change it in Options.",
         WAITING,
         f"Preparing locked dependencies for legion {lifecycle.version}...",
         f"Installing legion {lifecycle.version} with uv...",
@@ -2810,6 +2812,46 @@ def test_install_decline_leaves_knowledge_and_settings_untouched(lifecycle: Life
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
+def test_first_install_without_a_terminal_explains_member_access(lifecycle: Lifecycle) -> None:
+    result = lifecycle.install()
+    ordered(result.output, QUESTION, "Local members have Full access. Change it in Options.", INSTALL_DONE)
+    assert "member_mode" not in read_json(lifecycle.settings)
+
+
+@pytest.mark.parametrize(("answer", "mode"), [("Limited\n", "Limited"), ("\n", "Full access")])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str, mode: str) -> None:
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    result = lifecycle.install(answer=f"y\n{answer}")
+    question = "Access for local members"
+    ordered(
+        result.output,
+        QUESTION,
+        "Full access: Everything works. An agent can change all that you can.",
+        "Limited: Agents write only in their own places, as far as their tool can keep this. Some work may fail.",
+        question,
+        INSTALL_DONE,
+    )
+    assert read_json(lifecycle.settings)["member_mode"] == mode
+    assert question not in lifecycle.install().output
+    lifecycle.publish_update()
+    update = lifecycle.invoke("update", "--source", str(lifecycle.source), answer="y\n")
+    assert question not in update.output
+    assert read_json(lifecycle.settings)["member_mode"] == mode
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_first_yes_install_keeps_member_access_implicit(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    result = lifecycle.invoke("install", "--source", str(lifecycle.source), "--yes")
+    ordered(result.output, "Local members have Full access. Change it in Options.", INSTALL_DONE)
+    assert "Access for local members" not in result.output
+    assert "member_mode" not in read_json(lifecycle.settings)
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_applies_home_and_plugin_with_one_approval(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     preview = lifecycle.invoke("install", "--source", str(lifecycle.source), "--no-knowledge", "--dry-run")
@@ -3860,7 +3902,7 @@ def test_marketplace_update_registers_the_service(lifecycle: Lifecycle, monkeypa
 def test_first_install_repairs_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.home))
     result = lifecycle.install()
-    ordered(result.output, QUESTION, "not on PATH in this terminal.", "Open a new terminal.", INSTALL_DONE)
+    ordered(result.output, QUESTION, "Local members have Full access. Change it in Options.", "not on PATH in this terminal.", "Open a new terminal.", INSTALL_DONE)
     assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
     args = ("install", "--source", str(lifecycle.source))
     for path in (lifecycle.home, lifecycle.bin_dir):

@@ -13,14 +13,14 @@ There are two modes. They have the same names for every tool:
 | Full access | Everything the owner's login may do | Everything works |
 | Limited | Write only in its own places and in the package caches, as far as its tool can keep this | A member can meet problems: a build or a program may need more than it gets |
 
-**Planned: one mode for all.** The first install asks once and explains both modes as above. It names no tools. An install where nobody can answer uses Full access and says so.
+**Built. One mode for all.** When install creates personalisation in a terminal, it asks once after plan approval and explains both modes as above. It names no tools and preselects Full access. With advance approval or without a terminal it reports Full access and points to Options.
 
-The [Options page](visual-identity.md#options) offers each tool's mode. The planned "Local members" choice applies across tools:
+The [Options page](visual-identity.md#options) has the same choice under "Local members":
 
 | Access | Effect |
 | --- | --- |
 | Full access or Limited | Every tool uses it. The modes of the single tools show it and cannot be changed |
-| Per tool | Each tool has its own mode, Full access until the owner changes it |
+| Custom | Each tool has its own mode, Full access until the owner changes it |
 
 - A new choice counts from the next start.
 - The choice is for members on the owner's computer. Windows in which the owner talks to a Guardian keep the settings of their tool. Containers and SSH workers already run apart from the owner's computer.
@@ -80,7 +80,7 @@ sequenceDiagram
 
 **The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`, defaulting to `Full access`. Legion knows these two words and nothing else about a tool's limits. There is no shared class, and no skill imports another. A repository check verifies the values and default for every member tool.
 
-The planned choice for all uses `member_mode` in `personalisation.json`. When set, every member script gets this value as its `mode`. Otherwise the script gets the tool's own choice. A value other than the two names is reported like any wrong setting.
+**Built.** Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, a local member script gets this value if it offers `mode`. With Custom, the script gets the tool's own choice. An invalid global mode or saved member mode is a settings error.
 
 The local start call gets the resolved run path, a `writable` list of the places above, and a `readable` list with the uv-managed Python folder when present. Both lists are `null` in a container or on a worker.
 

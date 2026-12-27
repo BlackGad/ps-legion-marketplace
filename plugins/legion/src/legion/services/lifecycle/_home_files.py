@@ -1,20 +1,29 @@
 # The settings file and the notes of a Legion home.
 
+import sys
 from functools import partial
 from pathlib import Path
+
+import click
 
 from legion.core import _generated, _settings_io
 from legion.core._apply import Plan, Say, Step
 from legion.core._home import settings_path
+from legion.core._member_mode import (
+    FULL_ACCESS,
+    MEMBER_MODES,
+    MODE_HELP,
+    MemberMode,
+)
 from legion.core._plugin import PLUGIN_ROOT
 
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
 
 
-def add_home_steps(changes: Plan, home: Path) -> None:
+def add_home_steps(changes: Plan, home: Path, *, yes: bool) -> None:
     file = settings_path(home)
     if not file.is_file():
-        changes.steps.append(Step(f"Create settings in {file}", "settings", file.parent, partial(_initialize_settings, home), stop_on_failure=True))
+        changes.steps.append(Step(f"Create settings in {file}", "settings", file.parent, partial(_initialize_settings, home, yes), stop_on_failure=True))
     else:
         changes.notices.append("skip: settings (already done)")
     if file.with_name("notes.md").is_file():
@@ -29,13 +38,24 @@ def add_notes_step(changes: Plan, home: Path) -> None:
         changes.steps.append(Step(f"Create notes in {notes}", "notes", file.parent, partial(_initialize_notes, home, notes), needs_yes=False))
 
 
-def _initialize_settings(home: Path, say: Say) -> str:
+def _initialize_settings(home: Path, yes: bool, say: Say) -> str:
     with _settings_io.writer(home, require_existing=False):
         if settings_path(home).is_file():
             say("skip: settings (already done)")
             return "already done"
-        _settings_io.save_locked(home, _settings_io.load_or_empty(home))
+        settings = _settings_io.load_or_empty(home)
+        settings.member_mode = _ask_member_mode(yes)
+        _settings_io.save_locked(home, settings)
     return "created"
+
+
+def _ask_member_mode(yes: bool) -> MemberMode | None:
+    if yes or not all(stream is not None and stream.isatty() for stream in [sys.stdin, sys.stdout]):
+        click.echo(f"Local members have {FULL_ACCESS}. Change it in Options.")
+        return None
+    for mode, help_line in MODE_HELP.items():
+        click.echo(f"{mode}: {help_line}")
+    return click.prompt("Access for local members", type=click.Choice(MEMBER_MODES, case_sensitive=False), default=FULL_ACCESS)
 
 
 def _initialize_notes(home: Path, notes: Path, say: Say) -> str:

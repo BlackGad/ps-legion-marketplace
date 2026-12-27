@@ -260,9 +260,9 @@ def start(request: dict, options: MemberOptions) -> dict:
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- The [member mode](safety.md) has the same name, values and Full access default for every tool. The owner sets it per tool on the Options page.
+- The [member mode](safety.md) has the same name, values and Full access default for every tool. The owner sets it for all tools or, with Custom, for each one on the Options page.
 - The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
-- An option can set `platforms` in its schema field. Legion offers and sends that option only when the host's `sys.platform` is in the list.
+- A schema option is offered on every system.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 
 ### On the way to the script
@@ -283,13 +283,13 @@ The owner changes options on the [Options page](visual-identity.md#options). The
 {"tool_options": {"member": {"quill": {"mode": "Limited"}}, "overseer": {"quill": {"compact": true}}}}
 ```
 
-Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
+Only per-tool choices that differ from the default are saved. The global `member_mode` supplies `mode` for local members whose schema offers it. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
 
-After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries.
+After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries. Member `mode` uses the shared names `Full access` and `Limited`. A different saved value is a settings error.
 
 ### Places
 
-**Built.** A container and a worker have no options of their own. A member there gets the same options as on this computer. The script runs on this computer and only its command line travels, so the options need nothing on the worker.
+**Built.** A container and a worker have no options of their own. A member there gets the saved per-tool options. The script runs on this computer and only its command line travels, so the options need nothing on the worker.
 
 ## Desktop apps
 

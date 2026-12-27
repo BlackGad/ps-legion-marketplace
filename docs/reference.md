@@ -26,6 +26,8 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 3. The install plan names the marketplace source. See [plan approval and results](#first-run). Use `-Yes` for the PowerShell bootstrap or `sh -s -- --yes` for the piped POSIX bootstrap to approve the questions in advance. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
 4. Open a new terminal if the approved PATH change has yet to take effect. Add the uv tool folder named in the result only if Legion is still unavailable. Update leaves PATH alone.
 
+When install creates your first personalisation file in a terminal, it asks how local members may work after you approve the plan. **Full access** is preselected. Everything works and an agent can change all that you can. With **Limited**, agents write only in their own places, as far as their tool can keep this, and some work may fail. With advance approval or without a terminal, install reports Full access and leaves the global choice unset. Install asks only when creating personalisation. Updates skip the question. Change the choice under **Options → Local members → Access**.
+
 ### Install and update targets
 
 Install, update and uninstall use the [selected home](#legion-commands) for the stock CLI folders (`.claude`, `.codex`, `.copilot`) and local account settings. When a packaged skill defines a version banner, install and update check that the stock command on PATH reports the expected CLI and meets any minimum version. On install, Legion shows version-check progress for tools with targets that need a plugin copy. If the check fails, Legion skips the stock folder and prints the reason and any install hint. Each registered account that relies on that command fails, while accounts with their own commands continue. With no eligible CLI and no failed accounts, Legion installs or refreshes the `legion` command. When install succeeds and no account is registered, it prints [first-account guidance](#first-run). A tool you already use in its stock folder appears as found and still needs a Legion account.
@@ -113,7 +115,9 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open, member starts read `tool_options.member`. The three supported tools have no options.
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open. Member starts read `tool_options.member`.
+
+Under **Local members**, set **Access** to **Full access**, **Limited** or **Custom**. With Full access or Limited, the Mode row of each member tool shows this choice in grey italic and cannot be changed. With **Custom** you choose the mode of each tool, and earlier choices are back. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
@@ -227,6 +231,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- `member_mode` is the global choice for local members. It accepts `Full access` or `Limited`. Omit it to use each tool's choice. Saved member `mode` values in `tool_options.member` accept the same two words.
 - `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
@@ -617,7 +622,7 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 
 Before the first dispatch to a placement, the overseer explains the account's access, asks for consent and records approval or refusal in notes. Route work only to accounts you trust. Leave Legion unused to opt out.
 
-- **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. Choose **Limited** per tool on the Options page for the next local start, including a resume. Full access is the default. Containers and SSH workers use their placement's access.
+- **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. Choose **Limited** for all tools or, with **Custom**, for single ones on the Options page for the next local start, including a resume. Full access is the default. Containers and SSH workers use their placement's access.
 - **Limited.** Members can write in the checkout, report and run temp folders and the shared NuGet, npm and uv caches, subject to the tool's restrictions. Commits in Limited runs are unsigned. This helps prevent accidental writes. Use a container to isolate unknown code. Real tool runs on macOS and Linux are **not tried**.
   - **Codex** protects `.git`, `.agents`, `.codex` and `.aws` at the top of the checkout. Reads and network access remain available. Codex's own MCP servers run outside the limits. Legion checks that the limits start and makes the build commit after the process tree stops. If Git fails, Legion reports the error and keeps the private run folder for recovery. Remove that folder after recovering the files.
   - **Copilot CLI** limits shell commands and file edits and can read fewer places. Its grants for the brief, inbox and uv-managed Python also allow writes in the run folder and the uv-managed Python folder. The member makes its own commit.

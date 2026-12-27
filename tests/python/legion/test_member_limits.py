@@ -4,9 +4,11 @@ import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
+from pydantic import ValidationError
 
-from legion.core import _exchange_archive
+from legion.core import _exchange_archive, _settings_io
 from legion.core._home import resolve_directory
+from legion.core._settings_models import PersonalisationSettings
 from legion.services.dispatch._member_places import package_caches, writable_places
 from legion.services.runs._named_run import Launch, commit_changes
 
@@ -102,6 +104,23 @@ def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str
         assert args == [*prefix, "exec", "resume", "-m", "some-model", *rights, "-o", last, resume, "-"]
     else:
         assert args == [*prefix, "exec", "-m", "some-model", *rights, "-C", str(folder / "repo"), "-o", last, "-"]
+
+
+@pytest.mark.parametrize("mode", [None, "Full access", "Limited"])
+def test_member_modes_are_valid_settings(mode: str | None) -> None:
+    data = json.loads(_settings_io.EMPTY)
+    if mode is not None:
+        data.update(member_mode=mode, tool_options={"member": {"fixture": {"mode": mode}}})
+    assert PersonalisationSettings.model_validate(data).member_mode == mode
+
+
+@pytest.mark.parametrize("value", ["unrestricted", True, None])
+@pytest.mark.parametrize("field", ["member_mode", "tool_options"])
+def test_wrong_member_mode_is_a_settings_error(field: str, value: object) -> None:
+    data = json.loads(_settings_io.EMPTY)
+    data[field] = value if field == "member_mode" else {"member": {"fixture": {"mode": value}}}
+    with pytest.raises(ValidationError, match=field):
+        PersonalisationSettings.model_validate(data)
 
 
 @pytest.mark.parametrize(("platform", "xdg"), [("win32", True), ("linux", True), ("darwin", False)])

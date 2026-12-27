@@ -1,5 +1,4 @@
 import json
-import sys
 from dataclasses import dataclass
 from typing import Literal
 
@@ -35,8 +34,6 @@ def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, r
     options = []
     try:
         for name, field in properties.items():
-            if "platforms" in field and sys.platform not in field["platforms"]:
-                continue
             default = field["default"]
             switch = field["type"] == "boolean"
             choices = [] if switch else field["enum"]
