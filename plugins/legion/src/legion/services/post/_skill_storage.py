@@ -2,15 +2,18 @@ import json
 import shutil
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 
 from legion.core._home import owner_path_safe
 from legion.core._service_contract import SERVICE_FOLDER
 from legion.services.post._channel_errors import KeyRefusedError
+from legion.services.post._channel_save import ChannelSave
+from legion.services.post._channel_setup import ChannelSetup
 from legion.services.post._channels import Channels
 from legion.services.post._error import PostError
 from legion.services.post._safe import Safe
-from legion.services.post._topic_data import Binding, Channel
+from legion.services.post._topic_data import Binding
 
 CLEANUP_WARNING = "The key may still be in the safe, so stop it at the provider."
 
@@ -46,13 +49,17 @@ class SkillStorage:
             return False
 
     def delete_key(self, binding: Binding) -> bool:
+        if binding.reference is None:
+            return True
         try:
             self.safe.delete(binding.reference)
             return True
         except Exception:
             return False
 
-    def read(self, reference: str) -> dict[str, str]:
+    def read(self, reference: str | None) -> dict[str, str]:
+        if reference is None:
+            return {}
         saved = self.safe.read(reference)
         if not saved:
             raise KeyRefusedError
@@ -61,14 +68,15 @@ class SkillStorage:
         except ValueError:
             raise KeyRefusedError from None
 
-    def save(self, channels: Channels, channel: Channel, secrets: Mapping[str, str], replace_key: bool) -> bool:
-        binding = channel.binding
-        assert binding
-        self.safe.save(binding.reference, json.dumps(dict(secrets)))
+    def save(self, channels: Channels, setup: ChannelSetup, secrets: Mapping[str, str], channel: str | None) -> ChannelSave:
+        if setup.binding.reference is not None:
+            self.safe.save(setup.binding.reference, json.dumps(dict(secrets)))
         try:
-            previous = channels.connect(channel, replace_key=replace_key)
+            saved = channels.connect(setup, replace=channel)
         except Exception:
-            if not self.delete_key(binding):
+            if not self.delete_key(setup.binding):
                 raise PostError(CLEANUP_WARNING) from None
             raise
-        return previous is None or self.delete_key(previous)
+        if saved.previous is not None and not self.delete_key(saved.previous):
+            return replace(saved, warning=CLEANUP_WARNING)
+        return saved

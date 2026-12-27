@@ -44,9 +44,10 @@ _WORD = re.compile(r"\S+")
 ScreenColors = Literal["truecolor", "256", "standard"]
 
 
-def _separate(piece: object, previous: object) -> bool:
+def _separate(piece: object, previous: object, *, screen: bool) -> bool:
     return (
         isinstance(piece, (Section, Facts, BoxGrid))
+        or (screen and isinstance(previous, Section) and isinstance(piece, (ListPiece, Table)))
         or (isinstance(piece, Problem) and isinstance(previous, Problem))
         or (isinstance(piece, Lines) and not piece.compact and isinstance(previous, (ListPiece, BoxGrid)))
     )
@@ -214,7 +215,7 @@ class Renderer:
 
     def write(self, view: View, output: TextIO, *, screen: bool = False) -> None:
         console = self._console(output, screen=screen)
-        lines = self._draw_view(view, console)
+        lines = self._draw_view(view, console, screen=screen)
         if lines:
             console.print(Text("\n").join(lines), soft_wrap=True)
 
@@ -222,7 +223,7 @@ class Renderer:
         # The same drawing as in a terminal, as one page that loads nothing. Rich escapes each value.
         console = self._console(StringIO(), screen=True)
         console.record = True
-        text = Text("\n").join(self._draw_view(view, console))
+        text = Text("\n").join(self._draw_view(view, console, screen=True))
         console.print(text if self.color else Text(text.plain), soft_wrap=True)
         return console.export_html(code_format=_style.HTML_PAGE)
 
@@ -234,7 +235,7 @@ class Renderer:
         return output.getvalue().removesuffix("\n")
 
     def screen_lines(self, view: View) -> list[Text]:
-        return self._draw_view(view, self._console(StringIO(), screen=True))
+        return self._draw_view(view, self._console(StringIO(), screen=True), screen=True)
 
     def screen_cell(self, cell: Cell) -> Text:
         return _cell_text(cell, self._console(StringIO(), screen=True))
@@ -328,14 +329,14 @@ class Renderer:
             console.push_theme(_PALETTE_THEME)
         return console
 
-    def _draw_view(self, view: View, console: Console) -> list[Text]:
+    def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None
         if view.header:
             lines.append(self._header())
         for piece in view.pieces:
-            if _separate(piece, previous) and lines and lines[-1].plain:
+            if _separate(piece, previous, screen=screen) and lines and lines[-1].plain:
                 lines.append(Text())
             if isinstance(piece, Section):
                 title = _cell_text(piece.title, console) if isinstance(piece.title, Cell) else _text(piece.title, _style.SECTION)
@@ -442,9 +443,8 @@ class Renderer:
         if (aligned := self._aligned_rows(piece, console)) is not None:
             if not piece.headers:
                 self._stack_wide_rows(piece, aligned, console)
-                return [line for row in aligned for line in row]
-            lines = aligned[0]
-            for index, row in enumerate(aligned[1:]):
+            lines = aligned[0] if piece.headers else []
+            for index, row in enumerate(aligned[1:] if piece.headers else aligned):
                 if piece.separate_rows and index:
                     lines.append(Text())
                 lines.extend(row)
@@ -456,7 +456,17 @@ class Renderer:
         if self.width is None:
             return
         for index, row in enumerate(piece.rows):
-            if len(row) > 1 and any(line.cell_len > self.width for line in lines[index]):
+            placed = lines[index]
+            if len(row) < 2 or all(line.cell_len <= self.width for line in placed):
+                continue
+            first, *details = placed
+            if len(row) == 2 and row[1].wrap_below and first.cell_len <= self.width:
+                wrapped = [first]
+                for detail in details:
+                    indent = len(detail.plain) - len(detail.plain.lstrip(" "))
+                    wrapped.extend(Text(" " * indent).append(line) for line in detail[indent:].wrap(console, self.width - indent, overflow="fold"))
+                lines[index] = wrapped
+            else:
                 lines[index] = _stacked([Text()] * len(row), [[row]], self.width, console, tight=False)
 
     def _aligned_rows(self, piece: ListPiece, console: Console) -> list[list[Text]] | None:

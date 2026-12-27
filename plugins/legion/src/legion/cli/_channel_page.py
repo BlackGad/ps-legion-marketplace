@@ -1,7 +1,7 @@
 from functools import partial
 from uuid import uuid4
 
-from legion.cli._pair_page import PairPageFlow
+from legion.cli._connect_page import ConnectPage
 from legion.reports._channel_view import (
     MENU_ACTIONS,
     capability_group,
@@ -175,7 +175,7 @@ class ChannelPage:
         def save(name: str) -> None:
             self.client.change(channel.id, ChannelChange(name=name))
 
-        read_name("Channel name", channel.channel.name, save, color=self.color)
+        read_name("Channel name", channel.channel.name, save, color=self.color, verbatim=True)
         return PageStep()
 
     def switch_capability(self, channel_id: str, switch: CapabilitySwitch) -> PageStep:
@@ -237,8 +237,7 @@ class ChannelPage:
                 kind = next((item for item in self.client.kinds() if item.id == channel.kind), None)
                 if not kind:
                     return PageStep("Install the channel skill")
-                page = PairPageFlow(self.client, kind, color=self.color).show(replace=channel.id)
-                return PageStep(page.text or "Key changed") if page else PageStep()
+                return PageStep(ConnectPage(self.client, self.key, self.topic, color=self.color).identity(kind, replace=channel))
             access = self.client.replace_key(channel.id)
         except PostError as error:
             return PageStep(str(error))

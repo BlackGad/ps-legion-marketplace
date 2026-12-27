@@ -42,9 +42,9 @@ class ProgramKeys:
         self.index = index
         self.clock = clock
 
-    def create(self, name: str, mode: Mode, capabilities: Capabilities, reserved: set[str]) -> IssuedKey:
+    def create(self, name: str, mode: Mode, capabilities: Capabilities) -> IssuedKey:
         with self.index.transaction() as db:
-            channel = new_channel_id(db, name, "program", reserved)
+            channel = new_channel_id(db, name, "program")
             config = Channel(id=channel, name=name, mode=mode, capabilities=capabilities, own_program=True)
             config.validate_configuration()
             db.execute("INSERT INTO channels(id, data) VALUES (?, ?)", [channel, config.model_dump_json()])

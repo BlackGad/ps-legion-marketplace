@@ -243,7 +243,7 @@ class Page[T]:
                 fragments.append(("", "\n"))
             if content is not None:
                 fragments.extend(ANSI(self._render(content, width)).__pt_formatted_text__())
-                fragments.append(("", "\n"))
+                fragments.append(("", "\n\n"))
             if not group.actions and group.empty:
                 empty = View([Lines([Cell(group.empty, role="side")])])
                 fragments.extend(ANSI(self._render(empty, width)).__pt_formatted_text__())

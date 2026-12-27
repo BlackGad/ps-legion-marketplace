@@ -13,12 +13,15 @@ from legion.services.post._channel_errors import (
     problem,
 )
 from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
+from legion.services.post._channel_option import channel_fields, channel_values
 from legion.services.post._channel_overview import (
     CHANNEL_STATES,
     ChannelHealth,
     ChannelOverview,
     channel_health,
 )
+from legion.services.post._channel_save import ChannelSave
+from legion.services.post._channel_setup import ChannelSetup
 from legion.services.post._channels import Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History
@@ -90,6 +93,10 @@ __all__ = [
     "ChannelChange",
     "ChannelEnds",
     "ChannelOverview",
+    "ChannelSave",
+    "ChannelSetup",
+    "channel_fields",
+    "channel_values",
     "ChannelHealth",
     "CHANNEL_STATES",
     "channel_health",

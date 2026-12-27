@@ -80,9 +80,9 @@ class SkillRunner:
                 assert channel.binding
                 kinds = await self.work(self.library.kinds)
                 kind = kinds.get(channel.binding.kind)
-                if kind is None:
+                if kind is None or kind.schema_error:
                     self.connection_failed = False
-                    self.state = SKILL_MISSING
+                    self.state = kind.schema_error if kind else SKILL_MISSING
                     await asyncio.sleep(2)
                     continue
                 config = await self.work(partial(self.channels.update_capabilities, self.channel, kind.capabilities))
@@ -134,7 +134,7 @@ class SkillRunner:
         pipe = await ChannelPipe.start(self.library.program(kind), receive, python=python)
         steady = None
         try:
-            opened = await pipe.call("open", {"secrets": dict(secrets), "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)
+            opened = await pipe.call("open", {"secrets": dict(secrets), "options": config.options, "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)
             if opened is not None:
                 raise ConnectionError
             self.state = ""

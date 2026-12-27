@@ -1,6 +1,7 @@
 {
   "id": "telegram",
   "program": "channel",
+  "options": "options.schema.json",
   "name": "Telegram",
   "description": "A bot of yours. You talk to Legion from your phone",
   "capabilities": {

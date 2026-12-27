@@ -91,7 +91,7 @@ class ChannelDoor:
 
     async def add(self, request: Request) -> JSONResponse:
         data = await read_post_data(request, NewProgram)
-        key = await self.door.work(partial(self.keys.create, data.name, data.mode, data.capabilities, self.skills.reserved_ids))
+        key = await self.door.work(partial(self.keys.create, data.name, data.mode, data.capabilities))
         return self.access(key, 201)
 
     async def change(self, request: Request, channel: str) -> Response:

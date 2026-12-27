@@ -70,7 +70,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
 
-An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
+An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. Pages show a blank line below headings followed by rows. The engine also leaves a blank line before facts that follow another piece and between consecutive problems.
 
 ## Text with and without colour
 

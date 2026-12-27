@@ -26,12 +26,13 @@ The separation protects versions and keeps a crash away from the service. It doe
 
 ## The manifest
 
-A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `program`:
+A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `program` and `options`:
 
 ```json
 {
   "id": "lantern",
   "program": "channel",
+  "options": "options.schema.json",
   "name": "Lantern",
   "description": "A lamp that you talk to",
   "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple"]}
@@ -41,6 +42,7 @@ A channel uses the [channel manifest](post.md#a-channel-from-a-skill) with `prog
 | Field | In | Means |
 | --- | --- | --- |
 | `program` | `channel.json` | A folder of the skill with a `__main__.py`. Legion runs it with `python -I -X utf8 <folder>` |
+| `options` | `channel.json` | The generated schema beside the program. Its strings become the channel fields |
 | `dependencies` | `channel.json` | An optional list of exact pins, each as `name==version` or `name[extra]==version`. An empty list uses Legion's Python. Invalid entries, links, paths and options make the manifest invalid |
 
 The program imports nothing from Legion or from another skill. Without `dependencies` it runs with Legion's Python and can use the libraries that are installed there, such as `httpx`, `pydantic` and `truststore`. With `dependencies` it has only its own packages, so it also names `httpx` if it needs it.
@@ -91,11 +93,10 @@ A channel from a skill needs a few things that an own program does not have:
 
 | Call | From | Data | Answer |
 | --- | --- | --- | --- |
-| `pair` | Legion | `null` | `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show |
-| `ask` | Program, while pairing | `label`, `help_text`, optional `secret_name` | What the owner typed |
+| `pair` | Legion | `options` and `secrets` by name | `account`, `address`, `writer`, `person`, `place`, `code`. `writer` is the fixed ID of the person, `person` the name to show |
 | `code` | Program, while pairing | `instructions` | The six digits to wait for |
 | `show`, `wait` | Program, while pairing | `text` | `null` |
-| `open` | Legion | `secrets` by name, `folder`, `writer`, `place` | `null` when it is connected, within a minute |
+| `open` | Legion | `options` and `secrets` by name, `folder`, `writer`, `place` | `null` when it is connected, within a minute |
 | `problem` | Program | `code`, `detail` | `null`. The connection is lost, for example during a long wait for messages |
 
 Legion makes and checks the code and asks "Is this you?" itself during [pairing](post.md#pairing).
@@ -105,7 +106,7 @@ sequenceDiagram
     participant S as Service
     participant C as Channel program
     participant V as Provider
-    S->>C: {"id": 1, "call": "open", "data": {"secrets": …, "folder": …, "writer": …, "place": …}}
+    S->>C: {"id": 1, "call": "open", "data": {"options": …, "secrets": …, "folder": …, "writer": …, "place": …}}
     C->>V: connect
     C-->>S: {"id": 1, "result": null}
     V->>C: "hi"

@@ -1562,10 +1562,7 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first") if skill_channel else None
         channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding)
-        if binding is None:
-            set_test_channel(post, channel)
-        else:
-            post.channels.connect(channel, replace_key=False)
+        set_test_channel(post, channel)
 
     output = lifecycle.invoke("update", "--yes").output
     ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")

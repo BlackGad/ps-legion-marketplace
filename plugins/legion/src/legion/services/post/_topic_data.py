@@ -11,7 +11,6 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
-    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -34,7 +33,7 @@ COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
 CHANNEL_ID_LIMIT = 128
 CHANNEL_ID = rf"[a-z0-9-]{{1,{CHANNEL_ID_LIMIT}}}"
 ChannelId = Annotated[str, Field(pattern=rf"^{CHANNEL_ID}$")]
-ChannelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+ChannelName = Annotated[str, Field(pattern=r"\S")]
 
 
 def orders_cutoff(allowed_at: float) -> float:
@@ -88,7 +87,7 @@ class Binding(PostData):
     title: str
     account: str
     address: str
-    reference: str = Field(pattern=r"^[0-9a-f]{32}$")
+    reference: str | None = Field(pattern=r"^[0-9a-f]{32}$")
     revision: str
 
 
@@ -100,6 +99,7 @@ class Channel(PostData):
     mode: Mode
     writer: str | None = None
     place: str | None = None
+    options: dict[str, str] = Field(default_factory=dict)
     own_program: bool = False
     menu: list[MenuItem] = []
 

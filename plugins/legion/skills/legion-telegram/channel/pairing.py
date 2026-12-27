@@ -2,7 +2,12 @@ from contextlib import suppress
 
 from collections.abc import Awaitable, Callable
 
-from .client import Client, OfflineError, RejectedError, UnknownResultError
+from .client import (
+    Client,
+    OfflineError,
+    RejectedError,
+    UnknownResultError,
+)
 
 
 def person(user: dict) -> str:
@@ -30,5 +35,5 @@ async def pair(client: Client, call: Callable[[str, dict], Awaitable[object]]) -
             place = message["chat"]["id"]
             await client.updates(offset, poll_seconds=0)
             with suppress(OfflineError, RejectedError, UnknownResultError):
-                await client.call("sendMessage", {"chat_id": place, "text": "Continue in Legion and send again anything you wrote before the code."})
+                await client.call("sendMessage", {"chat_id": place, "text": "The code is right. Continue in Legion."})
             return {"account": str(bot["id"]), "address": address, "writer": str(user["id"]), "person": person(user), "place": str(place), "code": code}

@@ -358,7 +358,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
 
 def test_stopped_service_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("legion.host._host_client.read_service", stopped_service)
-    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+    with terminal(monkeypatch, None, rows=17) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
         def exit_after_count() -> None:

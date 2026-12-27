@@ -308,11 +308,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             [kind] = client.get("/post/owner/channels/kinds").json()
             assert kind["id"] == "telegram"
             assert kind["name"] == "Telegram"
-            pairing = client.post(PAIR, json={"action": "start", "kind": "telegram", "name": " Fern_🪴 "}).raise_for_status().json()
-            assert pairing["id"] == "fern"
+            pairing = client.post(PAIR, json={"action": "start", "kind": "telegram", "name": " Fern_🪴 ", "values": {"bot_token": bot.key}}).raise_for_status().json()
             session = pairing["session"]
-            assert poll(client, session, "ask")["secret"]
-            client.post(PAIR, json={"action": "answer", "session": session, "answer": bot.key})
+            assert "id" not in pairing
             page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
             assert "@test_bot" in page["shown"]
             code = page["code"]
@@ -325,8 +323,10 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             assert confirm["person"] == "Alex @alex (7)"
             assert confirm["place"] == "9"
             assert bot.offset == 105
-            assert "again" in bot.sent[0]["text"]
-            assert client.post(PAIR, json={"action": "confirm", "session": session}).json()["step"] == "connected"
+            assert bot.sent[0]["text"] == "The code is right. Continue in Legion."
+            saved = client.post(PAIR, json={"action": "confirm", "session": session}).json()
+            assert (saved["step"], saved["id"]) == ("connected", "fern")
+            assert client.get(BASE).json()[0]["channel"]["name"] == " Fern_🪴 "
             assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
             eventually(lambda: bot.enabled, "topics", timeout=5)
             talk(mail, "t")
@@ -627,8 +627,12 @@ async def test_upload_limits_and_repeat(opened: TelegramSession, bot: Telegram) 
     assert bot.waits == [3]
 
 
-async def test_blank_pieces(opened: TelegramSession) -> None:
+async def test_blank_pieces(opened: TelegramSession, bot: Telegram) -> None:
     assert await opened.send(message("a" * 4096 + "\n")) == Result(status="arrived", message_ids=["1"])
+    fenced = "```python\nprint(1)\n```\n\nThen continue\\."
+    assert await opened.send(message(fenced)) == Result(status="arrived", message_ids=["2"])
+    assert bot.sent[-1]["text"] == fenced
+    assert bot.sent[-1]["parse_mode"] == "MarkdownV2"
 
 
 async def test_reaction(opened: TelegramSession, bot: Telegram) -> None:

@@ -22,7 +22,8 @@ from legion.services.post.channels import (
 )
 from legion.services.sessions._session import activity_text
 
-ARROWS = {"talk": "⇄", "follow": "→", "leave": "←"}
+# Some terminals draw an arrow across a second cell. Leave a space beyond it.
+ARROWS = {"talk": "⇄  ", "follow": "→  ", "leave": "←  "}
 PURPOSES = {"talk": "Talk with a Guardian", "follow": "Follow the work", "leave": "Leave messages for a repository"}
 PURPOSE_HINTS = {
     "talk": ("Talk with a Guardian", "You write, a Guardian answers"),
@@ -30,7 +31,7 @@ PURPOSE_HINTS = {
     "leave": ("Leave messages", "You write, the letters wait for a repository"),
 }
 MENU_ACTIONS: dict[MenuAction, str] = {"status": "Status", "limits": "Limits", "inbox": "Inbox", "message": "Message"}
-LEGEND = "⇄ talk with a Guardian · → follow the work · ← leave messages"
+LEGEND = f"{ARROWS['talk']}talk with a Guardian · {ARROWS['follow']}follow the work · {ARROWS['leave']}leave messages"
 CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tuple[str, ...]], ...] = (
     ("To Legion", "incoming", get_args(ToLegion)),
     ("From Legion", "outgoing", get_args(FromLegion)),
@@ -79,7 +80,7 @@ def target_cell(topic: TopicStatus, names: dict[str, str]) -> Cell:
     # The arrow of a purpose and who is on the other side.
     if topic.purpose is None:
         return Cell("–  not used yet", role="muted")
-    parts = [Cell(f"{ARROWS[topic.purpose]}  ", role="running")]
+    parts = [Cell(ARROWS[topic.purpose], role="running")]
     repository = Cell(repository_text(topic), role="id" if topic.repositories else "muted")
     guardians = Cell(guardian_text(topic, names), role="guardian" if topic.guardians else "muted")
     if topic.purpose == "talk":
@@ -245,5 +246,5 @@ def purpose_actions(purposes: list[str]) -> list[Action[str]]:
     actions = []
     for purpose in purposes:
         title, hint = PURPOSE_HINTS[purpose]
-        actions.append(Action(purpose, Cell(f"{ARROWS[purpose]}  {title}"), partial(str, purpose), [Cell(hint, role="side")], enter="Choose"))
+        actions.append(Action(purpose, Cell(f"{ARROWS[purpose]}{title}"), partial(str, purpose), [Cell(hint, role="side")], enter="Choose"))
     return actions

@@ -301,6 +301,7 @@ Duties ────────────────────────�
   + Add a duty
 
 Actions ───────────────────────────────────────────────────────────────
+
   Delete this Guardian
 ───────────────────────────────────────────────────────────────────────
   Back
@@ -423,7 +424,7 @@ New session / Which account should River use? ───────────�
 
 ### Actions
 
-**Built.** What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
+**Built.** What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. One blank line follows the heading. Dangerous actions stand last in it, in red.
 
 | Page | Actions |
 | --- | --- |
@@ -521,6 +522,7 @@ Channel ────────────────────────
   ID              my-test-bot
 
 Topics ───────────────────────────────────────────────────────────────
+
   outside topics  ⇄  River
   shop            →  shop  releases and anything that is broken, but…
   reviews         ⇄  Stone  ◆ you can give orders
@@ -536,16 +538,19 @@ Menu ─────────────────────────
   + Add a menu item
 
 Connection ───────────────────────────────────────────────────────────
+
   Key             works  checked 2 min ago
   Messages        none failed
   Mode            topics
 
 Capabilities ─────────────────────────────────────────────────────────
+
   To Legion       ✓ text      ✓ files     ✓ menu
   From Legion     ✓ text      ✓ files     ✓ emojis
   Modes           ✓ simple    ✓ topics
 
 Actions ──────────────────────────────────────────────────────────────
+
   Send a test message
   Change the key
   Delete this channel
@@ -568,6 +573,7 @@ Used for ───────────────────────�
   Orders          ◆ you can give orders
 
 Actions ──────────────────────────────────────────────────────────────
+
   Send a test message
   Delete this topic
 ──────────────────────────────────────────────────────────────────────
@@ -604,6 +610,7 @@ One item of [the menu](post.md#the-menu):
 My test bot / menu ───────────────────────────────────────────────────
 
 Menu item ────────────────────────────────────────────────────────────
+
   Command         /review
   Description     Check the open pull requests
 ❯ Action          Message
@@ -612,6 +619,7 @@ Menu item ───────────────────────�
                   and why, and what you do next.
 
 Actions ──────────────────────────────────────────────────────────────
+
   Delete this menu item
 ──────────────────────────────────────────────────────────────────────
   Back
@@ -649,9 +657,23 @@ When space is tight, the double line goes first, then the wide letters of the na
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
 
+#### Channel options
+
+**Not built.** On a skill channel's page, Options shows the same fields as Connect.
+
+```text
+Options ───────────────────────────────────────────────────
+
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+```
+
+Enter replaces a hidden value. A required field needs a value. An optional field can be cleared to use its default or `none`. Legion checks the values before saving.
+
 ### Connecting a channel
 
-**Built.** With no installed Post channel program the page starts at the name and capabilities for an own program. A skill channel needs a system safe.
+**Built.** With no installed Post channel program the page starts at the name and capabilities for an own program. A channel with hidden values needs a system safe.
 
 First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
 
@@ -664,58 +686,77 @@ Connect a channel ────────────────────�
   Back
 ```
 
-Then the name, the same for every kind:
+The name is the same field for every kind. The skill supplies the other fields in order. Enter edits a field. Its help stands below it. Empty required fields say `required`. Empty optional fields show their default or `none`.
 
 ```text
-Connect a channel / Telegram ─────────────────────────────────────────
+Connect a channel / Telegram ──────────────────────────────
 
-❯ Name            My test bot
+❯ Name            River
+                  How this channel is shown in Legion
 
-Actions ──────────────────────────────────────────────────────────────
-  Continue
-──────────────────────────────────────────────────────────────────────
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+
+Actions ───────────────────────────────────────────────────
+
+  Connect
+───────────────────────────────────────────────────────────
   Back
 ```
 
-A skill brings [its own steps for pairing](post.md#pairing). For Telegram these are the token, which stays hidden, and the code:
+After Connect, the code appears below the same fields.
 
 ```text
-Connect a channel / Telegram ─────────────────────────────────────────
+Connect a channel / Telegram ──────────────────────────────
 
-My test bot @my_test_bot
+  Name            River
+                  How this channel is shown in Legion
 
-Capabilities ─────────────────────────────────────────────────────────
-  To Legion       ✓ text      ✓ files     ✓ menu
-  From Legion     ✓ text      ✓ files     ✓ emojis
-  Modes           ✓ simple    ✓ topics
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
 
-Your code ────────────────────────────────────────────────────────────
+River @river_example
+
+Your code ─────────────────────────────────────────────────
+
 482 913
 
-Send this code to the bot in a private chat. Legion does not read
-other messages to the bot until you finish.
+Send this code to the bot in a private chat. Legion does not
+read other messages to the bot until you finish.
 It works once, for 10 minutes.
 
 Waiting for the code…
-──────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────
   Back
 ```
 
 ```text
-Connect a channel / Telegram ─────────────────────────────────────────
+Connect a channel / Telegram ──────────────────────────────
 
-  Account         @my_test_bot
-  Code sent by    Alex @alex_example (7)
+  Name            River
+                  How this channel is shown in Legion
+
+  Bot token       ••••••••••••
+                  Make a bot with @BotFather in Telegram
+                  and paste its token here
+
+  Account         @river_example
+  Code sent by    Quill (7)
   Place           9
 
-Is this you? ─────────────────────────────────────────────────────────
-❯ Yes, connect      Only this person can write to Legion here
-  No                Nothing is connected. You get a new code
-──────────────────────────────────────────────────────────────────────
+Is this you? ──────────────────────────────────────────────
+
+❯ Yes, connect     Only this person can write to Legion here
+  No               Nothing is connected. You get a new code
+───────────────────────────────────────────────────────────
   Back
 ```
 
-For an own program the owner ticks what it can do, and then makes the key:
+A missing required field gets the pointer and a message naming it. If pairing fails, the fields keep their values and the page shows the reason.
+
+For an own program the owner ticks what it can do, and selects Connect. The key opens on its own page:
 
 ```text
 Connect a channel / Own program ──────────────────────────────────────
@@ -723,6 +764,7 @@ Connect a channel / Own program ────────────────
   Name            Fern
 
 Capabilities ─────────────────────────────────────────────────────────
+
   To Legion       ✓ text
 ❯                 ✓ files
                   – menu
@@ -733,7 +775,8 @@ Capabilities ──────────────────────�
                   – topics
 
 Actions ──────────────────────────────────────────────────────────────
-  Make the key
+
+  Connect
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
@@ -764,6 +807,7 @@ Connect a channel / My test bot ────────────────
   ✓ Connected
 
 What is it for? ──────────────────────────────────────────────────────
+
 ❯ ⇄  Talk with a Guardian   You write, a Guardian answers
   →  Follow the work        Guardians tell you what happens
   ←  Leave messages         You write, the letters wait
@@ -817,6 +861,7 @@ Letter ────────────────────────�
   missing, also after a restart.
 
 Actions ───────────────────────────────────────────────────────────────
+
 ❯ Give it to a Guardian
   Delete this letter
 ───────────────────────────────────────────────────────────────────────
@@ -841,6 +886,7 @@ Finished ───────────────────────�
                               River: nothing to do
 
 Actions ───────────────────────────────────────────────────────────────
+
   Delete all finished letters    3 letters, 48 MB
 ───────────────────────────────────────────────────────────────────────
   Back

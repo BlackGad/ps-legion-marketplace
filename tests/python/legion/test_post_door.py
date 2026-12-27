@@ -197,7 +197,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         post.index.take(upload.letter_id, removed.guardian, removed.session_id, removed.conversation_id, 1)
         sessions.delete(removed.session_id)
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
-        program = post.keys.create("Quill", "simple", caps, set())
+        program = post.keys.create("Quill", "simple", caps)
         own_program = {"Authorization": f"Bearer {program.value}"}
         view_key = browser_view_key(browser, owner)
         view = {"Authorization": f"Bearer {view_key}"}

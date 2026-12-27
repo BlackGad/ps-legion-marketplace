@@ -34,6 +34,7 @@ from post_fixtures import (
     dropped_messages,
     open_test_post,
     replace_test_pairing,
+    channel_setup,
     set_test_channel,
     set_test_topic,
     skill_source,
@@ -616,8 +617,7 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         post.channels.remove_channel("example", frozenset(topic.id for topic in post.topics.saved_topics("example")))
         assert post.queue.ready("example") == []
         assert submit(post, _RIVER, "nobody").status == "nobody"
-        with pytest.raises(PostError, match="Choose a new channel ID"):
-            post.channels.connect(paired, replace_key=False)
+        assert post.channels.connect(channel_setup(paired)).id == "example-2"
 
 
 def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path) -> None:

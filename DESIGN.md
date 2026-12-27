@@ -237,7 +237,7 @@ The owner tool installs the `mcp` and `host` extras from the lockfile. Workers a
 
 Install and update read `post-format.txt` from candidate sources for the plan. After the service stops, they check the store again against the plugin copy selected for the command. A stop at this stage leaves the old command installed and restarts its service. The file's first line sets SQLite's Post format number. The schema test checks the fingerprint on the second line. A source without a format declaration is treated as compatible.
 
-Post makes a channel ID from the owner's name when it saves a program or starts pairing. The write transaction checks saved, removed and reserved channel IDs so simultaneous connections can use the same name. [Channel names and IDs](docs/design/post.md#id-and-name-of-a-channel)
+Post makes a channel ID from the owner's name in the transaction that saves the channel. It checks saved and removed channel IDs, so simultaneous connections can use the same name. A skill channel takes its options from a generated schema. Post saves public options with the channel and hidden values in the system safe. [Channel names and IDs](docs/design/post.md#id-and-name-of-a-channel)
 
 Post starts each channel from a skill as a separate Python program. A channel that declares packages gets a private environment under `<home>/.legion/packages/`. Post asks before making it during a new pairing and makes it automatically for a connected channel. Startup moves unused environments and ones missing Python out of the way before deleting them. The host shares letter, entry and result payloads with the HTTP door, and hands the program files by path. [Channel program contract](docs/design/skill-programs.md)
 

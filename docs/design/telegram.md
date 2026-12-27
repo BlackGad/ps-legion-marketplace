@@ -6,13 +6,15 @@
 
 The manifest offers “Telegram” with the description “A bot of yours. You talk to Legion from your phone”. It declares all [capabilities](post.md#capabilities).
 
-- [Pairing](post.md#pairing) asks for one hidden secret named `bot_token` with “Make a bot with @BotFather in Telegram and paste its token here.” It calls `getMe` and shows the bot's name and address.
-- Only a person in a private chat can send the matching code. Telegram confirms the code and all earlier updates when the program asks for the next one. The bot asks the person to continue in Legion and send earlier messages again. Legion asks for confirmation. Changing the key uses the same steps.
+- The Connect page shows one required field from the schema, Bot token. It stays hidden. [Pairing](post.md#pairing) calls `getMe` and shows the bot’s name and address.
+- Only a person in a private chat can send the matching code. Telegram confirms the code and all earlier updates when the program asks for the next one. The bot says “The code is right. Continue in Legion.” Send any messages from before the code again after connecting. Legion asks for confirmation.
 - Telegram permits one long poll per bot. Stop any other reader first. Telegram keeps updates for a limited time while the service is off.
 - The program opens with an immediate request for messages and edits at the saved offset. It reports a connection after that request succeeds. It saves the next offset in the channel's private `state.json` as Post acknowledges each update. A permanent refusal or a drop counts as read. A temporary failure before acknowledgment leaves the update for another try.
 - Post checks the writer and chat. Strangers get no answer. Forwarded messages and messages sent through another bot count as information. Replies name the original message unless it opened a topic.
 - Service notes pass quietly. An edit gets “Send it as a new message.” Unsupported content and files known to exceed 20 MB get a refusal. The bot tries a Post answer once, as a reply in the same topic. A failed reply still counts as read.
 - The program brings text, the largest photo, documents, audio, video and voice. A caption supplies the text. Each album item arrives separately. The program saves files from the paired writer and chat before bringing the letter, using stable file IDs. It removes each staged file after the reply. A repeat may require another download.
+
+**Not built.** The Bot token field in Options will accept a replacement for the same bot without a new code. To use another bot, connect a new channel.
 
 ## Sending
 

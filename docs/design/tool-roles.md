@@ -259,7 +259,7 @@ def start(request: dict, options: MemberOptions) -> dict:
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
 - The [member mode](safety.md) has the same name, values and Full access default for every tool. The owner sets it for all tools or, with Custom, for each one on the Options page.
-- The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
+- The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ. [Channel options](post.md#add-a-channel-skill) use the same generator.
 - A schema option is offered on every system.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 

@@ -542,9 +542,9 @@ The switch counts in Legion at once, and the channel gets `mode_update`.
 
 ### ID and name of a channel
 
-- **The name** is what the owner enters and the pages show. Legion trims surrounding blanks and asks again if the name is empty. The owner can change it on the channel page at any time. It exists only in Legion, and the channel does not learn it.
-- **The ID** is made by Legion when it saves an own program or starts pairing a skill channel. It uses small letters, digits and `-`. Each run of other characters becomes one dash. Legion drops dashes at the ends and uses the kind's ID if the result is empty.
-- An ID that is taken, even by a removed channel or a pairing in progress, gets a suffix such as `-2` or `-3`. The ID fits in 128 characters with its suffix. The console and commands use it. It is shown below the name on the channel page and stays the same after a rename.
+- **The name** is what the owner enters and the pages show. Legion keeps the name as entered and asks again if it contains only blanks. The owner can change it on the channel page at any time. It exists only in Legion, and the channel does not learn it.
+- **The ID** is made by Legion in the transaction that saves the channel. It uses small letters, digits and `-`. Each run of other characters becomes one dash. Legion drops dashes at the ends and uses the kind's ID if the result is empty.
+- An ID that is taken, even by a removed channel, gets a suffix such as `-2` or `-3`. Two pairings can use the same name. The ID fits in 128 characters with its suffix. The console and commands use it. It is shown below the name on the channel page and stays the same after a rename.
 
 ### Legion decides, the channel follows
 
@@ -562,7 +562,8 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 | --- | --- | --- |
 | Name, description and [capabilities](#capabilities) | Manifest `channel.json` | Show them and hold to them |
 | Python packages | Optional `dependencies` in `channel.json` | Ask when needed during pairing and use a private Python environment |
-| [Pairing](#pairing) | Program | Draw each step, keep the secret, ask for the last yes |
+| Options | Schema named by `options` in `channel.json` | Draw the fields in schema order and check the values |
+| [Pairing](#pairing) | Program | Draw the code and ask for the last yes |
 | Reading messages, with writer, place, time and files | Program | Check rights, save and deliver |
 | How to write for this channel: formatting, types of files, limits | Text for the Guardian | Nothing. The Guardian reads it |
 | Sending a letter | Program | Queue it, repeat it and record the result |
@@ -570,9 +571,10 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 ```json
 {
-  "id": "beacon",
+  "id": "lantern",
   "program": "channel",
-  "name": "Beacon",
+  "name": "Lantern",
+  "options": "options.schema.json",
   "description": "Talk to Legion from another device",
   "capabilities": {
     "toLegion": ["text", "files", "menu"],
@@ -582,18 +584,19 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 }
 ```
 
-Legion starts the skill's [program](skill-programs.md) with the Python of its package environment, or with Legion's Python when the manifest lists no packages. The program speaks the contract of an own program through a pipe. Post decides who may write and give orders. The program receives its own channel state and the named secrets it asked for.
+Legion starts the skill's [program](skill-programs.md) with the Python of its package environment, or with Legion's Python when the manifest lists no packages. The program speaks the contract of an own program through a pipe. Post decides who may write and give orders. At open the program receives its own channel state, `options` and `secrets`.
 
 ### Pairing
 
-If a new channel needs a package environment, Legion shows a scrollable package list before the first provider step. Yes installs the packages and what they need. No ends pairing. The skill decides the provider steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. During pairing the program can ask Legion to draw four kinds of steps:
+**Built.** The Connect page shows the Legion name and the skill's fields. Connect checks the required values. If a new channel needs a package environment, Legion shows a scrollable package list before it starts the program. Yes installs the packages and what they need. No ends pairing.
+
+The `pair` call carries all values together. Fields marked `writeOnly` go in `secrets`, and the other fields go in `options`. The code and final confirmation appear below the fields.
 
 | Call | What the owner sees |
 | --- | --- |
-| Ask | A field with a label and a help text. A field with a secret name stays hidden. Post saves the answers together in [the system's safe](#keys) |
-| Show | Plain text, including a link |
-| Code | Six digits, shown as `482 913`. The code works once for ten minutes from the time it appears. Spaces do not matter |
-| Wait | "Waiting for the code…", until the program is done or the owner goes back |
+| `show` | Plain text, including a link |
+| `code` | Six digits, shown as `482 913`. The code works once for ten minutes from the time it appears. Spaces do not matter |
+| `wait` | "Waiting for the code…", until the program is done or the owner goes back |
 
 At the end the program names the account and its address, and the person and place on the other side. With both modes, Legion sends the initial mode after confirmation. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** The program returns the code for Legion to check. If a step fails, the owner sees the reason and can try again.
 
@@ -606,30 +609,27 @@ sequenceDiagram
     participant K as Skill program
     participant V as Provider
     participant P as Post
-    O->>L: connect a channel: kind, name
-    L->>P: reserve an ID from the name
-    L->>K: pair
-    K->>L: ask for the token
-    L->>O: field, hidden
-    O->>L: token
-    L->>K: token
+    O->>L: choose the kind
+    L->>O: name and fields from the schema
+    O->>L: fill the fields and connect
+    L->>K: pair with options and secrets
     K->>V: whose token is this?
     V-->>K: name and address
     K->>L: show the account, then a code
     L->>P: make a one-time code
     L->>K: six digits to wait for
-    L->>O: account, capabilities, code
+    L->>O: account and code below the fields
     O->>V: code, from the phone
     V-->>K: code, with the writer and the place
     K-->>L: account, person, place
     L->>O: Is this you?
     O->>L: yes
     L->>P: save all named secrets under a new reference in the safe
-    P->>P: commit the reference, person and place
+    P->>P: make the ID and commit the reference, options, person and place
     L->>O: What is it for?
 ```
 
-Messages from anyone else are counted and dropped without an answer. [A new key](#changing-a-key) uses the same steps.
+Messages from anyone else are counted and dropped without an answer. See [Changing a key](#changing-a-key) for a replacement.
 
 ### An own program
 
@@ -859,7 +859,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Built** for own programs. For a skill, `SystemSafe` keeps the channel’s named secrets together through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
+**Built.** For a skill, `SystemSafe` keeps the channel’s named secrets together through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
 
 Every call from a program carries its key:
 
@@ -879,13 +879,15 @@ The key alone says which channel is calling. A name inside a message proves noth
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
 | `ps-` key of a program | No, it only checks it | A fingerprint in a dedicated column of the channel row. The key cannot be read back |
-| Named provider secrets, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
+| Named `writeOnly` values, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
 
-Legion keeps provider secrets out of settings, state, logs and errors. It replaces each secret in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its program. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
+Post stores the other options with the channel. Legion keeps provider secrets out of settings, state, logs and errors. It replaces each secret in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its program. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
 
 ### Changing a key
 
-**Built.** A skill channel repeats pairing with a new key. The account ID must match.
+**Built.** An own program gets a new key through its channel page. Until the Options editor is available, a skill channel accepts new values through Change the key and asks for a new pairing code. The account ID must match.
+
+**Not built.** In Options, enter a replacement for a hidden value and save. Legion checks the values with the provider while the old values stay saved. For the same account Legion saves the values without a new code. For another account it refuses the change and tells the owner to connect a new channel.
 
 A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
@@ -943,7 +945,7 @@ These calls use the same service key as Inbox and reject a Guardian call ID. The
 | Call | Meaning |
 | --- | --- |
 | `GET /post/owner/channels/kinds` | List installed skill manifests without loading their code |
-| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind` and `name`. To change a key, send the existing channel's ID as `replace` in place of `name`. The answer gives the channel's `id`. Send the returned `session` with `poll`, `answer` (with `answer` in the body), `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. A `connected` page carries a warning in `text` if the old key could not be removed |
+| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `name` and a `values` object keyed by field name. To change a key, send the existing channel ID as `replace`. Send the returned `session` with `poll`, `install`, `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. The `connected` answer gives the channel ID and warns in `text` if the old key could not be removed |
 | `GET /post/owner/channels` | List channels and their state |
 | `POST /post/owner/channels` | Add an own program with `name`, `mode` and `capabilities`. The answer gives the generated `id` |
 | `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
@@ -987,10 +989,25 @@ Keep the names and ways of single tools out of Post's routing and storage.
 
 1. In `plugins/legion/skills/legion-<kind>/`, write `SKILL.md` for the Guardian. Explain formatting, file types, sizes and limits. Copy the [manifest example](#a-channel-from-a-skill) into `channel.json`. Match the ID to the skill folder suffix and put `__main__.py` in the folder named by `program`.
 2. Read and write the [pipe contract](skill-programs.md#the-contract-through-the-pipe) in UTF-8. Add any [pinned packages](skill-programs.md#the-manifest) to the manifest. A program with packages uses its own environment. Keep provider diagnostics and keys out of files and output. Stop provider calls and exit when stdin closes.
-3. On `pair`, use `ask` once per named secret. Use `show` for the account and `code` and `wait` for the owner to prove who they are. Consider only new messages of six digits after removing spaces. Confirm the matching message at the provider. If that drops earlier messages, tell the writer to send them again. Return the account, address, writer ID, person, place ID and received code. Legion checks the code and asks “Is this you?” The safe stores all named secrets together. Windows Credential Manager allows 1,280 UTF-16 code units for the whole JSON entry.
-4. On `open`, restore the cursor, mode and topic IDs from the private folder. Clear its `downloads` folder. Bring letters with stable IDs, provider times and Legion topic IDs. Omit `sender` for the owner's words. Bring a stranger's IDs to Post for counting and skip their downloads. Tell only the paired person about a local refusal. On a Post answer, attempt the reply once and advance the cursor. Keep the cursor on a temporary error.
-5. Handle `entry` while polling the provider. Post can send one entry per topic at a time. Read files by path in blocks. Return a [result](#results-and-message-ids) with all known message IDs. Save a new provider topic ID before answering `topic_add` and reuse it on a repeat. Return `retry` for a command that arrives before its mode is on. Report a lost connection with `problem`.
-6. Exercise the program with in-memory input and a fake provider. Use [Lantern](../../tests/python/legion/test_skill_channels.py) as the example of a service test and run the repository checks. Test EOF and process errors through the pipe.
+3. Put `ChannelOptions` in `options.py` beside `__main__.py`. Name the generated schema in `channel.json`. See the example below.
+4. On `pair`, read `options` and `secrets` from the call. Use `show` for the account and `code` and `wait` for the owner to prove who they are. Consider only new messages of six digits after removing spaces. Confirm the matching message at the provider. If that drops earlier messages, document that the writer can send them again. Return the account, address, writer ID, person, place ID and received code. Legion checks the code and asks “Is this you?” The safe stores all named secrets together. Windows Credential Manager allows 1,280 UTF-16 code units for the whole JSON entry.
+5. On `open`, read `options` and `secrets` again. Restore the cursor, mode and topic IDs from the private folder. Clear its `downloads` folder. Bring letters with stable IDs, provider times and Legion topic IDs. Omit `sender` for the owner's words. Bring a stranger's IDs to Post for counting and skip their downloads. Tell only the paired person about a local refusal. On a Post answer, attempt the reply once and advance the cursor. Keep the cursor on a temporary error.
+6. Handle `entry` while polling the provider. Post can send one entry per topic at a time. Read files by path in blocks. Return a [result](#results-and-message-ids) with all known message IDs. Save a new provider topic ID before answering `topic_add` and reuse it on a repeat. Return `retry` for a command that arrives before its mode is on. Report a lost connection with `problem`.
+7. Exercise the program with in-memory input and a fake provider. Use [Lantern](../../tests/python/legion/test_skill_channels.py) as the example of a service test and run the repository checks. Test EOF and process errors through the pipe.
+
+```python
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class ChannelOptions(BaseModel):
+    tenant: str = Field(title="Tenant", description="The name of your workspace", pattern=r"^[a-z]+$")
+    region: Literal["river", "quill"] = Field("river", title="Region", description="Where your workspace lives")
+    key: str = Field(title="Key", description="Paste the key for your workspace", json_schema_extra={"writeOnly": True})
+```
+
+Run `tools/generate.py` in the repository's Python environment. It generates the schema and `--check` checks it. Every field is a string. The schema uses titles, descriptions, required fields, `writeOnly`, choices, defaults and patterns. A field with a default can be left empty. The generator shares its schema code with [tool role options](tool-roles.md#options).
 
 
 To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.

@@ -151,7 +151,7 @@ def test_program_name_makes_an_id_and_removed_ids_stay_taken(door: tuple[TestCli
     assert owner.post(_OWNER, json={**settings, "id": "manual"}).status_code == 400
     assert owner.post(_OWNER, json={**settings, "name": "  "}).status_code == 400
     assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == identifier
-    assert store.channels.configuration(identifier).name == name.strip()
+    assert store.channels.configuration(identifier).name == name
     assert owner.request("DELETE", f"{_OWNER}/{identifier}", json={"ends": []}).status_code == 204
     assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == second
     assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == second.removesuffix("-2") + "-3"
@@ -186,7 +186,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
     now = 1000.1234567890123
     config = Channel(id="bridge", name="Bridge", own_program=True, mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"})))
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: now) as store:
-        first = store.keys.create(config.name, config.mode, config.capabilities, set())
+        first = store.keys.create(config.name, config.mode, config.capabilities)
         index = tmp_path / ".legion/service/post/index.sqlite3"
         saved = index.read_bytes()
         if first.value.encode() in saved:

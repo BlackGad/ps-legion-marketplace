@@ -117,7 +117,7 @@ class TopicPage:
         def row(key: str, label: str, value: Cell, run: Callable[[], PageStep]) -> Action[PageStep]:
             return Action(key, field(label), run, [value], enter="Change")
 
-        purpose = Cell(f"{ARROWS[topic.purpose]}  {PURPOSES[topic.purpose]}") if topic.purpose else Cell("not used yet", role="muted")
+        purpose = Cell(f"{ARROWS[topic.purpose]}{PURPOSES[topic.purpose]}") if topic.purpose else Cell("not used yet", role="muted")
         rows = [row("purpose", "Purpose", purpose, partial(self.choose_purpose, channel.id, topic.id))]
         guardians = Cell(guardian_text(topic, names), role="guardian" if topic.guardians else "muted")
         repository = Cell(

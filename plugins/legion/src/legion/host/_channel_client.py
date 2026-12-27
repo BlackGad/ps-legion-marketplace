@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from pydantic import TypeAdapter
@@ -37,8 +38,8 @@ class ChannelClient:
         with self.client.request("GET", f"{CHANNELS}/kinds") as response:
             return TypeAdapter(list[Kind]).validate_json(response.read())
 
-    def pair(self, **data: str | float | None) -> PairPage:
-        with self.client.request("POST", f"{CHANNELS}/pairing", json=data) as response:
+    def pair(self, **data: str | dict[str, str] | None) -> PairPage:
+        with self.client.request("POST", f"{CHANNELS}/pairing", content=json.dumps(data).encode()) as response:
             return PairPage.model_validate_json(response.read())
 
     def channels(self) -> list[ChannelOverview]:

@@ -179,11 +179,11 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
     keys: list[str] = []
 
     def connect(screen: Screen) -> None:
-        screen.step(ENTER, "Make the key")
+        screen.step(ENTER, "How this channel is shown in Legion")
         assert "Name" in screen.output.getvalue()
         assert not re.search(r"\bID\b", screen.output.getvalue())
         screen.step(ENTER + "  " + ENTER, "Enter a name")
-        screen.press("Fern_🪴" + ENTER + DOWN * 9 + ENTER)
+        screen.press("\x15Fern_🪴" + ENTER + DOWN * 9 + ENTER)
         keys.append(screen.key())
         assert found(channels).state == "waiting"
         connected = client.get("/channel", headers=program(keys[0])).status_code
@@ -240,6 +240,7 @@ def test_follow_takes_repositories_guardians_and_what_to_send(monkeypatch: pytes
         screen.step("only releases" + ESC, "Save the changes?")
         screen.step(ENTER, "only releases")
         screen.step(ESC, "→  shop · Stone  only releases")
+        screen.see("⇄  talk with a Guardian · →  follow the work · ←  leave messages")
         screen.press(ESC)
 
     drive(monkeypatch, tmp_path, follow)

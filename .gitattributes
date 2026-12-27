@@ -1,5 +1,6 @@
 /plugins/legion/tools.json text eol=lf
 /plugins/legion/skills/*/*.options.json text eol=lf
+/plugins/legion/skills/*/*/options.schema.json text eol=lf
 /plugins/legion/**/hooks/*.json text eol=lf
 /plugins/legion/**/hooks/claude-wake.py text eol=lf
 /plugins/legion/**/extensions/legion-letters/extension.mjs text eol=lf

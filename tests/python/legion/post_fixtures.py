@@ -21,6 +21,7 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.channels import (
     Binding,
     Channel,
+    ChannelSetup,
     Pick,
     Safe,
     SkillLibrary,
@@ -106,9 +107,13 @@ def skill_source(post: PostServices, channel: str) -> SkillSource:
     return SkillSource(channel, binding.revision)
 
 
-def replace_test_pairing(post: PostServices, channel: Channel) -> None:
+def channel_setup(channel: Channel) -> ChannelSetup:
     assert channel.binding is not None
-    post.channels.connect(channel, replace_key=True)
+    return ChannelSetup(channel.name, channel.binding, channel.capabilities, channel.mode, channel.writer or "owner", channel.place or "paired", channel.options)
+
+
+def replace_test_pairing(post: PostServices, channel: Channel) -> None:
+    post.channels.connect(channel_setup(channel), replace=channel.id)
 
 
 def set_test_topic(post: PostServices, channel: str, topic: Topic) -> None:

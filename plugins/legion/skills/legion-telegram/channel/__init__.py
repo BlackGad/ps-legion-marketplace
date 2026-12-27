@@ -6,7 +6,12 @@ from pathlib import Path
 
 import httpx
 
-from .client import ChannelError, Client, KeyRefusedError, Wait
+from .client import (
+    ChannelError,
+    Client,
+    KeyRefusedError,
+    Wait,
+)
 from .pairing import pair
 from .reader import Reader
 from .sender import Sender
@@ -79,8 +84,7 @@ class TelegramProgram:
         updates = None
         try:
             if name == "pair":
-                key = await self.call("ask", {"label": "Bot token", "help_text": "Make a bot with @BotFather in Telegram and paste its token here.", "secret_name": BOT_FIELD})
-                assert isinstance(key, str)
+                key = data["secrets"][BOT_FIELD]
                 self.client = Client(key, self.transport, self.wait)
                 reply["result"] = await pair(self.client, self.call)
             elif name == "open":

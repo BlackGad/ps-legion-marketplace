@@ -4,6 +4,8 @@ from collections.abc import Callable
 from uuid import uuid4
 
 from legion.services.post._channel_change import ChannelChange
+from legion.services.post._channel_save import ChannelSave
+from legion.services.post._channel_setup import ChannelSetup
 from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders, read_channel
@@ -18,14 +20,14 @@ from legion.services.post._topic_data import (
 from legion.services.post._topics import Topics
 
 
-def new_channel_id(db: sqlite3.Connection, name: str, kind: str, reserved: set[str]) -> str:
-    # The write transaction covers choosing the ID and saving or reserving it.
+def new_channel_id(db: sqlite3.Connection, name: str, kind: str) -> str:
+    # The write transaction covers choosing the ID and saving it.
     base = re.sub(r"[^a-zA-Z0-9-]+", "-", name).lower().strip("-") or kind
     suffix = ""
     number = 1
     while True:
         candidate = base[: CHANNEL_ID_LIMIT - len(suffix)].rstrip("-") + suffix
-        if candidate not in reserved and not db.execute("SELECT 1 FROM channels WHERE id = ?", [candidate]).fetchone():
+        if not db.execute("SELECT 1 FROM channels WHERE id = ?", [candidate]).fetchone():
             return candidate
         number += 1
         suffix = f"-{number}"
@@ -49,17 +51,6 @@ class Channels:
             raise PostError("Choose a channel", code="missing")
         return config
 
-    @staticmethod
-    def _unused(db: sqlite3.Connection, channel: str) -> None:
-        if db.execute("SELECT 1 FROM channels WHERE id = ?", [channel]).fetchone():
-            raise PostError("Choose a new channel ID", code="conflict")
-
-    def reserve_id(self, name: str, kind: str, reserved: set[str]) -> str:
-        with self.index.transaction() as db:
-            channel = new_channel_id(db, name, kind, reserved)
-            reserved.add(channel)
-        return channel
-
     def replacement_name(self, channel: str, kind: str) -> str:
         with self.index.connection() as db:
             previous = read_channel(db, channel)
@@ -67,23 +58,22 @@ class Channels:
                 raise PostError("Choose a channel of this kind")
             return previous.name
 
-    def connect(self, channel: Channel, *, replace_key: bool) -> Binding | None:
-        binding = channel.binding
-        assert binding is not None
+    def connect(self, setup: ChannelSetup, *, replace: str | None = None) -> ChannelSave:
+        binding = setup.binding
         with self.index.transaction() as db:
-            previous = read_channel(db, channel.id)
-            if replace_key:
+            previous = read_channel(db, replace) if replace else None
+            if replace:
                 if previous is None or previous.binding is None or previous.binding.kind != binding.kind or previous.binding.account != binding.account:
-                    raise PostError("Choose a key for the same account")
-                channel = previous.model_copy(update={"binding": binding, "writer": channel.writer, "place": channel.place})
+                    raise PostError("Choose a key for the same account. Connect a new channel for another account.")
+                channel = previous.model_copy(update={"binding": binding, "writer": setup.writer, "place": setup.place, "options": setup.options})
                 drop_orders(db, channel.id)
             else:
-                self._unused(db, channel.id)
-            channel.validate_configuration(check_mode=not replace_key)
+                channel = setup.configuration(new_channel_id(db, setup.name, binding.kind))
+            channel.validate_configuration(check_mode=replace is None)
             self._write_channel(db, previous, channel)
             if previous is None and len(channel.capabilities.modes) == 2:
                 self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), self.clock())
-            return previous.binding if previous else None
+            return ChannelSave(channel.id, previous.binding if previous else None)
 
     def update_capabilities(self, channel: str, capabilities: Capabilities) -> Channel:
         with self.index.transaction() as db:
