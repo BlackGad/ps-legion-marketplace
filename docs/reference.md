@@ -239,7 +239,9 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 ### Read status before making changes
 
-Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status and press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. If login start is unavailable, the service shows **Not available here**. Text prints the command under the affected item and gives first-account guidance in a fresh home.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. Press Enter on a channel connection problem to open its page. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
+
+On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. If login start is unavailable, the service shows **Not available here**. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
@@ -249,9 +251,11 @@ On Start, open **Options** to choose how long finished letters can be read: 1 to
 
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
-Use `legion account list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
+Use `legion account list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. Choose Dashboard in `legion` to see who works on what and why as it changes. The terminal dashboard shows `Loading…` until the opening read finishes. Use arrows to move through All work, projects, Guardians and their widgets. Enter opens an entry or its details. Esc closes details, goes to All work or leaves the page. Use `legion dashboard` to open the live view in your default browser or `legion dashboard --text` to print one reading. For recently closed runs, ask a Guardian to read the takeover brief.
 
-Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
+In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Open Limits to see which accounts share a subscription and why a reading is unknown. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
+
+The dashboard, Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
 For commands with `--json`, read `data` when `ok` is true. A failure exits 1 with the reason in `error.message`. Success can include `warnings`. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
@@ -335,7 +339,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
+| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Dashboard, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
 | `legion --session <short id> [--account <id>]` | Continue a session without opening the start page. Set `--account` to choose the account. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and the most recent session activity. If a Guardian needs a repair, the list shows its ID and the fix. |
@@ -345,7 +349,14 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion mcp context [-p path <folder>]` | Reread the Guardian's base context or read what a folder adds as Markdown in `data`. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading the base and place context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
-| `legion status [--json]` | Show Legion health, accounts, workers and issues with fixes. JSON puts the status report in `data`. |
+| `legion dashboard --text [--by guardian]` | Print work and Inbox counts and a card for each project with work. Use `--by guardian` for Guardian cards. Each card shows open conversations and unclosed runs with their intentions. Ended runs say `failed`, `lost`, `stopped` or `not closed`. A project appears when a Guardian has read its whole context or works on it. "Not known" stands where a damaged record may hide work. Only sessions that could be open count. The service puts back letters taken by deleted sessions when it lists the Inbox. |
+| `legion dashboard --text --project <folder>` | Print one project's Goal and milestone timeline above Now, Inbox, Backlog and the current milestone. The milestone groups done tasks and previews active, waiting and planned tasks. Dropped tasks appear in details and are outside the count. Backlog shows the first three items and a count, or says “Not known” when it cannot be read and no items are known. |
+| `legion dashboard --html > dashboard.html` | Save a view as one HTML page. Add `--by guardian` or `--project <folder>` to choose the view. |
+| `legion dashboard --json` | Print one reading as JSON for scripts and agents. Add `--project <folder>` for project details. |
+| `legion dashboard` | Open the live dashboard in your default browser. All work groups cards by project. Add `--by guardian` for Guardian cards or `--project <folder>` to open a project. Choose any project or Guardian in the list. Use arrows or Tab to move, Enter or a click for details and Esc to go back. A click outside closes the panel. A project without a roadmap still shows its work and Inbox. Read letters in the terminal Inbox. The page warns if a read fails or takes longer than 15 seconds. Run the command again after reloading the page or restarting the service. If the service is stopped, the command shows how to start it. Use `legion dashboard --text` to read the dashboard without the service or a browser. |
+
+Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
+| `legion status [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. JSON puts the status report in `data`. |
 | `legion inbox list [--json]` | List letters that need the owner with their reasons. JSON puts the letters in `data.letters`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
@@ -365,7 +376,7 @@ Select a session and press `A` to continue on another account. Legion reopens it
 
 Before its first change in a repository without `.legion`, the Guardian offers repository setup once per session for that repository. If you decline, it continues without the project's memory. See [Private or Shared storage](../plugins/legion/skills/legion-overseer/references/setup.md#choose-where-notes-live).
 
-1. Run `dismiss` from your shell or a Guardian session. The preview shows the last activity of other sessions that read this place, lists unfinished dispatches and marks lane worktrees with uncommitted work. Collect the dispatches, then copy any reports you want to keep out of `.legion/`. A Private repository warns that deletion includes its Legion history. Review the whole plan before answering `Apply? [y/N]`. Closed input declines. Use `--yes` to approve directly. Dismiss refreshes its file steps after approval. If a new dispatch or lane worktree appeared during the preview, run dismiss again to review it.
+1. Run `dismiss` from your shell or a Guardian session. The preview shows the last activity of other sessions that read this place, lists unfinished dispatches and marks lane worktrees with uncommitted work. Collect the dispatches, then copy the reports and `.files/` folders you want to keep to a location outside `.legion/`. A Private repository warns that deletion includes its Legion history. Review the whole plan before answering `Apply? [y/N]`. Closed input declines. Use `--yes` to approve directly. Dismiss refreshes its file steps after approval. If a new dispatch or lane worktree appeared during the preview, run dismiss again to review it.
 2. Dismiss removes lane worktrees, runs `git worktree prune`, then removes `.legion/temp/`. It reverses recorded edits to the rules and ignore files and deletes `.legion/` last. It removes the packaged orchestration section from the rules files, including the file named in `.legion/configuration/workflow.md`. It reports rules files it puts back as `restored` and lists unrecorded ignore lines it leaves in place. Shared changes stay uncommitted for review. If an open file blocks dismissal, close it and repeat. If a running member blocks lane removal, its lane may already be partly removed.
 3. Open sessions keep their conversations, channels and handoffs. They can reread this place and work in other repositories. Saving a repository note and other calls that require the removed setup report `This folder has no usable .legion setup. In a Git repository, legion repository setup creates it.` Repeating a completed dismiss prints `skip: legion in this repository (already dismissed)`.
 
@@ -407,8 +418,8 @@ A new dispatch that passes preflight waits if another start or worker update hol
 
 ##### Submit or recover a request
 
-1. From a Guardian session for the repository, call MCP `dispatch` with `action: start` and one `request` naming the account, repository, worktree, instruction and report paths, a dispatch ID, and an `intent`. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief.
-2. Read the receipt for the runner PID (when available), evidence paths and repository runs that need a wait or collection. A failed attention check reports its error. A refused dispatch returns the reason. A fresh or resumed dispatch requires a tool that declares `member`, checked before the run is prepared. Repeating an existing ID still recovers its receipt.
+1. From a Guardian session, call MCP `dispatch` with `action: start` and one `request` naming the account, brief and report paths, a dispatch ID, and an `intent`. Supply a project repository when naming a worktree, commit, roadmap task or named container. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief.
+2. Read the receipt for the runner PID (when available), evidence paths and runs that need a wait or collection. For a projectless request the receipt lists the calling Guardian’s runs. A failed attention check reports its error. A refused dispatch returns the reason. A fresh or resumed dispatch requires a tool that declares `member`, checked before the run is prepared. Repeating an existing ID still recovers its receipt.
 3. The runner continues after MCP stdin closes. After cancellation or disconnection, repeat the same ID and inputs to recover the receipt. If the earlier record has no worker, settle any outstanding result with `legion mcp dispatch -p action collect -p id <id>` and use a fresh dispatch ID for a repeat or resume.
 
 Use `task_key` to tie a roadmap dispatch to `<milestone-id>/<n>`. If Legion names a dispatch already holding that task, choose other work or coordinate with its starter. A resume keeps the earlier key. [Dispatch inputs and refusals](../AI.md#dispatch-and-strategy)
@@ -428,8 +439,8 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 ##### Wait, settle and close
 
 1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check for letters between waits.
-2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. Any Guardian session with current context for the run's repository can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
-3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session for the run's repository. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. A Guardian session with current base context and, for a named project, current repository context can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
+3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
 If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
 
@@ -505,6 +516,8 @@ Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 ch
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion. Omit the ID, status and revision from `item` and put parent IDs in `target`.
 
 If Legion reports an interrupted write, commit or restore the listed files in the state Git repository, then run `legion repair`. A clean state checkout rebuilds a missing tag record automatically. If repair is still needed, follow the message. Read the affected items again before retrying a write.
+
+**Descriptions.** Adding a goal, milestone or task requires `item.description`. Picking up a parked request requires `target.description`. Give one nonblank line of 1 to 200 characters about what the work brings. Goal reads show it when present, and `goals_write set` can add or update it. Backlog items use `item.reason`. The `intent` field supplies the owner's words for the Markdown companion.
 
 **Milestone stage.** Read the stage in `data` from `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write set` with the milestone ID, read revision and a `stage` from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
@@ -583,7 +596,7 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 Before the first dispatch to a placement, the overseer explains the account's access, asks for consent and records approval or refusal in notes. Route work only to accounts you trust. Leave Legion unused to opt out.
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
-- **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
+- **Assignment.** The overseer assigns a task. Legion uses the supplied worktree or prepares a checkout from the request. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
 - **Strategy access.** Members use no Legion commands or MCP tools. The turn-end hook and runner are internal entry points, and `mcp` returns its own refusal. The overseer attaches whole JSON dumps of the needed host records to the read-only inbox. Each session saves its own handoff. Strategy writes require a Guardian session and current reads of the base and the place.
 
 ### One run lifecycle
@@ -615,11 +628,11 @@ sequenceDiagram
 
 #### Admission and execution
 
-1. Supply a clean, attached linked worktree for a build. For a fresh review, give the commit and omit the worktree to let Legion prepare a clean, detached checkout. Put its brief and report in the repository's `.legion/temp/`. A frozen review can run only named, targeted, read-only checks allowed by its brief. A report-only brief permits no checks. You can supply a clean, detached worktree if you need to manage it yourself. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
+1. Supply a clean, attached linked worktree for a build in an existing checkout. Give a commit for a review. When you omit the worktree, Legion prepares a clean, detached checkout for a review or starts a build with an empty commit in `<report>.files/`. The dispatch receipt names the folder, and collected build files stay there. Keep the brief, report and other outputs beside the generated build folder. With a project, put the brief and report in `.legion/temp/` of the supplied worktree or the repository. Without a project, use an existing brief and an unused report path in existing directories reached without links. Choose a folder outside other Git repositories or name the repository. A frozen review can run only named, targeted, read-only checks allowed by its brief. A report-only brief permits no checks. You can supply a clean, detached worktree if you need to manage it yourself. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
 3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. The brief asks members to read it to the end and tells reopened members they have a new task and brief. It then gives a member pack with fixed rules and no owner notes, repository text or host paths. Container members read the two required skills directly from the image. Local and SSH members load them by name. Members work from the checkout and supplied inputs and leave private owner state unread. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. A Copilot member also gets its run folder granted with `--add-dir`, so it can read the brief and inbox and write `out/` without a prompt. The runner attempts member start once and monitors the heartbeat.
 
-Legion assigns a new session ID to each fresh local Copilot dispatch. To resume, use the earlier dispatch ID on the same account and worktree. Legion checks the account's session folder before starting the member and reopens that exact session. If the folder is missing, start a fresh dispatch.
+Legion assigns a new session ID to each fresh local Copilot dispatch. To resume, use the earlier dispatch ID on the same account and worktree. For a generated build, omit the worktree again to reuse its folder. Give the resumed run a new ID, brief and report. Legion checks the account's session folder before starting the member and reopens that exact session. If the folder is missing, start a fresh dispatch.
 
 #### Collection and import
 
@@ -686,7 +699,7 @@ A successful build can return checked commits from `legion-result`. Import refus
 
 #### Recover a container result
 
-1. After settlement Legion removes the stopped container. The account mount persists. If interrupted or Docker cannot confirm stop, reservations remain. Bring the recorded engine online and run `legion mcp dispatch -p action collect -p id <id>` from a Guardian session for the run's repository. A completed transfer can reuse the saved spool.
+1. After settlement Legion removes the stopped container. The account mount persists. If interrupted or Docker cannot confirm stop, reservations remain. Bring the recorded engine online and run `legion mcp dispatch -p action collect -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. A completed transfer can reuse the saved spool.
 2. Retry unconfirmed removal with the same engine before updating or uninstalling. Repeating a dispatch ID and inputs returns the original receipt. The owner can approve `legion mcp dispatch -p action collect -p id <id> -p abandon true` for an indeterminate result. A later seal cannot revive it.
 3. For permanent engine and container loss, confirm it from a host terminal with `legion forget-container <id> --engine-gone`. The runner must have exited and the startup or cleanup lock must be free. This clears physical cleanup. Settle any pending result from a spool with confirmed stop, or obtain owner approval to abandon it.
 
@@ -799,7 +812,7 @@ The worker seals output only after its supervisor confirms shutdown. If the supe
 
 ### Collect a remote result
 
-The runner normally collects automatically. For an unsettled run, run `legion mcp dispatch -p action collect -p id <id>` from a Guardian session for the run's repository. Open that repository through Legion if you are in a plain shell.
+The runner normally collects automatically. For an unsettled run, run `legion mcp dispatch -p action collect -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. If the run has a repository, open it through Legion when you are in a plain shell.
 
 On success, read `data.state` and `data.message` in the JSON reply.
 

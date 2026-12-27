@@ -25,6 +25,7 @@ from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp import _paging
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
+from legion.services.post.channels import Capabilities, Channel
 from legion.services.repository import _guard
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session_store import SessionStore
@@ -33,6 +34,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
+from post_fixtures import open_test_post, set_test_channel
 from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
@@ -126,8 +128,8 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
     assert schema["properties"]["action"]["enum"] == ["start", "progress", "collect", "close"]
     request = schema["$defs"]["Request"]
-    assert set(request["required"]) == {"id", "account", "mode", "brief", "report", "repo", "intent"}
-    assert set(request["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
+    assert set(request["required"]) == {"id", "account", "brief", "report", "intent"}
+    assert set(request["properties"]) == {"id", "account", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
     attachments = request["properties"]["attachments"]
     assert attachments["type"] == "array"
     assert attachments["items"]["type"] == "string"
@@ -154,9 +156,16 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert changes["annotations"]["openWorldHint"] is False
     goals_item = next(tool for tool in tools if tool["name"] == "goals_write")["inputSchema"]["properties"]["item"]
     assert goals_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
+    description = goals_item["properties"]["description"]
+    assert description["minLength"] == 1
+    assert description["maxLength"] == 200
+    assert "dashboard" in description["description"]
     assert "required" not in goals_item
-    backlog_item = next(tool for tool in tools if tool["name"] == "backlog_write")["inputSchema"]["properties"]["item"]
+    backlog = next(tool for tool in tools if tool["name"] == "backlog_write")["inputSchema"]["properties"]
+    backlog_item = backlog["item"]
     assert backlog_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
+    assert "description" not in backlog_item["properties"]
+    assert backlog["target"]["properties"]["description"] == description
 
 
 def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_path: Path) -> None:
@@ -211,6 +220,9 @@ def test_all_hosts_register_same_installed_command() -> None:
 
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    with open_test_post(home, session_exists=lambda _: False) as post:
+        set_test_channel(post, Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
     assert reserve(home, "pending", repo=repo)
     head = _guard.guard_path(repo).parent / "legion/head.json"
     head.parent.mkdir(parents=True)
@@ -220,7 +232,8 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)["data"]
-    assert set(expected) == {"legion", "accounts", "workers", "issues"}
+    assert set(expected) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert expected["channels"] == [{"id": "quill", "name": "Quill", "kind": "own-program", "state": "Unknown"}]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:
@@ -664,13 +677,20 @@ def test_open_chat_can_write_strategy_and_repository_notes(tmp_path: Path) -> No
             annotations = tools["goals_write"].annotations
             assert annotations is not None
             assert annotations.readOnlyHint is False
-            goal = {"action": "add", "item": {"title": "A goal", "status": "active"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
+            goal = {
+                "action": "add",
+                "item": {"title": "A goal", "description": "Track the work.", "status": "active"},
+                "target": {"kind": "goal"},
+                "intent": "Start it.",
+                "tags": {},
+                "repo": str(repo),
+            }
             refusal = await session.call_tool("goals_write", goal)
             assert refusal.isError
             assert any(part.type == "text" and "item.status: not accepted" in part.text for part in refusal.content)
             started = await session.call_tool("overseer", {"guardian": "river", "path": str(repo), "max_tokens": 0})
             call_id = attached(started)
-            goal = {**goal, "item": {"title": "A goal"}, "session": call_id}
+            goal = {**goal, "item": {"title": "A goal", "description": "Track the work."}, "session": call_id}
             del goal["repo"]
             unread = await session.call_tool("goals_write", goal)
             assert unread.isError

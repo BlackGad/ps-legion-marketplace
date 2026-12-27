@@ -134,6 +134,7 @@ Legion views ──────────────────────�
   Channels    3 connected · 1 message failed
   Limits
   Status      1 problem
+  Dashboard
   Inbox       2 letters need you
   Options
 ───────────────────────────────────────────────────────────────────────
@@ -192,10 +193,10 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+**Built.** Status is mechanical data about Legion: whether it is healthy on this computer. Runs, goals and the backlog are logical work and do not belong here. The [dashboard](dashboard.md) shows them.
 
 ```text
-Status / 2 problems ───────────────────────────────────────────────────
+Status / 4 problems ───────────────────────────────────────────────────
 
 Legion ────────────────────────────────────────────────────────────────
   Version         0.55.0
@@ -211,23 +212,47 @@ Accounts ───────────────────────�
   ● codex-box       container       Unknown  Ready
   ● claude-remote   build-box       0.54.0   Unknown
 
+Channels ──────────────────────────────────────────────────────────────
+  Channel           Kind            State
+  Quill             own-program     Key expired    Open channel
+  Lantern           lantern         Connected
+
+Containers ────────────────────────────────────────────────────────────
+  Container         State
+  Engine            Not running     Show details
+
 Workers ───────────────────────────────────────────────────────────────
   Worker            System          Legion   State
   build-box         Linux           0.54.0   Older version  Update
   mac-box           macOS           Unknown  Unknown
 ───────────────────────────────────────────────────────────────────────
+  Refresh
+
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Sign in · [Esc] Back
+↑/↓ Move · [Enter] Sign in · [F5] Refresh · [Esc] Back
 ```
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
 - A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
+- Channels appears below Accounts when Post has channels. If the service is stopped, their state is Unknown and only the service adds a problem. When the service is running and Post is ready, a failed channel read adds a Channels problem. A channel that is connecting, retrying its first connection failure, waiting for its first program call or installing packages adds no problem.
+- Containers appears when an account uses a local container. It has one row for the engine. The row says Not running when Docker reports the daemon is stopped and Not available when another problem prevents a working Linux engine from being confirmed.
 - Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
-- Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
+- Up and Down stop at items with a problem, Refresh and Back. A long page scrolls with them.
+- A rule separates the closing choices from the report. Refresh is muted, with a blank line above Back.
+- F5, Enter on Refresh and returning from an issue action read the report again. The last good rows stay visible while reading. The pointer stays on the same choice when it can.
+- While reading, Status shows muted `Loading…` below the title. A failed read keeps the last good rows and shows `Read failed.` in red until a read succeeds. During a retry the same line reads `Read failed. Loading…`.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
+
+### Dashboard
+
+**Built.** The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange letter counts and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
+
+- Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
+- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
+- The number of letters that need the owner is amber.
 
 ### Guardians
 
@@ -880,7 +905,7 @@ Letters ────────────────────────
 
 A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.
 
-So the look is changed in that file. The HTML form of a view uses the same roles with its own styles.
+So the look is changed in that file. The HTML form of a view uses the same roles and the colours for dark. **Not built:** the colours for light.
 
 **Built.** The terminal renderer draws a view from these pieces:
 

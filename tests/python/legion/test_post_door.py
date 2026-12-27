@@ -1,31 +1,40 @@
 import asyncio
 import hashlib
 import json
+import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event
-from time import perf_counter, time
+from threading import Event, Thread, current_thread
+from time import monotonic, perf_counter, time
 from typing import Any
 from unittest.mock import Mock
 
 import httpx
 import pytest
+from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.core._stop_event import registered_launcher
+from legion.host import _letter_door
 from legion.host._health import Health
+from legion.host._host_client import HostClient, read_service
 from legion.host._post_client import PostClient
 from legion.host._post_notices import PostNotices
 from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.host._skill_channels import SkillChannels
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services import limits
+from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
 from legion.services.post.channels import (
     Capabilities,
     Channel,
@@ -34,8 +43,11 @@ from legion.services.post.channels import (
     Topic,
 )
 from legion.services.post.letters import (
+    InboxListing,
+    InboxRequest,
     Mailbox,
     Manifest,
+    OwnerInbox,
     PostCode,
     PostError,
     PostServices,
@@ -44,6 +56,7 @@ from legion.services.post.letters import (
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
+from legion.services.status import status
 from missing_safe import MissingSafe
 from post_fixtures import (
     CALL_HEADER,
@@ -100,8 +113,349 @@ def client(app: FastAPI, state: ServiceState) -> Iterator[TestClient]:
         yield door
 
 
+@pytest.fixture
+def generous_summary_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_letter_door, "_OPTIONAL_SECONDS", 10.0)
+
+
 def proof(launch: GuardianLaunch) -> dict[str, str]:
     return {CALL_HEADER: launch.call_id}
+
+
+def test_dashboard_opening_codes_expire_and_work_only_once(tmp_path: Path, state: ServiceState) -> None:
+    clock = Mock(return_value=10.0)
+    with (
+        open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe(), clock=clock) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        owner = {"Authorization": state.authorization}
+        grant = browser.get("/dashboard/code", headers=owner)
+        assert grant.status_code == 200
+        assert set(grant.json()) == {"code"}
+        assert grant.headers["cache-control"] == "no-store"
+        opening = {"Authorization": "Bearer " + grant.json()["code"]}
+        for path in ("/dashboard", "/dashboard/code", "/dashboard/view", "/status"):
+            assert browser.get(path, headers=opening).status_code == 403
+        for headers in ({}, owner, {"Authorization": "Bearer dc-wrong"}):
+            assert browser.get("/dashboard/key", headers=headers).status_code == 403
+        assert browser.get("/dashboard/key", headers=opening | {"Origin": f"http://{state.address}"}).status_code == 403
+        assert browser.get("/dashboard/key", headers=opening | {"Host": "elsewhere.invalid"}).status_code == 403
+        clock.return_value = 39.9
+        exchange = browser.get("/dashboard/key", headers=opening)
+        assert exchange.status_code == 200
+        assert exchange.headers["cache-control"] == "no-store"
+        assert browser.get("/dashboard/key", headers=opening).status_code == 403
+        clock.return_value = 40
+        expired = browser.get("/dashboard/code", headers=owner).json()["code"]
+        clock.return_value = 70
+        assert browser.get("/dashboard/key", headers={"Authorization": f"Bearer {expired}"}).status_code == 403
+        codes = [browser.get("/dashboard/code", headers=owner).json()["code"] for _ in range(9)]
+        assert browser.get("/dashboard/key", headers={"Authorization": f"Bearer {codes[0]}"}).status_code == 403
+        assert browser.get("/dashboard/key", headers={"Authorization": f"Bearer {codes[1]}"}).status_code == 200
+
+
+def browser_view_key(browser: TestClient, owner: dict[str, str] | None = None) -> str:
+    code = browser.get("/dashboard/code", headers=owner).json()["code"]
+    exchange = browser.get("/dashboard/key", headers={"Authorization": f"Bearer {code}"})
+    assert exchange.status_code == 200
+    return exchange.json()["key"]
+
+
+def test_browser_dashboard_keeps_listed_project_without_roadmap(tmp_path: Path, state: ServiceState) -> None:
+    place = DashboardHome(tmp_path)
+    shop = tmp_path / "shop"
+    shop.mkdir()
+    place.run("form", "river", shop, "Build form")
+    with (
+        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        key = browser_view_key(browser, {"Authorization": state.authorization})
+        response = browser.get("/dashboard/view", params={"project": repo_key(shop)}, headers={"Authorization": f"Bearer {key}"})
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert "project" not in data
+        assert data["projects"][0]["name"] == "shop"
+        assert data["runs"][0]["title"] == "Build form"
+
+
+def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, state: ServiceState) -> None:
+    project = mailbox(tmp_path, "shop")
+    launch = caller(tmp_path, project, open_chat=True)
+    sessions = SessionStore(tmp_path)
+    reads = Reads(sessions, launch)
+    reads.record(str(project), "tag", reads.generation, repository=project)
+    sessions.rename_session(launch.session_id, "<b>Work</b>")
+    with TestClient(app, base_url=f"http://{state.address}") as browser:
+        owner = {"Authorization": state.authorization}
+        post: PostServices = app.state.mail
+        destination = Mailbox(repository=project, guardian="missing")
+        with post.letters.upload(Reader("keeper", "fixture", "fixture"), destination, "fixture-letter", Manifest(text="Fixture private first line")) as upload:
+            pass
+        removed = caller(tmp_path, project, open_chat=True)
+        assert upload.letter_id is not None
+        post.index.take(upload.letter_id, removed.guardian, removed.session_id, removed.conversation_id, 1)
+        sessions.delete(removed.session_id)
+        caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+        program = post.keys.issue("quill", create=Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
+        own_program = {"Authorization": f"Bearer {program.value}"}
+        view_key = browser_view_key(browser, owner)
+        view = {"Authorization": f"Bearer {view_key}"}
+        page = browser.get("/dashboard")
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-store"
+        assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        assert "'nonce-" in page.headers["content-security-policy"]
+        assert view_key not in page.text
+        assert "set-cookie" not in page.headers
+        for headers in ({}, owner, own_program, {"Authorization": "Bearer wrong"}):
+            assert browser.get("/dashboard/view", headers=headers).status_code == 403
+        for headers in ({}, own_program):
+            assert browser.get("/dashboard/code", headers=headers).status_code == 403
+        assert browser.get("/dashboard", headers=own_program).status_code == 403
+        for path in ("/dashboard", "/dashboard/code", "/dashboard/key", "/status", "/dashboard/view/"):
+            assert browser.get(path, headers=view, follow_redirects=False).status_code == 403
+        assert browser.post("/stop", headers=view).status_code == 403
+        assert browser.get("/channel/events", headers=view).status_code == 401
+        assert browser.post("/post/owner/inbox", headers=view).status_code == 403
+        for path, auth in (("/dashboard", {}), ("/dashboard/view", view), ("/dashboard/code", owner)):
+            assert browser.get(path, headers=auth | {"Origin": f"http://{state.address}"}).status_code == 403
+            assert browser.get(path, headers=auth | {"Host": "elsewhere.invalid"}).status_code == 403
+        overview = browser.get("/dashboard/view", headers=view)
+        assert overview.status_code == 200
+        letter = post.index.lookup(upload.letter_id)
+        assert letter is not None
+        assert letter["state"] == "new"
+        assert overview.headers["cache-control"] == "no-store"
+        assert "innerHTML" not in page.text
+        assert "textContent" in page.text
+        assert "--running:" in page.text
+        assert overview.headers["content-type"] == "application/json"
+        assert overview.json()["ok"]
+        data = overview.json()["data"]
+        display = overview.json()["display"]
+        assert display["known"]
+        (chat,) = display["work"].values()
+        assert chat == {"label": "active just now", "color": "done"}
+        assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
+        assert data["letters"][0]["guardian"] == "missing"
+        assert data["letters"][0]["project"] == repo_key(project)
+        assert "Fixture private first line" not in overview.text
+        details = browser.get("/dashboard/view", params={"project": repo_key(project)}, headers=view)
+        assert details.status_code == 200
+        assert details.json()["data"]["project"]["id"] == repo_key(project)
+        assert "letters" not in details.json()["data"]["project"]
+        assert "first_line" not in details.text
+        assert "is deleted" in details.text
+        assert "Fixture private first line" not in details.text
+        assert browser.get("/dashboard/view", params={"project": "unknown"}, headers=view).status_code == 404
+        assert browser.get("/dashboard/view", params={"project": str(project)}, headers=view).status_code == 404
+
+    with (
+        open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe()) as restarted,
+        TestClient(restarted, base_url=f"http://{state.address}") as browser,
+    ):
+        assert browser.get("/dashboard/view", headers=view).status_code == 403
+        assert browser.get("/dashboard", headers=owner).status_code == 200
+        new_key = browser_view_key(browser, owner)
+        assert new_key != view_key
+        response = browser.get("/dashboard/view", headers={"Authorization": f"Bearer {new_key}"})
+        assert response.status_code == 200
+        assert "Post storage is unavailable" in response.text
+
+
+def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    entered, release = Event(), Event()
+    original = OwnerInbox.list
+
+    def slow(inbox: OwnerInbox, query: InboxRequest, *, owner: bool = True) -> InboxListing:
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        return original(inbox, query, owner=owner)
+
+    monkeypatch.setattr(OwnerInbox, "list", slow)
+    view_key = browser_view_key(client)
+    view = {"Authorization": f"Bearer {view_key}"}
+    with ThreadPoolExecutor(max_workers=3) as requests:
+        started = monotonic()
+        reading = requests.submit(client.get, "/dashboard/view", headers=view)
+        try:
+            assert entered.wait(5)
+            status_read = requests.submit(client.get, "/status")
+            assert status_read.result(timeout=2).status_code == 200
+            inbox_read = requests.submit(client.post, "/post/owner/inbox", json={"action": "list"})
+            assert inbox_read.result(timeout=2).status_code == 200
+            other_tab = requests.submit(client.get, "/dashboard/view", headers=view)
+            busy = other_tab.result(timeout=2)
+            assert busy.status_code == 202
+            assert "Dashboard-Read-Ms" not in busy.headers
+        finally:
+            release.set()
+        response = reading.result(timeout=5)
+        assert response.status_code == 200
+        assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
+
+
+def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ["codex-a", "codex-b", "codex-c", "codex-d"]
+    config = settings_path(tmp_path)
+    config.parent.mkdir(parents=True)
+    config.write_text(
+        json.dumps({"schemaVersion": 1, "agents": [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in names]}),
+        encoding="utf-8",
+    )
+    entered, release = Event(), Event()
+    clock = Mock(return_value=10.0)
+    calls = 0
+
+    reset_at = datetime(2030, 1, 1, tzinfo=UTC)
+
+    def probe(*_args: object, **_options: object) -> Measurement:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+        if calls == 4:
+            raise ProbeError("unreadable reply")
+        rows = [LimitRow(window="7d", used="82%", reset_at=reset_at if calls < 3 else None)]
+        rows.append(LimitRow(window="paid", used="11%") if calls < 3 else LimitRow(window="paid", status="paid usage off"))
+        return Measurement(rows, time(), {}, identity=["fixture-shared"] if calls < 3 else None)
+
+    monkeypatch.setattr(limits, "probe", probe)
+    route = "/dashboard/limits"
+    with (
+        open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe(), clock=clock) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        owner = {"Authorization": state.authorization}
+        headers = {"Authorization": f"Bearer {browser_view_key(browser, owner)}"}
+        assert browser.get(route, headers=owner).status_code == 403
+        assert browser.get(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
+
+        def read() -> httpx.Response:
+            return browser.get(route, headers=headers)
+
+        try:
+            assert read().status_code == 202
+            assert entered.wait(5)
+            assert read().status_code == 202
+            assert browser.get("/dashboard/view", headers=headers).status_code == 200
+        finally:
+            release.set()
+        eventually(lambda: read().status_code == 200, "browser limits finish")
+        first = read()
+        assert first.headers["cache-control"] == "no-store"
+        answer = first.json()
+        shared, separate, unknown = answer["subscriptions"]
+        assert shared["name"] == "codex-a"
+        assert shared["mates"] == ["codex-b"]
+        (week,) = shared["windows"]
+        assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
+        assert datetime.fromisoformat(week["reset_at"]) == reset_at
+        assert week["reset"]
+        assert week["reset_note"] is None
+        (without_reset,) = separate["windows"]
+        assert without_reset["reset_at"] is None
+        assert without_reset["reset_note"] == "not started"
+        assert shared["paid"]["percent"] == 89
+        assert shared["paid"]["reset_at"] is None
+        assert shared["paid"]["reset_note"] is None
+        assert separate["paid"] is None
+        assert (unknown["name"], unknown["status"], unknown["reason"]) == ("codex-d", "unknown", "unreadable reply")
+        clock.return_value = 309.0
+        assert read().json() == answer
+        assert calls == 4
+        config.write_text("broken", encoding="utf-8")
+        clock.return_value = 310.0
+        assert read().status_code == 202
+        eventually(lambda: read().status_code == 200, "failed limits refresh finishes")
+        assert read().json() == answer | {"failed": True}
+        assert calls == 4
+
+
+def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = settings_path(tmp_path)
+    config.parent.mkdir(parents=True)
+    agents = [{"id": name, "tool": "codex", "configDir": str(tmp_path / name), "command": sys.executable} for name in ("codex-a", "codex-b")]
+    config.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
+    entered, release = Event(), Event()
+    probes: list[Thread] = []
+
+    def probe(*_args: object, **_options: object) -> Measurement:
+        probes.append(current_thread())
+        entered.set()
+        assert release.wait(5)
+        return Measurement([LimitRow(window="7d", used="20%")], time(), {})
+
+    monkeypatch.setattr(limits, "probe", probe)
+    stop = Event()
+
+    def serve() -> None:
+        with (
+            open_test_app(state, stop.set, Stores(tmp_path), None, safe=MissingSafe()) as app,
+            TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as browser,
+        ):
+            key = browser_view_key(browser)
+            assert browser.get("/dashboard/limits", headers={"Authorization": f"Bearer {key}"}).status_code == 202
+            assert entered.wait(5)
+            assert browser.post("/stop").status_code == 204
+            assert stop.is_set()
+
+    with ThreadPoolExecutor(max_workers=1) as service:
+        stopped = service.submit(serve)
+        try:
+            stopped.result(timeout=2)
+        finally:
+            release.set()
+            if probes:
+                probes[0].join(timeout=5)
+    assert len(probes) == 1
+    assert not probes[0].is_alive()
+
+
+@pytest.mark.parametrize(
+    ("detail", "label", "fault"),
+    [
+        ("", "Connected", False),
+        ("Connecting", "Connecting", False),
+        ("Installing packages…", "Installing packages…", False),
+        ("Waiting for the safe", "Waiting for the safe", True),
+        ("The key was refused. Change the key.", "The key was refused. Change the key.", True),
+        ("Install the channel skill", "Install the channel skill", True),
+        ("Choose a supported mode", "Choose a supported mode", True),
+        ("This channel needs a safe. This computer has no safe that Legion can use.", "This channel needs a safe. This computer has no safe that Legion can use.", True),
+        ("fixture private provider detail", "The channel could not connect. Try again.", True),
+    ],
+)
+def test_service_status_exposes_only_channel_connection_health(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch, detail: str, label: str, fault: bool) -> None:
+    post: PostServices = app.state.mail
+    caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+    binding = TEST_BINDING.model_copy(update={"kind": "lantern", "address": "fixture private address"})
+    set_test_channel(post, Channel(id="lantern", name="Lantern", mode="simple", capabilities=caps, binding=binding))
+    set_test_channel(post, Channel(id="quill", name="Quill", mode="simple", capabilities=caps, own_program=True))
+    monkeypatch.setattr(SkillChannels, "state", lambda _, _id: detail)
+    calls = 0
+
+    def health(_: HostClient) -> Health:
+        nonlocal calls
+        calls += 1
+        response = client.get("/status")
+        assert response.is_success
+        assert "fixture private" not in response.text
+        return Health.model_validate_json(response.content)
+
+    monkeypatch.setattr(HostClient, "health", health)
+    report = status(Stores(tmp_path), read_service)
+    assert calls == 1
+    rows = {row.id: row.model_dump() for row in report.channels}
+    assert rows == {
+        "lantern": {"id": "lantern", "name": "Lantern", "kind": "lantern", "state": label},
+        "quill": {"id": "quill", "name": "Quill", "kind": "own-program", "state": "No key"},
+    }
+    assert [issue.item for issue in report.issues if issue.code == "channel.connection"] == (["lantern", "quill"] if fault else ["quill"])
+    assert report.channels[0].id == ("lantern" if fault else "quill")
 
 
 @pytest.mark.parametrize(
@@ -624,6 +978,7 @@ def test_notices_fan_out_and_replies_prefer_original_session(tmp_path: Path, cli
     assert [item.session_id for item in notices] == [second.session_id]
 
 
+@pytest.mark.usefixtures("generous_summary_deadline")
 def test_context_summary_previews_and_tracks_the_holder(tmp_path: Path, client: TestClient) -> None:
     repo = mailbox(tmp_path, "repo")
     first = caller(tmp_path, repo)
@@ -694,6 +1049,7 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         assert caplog.messages.count("message saved; wake failed.") == 1
 
 
+@pytest.mark.usefixtures("generous_summary_deadline")
 def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClient) -> None:
     source = mailbox(tmp_path, "source", "sender")
     target = mailbox(tmp_path, "target")
@@ -779,6 +1135,7 @@ def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_
     assert client.post(route, json={"action": "delete", "selection": select}, headers=sender).json()["changed"]
 
 
+@pytest.mark.usefixtures("generous_summary_deadline")
 def test_context_bounds_inbox_ids_and_keeps_the_guardians_mail(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
     home = mailbox(tmp_path, "repo")
     launch = caller(tmp_path, home)

@@ -1,7 +1,9 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
+from app_fakes import make_link
 from cli_runner import run
 from strategy_fixtures import (
     CLOSED_GOAL,
@@ -23,6 +25,7 @@ from strategy_fixtures import (
 )
 
 from legion.services import strategy
+from legion.services.strategy._read import StrategyError, goals_show
 
 
 @pytest.fixture
@@ -337,6 +340,15 @@ def test_goals_show_explains_milestone_ids(repo: Path, capsys: pytest.CaptureFix
     assert (code, err.strip()) == (1, f"Error: {DOCS} is a milestone ID. Use a goal ID or title.")
 
 
+def test_a_milestone_behind_a_link_is_not_read(repo: Path) -> None:
+    seed(repo)
+    milestones = next((repo / ".legion/state/goals").glob(f"*/milestones/{DOCS}")).parent
+    shutil.move(milestones, repo.parent / "elsewhere")
+    make_link(milestones, repo.parent / "elsewhere")
+    with pytest.raises(StrategyError, match="not found"):
+        goals_show(repo, DOCS)
+
+
 def test_closed_show_and_ambiguous_title(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     state = seed(repo)
     history(state)
@@ -345,7 +357,7 @@ def test_closed_show_and_ambiguous_title(repo: Path, capsys: pytest.CaptureFixtu
     code, out, _ = command(capsys, "backlog", "show", ITEM_THREE, "--all", "--json")
     shown = json.loads(out)["data"]
     assert shown["items"] == []
-    assert shown["closed"] == [{"id": ITEM_THREE, "kind": "backlog", "title": "Old | idea", "date": "2026-11-04", "outcome": "removed", "why": "not needed"}]
+    assert shown["closed"] == [{"id": ITEM_THREE, "kind": "backlog", "title": "Old | idea", "date": "2026-11-04", "outcome": "removed", "why": "not needed", "parent": ""}]
     code, out, _ = command(capsys, "backlog", "list", "--all", "--json")
     listed = json.loads(out)["data"]
     assert [entry["id"] for entry in listed["items"]] == [ITEM_TWO, ITEM_ONE]

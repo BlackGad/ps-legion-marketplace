@@ -28,7 +28,7 @@ from launch_fakes import (
     start_prepared,
 )
 from launcher_fakes import LIMITS_FAKE_CLI, recording_cli, write_executable
-from legion.reports._limits_view import limits_details_view, limits_view
+from legion.reports._limits_view import browser_limits, limits_details_view, limits_view
 from legion.console import Renderer
 from legion.core._generated import owner_shell_literal
 from legion.core._home import (
@@ -650,6 +650,35 @@ def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: 
     cells = table_cells(capsys.readouterr().out.splitlines())
     assert [cell[-3:] for cell in cells[1][1:4]] == ["70%", "60%", "80%"]
     assert cells[2][1:4] == ["not started"] * 3
+
+
+def test_browser_limits_shows_block_for_an_exhausted_budget_without_a_column() -> None:
+    now = datetime(2026, 12, 20, 0, 49, tzinfo=UTC)
+    reset = now + timedelta(days=5)
+    report = AccountLimits(
+        account="copilot-a",
+        tool="copilot",
+        running=0,
+        state="current",
+        reset_at=reset,
+        rows=[LimitRow(window="chat", used="100%", reset_at=reset), LimitRow(window="included", used="20%")],
+    )
+    (subscription,) = browser_limits([report], now)
+    (month,) = subscription.windows
+    assert (month.label, month.percent) == ("Month", 80)
+    blocked = subscription.blocked
+    assert blocked is not None
+    assert (blocked.reset_at, blocked.out, blocked.role, blocked.until) == (reset, "out", "empty", f" until {reset.astimezone():%a %H:%M} ·")
+
+
+def test_browser_limits_shows_foundry_and_signin_status(bench: Bench) -> None:
+    agent = Agent.model_validate({"id": "foundry-a", "tool": "claude", "configDir": str(bench.home / "foundry-a"), "provider": FOUNDRY})
+    foundry = AccountLimits(account=agent.id, tool=agent.tool, running=0, **check_account(bench.home, agent).model_dump())
+    signin = "account codex-a is signed out of Codex; run legion account signin codex-a"
+    signed_out = AccountLimits(account="codex-a", tool="codex", running=0, state="unknown", reason="sign-in verification failed", rows=[LimitRow(status=signin)])
+    pay_per_use, login = browser_limits([foundry, signed_out], datetime.now(UTC))
+    assert pay_per_use.reason == "pay per use · current deployment headroom unknown"
+    assert login.reason == signin
 
 
 def test_cli_limits_keeps_full_account_ids(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:

@@ -26,7 +26,7 @@ from legion.services.takeover.brief import takeover_brief as read_takeover_brief
 def add_status_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
-            "The overview reads Legion health, accounts, workers and issues with fixes. "
+            "The overview reads Legion health, accounts, channels, the container engine, workers and issues with fixes. "
             "Read the takeover view for context and account limits once per takeover and after context compaction, "
             "after reading all of `context`. The takeover view requires a Guardian launch. "
             "Use full=true for the full run and strategy lists in the takeover view. For a paged report, follow next until empty and join the page text."

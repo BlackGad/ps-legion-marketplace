@@ -18,8 +18,8 @@ flowchart LR
     V --> T["Terminal renderer + style"]
     T --> C["Command text"]
     T --> P["Interactive page"]
-    V -.-> H["HTML renderer · Not built"]
-    U["Data changes · Not built"] -.-> R
+    V --> H["HTML page"]
+    P -->|Refresh Status or timer on Dashboard| R
 ```
 
 | Form | Who reads it | How to get it |
@@ -28,22 +28,32 @@ flowchart LR
 | Text with colour | A person who wants one answer | A command in a terminal, such as `legion limits` |
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
-| HTML | A person in a browser | **Not built.** The dashboard uses the same view |
+| HTML | A person in a browser | `legion dashboard --html` for one file or `legion dashboard` for the [live page](dashboard.md#in-a-browser) |
 
 The first three share one view. An interactive page adds a pointer, keys and actions. A tool label identifies its account when the terminal uses no colour or the tool has no usable colour for it. In a table with a Tool column, that column identifies the account.
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
-**Built** in colour and plain text for status, limits, account, Guardian and session lists, and the goals and backlog reads. JSON uses the reports and rows directly.
+**Built** in colour and plain text for status, limits, account, Guardian and session lists, and the goals and backlog reads. The [dashboard](dashboard.md) has colour, plain text, JSON and HTML. JSON uses the reports and rows directly.
 
 ## How a view becomes output
 
 - A report in `reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
-- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports from Start. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
+- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Start uses the same reports for Status, Limits, Dashboard and Guardians. Dashboard shares its widgets across the live page, printed text and saved HTML. Start reads the Status and Inbox counts in the background. Limits loads in the background. Guardians reads again after each action.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
-- A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
+- A cell can carry parts with their own roles and lines below its first line. A run's intention fits on one line in a widget and ends with an ellipsis when it is too long. Its full text wraps in the details. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen item by its ID and adds details as its background reads finish.
 
-**Not built.** When data changes under an open dashboard, it reads the report again, makes a new view and draws the whole view again. The console and HTML renderers each draw that view from scratch.
+**Built.** The saved HTML page is the drawing of the terminal with its colours. It is 100 columns wide unless `--width` is given, and `--no-color` takes the colours away.
+
+**Built.** The live browser dashboard draws its own layout using the report's data and work labels. Saved HTML uses the terminal drawing.
+
+### When data changes
+
+**Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A successful read replaces the view and actions together. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. After a failed opening read, the first success moves the pointer from Back to the first issue when there is one. Enter uses the action on screen.
+
+The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
+
+**Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine.
 
 ## The pieces
 
@@ -55,6 +65,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | List | Things to look through or pick from | Aligned columns without borders | **Built** |
 | Lines | Text such as guidance or the roadmap | Plain lines that can wrap | **Built** |
 | Table | Numbers to compare | Borders around each block, as in `legion limits`. Rows that belong together, such as accounts of one subscription, share a block and start with `↳` | **Built** |
+| Box | A widget with rows and an optional count | Rounded border with a title and a mark on the right. Timeline rows share a strip when they fit. Descriptions in a widget can wrap to a set number of lines and end with an ellipsis. | **Built** |
 | Facts | A few names with one value each | `Repository   Shared` | **Built** |
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
@@ -136,10 +147,11 @@ Each interactive page that shows something has a command with the same view:
 | Page | Command | |
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
-| Status | `legion status` | **Built**, with Legion, accounts, workers and typed issues in `--json` |
+| Status | `legion status` | **Built**, with Legion, accounts, channels, the container engine, workers and typed issues in `--json` |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | **Built**, with letters needing the owner and their reasons in `--json` |
+| Dashboard | `legion dashboard` | **Built**, with `--json` and [more forms](dashboard.md#forms) |
 
 The session list includes conversations started in open chats. Their account is blank. Select the session in bare `legion` to continue it on a chosen account.
 
@@ -164,12 +176,14 @@ A page that only asks something, such as pairing a channel, has no such command 
 | --- | --- | --- |
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
+| Only a person can finish it | A channel has a connection problem | Opens that channel's page |
+| Only a person can finish it | The container engine is unavailable | Shows the reason or repair for that engine check |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
 - Each issue appears beside its item. Use the session list for conversation activity.
 - Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
 - `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
-- The text form prints the fix below the item as a command.
+- The text form prints the command or repair instructions below the item when available.
 
 ## Interactive pages
 
@@ -177,13 +191,14 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
+| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Dashboard, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| Status | **Built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
+| Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
+| Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Left and Right also move along the Goal timeline. Enter opens an entry or its details. Esc closes details, returns to All work or goes back |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
@@ -193,14 +208,14 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Options | **Built.** The [options of each tool](tool-roles.md#options), grouped by role, and [how long finished letters are kept](post.md#looking-back), each with its present value. The current choice says what it does. [The page](visual-identity.md#options) | Enter changes the value. Esc goes back |
 
 - **Built.** Start shows up to five sessions, pinned ones first. Earlier accounts appear under the session row. Show all opens the full list. A narrow terminal shortens the title.
-- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
+- **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. The page offers no repositories to choose from. Legion keeps a [list of the projects](dashboard.md#the-list-of-projects) that Guardians have read, for the dashboard. It does not search the disk.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 
 ```mermaid
 flowchart LR
     Start --> All[All sessions]
     Start --> New[New session]
-    Start --> Reports["Limits, Status, Inbox"]
+    Start --> Reports["Limits, Status, Dashboard, Inbox"]
     Start --> Options
     Start --> Guardians
     Guardians -->|Enter| Guardian[One Guardian]

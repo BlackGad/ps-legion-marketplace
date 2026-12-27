@@ -22,6 +22,7 @@ from typing import (
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from legion.core._home import owner_path_safe
 from legion.core._strategy_models import (
     BacklogItem,
     BacklogList,
@@ -49,6 +50,13 @@ class StrategySummary(BaseModel):
     tasks: list[str] = []
     waiting: list[str] = []
     backlog: int = 0
+
+
+@dataclass(frozen=True)
+class StrategyHeadings:
+    goal: str | None
+    milestone: str | None
+    problems: list[str]
 
 
 def state_folder(repo: Path) -> Path:
@@ -123,14 +131,22 @@ class _Reader:
         return os.path.normcase(path.relative_to(self.root).as_posix())
 
     def _is_file(self, path: Path) -> bool:
-        return self._key(path) in self.data if self.snapshot else path.is_file()
+        return self._key(path) in self.data if self.snapshot else not self._linked(path) and path.is_file()
 
     def _is_dir(self, path: Path) -> bool:
-        return self._key(path) in self.dirs if self.snapshot else path.is_dir()
+        return self._key(path) in self.dirs if self.snapshot else not self._linked(path) and path.is_dir()
+
+    def _linked(self, path: Path) -> bool:
+        linked = not owner_path_safe(path, self.root.parent.parent)
+        if linked:
+            self._problem(path, "links are not followed")
+        return linked
 
     def _names(self, folder: Path) -> list[str]:
         if self.snapshot:
             return sorted(self.children.get(self._key(folder), ()))
+        if self._linked(folder):
+            return []
         try:
             return sorted(child.name for child in folder.iterdir()) if folder.is_dir() else []
         except OSError as error:
@@ -141,12 +157,14 @@ class _Reader:
         return self.data[self._key(path)].decode("utf-8") if self.snapshot else path.read_text(encoding="utf-8")
 
     def _problem(self, path: Path, text: str) -> None:
-        self.problems.append(f"{path.relative_to(self.root).as_posix()}: {text}")
+        problem = f"{path.relative_to(self.root).as_posix()}: {text}"
+        if problem not in self.problems:
+            self.problems.append(problem)
 
     def _load(self, path: Path, model: type[Item]) -> Optional[Item]:
+        if not self.snapshot and self._linked(path):
+            return None
         try:
-            if not self.snapshot and path.is_symlink():
-                raise ValueError("links are not followed")
             if not self._is_file(path):
                 raise ValueError("the file is missing")
             return model.model_validate_json(self._text(path))
@@ -208,10 +226,17 @@ class _Reader:
         milestone = self._load(path, Milestone)
         return milestone is not None and milestone.id == reference and milestone.goal_id == goal.id
 
-    def with_children(self, goal: Goal) -> Goal:
-        folder = self.root / "goals" / goal.id / "milestones"
+    def _milestone_folder(self, goal: Goal) -> Path:
+        return self.root / "goals" / goal.id / "milestones"
+
+    def milestones(self, goal: Goal) -> tuple[list[Milestone], list[str]]:
+        folder = self._milestone_folder(goal)
         found = {key: item for key, item in self._folders(folder, "milestone.json", Milestone).items() if self._owned(item.goal_id == goal.id, folder / key / "milestone.json", "goalId")}
-        milestones, order = self._arrange(found, folder / "order.json", str)
+        return self._arrange(found, folder / "order.json", str)
+
+    def with_children(self, goal: Goal) -> Goal:
+        folder = self._milestone_folder(goal)
+        milestones, order = self.milestones(goal)
         return goal.model_copy(update={"milestones": [self._with_tasks(milestone, folder / milestone.id) for milestone in milestones], "milestone_order": order})
 
     def _owned(self, matches: bool, path: Path, field: str) -> bool:
@@ -266,15 +291,35 @@ class _Reader:
                 if cells[:1] == ["id"] or all(set(cell) <= set("-: ") for cell in cells):
                     continue
                 try:
-                    if prefix == "backlog" and len(cells) == 5:
-                        rows.append(ClosedItem(id=cells[0], kind="backlog", title=cells[1], date=cells[2], outcome=cells[3], why=cells[4]))
-                    elif prefix == "goals" and len(cells) == 8:
-                        rows.append(ClosedItem.model_validate({"id": cells[0], "kind": cells[1], "title": cells[2], "date": cells[4], "outcome": cells[5], "why": cells[6]}))
-                    else:
+                    if len(cells) != (5 if prefix == "backlog" else 8):
                         raise ValueError("not a history row")
+                    if prefix == "backlog":
+                        rows.append(ClosedItem(id=cells[0], kind="backlog", title=cells[1], date=cells[2], outcome=cells[3], why=cells[4]))
+                    else:
+                        rows.append(ClosedItem.model_validate({"id": cells[0], "kind": cells[1], "title": cells[2], "parent": cells[3], "date": cells[4], "outcome": cells[5], "why": cells[6]}))
                 except ValueError as error:
                     self._problem(path, f"line {number}: {_first_line(error)}")
         return rows
+
+
+def open_goals(roadmap: GoalList) -> list[Goal]:
+    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
+    goal = in_work(goals)
+    return sorted(goals, key=lambda item: item is not goal)
+
+
+def done_milestones(repo: Path, roadmap: GoalList, problems: list[str]) -> list[str]:
+    goal = next(iter(open_goals(roadmap)), None)
+    if not goal:
+        return []
+    # History keeps the parent title, without its ID.
+    reader = _Reader(repo)
+    closed = reader.closed("goals")
+    if sum(other.title == goal.title for other in roadmap.goals) > 1 or any(row.kind == "goal" and row.title == goal.title for row in closed):
+        problems.append("More than one goal has this title. Earlier milestones are not known.")
+        return []
+    problems.extend(reader.problems)
+    return [row.title for row in closed if row.kind == "milestone" and row.parent == goal.title and row.outcome == "done"]
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
@@ -366,3 +411,15 @@ def summary(repo: Path) -> StrategySummary:
     heads, _ = reader.goals()
     head = current(heads)
     return summarize([reader.with_children(head)] if head else [], len(reader.backlog()[0]))
+
+
+def in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:
+    return next((item for status in ("active", "waiting") for item in items if item.status == status), None)
+
+
+def headings(repo: Path) -> StrategyHeadings:
+    # The goal and milestone in work, without tasks and backlog. The first active one counts, or else the first waiting one.
+    reader = _Reader(repo)
+    goal = in_work(reader.goals()[0])
+    milestone = in_work(reader.milestones(goal)[0]) if goal else None
+    return StrategyHeadings(goal.title if goal else None, milestone.title if milestone else None, reader.problems)

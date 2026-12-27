@@ -404,7 +404,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
     assert len(cli["accounts"]) == 51
-    assert set(cli) == {"legion", "accounts", "workers", "issues"}
+    assert set(cli) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
     assert any(issue["code"] == "worker.needs_deploy" for issue in cli["issues"])
     if view == "overview":
         assert expected == cli

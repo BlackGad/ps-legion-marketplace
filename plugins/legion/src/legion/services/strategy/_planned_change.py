@@ -276,7 +276,7 @@ class ChangePlanner:
 
     def _pick_up(self, place: Place, why: Optional[str], target: Target, old: Any) -> Outcome:
         assert target.kind is not None
-        fields: dict[str, object] = {"title": target.title or old.title}
+        fields: dict[str, object] = {"title": target.title or old.title, "description": target.description}
         if target.kind != "task" and old.external is not None:
             fields["external"] = _dict(old)["external"]
         created = self._create(target.kind, fields, target, from_backlog=old.id)

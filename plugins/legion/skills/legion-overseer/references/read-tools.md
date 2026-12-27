@@ -4,11 +4,11 @@ Use `status` and `limits` on the plugin's `legion` MCP server for structured res
 
 At takeover, use the [takeover brief](takeover.md). Use the overview for Legion health. For a capped list, follow the takeover brief's full-read command. Finish any [paged read](#paged-reads) before using it.
 
-Status shows Legion health, accounts and workers. Use account IDs from `accounts` when choosing who runs a task or checking limits.
+Status shows Legion health, accounts, channel connections, the container engine and workers. Use account IDs from `accounts` when choosing who runs a task or checking limits.
 
 Read `issues` in the MCP overview or `data.issues` in CLI JSON status. Each item gives a stable code, the affected item, a message and any fix. An empty list means the checks found no problems.
 
-Read `dispatches.items` in the takeover brief for active runs and finished runs awaiting closure. `recent_dispatches` in the same brief gives up to 20 closed runs from the last 24 hours, newest first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run.
+Read `dispatches.items` in the takeover brief for active runs and finished runs awaiting closure. `recent_dispatches` in the same brief gives up to 20 closed runs from the last 24 hours, newest first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run. When the owner asks what is running across all Guardians and projects, run `legion dashboard --json` yourself. It is a command for the owner and Guardians, so do not ask a member to run it. Where it reports `null` or a problem about `runs` or `sessions`, say "not known" and not "quiet".
 
 ## Shell answers
 
@@ -51,7 +51,7 @@ Run `legion goals list` in the target repository for the [roadmap status reply](
 
 ## Strategy
 
-Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show` and finish any [pages](#paged-reads). The whole result matches `data` from `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. To see a milestone still in the roadmap, show its goal. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. Keep the read's `tags`: they name the version of each file you read (`none` means it does not exist), and a write returns the new tags of the files it changed. If `interrupted` is set, `tags` is empty: show the owner the message and follow the repair steps below. `all=true` includes the history index, which holds archived summaries.
+Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show` and finish any [pages](#paged-reads). The whole result matches `data` from `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. To see a milestone still in the roadmap, show its goal. `list` gives IDs and order; `show` supplies the item detail. Goal reads include `description` on goals, milestones and tasks when present. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. Keep the read's `tags`: they name the version of each file you read (`none` means it does not exist), and a write returns the new tags of the files it changed. If `interrupted` is set, `tags` is empty: show the owner the message and follow the repair steps below. `all=true` includes the history index, which holds archived summaries.
 
 Only the overseer can fall back to those CLI commands when MCP strategy reads are unavailable. To give a member these records, redirect the CLI read to a file and attach it ([host facts dump](task-loop.md#host-facts-dump)).
 
@@ -78,4 +78,4 @@ If a write stopped partway or its commit failed, show the owner the message and 
 
 ### Owner intent
 
-Pass `intent` in the add call. Tidy spelling, grammar and phrasing into a clear statement that preserves the owner's meaning and scope. Keep your own interpretation out of the quote. Give the backlog reason in `item.reason` and use `why` for a goal or milestone reason when there is one. The tool puts the reason after the quote. Check the returned companion before reporting the add. Use file tools for later edits.
+Pass `intent` in the add call for the companion. For a goal or milestone, write a separate short `item.description` about what the item brings. Tidy spelling, grammar and phrasing into a clear statement that preserves the owner's meaning and scope. Keep your own interpretation out of the quote. Give the backlog reason in `item.reason` and use `why` for a goal or milestone reason when there is one. The tool puts the reason after the quote. Check the returned companion before reporting the add. Use file tools for later edits.

@@ -1,0 +1,326 @@
+# Dashboard
+
+The dashboard shows what Legion works on right now, for whom and why. This document says what stands on it, where each fact comes from and how it stays fresh in a terminal and in a browser. It is for people who build or change it.
+
+`legion` opens the live terminal page. `legion dashboard` opens the live browser page. `legion dashboard --text` prints one reading.
+
+The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
+
+| Word here | Meaning |
+| --- | --- |
+| Project | A [sealed repository](guardians.md#who-owns-what) |
+| Run | One task that a Guardian gave to a member. A roadmap task can have several runs |
+| Intention | One or two sentences on why the run is needed. Every run has one |
+
+## The page in the terminal
+
+**Built.** A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
+
+| Entry in the list | Its widgets |
+| --- | --- |
+| All work | Four counts: needs you, running, to close, open chats. Then one card for each project with work, and one for work without a project |
+| A project | Goal and milestone timeline above Now, Inbox, Backlog and the current milestone |
+| A Guardian | Its work by project, Inbox, its accounts |
+
+### All work
+
+```text
+ Legion            │ ╭──────────────────╮  ╭─────────────────╮  ╭─────────────────╮  ╭─────────────────╮
+                   │ │ 1                │  │ 2               │  │ 2               │  │ 2               │
+❯ All work       6 │ │ needs you        │  │ running         │  │ to close        │  │ open chats      │
+                   │ ╰──────────────────╯  ╰─────────────────╯  ╰─────────────────╯  ╰─────────────────╯
+  Projects         │
+  shop           2 │ ╭─ shop ───────────────────── 1 letter ─╮  ╭─ blog ───────────────────────────────╮
+  blog           2 │ │ Open the spring shop › Payment        │  │ Release 2 › Notes                    │
+  garden         1 │ │                                       │  │                                      │
+                   │ │ ■ Build the card form          12 min │  │ ■ Check the links             failed │
+  Guardians        │ │   Customers cannot pay by card. This… │  │   Customers need it.                 │
+  Stone          2 │ │   River · ● codex-a                   │  │   Stone · ● codex-a                  │
+  River          3 │ │                                       │  │                                      │
+  Moss           1 │ │ ⬡ Check the login fix           4 min │  │ • Write the release notes  9 min ago │
+  Fern             │ │   Confirms that the login fix can be… │  │   Stone · ● claude-a                 │
+                   │ │   River · ● claude-a                  │  ╰──────────────────────────────────────╯
+                   │ ╰───────────────────────────────────────╯
+                   │                                            ╭─ No project ─────────────────────────╮
+                   │ ╭─ garden ──────────────────────────────╮  │ ■ Compare three hosts     not closed │
+                   │ │ Water plan › Sensors                  │  │   The owner chooses a host this wee… │
+                   │ │                                       │  │   River · ● codex-a                  │
+                   │ │ • Water sensors          14 hours ago │  ╰──────────────────────────────────────╯
+                   │ │   Moss · ● claude-a                   │
+                   │ ╰───────────────────────────────────────╯
+                   │
+                   │ Quiet  Fern
+────────────────────────────────────────────────────────────────────────────────────────────────────────
+[↑↓←→] Move  [Enter] Open  [Esc] Back
+```
+
+### One project
+
+```text
+ Legion            │ shop                                                        1 letter needs you
+                   │ ╭─ ❯ Goal ────────────────────────────────────────── 2 of 5 milestones done ─╮
+  All work       6 │ │ Open the spring shop                                                       │
+                   │ │ Customers order and pay online from March.                                 │
+  Projects         │ │                                                                            │
+  shop           2 │ │ ● ━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━ ○          │
+  blog           2 │ │ Catalogue       Cart            Payment         Shipping        Spring look│
+  garden         1 │ │ done            done            now · 5 of 10   next            later      │
+                   │ ╰────────────────────────────────────────────────────────────────────────────╯
+  Guardians        │
+  River          3 │ ╭─ Now ───────────────────────────────────╮  ╭─ Current milestone ─ 5 of 10 ─╮
+  Stone          2 │ │ ■ Build the card form                   │  │ Payment                       │
+                   │ ╰─────────────────────────────────────────╯  │ Customers can pay by card.    │
+                   │                                              │                               │
+                   │ ╭─ Inbox ─────────────────────────────────╮  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │ │ • Letter in shop                        │  │ 5 tasks                  done │
+                   │ ╰─────────────────────────────────────────╯  │ 6 Card form            active │
+                   │                                              │   Customers enter a card.     │
+                   │ ╭─ Backlog ─────────────────────────── 7 ─╮  │ 7 Refunds             waiting │
+                   │ │ Second language                  18 Dec │  │ 8 Receipts            planned │
+                   │ │ Gift cards                       20 Dec │  │ 9 Bank transfer       planned │
+                   │ │ Print the receipt                22 Dec │  │ 10 Test with a card   planned │
+                   │ │ 4 more                                  │  ╰───────────────────────────────╯
+                   │ ╰─────────────────────────────────────────╯
+```
+
+```mermaid
+flowchart TD
+    Project["Project name and Inbox count"] --> Goal["Goal name, description, progress and milestones"]
+    Goal --> Now["Now"]
+    Now --> Inbox["Inbox"]
+    Inbox --> Backlog["Backlog count, first three items and more"]
+    Goal --> Current["Current milestone name, description, progress and task preview"]
+```
+
+The Goal spans the page. It shows the goal in work or the first open goal. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. The first planned milestone is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. The browser wraps the timeline. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
+
+Now, Inbox and Backlog stand on the left. The backlog preview shows the first three items in the project's order with their dates. An unreadable backlog with no known items says “Not known”. The current milestone stands on the right. It groups finished tasks into one row, then shows each active or waiting task with its description and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
+
+### The details of a widget
+
+```text
+ shop                                      ┃ Milestone
+                                           ┃ Payment
+ ╭─ Goal ──────────────────────────────────┃ Customers pay by card and get a receipt
+ │ Open the spring shop                    ┃ by mail. Bank transfer comes later.
+ │ Customers order and pay online from Marc┃
+ │                                         ┃ Goal · Open the spring shop       5 of 10
+ │ ● ━━━━━━━━━━ ● ━━━━━━━━━━ ◉             ┃ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ │ Catalogue    Cart         Payment       ┃ 1 Prices                             done
+ │ done         done         now · 5 of 10 ┃ Prices with and without tax.
+ ╰─────────────────────────────────────────┃ 2 Order number                       done
+                                           ┃ Every order gets a number customers can
+ ╭─ Now ───────────────────────────────────┃ quote.
+```
+
+The Goal panel includes descriptions, the milestones and their states, the current tasks and the other open goals. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Archived titles appear as text. Details show descriptions in full.
+
+Every widget opens its details in the same place. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
+
+### Keys
+
+| Key | What it does |
+| --- | --- |
+| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
+| Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details |
+| Esc | Close the details, then go back to All work, then leave the page |
+| Page Up, Page Down | Scroll what is longer than the window |
+
+The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. When a task or backlog preview leaves the widget, the widget details stay open and closing them returns to its heading. When an item with its own details disappears, those details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
+
+### Width
+
+From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. The four overview counts share a row where they fit. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
+
+### Rules of the content
+
+- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. A work row uses up to three lines. Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
+- All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
+- A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
+- In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a letter needs the owner, cyan while the group is under work, or grey otherwise.
+- A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
+- The current goal and milestone are the first active one, or else the first waiting one. The takeover brief takes the first that is either, so the two can differ.
+- The backlog follows the owner's order, then come the other items by ID.
+
+### Printed once
+
+`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the widgets of one project, each with all its rows.
+
+## Under work
+
+A project is **Under work** when at least one of these is true at the moment of reading. Nothing stores this mark.
+
+1. It has a run that counts as starting or running in the table below.
+2. An open conversation was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
+
+A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each conversation counts with its own account, activity and projects. A new conversation of a session does not take over the projects of the one before.
+
+A conversation that read two projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
+
+| Words for a run | When | Under work |
+| --- | --- | --- |
+| Starting | Admitted, and the time to claim it is not over | Yes |
+| Running 12 min, or In progress for a review | Its watching process is alive, known by its number and start time | Yes |
+| Overdue, instead of the two above | It takes longer than the minutes that the Guardian expected, if any were given | Yes |
+| Did not start | The time to claim it is over | No |
+| No watcher | The watching process is gone. The member may still work or may have finished | No |
+| Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
+
+The page repairs no run. The next wait or collect records what happened.
+
+### Quiet or Not known
+
+The page makes one decision for all its idle words: could it read every run, every session that could be open and what each open conversation has read? If not, the missing part may be work of any Guardian or project. Then the page does not say "Nothing is running." or Quiet. It says Not known, and the problem stands on the page. What it did read is still shown.
+
+The dashboard skips a session when no live launch names it and none of its conversation files changed in the last hour. If it cannot check, it reads the session. Start and `legion session list` still check all sessions.
+
+A run counts only when its record can be read. Otherwise the page names it as damaged, and it counts nowhere. The page trusts the values that Legion wrote itself. A record that somebody changed by hand can still give a wrong word. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
+
+## Where each fact comes from
+
+| Fact | Source |
+| --- | --- |
+| Run: Guardian, title, intention, account, state, start, end | The dispatch journal in the Legion home |
+| Project and roadmap task of a run | The same record. A [run without a project](members.md#a-task-without-a-repository) stands under No project |
+| Conversation: title, account, last activity, projects read | The session records, the running launches and the reads of each conversation |
+| Names of all Guardians | The list of Guardians |
+| Goals, milestones, tasks, backlog | The files in `.legion/state` of the project. The read takes no [repository guard](coordination.md#the-repository-guard), follows no links and reports problems |
+| Letters that need the owner | The owner's Inbox list of the service, grouped by the repository of the letter |
+| Projects | [The list](#the-list-of-projects), open runs and open conversations |
+
+## The list of projects
+
+The list writes itself. When a Guardian has read the whole [context of a place](guardians.md#how-the-context-is-built) and the place is sealed, Legion writes the path of its main checkout to `repos/<key>/path.txt` in the Legion home. The key is made from that path. It is the folder for the owner's [personal notes](guardians.md#where-it-is-kept) on that repository.
+
+- Each project has its own small file, and each write replaces the whole file. So nobody waits, and there is no lock. A file that already has this path is left alone.
+- The list is best effort. If a file cannot be written, the read still succeeds.
+- The page adds the projects of open runs and of open conversations, so work that is going on shows even without a file. The same main checkout appears once.
+- A folder without `.legion` is left out, but its file stays, so the project returns when the folder does. While it has an open run it is shown with "Folder has no .legion".
+- An entry that is a link, or that does not hold the path of its project, is left out. The page names it by its place in the Legion home and says to look at it. It follows no link there.
+- A project that no Guardian has read is missing. Legion does not search the disk. `--project` refuses it, and also a folder without `.legion`.
+
+## Staying fresh
+
+Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. Changing project or opening a run linked to a roadmap task requests that project's details. Returning to All work requests its overview. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+
+```mermaid
+flowchart LR
+    X["Timer"] --> R["Report reads"]
+    F["Journal, sessions, roadmaps, Inbox"] --> R
+    R --> D["Data"]
+    D --> V["View"]
+    V --> T["Terminal renderer"]
+    V --> H["HTML renderer"]
+    D --> J["JSON"]
+```
+
+- The terminal page shows `Loading…` and offers Esc from its first frame through the opening read. It shows the list and navigation hints when that read finishes. Later reads leave the page usable. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running.
+- The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. When the selected row is gone, the pointer returns to its widget.
+- For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
+- The terminal and browser wait up to one second for a busy dispatch journal. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.
+- If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
+
+## Forms
+
+| Form | How to get it |
+| --- | --- |
+| Live page | Dashboard in `legion`, next to Status among the Legion views |
+| Text, once | `legion dashboard --text`, with `--by guardian` for Guardian cards or `--project <folder>` for one project |
+| JSON, once | `legion dashboard --json` |
+| One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
+| Live in a browser | `legion dashboard`. Add `--by guardian` or `--project <folder>` to choose the opening view |
+
+Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
+
+JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `done_milestones` lists archived titles for the goal in work or the first open goal. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
+
+```json
+{
+  "read_at": "2026-05-04T10:12:00Z",
+  "guardians": [{"id": "river", "name": "River", "conversations": [{"id": "5f0c", "session": "7c1e", "title": "Payment page", "account": "claude-a", "last_activity": "2026-05-04T10:11:48Z", "projects": ["/work/shop"]}]}],
+  "projects": [{"id": "shop-1a2b3c4d5e6f", "path": "/work/shop", "name": "shop", "under_work": true, "goal": "Open the spring shop", "milestone": "Payment", "letters": 1}],
+  "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "review": false, "state": "running", "requested": "2026-05-04T09:59:00Z", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
+  "letters": [{"id": "00000000000000000000000000000000", "project": "shop-1a2b3c4d5e6f", "guardian": null, "sender": "Stone", "saved_at": 1777881600.0, "reason": "Waiting 2 days"}],
+  "problems": []
+}
+```
+
+`guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
+
+- `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
+- What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that is Not known.
+- A problem about `runs` or `sessions` means that a Guardian without work is Not known, not quiet.
+- Each item in `problems` says what it is `about`, with the `id` of the Guardian or project it stands at, a `message` and a `fix` when there is one.
+
+## In a browser
+
+The [local door](service.md#the-local-door) serves the dashboard on this computer. The command opens the default browser and ends.
+
+```mermaid
+sequenceDiagram
+    participant C as legion dashboard
+    participant S as Legion service
+    participant B as Browser
+    C->>S: GET /dashboard/code, with the service key
+    S-->>C: an opening code
+    C->>B: open the page, with the opening code after #
+    B->>S: GET /dashboard, without any key
+    S-->>B: the page with its style and script
+    B->>B: clear the fragment
+    B->>S: GET /dashboard/key, with the opening code in a header
+    S-->>B: the view key
+    par Read the work
+        loop while the tab is visible
+            B->>S: GET /dashboard/view, with the view key and optional project ID
+            S-->>B: JSON and read time, or 202 while busy
+        end
+    and Read the limits
+        loop on opening and every five minutes while visible
+            B->>S: GET /dashboard/limits, with the view key
+            S-->>B: cached limits and read time, or 202 while busy
+        end
+    end
+```
+
+- **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
+- **The view key** is made new at each start of the service and is kept in memory. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
+- The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
+- Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
+- The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
+- The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code.
+- The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
+- The browser receives the command's dashboard data without `project.letters`. In `display` it receives the report's work labels, roadmap steps, counts and project previews. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
+- All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
+- Limits sits below the four counts in All work. It shows the age of the reading and fits as many subscriptions on each row as space allows. Each subscription uses the tool's account colour and shows the available windows with their remaining capacity. Below each bar, the brighter countdown precedes the local reset time, or the window says `not started` when its reset time is missing. The widget and panel use the Limits page wording. Paid appears on one line when a percentage or amount is known. The panel also shows the other accounts sharing the subscription and reasons for unknown limits. Without accounts the widget is hidden. The terminal dashboard and the text, HTML and JSON command output omit limits.
+- If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
+- The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
+- The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
+- The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
+- Choose a project for its Goal, current milestone, Now, Inbox and Backlog. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
+- The goal panel follows milestones from done to later with current tasks visible and other goals folded. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
+- An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task or backlog preview opens its widget's panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. Only a missing project or Guardian returns to All work.
+- A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
+- Partial readings count the work found and flag the problem above. Empty counts for uncertain work say Not known.
+- After a reload or a refused opening code or view key, the page asks the owner to run the command again. Each request has a 15-second limit. If the service stops answering, the page marks the last view out of date and asks the owner to run the command again.
+
+## Empty and broken
+
+| Case | What the page does |
+| --- | --- |
+| No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
+| No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
+| The service is stopped | The console page works. Inbox shows "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
+| The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
+| The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Esc stay |
+| One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
+| One roadmap is damaged | The problem stands at that project. The rest is shown |
+| A record of a session that could be open, or what an open conversation has read, is damaged | The overview names the Guardian when known. The relevant project and Guardian pages show the problem too. Nothing is called Quiet |
+| The Guardian of a run is deleted | Its ID stands in place of the name |
+
+## What stays out
+
+- Starting, stopping, collecting or closing a run. The owner asks a Guardian.
+- Sign-ins, workers and versions. They have their own pages.
+- Pull requests and checks of a code host, run history and charts.
+- The text of a task, the report and the output of a member.
+- Access from another computer or a phone.

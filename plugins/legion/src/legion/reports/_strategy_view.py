@@ -1,3 +1,4 @@
+from collections.abc import Mapping, Sequence
 from typing import Union, get_args
 
 from legion.console import (
@@ -65,8 +66,9 @@ def _closing_lines(milestone: Milestone) -> list[str]:
     return lines
 
 
-def goal_list_view(report: GoalList) -> View:
-    pieces: list[Piece] = [Section("Goals")] if report.goals else []
+# `below` adds lines under a task, by its key.
+def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str, Sequence[Cell]] | None = None) -> View:
+    pieces: list[Piece] = [Section(title)] if report.goals else []
     lines: list[str | Cell] = []
     ordered = set(report.goal_order)
     current_milestones = 0
@@ -87,6 +89,7 @@ def goal_list_view(report: GoalList) -> View:
             for task in tasks:
                 state = "next" if task is next_task else "planned" if task.status == "planned" else ""
                 lines.append(_label(task, _task_name(task), indent=4, state=state))
+                lines.extend((below or {}).get(f"{milestone.id}/{task.id}", []))
             if milestone.status in ("active", "waiting"):
                 current_milestones += 1
                 if not tasks and clean:

@@ -66,6 +66,14 @@ Each result gets a fresh pair of eyes: a separate member reviews it before the w
 
 You and the overseer agree on the goal and the plan; then it breaks the plan into tasks and keeps going until the milestone is done. It brings you only real decisions: a choice of direction, a cost that looks overlooked, a risk worth a yes. You also choose how finished work lands, as a pull request you merge or straight onto your branch.
 
+### See where everything stands
+
+![The dashboard shows a project's goal with its milestones, the work going on now, the Inbox, the backlog and the tasks of the current milestone.](docs/images/dashboard.png)
+
+When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at all your work, one project or one Guardian, and open any part for the details.
+
+Use it in your browser or in the terminal. An open dashboard follows the work as it changes. In the browser you also see how much room each subscription has left and when it resets.
+
 ### Steer from your phone
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
@@ -101,6 +109,8 @@ The installer shows its plan and asks before it changes anything. Then:
 
 On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 
+Choose **Dashboard** in `legion` or run `legion dashboard` to see who works on what and why as it changes.
+
 Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
 ### Optional: another computer as a worker
@@ -132,7 +142,6 @@ Legion grows with the way I work. Next on the road:
 
 - **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
-- **A dashboard:** running members, pull requests, checks and limits at a glance.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.
 - **A safer default:** members confined to the folders, tools and sites you approve.
 - **One subscription is enough:** the full flow on a single account.

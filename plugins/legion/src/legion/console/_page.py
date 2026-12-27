@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import ctypes
 import os
@@ -7,7 +9,6 @@ from concurrent.futures import Future
 from contextlib import suppress
 from functools import lru_cache
 from io import StringIO
-from threading import Thread
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
@@ -18,6 +19,7 @@ from prompt_toolkit.filters import Always
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyPressEvent
 from prompt_toolkit.key_binding.bindings.completion import generate_completions
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import (
     BufferControl,
     FormattedTextControl,
@@ -28,7 +30,6 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.processors import BeforeInput, PasswordProcessor
-from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.validation import ValidationError
 
@@ -39,7 +40,13 @@ from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
-from legion.console._page_keys import PageKeys, caption, page_renderer
+from legion.console._page_keys import (
+    PageKeys,
+    caption,
+    page_renderer,
+    run_page,
+)
+from legion.console._page_reload import PageReload, start_read
 from legion.console._section import Section
 from legion.console._view import View
 
@@ -63,7 +70,8 @@ class Page[T]:
         first: bool,
         selected: str = "",
         previews: Mapping[str, Cell] | None = None,
-        refresh: Callable[[Callable[[], None]], None] | None = None,
+        load_previews: Callable[[Callable[[], None]], None] | None = None,
+        reload: Callable[[], Page[T]] | None = None,
         scroll_view: bool = False,
         back: str = "",
     ) -> Callable[[], T | None] | None:
@@ -71,48 +79,58 @@ class Page[T]:
         def close() -> None:
             return None
 
+        first_read = not self.groups
+        manual = reload is not None
+
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
-        groups: list[ActionGroup[T | None]] = [*self.groups, ActionGroup([Action("", Cell(last, role="side"), close, enter=leave)], rule=True)]
-        actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
-        order = list(actions)
-        at = selected if selected and selected in actions else order[0]
-        keys = PageKeys()
+        back_action: Action[T | None] = Action("", Cell(last, role="side"), close, enter=leave)
+
+        def publish(updated: Page[T]) -> None:
+            nonlocal first_read, at
+            self.view, self.groups = updated.view, updated.groups
+            previous_order = order
+            update_rows()
+            at = self._updated_choice(at, previous_order, order, first_read)
+            first_read = False
+
+        reading = PageReload(reload, publish, None, initial=first_read)
+        refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), reading.request, enter="Refresh")
+        closing = [refresh_action, back_action] if manual else [back_action]
+        closing_group = ActionGroup(closing, rule=True, separate_rows=True)
+        groups: list[ActionGroup[T | None]]
+        render_group: Callable[[int, int], list[str]]
+        actions: dict[str, Action[T | None]] = {}
+        order: list[str] = []
+
+        def update_rows() -> None:
+            nonlocal groups, render_group, actions, order
+            groups = [*self.groups, closing_group]
+            render_group = self._group_renderer(groups, previews)
+            actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
+            order = list(actions)
+
+        update_rows()
+        at = selected if selected and selected in actions else "" if manual else order[0]
 
         def move(event: KeyPressEvent) -> None:
             nonlocal at
             at = order[(order.index(at) + (1 if event.key_sequence[0].key == "down" else -1)) % len(order)]
 
         def select(event: KeyPressEvent) -> None:
-            event.app.exit(result=actions[at].run)
-
-        def escape(event: KeyPressEvent) -> None:
-            event.app.exit()
-
-        def selected_hints() -> list[Cell]:
             action = actions[at]
-            return [
-                *caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")),
-                *(cell for shortcut in action.shortcuts if shortcut.key for cell in caption(shortcut.key, shortcut.label)),
-            ]
+            if action is refresh_action:
+                reading.request()
+            elif action.enter:
+                event.app.exit(result=action.run)
 
+        keys = PageKeys()
         keys.bind(["up", "down"], "Move", move)
         keys.bind("enter", "", select, hint=False)
-        keys.hints.append(selected_hints)
+        self._bind_shortcuts(keys, lambda: actions[at])
+        if manual:
+            keys.bind("f5", "Refresh", reading.request)
 
-        def shortcut(event: KeyPressEvent) -> None:
-            key = event.data.lower()
-            for action in actions[at].shortcuts:
-                if action.key and action.key.lower() == key:
-                    event.app.exit(result=action.run)
-                    return
-
-        for key in dict.fromkeys(shortcut.key.lower() for action in actions.values() for shortcut in action.shortcuts if shortcut.key):
-            keys.bind(key, "", shortcut, hint=False)
-        keys.bind("escape", leave, escape, eager=True)
-        keys.cancel()
-
-        render_group = self._group_renderer(groups, previews)
         control = FormattedTextControl(lambda: self._rows(groups, at, render_group), focusable=True)
         body = Window(
             control,
@@ -124,33 +142,63 @@ class Page[T]:
             wrap_lines=False,
         )
 
-        def space() -> Dimension:
-            # A small window needs these rows for the list.
-            return Dimension.exact(1 if get_app().output.get_size().rows >= 12 else 0)
-
-        footer = keys.window(self.color)
-        heading = self._scroll_view(keys) if scroll_view else self._view_window(lambda: self.view)
-        intro = [heading, Window(height=space)] if self.view.pieces or self.view.note else []
-        layout = Layout(HSplit([*intro, body, footer]), focused_element=body)
+        keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
+        keys.cancel()
+        intro = self._choice_intro(keys, lambda: self.view, scroll_view, lambda: self._read_notice(reading.loading, reading.failed))
+        layout = Layout(HSplit([*intro, body, keys.window(self.color)]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
-            nonlocal observing
-            if refresh is not None and not observing:
-                observing = True
-                refresh(app.invalidate)
+            app.after_render -= after_render
+            if load_previews is not None:
+                load_previews(app.invalidate)
+            reading.watch(app)
 
         while True:
-            observing = False
             result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render)
             if result is not None or not first or self._confirm_leave():
                 return None if result is close else result
 
+    def _bind_shortcuts(self, keys: PageKeys, selected: Callable[[], Action[T | None]]) -> None:
+        keys.hints.append(lambda: self._action_hints(selected()))
+
+        @keys.bindings.add(Keys.Any)
+        def shortcut(event: KeyPressEvent) -> None:
+            key = event.data.lower()
+            for action in selected().shortcuts:
+                if action.key and action.key.lower() == key:
+                    event.app.exit(result=action.run)
+                    return
+
+    def _choice_intro(self, keys: PageKeys, view: Callable[[], View], scroll: bool, notice: Callable[[], View]) -> list[Window]:
+        if not (self.view.pieces or self.view.note):
+            return []
+        heading = self._scroll_view(keys, view) if scroll else self._view_window(view)
+        status = self._view_window(notice)
+        status.height = lambda: Dimension.exact(int(bool(notice().pieces) or get_app().output.get_size().rows >= 12))
+        return [heading, status]
+
     @staticmethod
-    def _read[R](load: Callable[[], R], result: Future[R]) -> None:
-        try:
-            result.set_result(load())
-        except Exception as error:
-            result.set_exception(error)
+    def _action_hints(action: Action[T | None]) -> list[Cell]:
+        return [
+            *(caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")) if action.enter else []),
+            *(cell for shortcut in action.shortcuts if shortcut.key for cell in caption(shortcut.key, shortcut.label)),
+        ]
+
+    @staticmethod
+    def _read_notice(reading: bool, failed: bool) -> View:
+        cells = [Cell("Read failed.", role="danger")] if failed else []
+        if reading:
+            cells.append(Cell(f"{' ' if failed else ''}Loading{_style.ELLIPSIS}", role="muted"))
+        return View([Lines([Cell(parts=cells)])] if cells else [])
+
+    @staticmethod
+    def _updated_choice(at: str, order: list[str], new_order: list[str], first_read: bool) -> str:
+        # Refresh has its own place, outside the ordered issue choices.
+        choices = [*new_order[:-2], ""]
+        # Nobody chose Back while it was the only row.
+        if at == "" and first_read:
+            return choices[0]
+        return at if at in new_order else choices[min(order.index(at), len(choices) - 1)]
 
     def _group_renderer(self, groups: Sequence[ActionGroup[T | None]], previews: Mapping[str, Cell] | None = None) -> Callable[[int, int], list[str]]:
         def render(index: int, width: int, details: Mapping[str, Cell]) -> list[str]:
@@ -185,15 +233,16 @@ class Page[T]:
         surface = _style.selection_background(renderer.screen_colors) if renderer.color else ""
         pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
         for index, group in enumerate(groups):
-            if not group.actions and not group.heading and not group.empty:
+            content = View([Section(group.heading)]) if group.heading else None
+            if not group.actions and content is None and not group.empty:
                 continue
             if group.rule:
                 fragments.extend(ANSI(renderer.rule()).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             elif fragments:
                 fragments.append(("", "\n"))
-            if group.heading:
-                fragments.extend(ANSI(self._render(View([Section(group.heading)]), width)).__pt_formatted_text__())
+            if content is not None:
+                fragments.extend(ANSI(self._render(content, width)).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             if not group.actions and group.empty:
                 empty = View([Lines([Cell(group.empty, role="side")])])
@@ -209,7 +258,7 @@ class Page[T]:
             for action, label in zip(group.actions, labels, strict=True):
                 if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
                     fragments.append(("", "\n"))
-                current = action.id == at
+                current = action.id == at and action.run is not None
                 lines = label.split("\n")
                 if current:
                     fragments.append(("[SetCursorPosition]", ""))
@@ -252,7 +301,7 @@ class Page[T]:
                 observing = True
                 result.add_done_callback(lambda _result: app.invalidate())
                 if pending is None:
-                    Thread(target=self._read, args=(load, result), daemon=True).start()
+                    start_read(load, result)
             if result.done() and result.exception() is not None and not app.is_done:
                 app.exit()
 
@@ -399,21 +448,31 @@ class Page[T]:
         return Window(FormattedTextControl(lambda: self._rows(groups, "", render_group)), dont_extend_height=True)
 
     def _view_window(self, view: Callable[[], View], *, scroll: Callable[[], int] | None = None) -> Window:
-        def render(width: int) -> str:
-            return self._render(view(), width)
+        current = view()
 
-        render_width = lru_cache(maxsize=1)(render) if scroll else render
+        def render(width: int) -> str:
+            return self._render(current, width)
+
+        cached_render = lru_cache(maxsize=1)(render)
 
         def text() -> str:
-            return render_width(get_app().output.get_size().columns)
+            nonlocal current
+            width = get_app().output.get_size().columns
+            if scroll is None:
+                return self._render(view(), width)
+            updated = view()
+            if updated is not current:
+                current = updated
+                cached_render.cache_clear()
+            return cached_render(width)
 
         cursor = (lambda: Point(x=0, y=min(scroll(), text().count("\n")))) if scroll is not None else None
         control = FormattedTextControl(lambda: ANSI(text()), get_cursor_position=cursor)
         return Window(control, dont_extend_height=True, always_hide_cursor=True, get_vertical_scroll=(lambda _window: scroll()) if scroll is not None else None)
 
-    def _scroll_view(self, keys: PageKeys) -> Window:
+    def _scroll_view(self, keys: PageKeys, view: Callable[[], View]) -> Window:
         line = 0
-        window = self._view_window(lambda: self.view, scroll=lambda: line)
+        window = self._view_window(view, scroll=lambda: line)
         # Leave room for the action list and the key hints.
         window.height = lambda: Dimension(max=max(1, get_app().output.get_size().rows - 8))
 
@@ -435,17 +494,7 @@ class Page[T]:
         after_render: Callable[[Application[R]], None] | None = None,
         start: Callable[[], None] | None = None,
     ) -> R:
-        depth = None if self.color else ColorDepth.DEPTH_1_BIT
-        app: Application[R] = Application(
-            layout=layout,
-            key_bindings=keys.bindings,
-            full_screen=True,
-            color_depth=depth,
-            include_default_pygments_style=False,
-            after_render=after_render,
-        )
-        app.ttimeoutlen = 0.1
-        return app.run(pre_run=start)
+        return run_page(layout, keys, color=self.color, after_render=after_render, start=start)
 
 
 def confirm_danger(box: DangerBox, *, color: bool, note: str = "") -> bool:

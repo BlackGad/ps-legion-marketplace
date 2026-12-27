@@ -10,6 +10,10 @@ from legion.host._program_data import channel_view, entry_view
 from legion.host._skill_inbox import SkillInbox
 from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import (
+    CONNECTING,
+    INSTALLING,
+    SKILL_MISSING,
+    UNSUPPORTED_MODE,
     Channel,
     ChannelMailbox,
     Channels,
@@ -52,13 +56,15 @@ class SkillRunner:
     work: Work
     file_work: Work
     change: Callable[[str], asyncio.Event]
-    state: str = field(default="Connecting", init=False)
+    state: str = field(default=CONNECTING, init=False)
+    connection_failed: bool = field(default=False, init=False)
     task: asyncio.Task[None] = field(init=False)
 
     def __post_init__(self) -> None:
         self.task = asyncio.create_task(self.run())
 
     def healthy(self) -> None:
+        self.connection_failed = False
         self.warning = ""
         self.delay = 1
         self.state = ""
@@ -75,12 +81,14 @@ class SkillRunner:
                 kinds = await self.work(self.library.kinds)
                 kind = kinds.get(channel.binding.kind)
                 if kind is None:
-                    self.state = "Install the channel skill"
+                    self.connection_failed = False
+                    self.state = SKILL_MISSING
                     await asyncio.sleep(2)
                     continue
                 config = await self.work(partial(self.channels.update_capabilities, self.channel, kind.capabilities))
                 if config.mode not in kind.capabilities.modes:
-                    self.state = "Choose a supported mode"
+                    self.connection_failed = False
+                    self.state = UNSUPPORTED_MODE
                     await asyncio.sleep(2)
                     continue
                 secrets = await asyncio.to_thread(self.storage.read, channel.binding.reference)
@@ -90,7 +98,9 @@ class SkillRunner:
                 if self.warning != state:
                     logging.getLogger("legion.post").warning("Channel %s: %s", self.channel, type(error).__name__)
                     self.warning = state
-                self.state = state
+                connecting = isinstance(error, ConnectionError) and not self.connection_failed
+                self.connection_failed = isinstance(error, ConnectionError)
+                self.state = CONNECTING if connecting else state
                 if isinstance(error, KeyRefusedError) or (isinstance(error, PostError) and error.code == "missing"):
                     return
             await asyncio.sleep(self.delay)
@@ -99,9 +109,9 @@ class SkillRunner:
     async def connect(self, kind: Kind, secrets: Mapping[str, str], config: Channel) -> None:
         python = self.environment.installed(kind.id, kind.dependencies)
         if python is None:
-            self.state = "Installing packages…"
+            self.state = INSTALLING
             python = await self.environment.python(kind.id, kind.dependencies)
-            self.state = "Connecting"
+            self.state = CONNECTING
         folder = await self.work(partial(self.storage.folder, self.channel))
         inbox = SkillInbox(self.mailbox, config, folder)
         lost: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()

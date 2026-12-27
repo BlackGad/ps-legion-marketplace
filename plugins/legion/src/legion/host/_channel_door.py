@@ -13,6 +13,7 @@ from legion.host._skill_channels import SkillChannels
 from legion.services.post.channels import (
     Channel,
     ChannelChange,
+    ChannelHealth,
     ChannelOverview,
     Channels,
     Ends,
@@ -24,6 +25,7 @@ from legion.services.post.channels import (
     Queue,
     TopicChange,
     Topics,
+    channel_health,
 )
 from legion.services.post.letters import PostError
 
@@ -57,6 +59,12 @@ class ChannelDoor:
 
     async def list_channels(self) -> list[ChannelOverview]:
         return await self.door.work(self.overviews)
+
+    def health(self) -> list[ChannelHealth]:
+        return [
+            channel_health(config, "connected" if config.binding else self.keys.status(config.id).state, self.skills.state(config.id) if config.binding else "")
+            for config in self.channels.channel_list()
+        ]
 
     def overviews(self) -> list[ChannelOverview]:
         channels = []

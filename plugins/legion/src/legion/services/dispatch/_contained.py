@@ -45,6 +45,10 @@ _BUILD_CONTRACT = "legion-container-v3"
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
 
 
+class CommandTimeoutError(SecurityError):
+    pass
+
+
 @dataclass(frozen=True)
 class Container:
     docker: Path
@@ -97,20 +101,21 @@ def definition_issues(folder: Path) -> list[str]:
 def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None, stdin: IO[bytes] | None = None) -> RunResult:
     try:
         result = run_command(command[0], command[1:], timeout, env, cwd) if stdin is None else run_command(command[0], command[1:], timeout, env, cwd, stdin=stdin)
-    except OSError as error:
-        raise SecurityError(f"{Path(command[0]).stem} {command[1]} did not finish: {error}") from None
+    except OSError:
+        raise SecurityError(f"{Path(command[0]).stem} could not run the command") from None
     if result.timed_out:
-        raise SecurityError(f"{Path(command[0]).stem} {command[1]} timed out")
+        operation = command[3] if command[1] == "--host" else command[1]
+        raise CommandTimeoutError(f"{Path(command[0]).stem} {operation} timed out")
     return result
 
 
-def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None) -> str:
+def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None, timeout: int | None = None) -> str:
     env = _container_base.docker_client_environment() if env is None else env
     endpoint = env.get("DOCKER_HOST")
     if endpoint and env.get("DOCKER_CONTEXT"):
         raise SecurityError("DOCKER_HOST and DOCKER_CONTEXT are both set; keep one so the Docker engine is unambiguous")
     if not endpoint:
-        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], env=env)
+        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], CHECK_SECONDS if timeout is None else timeout, env=env)
         if result.exit_code or not result.output.strip():
             raise SecurityError("Docker could not resolve the selected context; select a working local context or set DOCKER_HOST to its local socket")
         endpoint = result.output.strip()

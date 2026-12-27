@@ -17,6 +17,10 @@ NO_SAFE = "This channel needs a safe. This computer has no safe that Legion can 
 LOCKED = "Waiting for the safe"
 REFUSED = "The key was refused. Change the key."
 FAILED = "The channel could not connect. Try again."
+CONNECTING = "Connecting"
+INSTALLING = "Installing packages…"
+SKILL_MISSING = "Install the channel skill"
+UNSUPPORTED_MODE = "Choose a supported mode"
 
 
 def hide_secrets(text: str, secrets: Collection[str]) -> str:

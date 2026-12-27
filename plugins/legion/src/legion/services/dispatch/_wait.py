@@ -51,13 +51,14 @@ def _read(home: Path, id: str) -> _journal.Row | None:
 
 
 def _expected_end(row: _journal.Row) -> float | None:
-    minutes = json.loads(row["request"]).get("expected_minutes")
-    if not minutes:
-        return None
-    return (row["started_at"] or row["requested_at"]) + 60 * minutes
+    return expected_end(row["started_at"] or row["requested_at"], json.loads(row["request"]).get("expected_minutes"))
 
 
-def _minutes(seconds: float) -> int:
+def expected_end(began: float, minutes: int | None) -> float | None:
+    return began + 60 * minutes if minutes else None
+
+
+def elapsed_minutes(seconds: float) -> int:
     return max(0, round(seconds / 60))
 
 
@@ -68,11 +69,11 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
     began = row["started_at"] or row["requested_at"]
     reason = row["reason"]
     if state == "done":
-        lines = [f"done: {id} exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min"]
+        lines = [f"done: {id} exit {row['exit_code']} after {elapsed_minutes(row['ended_at'] - began)} min"]
         if reason:
             lines.append(reason)
     elif state == "failed":
-        took = f" exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min" if row["exit_code"] is not None else ""
+        took = f" exit {row['exit_code']} after {elapsed_minutes(row['ended_at'] - began)} min" if row["exit_code"] is not None else ""
         lines = [f"failed: {id}{took}: {reason}" if reason else f"failed: {id}{took}"]
     elif state == "stopped":
         lines = [f"stopped: {id}: {reason}"]
@@ -82,7 +83,7 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         end = _expected_end(row)
         minutes = request.get("expected_minutes")
         label = "overdue" if end is not None and now > end else "pending"
-        activity = f"running {_minutes(now - began)} min" if state == "running" else "starting"
+        activity = f"running {elapsed_minutes(now - began)} min" if state == "running" else "starting"
         lines = [f"{label}: {id} {activity}" + (f" (expected {minutes})" if minutes else "")]
         if reason:
             lines.append(reason)

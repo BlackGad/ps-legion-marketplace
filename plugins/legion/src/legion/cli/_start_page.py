@@ -58,7 +58,7 @@ class StartPage:
                 first=not self.show_all,
                 selected=self.actions.selected,
                 previews=None if self.show_all else self.previews.values,
-                refresh=None if self.show_all else self.previews.refresh,
+                load_previews=None if self.show_all else self.previews.refresh,
             )
             self.actions.message = ""
             if action is not None:
