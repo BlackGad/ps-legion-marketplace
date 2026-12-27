@@ -285,8 +285,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    record["legion_folder"] = Path(".legion/temp").exists()\n'
         'if (temp / "read-launch").exists():\n'
         '    record["launch_plan"] = json.loads((Path.cwd().parent / "launch.json").read_text(encoding="utf-8"))\n'
+        '    record["brief"] = record["stdin"] or Path(record["task"]).read_text(encoding="utf-8")\n'
         'if (temp / "record-environment").exists() or (temp / "write-without-commit").exists():\n'
         '    record["member_temp"] = [os.environ["TEMP"], os.environ["TMP"], Path(os.environ["TEMP"]).is_dir()]\n'
+        '    record["tmpdir"] = os.environ.get("TMPDIR")\n'
         '    record["dotnet_telemetry"] = os.environ.get("DOTNET_CLI_TELEMETRY_OPTOUT")\n'
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
         '    starts.write(json.dumps(record) + "\\n")\n'
@@ -849,7 +851,6 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert started
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Limited Codex members are offered on Windows")
 @pytest.mark.parametrize("end", ["done", "check-fails", "member-fails", "stopped", "git-fails", "usage-limit"])
 def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, end: str, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _home.settings_path(dispatch.home)
@@ -911,12 +912,45 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
             assert " refs/heads/legion-result" in git(dispatch.worktree, "bundle", "list-heads", str(bundle))
     record = json.loads((dispatch.temp / "starts").read_text(encoding="utf-8"))
     assert record["launch_plan"]["environment"]["UV_CACHE_DIR"] == check["uv_cache"]
-    assert 'windows.sandbox="mxc"' in record["args"]
+    assert ('windows.sandbox="mxc"' in record["args"]) == (sys.platform == "win32")
     assert "--dangerously-bypass-approvals-and-sandbox" not in record["args"]
     assert "../out/commit.md" in record["stdin"]
     assert record["member_temp"] == [str(dispatch.private / "tmp"), str(dispatch.private / "tmp"), True]
     assert record["dotnet_telemetry"] == "1"
     assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
+
+
+def test_limited_copilot_member_reads_inputs_and_returns_its_own_commit(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"copilot": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    cache = tmp_path / "fixture uv"
+    cache.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    attachment = tmp_path / "input.txt"
+    attachment.write_text("fixture attachment", encoding="utf-8")
+    member_triggers(dispatch, "read-launch", "record-environment", "commit", "follow-brief")
+    admitted = head(dispatch)
+    dispatch.start("limited", tool="copilot", attachments=[str(attachment)])
+    result = dispatch.wait("limited")
+    assert result.returncode == 0, result.stdout
+    (record,) = dispatch.member_records()
+    root = Path(record["task"]).parent
+    assert f"--add-dir={root}" in record["args"]
+    assert f"--add-dir={cache}" in record["args"]
+    assert "--sandbox" in record["args"]
+    assert record["launch_plan"].get("commits", "member") == "member"
+    assert record["launch_plan"]["environment"]["UV_CACHE_DIR"] == str(cache)
+    assert record["member_temp"] == [str(root / "tmp"), str(root / "tmp"), True]
+    assert record["tmpdir"] == str(root / "tmp")
+    assert record["dotnet_telemetry"] == "1"
+    assert record["inbox_files"]["input.txt"][0] == b"fixture attachment".hex()
+    assert "This is a Limited run." in record["brief"]
+    assert "Legion makes the commit" not in record["brief"]
+    assert git(dispatch.worktree, "rev-list", "--count", f"{admitted}..HEAD") == "1"
+    assert git(dispatch.worktree, "log", "-1", "--format=%s") == "member result"
+    assert (dispatch.temp / "limited.md").read_text(encoding="utf-8") == "member report"
 
 
 def test_full_access_has_no_limits_check_environment_or_brief_text(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -942,7 +976,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
         'assert set(request) == {"call", "run", "model", "resume", "options", "writable"}\n'
-        'assert request["call"] == "start" and request["options"] == {}\n'
+        'assert request["call"] == "start" and request["options"] == {"mode": "Full access"}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'

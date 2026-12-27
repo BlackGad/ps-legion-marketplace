@@ -1,90 +1,137 @@
 import json
 import runpy
 import subprocess
-from pathlib import Path
-from types import SimpleNamespace
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
 from legion.core import _exchange_archive
 from legion.core._home import resolve_directory
-from legion.core._settings_models import PersonalisationSettings
-from legion.core._tool_options import read_tool_options
-from legion.core._validate import load_tool_descriptor
 from legion.services.dispatch._member_places import package_caches, writable_places
 from legion.services.runs._named_run import Launch, commit_changes
 
 
 @pytest.mark.parametrize("resume", [None, "fixture-session"])
 @pytest.mark.parametrize(("mode", "placement"), [pytest.param("Full access", "local"), pytest.param("Limited", "local"), pytest.param("Limited", "other")])
-def test_codex_start_words(mode: str, placement: str, resume: str | None) -> None:
-    skill = Path(__file__).resolve().parents[3] / "plugins/legion/skills/legion-codex/member.py"
+@pytest.mark.parametrize("run", ["C:/runs/space and é", "/Users/owner/runs/space and é", "/home/owner/runs/space and é"])
+@pytest.mark.parametrize("tool", ["codex", "claude", "copilot"])
+def test_start_words(tool: str, run: str, mode: str, placement: str, resume: str | None) -> None:
+    skill = Path(__file__).resolve().parents[3] / f"plugins/legion/skills/legion-{tool}/member.py"
     code = runpy.run_path(str(skill))
-    run = "C:/runs/space and é"
-    roots = [f"{run}/{folder}" for folder in ["repo", "out", "tmp"]]
+    windows = not run.startswith("/")
+    folder = PureWindowsPath(run) if windows else PurePosixPath(run)
+    roots = [str(folder / name) for name in ["repo", "out", "tmp"]]
     answer = code["start"](
         {"run": run, "model": "some-model", "resume": resume, "writable": roots if placement == "local" else None},
         code["MemberOptions"](mode=mode),
     )
     args = answer["args"]
-    exec_index = args.index("exec")
-    assert args[exec_index : exec_index + 3] == (["exec", "resume", "-m"] if resume else ["exec", "-m", "some-model"])
-    assert args[-1] == "-"
-    assert answer.get("session") == resume
-    if mode == "Limited" and placement == "local":
+    limited = mode == "Limited" and placement == "local"
+    assert answer.get("limited", False) is limited
+    assert answer.get("session") == (args[0].split("=", 1)[1] if tool == "copilot" and resume is None else resume)
+    if tool == "copilot":
+        assert args[0].startswith("--resume=" if resume else "--session-id=")
+        assert args[1:4] == ["--model", "some-model", "-p"]
+        assert str(folder / "brief.md") in args[4]
+        assert args[4].startswith("This reopened session") == (resume is not None)
+        assert args[5:8] == ["-s", "--allow-all-tools", "--deny-tool=shell(git push)"]
+        assert args[-2:] == ["--disable-mcp-server", "legion"]
+        assert args[8:-2] == (["--sandbox", "--no-ask-user"] if limited else []) + [f"--add-dir={path}" for path in [run, *(roots if limited else [])]]
+        assert answer.get("commits") == ("member" if limited else None)
+        assert "check" not in answer
+        return
+    if tool == "claude":
+        assert args[:6] == ["-p", "--model", "some-model", "--permission-mode", "bypassPermissions", "--strict-mcp-config"]
+        rest = args[6:]
+        if limited:
+            assert rest[0] == "--settings"
+            settings = json.loads(rest[1])
+            git = "//c/runs/space and é/repo/.git" if windows else f"/{run}/repo/.git"
+            deny = [f"Edit({git}/**)"] if windows else [f"Edit({git}/config)", f"Edit({git}/hooks/**)"]
+            assert settings["permissions"] == {"blockWritesOutsideWorkingDirectories": True, "deny": deny}
+            if windows:
+                assert "sandbox" not in settings
+            else:
+                assert settings["sandbox"] == {
+                    "enabled": True,
+                    "failIfUnavailable": True,
+                    "allowUnsandboxedCommands": False,
+                    "autoAllowBashIfSandboxed": True,
+                    "filesystem": {"allowWrite": roots},
+                    "network": {"allowLocalBinding": True},
+                }
+            assert rest[2:8] == ["--add-dir", roots[0], "--add-dir", roots[1], "--add-dir", roots[2]]
+            rest = rest[8:]
+        assert rest == ["--output-format", "stream-json", "--verbose", *(["--resume", resume] if resume else [])]
+        assert answer.get("commits") == ("member" if limited else None)
+        assert "check" not in answer
+        return
+    prefix = ["-c", 'mcp_servers.legion.command="legion"', "-c", 'mcp_servers.legion.args=["mcp"]', "-c", "mcp_servers.legion.enabled=false"]
+    rights = ["--dangerously-bypass-approvals-and-sandbox"]
+    if limited:
+        rights = []
+        codex_roots = [PureWindowsPath(path).as_posix() for path in roots] if windows else roots
+        prefix += [
+            "-c",
+            'sandbox_mode="workspace-write"',
+            "-c",
+            'approval_policy="never"',
+            "-c",
+            'windows.sandbox="mxc"' if windows else "sandbox_workspace_write.exclude_slash_tmp=true",
+            "-c",
+            "sandbox_workspace_write.network_access=true",
+            "-c",
+            f"sandbox_workspace_write.writable_roots={json.dumps(codex_roots, ensure_ascii=False)}",
+        ]
         assert answer["commits"] == "legion"
-        assert answer["check"][:exec_index] == args[:exec_index]
-        assert answer["check"][exec_index : exec_index + 2] == ["sandbox", "--"]
-        assert "--dangerously-bypass-approvals-and-sandbox" not in args
-        assert 'sandbox_mode="workspace-write"' in args
-        assert 'approval_policy="never"' in args
-        assert 'windows.sandbox="mxc"' in args
-        assert "sandbox_workspace_write.network_access=true" in args
-        assert f"sandbox_workspace_write.writable_roots={json.dumps(roots, ensure_ascii=False)}" in args
+        check = answer["check"]
+        assert check[: len(prefix) + 2] == [*prefix, "sandbox", "--"]
+        command = check[len(prefix) + 2 :]
+        if windows:
+            assert PureWindowsPath(command[0]).name == "cmd.exe"
+            assert command[1:] == ["/d", "/c", "exit", "0"]
+        else:
+            assert command == ["/usr/bin/true"]
     else:
-        assert "--dangerously-bypass-approvals-and-sandbox" in args
         assert "commits" not in answer
         assert "check" not in answer
+    last = str(folder / "out" / "report.md.last.md")
+    if resume:
+        assert args == [*prefix, "exec", "resume", "-m", "some-model", *rights, "-o", last, resume, "-"]
+    else:
+        assert args == [*prefix, "exec", "-m", "some-model", *rights, "-C", str(folder / "repo"), "-o", last, "-"]
 
 
 @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
-def test_codex_mode_is_offered_only_on_windows(platform: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("legion.core._tool_options.sys", SimpleNamespace(platform=platform))
-    tool = load_tool_descriptor("codex")
-    assert tool is not None
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "tool_options": {"member": {"codex": {"mode": "Limited"}}}})
-    options = read_tool_options(settings, tool, "member")
-    if platform == "win32":
-        assert options is not None
-        assert len(options) == 1
-        assert options[0].value == "Limited"
-        assert options[0].default == "Full access"
-    else:
-        assert options == []
-
-
-def test_places_include_existing_caches_and_match_the_environment(tmp_path: Path) -> None:
+def test_places_include_existing_caches_and_match_the_environment(tmp_path: Path, platform: str) -> None:
     home = tmp_path / "owner"
     run = tmp_path / "run"
     local = tmp_path / "local data"
     custom = tmp_path / "custom uv"
     packages = home / ".nuget" / "packages"
-    http = local / "NuGet" / "v3-cache"
-    plugins = local / "NuGet" / "plugins-cache"
-    for path in [packages, http, plugins, custom, local / "npm-cache"]:
+    nuget = (local if platform == "win32" else home / ".local/share") / "NuGet"
+    http = nuget / "v3-cache"
+    plugins = nuget / "plugins-cache"
+    npm = local / "npm-cache" if platform == "win32" else home / ".npm"
+    uv = local / "uv/cache" if platform == "win32" else local / "uv"
+    python = local / "uv/python"
+    for path in [packages, http, plugins, custom, npm, uv, python]:
         path.mkdir(parents=True)
-    caches = package_caches(home, {"LOCALAPPDATA": str(local), "UV_CACHE_DIR": str(custom), "npm_config_cache": str(local / "missing")}, protected=[run])
+    environment = {"LOCALAPPDATA": str(local), "APPDATA": str(local), "XDG_CACHE_HOME": str(local), "XDG_DATA_HOME": str(local)}
+    caches = package_caches(home, {**environment, "UV_CACHE_DIR": str(custom), "UV_PYTHON_INSTALL_DIR": str(custom), "npm_config_cache": str(local / "missing")}, protected=[run], platform=platform)
     assert caches == {
         "NUGET_PACKAGES": str(resolve_directory(packages)),
         "NUGET_HTTP_CACHE_PATH": str(resolve_directory(http)),
         "NUGET_PLUGINS_CACHE_PATH": str(resolve_directory(plugins)),
         "npm_config_cache": None,
         "UV_CACHE_DIR": str(resolve_directory(custom)),
+        "UV_PYTHON_INSTALL_DIR": str(resolve_directory(custom)),
     }
     assert writable_places(run, caches) == [str(run / "repo"), str(run / "out"), str(run / "tmp"), *[str(resolve_directory(path)) for path in [packages, http, plugins, custom]]]
-    defaults = package_caches(home, {"LOCALAPPDATA": str(local)}, protected=[run])
-    assert defaults["npm_config_cache"] == str(resolve_directory(local / "npm-cache"))
-    assert defaults["UV_CACHE_DIR"] is None
+    defaults = package_caches(home, environment, protected=[run], platform=platform)
+    assert defaults["npm_config_cache"] == str(resolve_directory(npm))
+    assert defaults["UV_CACHE_DIR"] == str(resolve_directory(uv))
+    assert defaults["UV_PYTHON_INSTALL_DIR"] == str(resolve_directory(python))
 
 
 def test_unsafe_cache_values_are_missing(tmp_path: Path) -> None:

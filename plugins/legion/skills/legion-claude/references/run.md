@@ -4,6 +4,8 @@ Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#di
 
 Claude members start without MCP servers. Supply strategy evidence as attachments through the dispatch checklist. A resumed member uses the original Claude config directory.
 
+For local runs, the owner's Mode choice on the Options page applies on every start, including a resume. Limited restricts file edits and opens the report folder. Windows shell commands keep full access. On macOS and Linux, Limited requires Claude's shell sandbox. The member commits its build on each system. Real Limited runs on macOS and Linux are **not tried**.
+
 For an SSH run, the report fallback holds the collected tail of stdout.
 
 A rejected quota window alone leaves the run active. A terminal quota error fails the run. Other errors use the general failure output. When wait reports a quota hit, follow the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit).
