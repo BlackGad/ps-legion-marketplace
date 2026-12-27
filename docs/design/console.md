@@ -51,6 +51,8 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 **Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A successful read replaces the view and actions together. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. After a failed opening read, the first success moves the pointer from Back to the first issue when there is one. Enter uses the action on screen.
 
+A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. [Checks and repairs](self-repair.md#what-the-owner-sees)
+
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
 **Built.** Channels, one channel and one topic read their data again every two seconds and keep the pointer on its row. When a reading fails, the last view stays with `Read failed.` until the next success.

@@ -11,6 +11,7 @@ from legion.services.post.channels import ChannelHealth
 class IssueCode(StrEnum):
     CHECK_FAILED = "check.failed"
     SETTINGS_INVALID = "settings.invalid"
+    SETTINGS_RETIRED = "settings.retired"
     DESCRIPTORS_INVALID = "descriptors.invalid"
     GUARDIAN_INVALID = "guardian.invalid"
     GUARDIAN_NEEDS_DUTY = "guardian.needs_duty"

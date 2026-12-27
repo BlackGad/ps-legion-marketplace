@@ -281,7 +281,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     elif field == "channels":
         data["channels"] = []
         data[token] = token
-        expected = "channels is no longer used"
+        expected = "unexpected setting"
     elif field == "row-extra":
         agent[token] = token
     elif field == "reserved-worker":
@@ -308,7 +308,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     if field == "channels":
         assert run(["--home", str(tmp_path), "account", "list"]) == 0
         accounts = capsys.readouterr()
-        assert "channels is no longer used. Fix: Open Legion to remove the old channel settings and keep a copy." in accounts.err
+        assert "Legion removed the old channel settings and kept a copy." in accounts.err
         assert token not in accounts.out + accounts.err
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr()

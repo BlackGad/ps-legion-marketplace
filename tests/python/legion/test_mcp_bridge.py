@@ -51,7 +51,7 @@ def owner_shell(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def test_mcp_status_leaves_retired_channel_settings_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcp_status_read_is_usable_and_shell_repairs_the_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
@@ -64,11 +64,17 @@ def test_mcp_status_leaves_retired_channel_settings_alone(tmp_path: Path, monkey
             assert not answer.isError
             assert answer.structuredContent is not None
             [issue] = answer.structuredContent["result"]["issues"]
-            assert issue["code"] == "settings.invalid"
+            assert issue["code"] == "settings.retired"
 
     anyio.run(check)
     assert path.read_bytes() == original
     assert list(path.parent.iterdir()) == [path]
+    assert run(["--home", str(tmp_path), "mcp", "status"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["data"]["issues"] == []
+    assert "Legion removed the old channel settings and kept a copy." in output.err
+    [copy] = (tmp_path / ".legion/backup").iterdir()
+    assert copy.read_bytes() == original
 
 
 @pytest.fixture

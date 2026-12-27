@@ -1977,20 +1977,25 @@ def test_install_and_update_remove_retired_channels_once(lifecycle: Lifecycle, v
     settings = read_json(lifecycle.settings)
     original = json.dumps({**settings, "channels": [{"kind": "example"}]}).encode()
     lifecycle.settings.write_bytes(original)
-    folder = lifecycle.settings.parent
-    existing = set(folder.iterdir())
+    backup = lifecycle.home / ".legion/backup"
     words = (verb, "--source", str(lifecycle.source), "--yes")
     message = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
 
-    assert message in lifecycle.invoke(*words).output.splitlines()
+    for preview in ((*words, "--dry-run"), ("uninstall", "--dry-run")):
+        assert message not in lifecycle.invoke(*preview).output
+        assert lifecycle.settings.read_bytes() == original
+        assert not backup.exists()
+    result = lifecycle.invoke(*words)
+    assert message in result.stderr.splitlines()
+    assert message not in result.stdout
     assert read_json(lifecycle.settings) == settings
-    [copy] = set(folder.iterdir()) - existing
+    [copy] = backup.iterdir()
     assert copy.read_bytes() == original
     saved = lifecycle.settings.stat().st_mtime_ns
     assert message not in lifecycle.invoke(*words).output
     assert lifecycle.settings.stat().st_mtime_ns == saved
     assert copy.read_bytes() == original
-    assert set(folder.iterdir()) == existing | {copy}
+    assert list(backup.iterdir()) == [copy]
 
 
 @pytest.mark.integration
@@ -3054,13 +3059,12 @@ def test_explicit_guardian_launch_removes_retired_channels(lifecycle: Lifecycle,
     row = {"id": "main", "kind": "example", "target": "1", "guardian": "fixture"}
     path.write_text(json.dumps(json.loads(valid) | {"channels": [row]}), encoding="utf-8")
     original = path.read_bytes()
-    existing = set(path.parent.iterdir())
     launches: list[LaunchPlan] = []
     monkeypatch.setattr(_start, "start_launch", lambda launch, **_options: launches.append(launch) or 0)
     result = lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
-    assert "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels." in result.stdout
+    assert "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels." in result.stderr
     assert json.loads(path.read_bytes()) == json.loads(valid)
-    [copy] = set(path.parent.iterdir()) - existing
+    [copy] = (lifecycle.home / ".legion/backup").iterdir()
     assert copy.read_bytes() == original
     assert len(launches) == 1
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version

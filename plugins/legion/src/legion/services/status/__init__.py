@@ -14,6 +14,7 @@ from legion.services.status._checks import Checks
 from legion.services.status._legion import legion_status
 from legion.services.status._models import (
     ContainerStatus,
+    Issue,
     IssueCode,
     ServiceReading,
     StatusReport,
@@ -30,6 +31,8 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
     settings = configuration.settings if configuration else None
     tools = configuration.tools if configuration else []
     if configuration:
+        if configuration.has_retired_settings:
+            checks.issues.append(Issue(code=IssueCode.SETTINGS_RETIRED, item="Settings", message="An old setting is still in the file"))
         for problem in configuration.problems:
             checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}. File: {settings_path(home)}")
         if not configuration.descriptors_ready:

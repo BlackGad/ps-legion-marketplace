@@ -1469,11 +1469,12 @@ def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.
     else:
         write_settings(bench.home, [{"id": "claude-a"}])
     assert run(["--home", str(bench.home), "limits"]) == 1
-    error = capsys.readouterr().err
-    assert error.startswith("Error: legion settings are not valid: ")
+    error = capsys.readouterr().err.splitlines()
+    assert error[-1].startswith("Error: legion settings are not valid: ")
     if retired:
-        assert "channels is no longer used. Fix: Open Legion to remove the old channel settings and keep a copy." in error
-        assert "private-extra" not in error
+        assert "Legion removed the old channel settings and kept a copy." in error[0]
+        assert "unexpected setting" in error[-1]
+        assert "private-extra" not in error[-1]
 
 
 @pytest.mark.parametrize("fresh", [True, False])

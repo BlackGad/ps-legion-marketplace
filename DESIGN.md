@@ -229,7 +229,7 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 ### Install and update
 
-The owner’s launch, install and update commands call the settings store before validation. If it finds a top-level `channels` entry, it saves a uniquely named copy beside the file and atomically removes that entry. It retries against the current contents if they change before replacement. Status, MCP, dry runs and update checks leave settings alone.
+Home selection for owner commands tries the [home repair](docs/design/self-repair.md#repairs) before command work. Settings readers leave out retired paths before validation. The settings writer uses its existing lock to keep the original under `~/.legion/backup` before removing a retired setting. An ordinary save keeps that setting if it cannot make the copy. Dry runs and member sessions skip home repair.
 
 The lifecycle reads plugin state from JSON using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
 

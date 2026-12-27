@@ -1,24 +1,22 @@
 # The one reader and writer of the owner's personalisation.json for verbs that change it.
 
 import json
-import os
+import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from filelock import FileLock, Timeout
 
 from legion.core import _validate
-from legion.core._atomic_write import AtomicWriteError, FileChangedError, atomic_write_bytes
-from legion.core._home import settings_path
+from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._backup import copy_for_backup
+from legion.core._home import owner_path_safe, settings_path
 from legion.core._settings_models import PersonalisationSettings
-from legion.core._text import decode_text, encode_text
+from legion.core._text import decode_text
 
 SCHEMA_URL = "https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json"
 EMPTY = '{"schemaVersion":1,"agents":[]}'
-CHANNELS_REMOVED = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
-CHANNELS_WRITE_FAILED = "Legion could not remove the old channel settings. Check that Legion can write to its settings folder, then try again."
 
 
 class SettingsError(Exception):
@@ -74,80 +72,28 @@ def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSett
     return _load(home, references=references)
 
 
-def _skip_json_space(text: str, position: int) -> int:
-    while text[position] in " \t\r\n":
-        position += 1
-    return position
-
-
-def _without_channels(text: str) -> str | None:
-    decoder = json.JSONDecoder(object_pairs_hook=_validate.unique_json_keys)
-    data = decoder.decode(text)
-    if not isinstance(data, dict) or "channels" not in data:
-        return None
-    # The document is valid JSON. Find the top-level entry without reformatting the other settings.
-    opening = separator = text.index("{")
-    while True:
-        key, key_end = decoder.raw_decode(text, _skip_json_space(text, separator + 1))
-        colon = _skip_json_space(text, key_end)
-        _, value_end = decoder.raw_decode(text, _skip_json_space(text, colon + 1))
-        following = _skip_json_space(text, value_end)
-        if key == "channels":
-            if text[following] == ",":
-                return text[: separator + 1] + text[following + 1 :]
-            return text[: max(opening + 1, separator)] + text[value_end:]
-        separator = following
-
-
-def _keep_settings_copy(path: Path, original: bytes) -> None:
-    copy = None
+def _retired_document(path: Path) -> tuple[bytes, dict[str, object], dict[str, object]] | None:
     try:
-        with NamedTemporaryFile("wb", dir=path.parent, prefix=f"{path.name}.before-channels-", suffix=".bak", delete=False) as stream:
-            copy = Path(stream.name)
-            stream.write(original)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except OSError:
-        if copy is not None:
-            with suppress(OSError):
-                copy.unlink()
-        raise
+        if not path.is_file():
+            return None
+        original = path.read_bytes()
+        data, retired = _validate.personalisation_data(decode_text(original)[0])
+    except _validate.DuplicateKeyError:
+        raise SettingsError("personalisation.json: duplicate key in a JSON object") from None
+    except (FileNotFoundError, ValueError, RecursionError):
+        return None
+    return (original, data, retired) if retired and isinstance(data, dict) else None
 
 
-# Remove the retired setting on owner entry points, before reading settings.
-def remove_retired_channels(home: Path) -> bool:
-    while True:
-        try:
-            path = settings_path(home).resolve()
-            if not path.is_file():
-                return False
-            original = path.read_bytes()
-        except (OSError, RuntimeError):
-            return False  # Leave unreadable settings to the usual diagnostics.
-        try:
-            text, format = decode_text(original)
-            replacement = _without_channels(text)
-        except (ValueError, RecursionError):
-            return False
-        if replacement is None:
-            return False
-
-        def unchanged(path: Path = path, original: bytes = original) -> bool:
-            try:
-                return path.is_file() and path.read_bytes() == original
-            except FileNotFoundError:
-                return False
-
-        try:
-            _keep_settings_copy(path, original)
-            atomic_write_bytes(path, encode_text(replacement, format), verify=unchanged)
-        except AtomicWriteError as error:
-            if isinstance(error.failure, FileChangedError) and error.cleanup_failure is None:
-                continue
-            raise SettingsError(CHANNELS_WRITE_FAILED) from None
-        except OSError:
-            raise SettingsError(CHANNELS_WRITE_FAILED) from None
-        return True
+def repair_home(home: Path) -> tuple[str, ...]:
+    path = settings_path(home)
+    try:
+        if not owner_path_safe(path, home) or _retired_document(path) is None:
+            return ()
+        with writer(home, wait=False):
+            return _write_locked(home, None, verify=None)
+    except (SettingsError, OSError, RuntimeError):
+        return ()
 
 
 # None while the settings are missing or unreadable, so nothing is deleted on a guess.
@@ -166,9 +112,38 @@ def save_locked(home: Path, settings: PersonalisationSettings, *, verify: Callab
     if issues:
         raise SettingsError("; ".join(issues))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
-    path = settings_path(home).resolve()
+    for message in _write_locked(home, text, verify=verify):
+        print(message, file=sys.stderr)
+
+
+def _write_locked(home: Path, text: str | None, *, verify: Callable[[], bool] | None) -> tuple[str, ...]:
+    source = settings_path(home)
+    document = _retired_document(source)
+    messages: tuple[str, ...] = ()
+    if document is not None:
+        original, cleaned, retired = document
+        try:
+            if owner_path_safe(source, home) and source.stat().st_nlink == 1:
+                copy_for_backup(home, source, original)
+                messages = tuple(_validate.RETIRED_SETTINGS[path] for path in retired)
+        except OSError:
+            pass
+        if text is None and messages:
+            text = json.dumps(cleaned, indent=2) + "\n"
+        elif text is not None and not messages:
+            text = json.dumps(json.loads(text) | retired, indent=2) + "\n"
+
+        def unchanged() -> bool:
+            return (verify is None or verify()) and (not messages or owner_path_safe(source, home)) and source.read_bytes() == original
+
+        check = unchanged
+    else:
+        check = verify
+    if text is None:
+        return ()
+    path = source if messages else source.resolve()
     try:
-        atomic_write_bytes(path, text.encode("utf-8"), keep_mode=False, verify=verify)
+        atomic_write_bytes(path, text.encode("utf-8"), keep_mode=bool(messages), verify=check)
     except AtomicWriteError as error:
         if error.replacing and getattr(error.failure, "winerror", None) in (5, 32):
             message = "legion settings are in use by another program; close it and run the command again"
@@ -178,3 +153,4 @@ def save_locked(home: Path, settings: PersonalisationSettings, *, verify: Callab
             detail = " ".join(str(error.cleanup_failure).split())
             message = f"{message}; cleanup failed: {detail}" if message else f"cleanup failed: {detail}"
         raise SettingsError(message) from None
+    return messages

@@ -63,6 +63,8 @@ def _row_issue(issues: list[Issue], item: str, code: IssueCode, failed: str) -> 
 
 
 def _problem_state(issue: Issue) -> Cell:
+    if issue.code == IssueCode.SETTINGS_RETIRED:
+        return Cell(issue.message, role="low")
     state = {
         IssueCode.SETTINGS_INVALID: "Damaged",
         IssueCode.DESCRIPTORS_INVALID: "Damaged",
@@ -139,7 +141,7 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
     findings = [issue for issue in report.issues if issue not in attached]
     system_rows = [StatusRow(_system_row_id(issue), [Cell(issue.item), _problem_state(issue)], issue) for issue in findings]
     system_rows.extend(StatusRow(name, [Cell(name), value]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
-    blocked = any(issue.item == "Settings" for issue in report.issues)
+    blocked = any(issue.code == IssueCode.SETTINGS_INVALID or (issue.code == IssueCode.CHECK_FAILED and issue.item == "Settings") for issue in report.issues)
     hidden = "Not shown until the settings are fixed."
     return [
         StatusGroup("Legion", system_rows),

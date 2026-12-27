@@ -58,7 +58,7 @@ Sessions of one Guardian can work at the same time. Two windows can open separat
 
 **Personal notes for a repository** are the owner's own notes about one repository. Only the owner's Guardians see them. They matter when the repository is shared with other people.
 
-For a Guardian with a profile and no identity record, Status and Guardians ask the owner for one duty. Legion saves it with the name from the profile heading. The character and notes stay as written, and Escape returns without saving.
+For a Guardian with a profile and no identity record, Status and Guardians ask the owner for one duty. Legion saves it with the name from the profile heading. The character and notes stay as written, and Escape returns without saving. [Checks and repairs](self-repair.md#repairs)
 
 ## Starting a session
 

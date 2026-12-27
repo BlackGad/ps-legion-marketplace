@@ -1,17 +1,21 @@
 # What a command reads from its Click context, and the one way it prints report lines.
+import os
+import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import click
 
 from legion.core import _home
+from legion.core._launch_record import is_member
 from legion.core._output import error_line
+from legion.core._settings_io import repair_home
 
 if TYPE_CHECKING:
     from legion.services.stores import Stores
 
 
-def select_home(context: click.Context, *, as_json: bool = False) -> None:
+def select_home(context: click.Context, *, as_json: bool = False, dry_run: bool = False, start: bool = False) -> None:
     try:
         selected_home = _home.checked_home(context.meta["explicit_home"])
     except ValueError as error:
@@ -20,7 +24,16 @@ def select_home(context: click.Context, *, as_json: bool = False) -> None:
         from legion.cli._answer import exit_with_error
 
         exit_with_error(context, str(error))
-    context.meta["session_home"] = _home.legion_home(selected_home)
+    home = _home.legion_home(selected_home)
+    context.meta["session_home"] = home
+    if dry_run or is_member(os.environ):
+        return
+    notices = repair_home(home)
+    if start and sys.stdin.isatty() and sys.stdout.isatty():
+        context.meta["repair_notice"] = "\n".join(notices)
+    else:
+        for line in notices:
+            click.echo(line, err=True)
 
 
 def command_stores(context: click.Context) -> "Stores":

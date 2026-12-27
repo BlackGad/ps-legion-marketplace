@@ -16,7 +16,7 @@ Every problem belongs to one of three classes. Take the first class whose condit
 | **Ask once** | The repair installs or replaces a program, gives up letters or run records, or replaces damaged settings. All waiting repairs share one question | The settings file is damaged |
 | **Only a person** | It needs a sign-in, a key, an approval, a security decision or words that only the owner knows. A link that Legion refuses on purpose belongs here too | An account is signed out |
 
-If you are unsure between two classes, take the later one. Two parts of the first class exist today: missing notes are written again, and a missing [tag record](coordination.md#head-log-and-file-table) is rebuilt when the roadmap files are committed.
+If you are unsure between two classes, take the later one. Legion removes retired settings, writes missing notes again and rebuilds a missing [tag record](coordination.md#head-log-and-file-table) when the roadmap files are committed.
 
 ## From a problem to its repair
 
@@ -38,7 +38,7 @@ flowchart TD
 - The check itself only reads. The repair of the home runs before it, as before every other command. A dry run repairs nothing.
 - No repair adds a new refusal. If a repair is not possible, the rest of Legion works as far as it can.
 
-**Built.** The checks of Status and the plan of `legion install`. **Not built.** The repair of the home before a command and the Repair row.
+**Built.** The repair of retired settings before a command, the checks of Status and the plan of `legion install`. **Not built.** The Repair row.
 
 ### An update from an older home
 
@@ -60,7 +60,7 @@ sequenceDiagram
     N-->>O: the session opens
 ```
 
-**Not built.** Today the new release only reports the retired setting, and New session, install and update stop on it.
+**Built.** The new release reads the settings with retired paths left out and removes those entries after keeping a copy.
 
 If the installed release cannot read the home at all, its own `legion update` cannot help. The [install line](../reference.md#install) downloads the new release and runs that release's `legion install`, so the repair must work there too.
 
@@ -79,14 +79,14 @@ If the installed release cannot read the home at all, its own `legion update` ca
 
 | Class | Where it lives | State |
 | --- | --- | --- |
-| Just do it, for the home | One function that `select_home` in `cli/_command_context.py` calls, because every command that uses the home passes there | **Not built** |
+| Just do it, for the home | One function that `select_home` in `cli/_command_context.py` calls, because every command that uses the home passes there | **Built** for retired settings |
 | Just do it, for one session, run or repository | Where that file is read. The roadmap tag record in `services/strategy/_activity.py` is the example | **Built** for that record |
 | Ask once | A `Step` in the plan of `legion install`, in `services/lifecycle/`. It shares the plan, the question, the dry run and the result line | **Built** for plugins, settings that are missing, account profiles, knowledge and the command. **Not built** for damaged settings, the letter store, the run history and an old `~/.legion/channels` |
-| Only a person | The action of its issue on the Status page | **Built** for sign-in and channels. **Not built** for a Guardian without a record: Status asks for its name and duty |
+| Only a person | The action of its issue on the Status page | **Built** for sign-in, channels and a Guardian without an identity record. The Guardian question asks for its duty and uses the name from its profile |
 
 The repair of the home is quick. It opens no connection, starts no tool and makes no install plan. A second run finds nothing to do and prints nothing. It does nothing in a member session.
 
-**Not built.** `install` and `uninstall` choose the home after they have read their flags, as `update` does. Otherwise the repair would run before Legion knows that it is a dry run.
+**Built.** `install`, `uninstall` and `update` read their flags before choosing the home so dry runs skip repairs.
 
 ### Tools and channels
 
@@ -102,12 +102,12 @@ The reason that a skill gives is one plain sentence without keys or raw answers 
 
 ## What the owner sees
 
-**Not built.** The line after a repair, the Repair row and the text about an old setting.
+**Built.** The line after removing a retired setting and the Status text if it is still present. **Not built.** The Repair row.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 
 ```text
-Removed an old channel list from your settings. If you used Telegram, connect it again in Channels.
+Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels.
 ```
 
 **When something needs a yes**, Start and Status show one Repair row for all of it. Enter leaves the page and then runs `legion install`, which shows one plan and asks once. So replacing the command never waits for the page.
@@ -132,9 +132,9 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Not built.** Copies and everything that is given up go to `~/.legion/backup`. There is no repair log: the line and the copy are enough. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home.
+**Built** for retired settings. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. **Not built.** Moving other files or folders that the owner gives up.
 
-**Settings.** Every write of the settings first keeps the file that it replaces, if that file was valid. When the file is damaged, `legion install` offers the last good copy. Without one it offers new defaults and keeps the damaged file.
+**Settings. Not built.** Every write of the settings first keeps the file that it replaces, if that file was valid. When the file is damaged, `legion install` offers the last good copy. Without one it offers new defaults and keeps the damaged file.
 
 - A copy is the whole file, with the same rights as the settings file.
 - If the settings path is a link, Legion repairs nothing.
@@ -170,15 +170,15 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 
 | Setting in the file | What Legion does |
 | --- | --- |
-| On Legion's retired list | **Not built.** Works as if the setting were not there, keeps a copy, removes the setting from the file and says so in one line |
+| On Legion's retired list | **Built.** Reads leave the setting out. The writer removes it after keeping a copy and says so in one line |
 | Unknown | Leaves it, and Status reports it. It can be a typing mistake or a secret in the wrong place |
 
-- **The list** stands beside the settings rules in `core/_validate.py`. Today that file knows one retired name, `channels`, and only reports it. **Not built.** An entry holds the full path of the setting, such as `channels` or `workers[].old`, and its sentence for the owner. The sentence says what is left to do, not which file to edit.
-- **Reading. Not built.** The retired settings are left out in one place, before the settings are checked. Every reader gets its text from there. So nothing stops while the setting is still in the file: a dry run, the service and a failed repair included.
-- **Removing. Not built.** The copy, the removal and the line are one operation of the settings writer in `core/_settings_io.py`, under its lock. Every write of the settings goes through it. If the copy fails, the setting stays in the file, also after an ordinary save.
+- **The list. Built.** Each entry in `core/_validate.py` holds the full path and the sentence for the owner. The current entry is `channels`. A path such as `workers[].old` identifies a setting inside each worker when a nested setting is retired.
+- **Reading. Built.** Readers leave out the retired settings before checking the rest. Dry runs, the service and commands after a failed repair can still use the settings.
+- **Removing. Built.** The copy, the removal and the line are one operation of the settings writer in `core/_settings_io.py`, under its lock. Every write of the settings goes through it. If the copy fails, the setting stays in the file, also after an ordinary save.
 - A key that stands twice in the file is still an error. Legion never repairs it away.
 
-**Not built.** A test in `tests/python/repository/` holds the full path of every personal setting that a release has shipped. If a path leaves the schema and is not on the retired list, the test fails. A new setting joins the test's list in the same change.
+**Built.** A test in `tests/python/repository/` lists the full paths of shipped personal settings, including nested settings. Every listed path must be in the schema or on the retired list. A new setting joins the test's list in the same change.
 
 ## Checklist for a new feature
 

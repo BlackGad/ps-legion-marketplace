@@ -1,12 +1,15 @@
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
+from app_fakes import make_link
 from filelock import FileLock
 from legion.core import _settings_io, _settings_models
 from legion.core._home import settings_path
+from legion.core._knowledge_index import knowledge_hub
 from legion.core._settings_io import SCHEMA_URL, SettingsError
 from legion.core._settings_models import PersonalisationSettings
 from legion.services.accounts import _accounts
@@ -329,3 +332,84 @@ def test_models_list_does_not_wait_for_settings_writer(tmp_path: Path, monkeypat
     with FileLock(str(settings_path(tmp_path)) + ".lock", timeout=0):
         lines = _accounts.models(tmp_path, "claude-f", [], None, None, False, True)
     assert '"deployments"' in lines[0]
+
+
+OLD_SETTINGS = b'{"schemaVersion":1,"agents":[],"channels":{"old":true},"knowledgeEnabled":true,"finished_letter_days":11}'
+
+
+def older_settings(home: Path, data: bytes = OLD_SETTINGS) -> Path:
+    path = settings_path(home)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    return path
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_ordinary_save_keeps_a_copy_or_keeps_the_retired_setting(tmp_path: Path, capsys: pytest.CaptureFixture[str], blocked: bool) -> None:
+    path = older_settings(tmp_path)
+    backup = tmp_path / ".legion/backup"
+    if blocked:
+        backup.touch()
+    if os.name != "nt":
+        path.chmod(0o640)
+    with _settings_io.writer(tmp_path):
+        settings = _settings_io.load(tmp_path)
+        _settings_io.save_locked(tmp_path, settings.model_copy(update={"finished_letter_days": 12}))
+
+    saved = json.loads(path.read_bytes())
+    assert saved["finished_letter_days"] == 12
+    if blocked:
+        assert saved["channels"] == {"old": True}
+        assert capsys.readouterr().err == ""
+    else:
+        assert "channels" not in saved
+        [copy] = backup.iterdir()
+        assert copy.read_bytes() == OLD_SETTINGS
+        assert "Legion removed the old channel settings and kept a copy." in capsys.readouterr().err
+        if os.name != "nt":
+            assert stat.S_IMODE(copy.stat().st_mode) == 0o640
+            assert stat.S_IMODE(backup.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("linked", ["settings", "backup"])
+def test_linked_paths_keep_retired_settings_but_reads_work(tmp_path: Path, linked: str) -> None:
+    home = tmp_path / "home"
+    path = older_settings(home)
+    outside = tmp_path / "outside"
+    if linked == "settings":
+        path.parent.rename(outside)
+        make_link(path.parent, outside)
+    else:
+        outside.mkdir()
+        make_link(home / ".legion/backup", outside)
+    hub = home / ".legion/knowledge"
+    hub.mkdir()
+    pointer = home / ".config/llm-wiki/config.json"
+    pointer.parent.mkdir(parents=True)
+    pointer.write_text("{}", encoding="utf-8")
+
+    assert _settings_io.repair_home(home) == ()
+    assert path.read_bytes() == OLD_SETTINGS
+    assert _settings_io.finished_letter_days(home) == 11
+    assert knowledge_hub(str(home)) == hub
+    if linked == "backup":
+        assert list(outside.iterdir()) == []
+
+
+def test_a_busy_writer_keeps_the_retired_setting_until_the_next_command(tmp_path: Path) -> None:
+    path = older_settings(tmp_path)
+    with _settings_io.writer(tmp_path):
+        assert _settings_io.repair_home(tmp_path) == ()
+        assert path.read_bytes() == OLD_SETTINGS
+    assert _settings_io.repair_home(tmp_path)
+    assert "channels" not in json.loads(path.read_bytes())
+
+
+def test_a_duplicate_retired_key_is_still_invalid(tmp_path: Path) -> None:
+    original = b'{"schemaVersion":1,"agents":[],"channels":[],"channels":null}'
+    path = older_settings(tmp_path, original)
+    assert _settings_io.repair_home(tmp_path) == ()
+    with pytest.raises(_settings_io.SettingsError, match="duplicate key"):
+        _settings_io.load(tmp_path)
+    assert path.read_bytes() == original
+    assert not (tmp_path / ".legion/backup").exists()
