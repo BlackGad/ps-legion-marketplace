@@ -60,8 +60,6 @@ class Capabilities(PostData):
 
 
 class MenuItem(PostData):
-    model_config = ConfigDict(extra="ignore")
-
     id: str = Field(min_length=1)  # Stays when the command changes. A program never sees it.
     command: str = Field(pattern=f"^{COMMAND_PATTERN}$")
     description: Annotated[str, AfterValidator(one_line), Field(min_length=1)]

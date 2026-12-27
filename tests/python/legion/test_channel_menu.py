@@ -11,6 +11,7 @@ import test_program_door
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._home import settings_path
+from legion.host._menu_answers import point
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.services import limits as limit_service
 from legion.services.post.channels import Channel, OutsideMessage, Queue
@@ -464,6 +465,10 @@ def test_limits_explain_problems_and_wrap_account_names(door: Door, monkeypatch:
     assert lines.count(f"**{prefix}**") == 2
     assert lines[3:5] == ["**one**", "- account login expired"]
     assert lines[7:9] == ["**two**", "- check offline"]
+
+
+def test_a_link_in_an_answer_shows_its_address() -> None:
+    assert point("[Approve here](https://lantern.test/x) → River") == "- [Approve here] (https://lantern.test/x) → River"
 
 
 def change_topic_guardian(owner: TestClient) -> None:

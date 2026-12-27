@@ -536,7 +536,7 @@ What a channel can do is one piece of JSON:
 
 With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
-- **To simple mode** puts named topics to rest. Legion keeps their settings, channel topic IDs and letters already received. While they rest, Post sends no messages or topic commands to them and accepts no new letters from them. The part outside the topics is used for all messages. A topic deletion waits until topics mode returns.
+- **To simple mode** puts named topics to rest. Legion keeps their settings, channel topic IDs and letters already received. While they rest, Post sends no messages or topic commands to them and accepts no new letters from them. The part outside the topics is used for all messages. A topic deletion waits for topics mode for up to three days.
 - **To topics mode** brings back the named topics and applies changes such as a removed Guardian. What was used for all messages stays for the part outside the topics. A letter from there is labelled with the channel name and “outside topics”.
 - A mode change ends the right to orders outside the topics. Putting named topics to rest also ends their rights. The page asks first when rights will end.
 - If a skill loses its current mode, the channel stops until the owner chooses a supported mode. When the owner switches off the current mode for an own program, the change selects the other mode.

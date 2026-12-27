@@ -26,7 +26,8 @@ def heading(text: str) -> str:
 
 
 def point(text: str) -> str:
-    if "](" in text or "://" in text:
+    text = text.replace("](", "] (")  # A link must show its address.
+    if "://" in text:
         return f"- {text}"
     return "\n".join(wrap(text, width=PHONE_WIDTH, initial_indent="- ", subsequent_indent="  "))
 
@@ -74,7 +75,7 @@ class MenuAnswers:
             if account.blocked:
                 lines.append(point(account.blocked.out + account.blocked.until.rstrip(" ·")))
             if detail := account.reason or account.status:
-                lines.append(point(detail))
+                lines.append(point(detail.partition(";")[0]))  # A command to type can follow.
             if account.mates:
                 lines.append(point(f"Shared with {', '.join(account.mates)}"))
             for window in [*account.windows, *([account.paid] if account.paid else [])]:

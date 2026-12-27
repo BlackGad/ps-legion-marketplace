@@ -16,28 +16,30 @@ from .state import Storage
 from .upload import Upload
 
 
+# A backslash escapes only punctuation, so a Windows path keeps its backslashes.
 _MARKUP = re.compile(
     r"```[\s\S]*?```|`(?:\\.|[^`\\\n])*`"
     r"|\[(?:\\.|[^\]\\\n])*\]\((?:\\.|[^)\\\n])*\)"
-    r"|\\.|(?:\*\*(?P<bold>(?:\\.|[^*\\\n])+)\*\*)"
+    r"|\\[!-/:-@\[-`{-~]|(?:\*\*(?P<bold>(?:\\.|[^*\\\n])+)\*\*)"
 )
-_SPECIAL = re.compile(r"\\[!-~]|([_*\[\]()~`>#+\-=|{}.!\\])")
+_SPECIAL = re.compile(r"[_*\[\]()~`>#+\-=|{}.!\\]")
 
 
 def escape(text: str) -> str:
-    return _SPECIAL.sub(lambda match: "\\" + match[0] if match[1] else match[0], text)
+    return _SPECIAL.sub(lambda match: "\\" + match[0], text)
 
 
 def markdown(text: str) -> str:
-    matches = list(_MARKUP.finditer(text))
-    if not any(match["bold"] is not None for match in matches):
-        return text
+    return convert(text) if any(match["bold"] is not None for match in _MARKUP.finditer(text)) else text
+
+
+def convert(text: str) -> str:
     converted = []
     start = 0
-    for match in matches:
+    for match in _MARKUP.finditer(text):
         converted.append(escape(text[start : match.start()]))
         bold = match["bold"]
-        converted.append(f"*{escape(bold)}*" if bold is not None else match[0])
+        converted.append(f"*{convert(bold)}*" if bold is not None else match[0])
         start = match.end()
     converted.append(escape(text[start:]))
     return "".join(converted)
@@ -115,14 +117,13 @@ class Sender:
                 return {"status": "retry"}
             fields["message_thread_id"] = thread
         for text in pieces(entry["text"]):
-            formatted = markdown(text)
             # Each source unit can grow by at most one unit when escaped.
-            smaller = pieces(text, 2048) if len(formatted.encode("utf-16-le")) > 8192 else [text]
+            smaller = pieces(text, 2048) if len(markdown(text).encode("utf-16-le")) > 8192 else [text]
             for piece in smaller:
                 if not piece.strip():
                     continue
                 try:
-                    sent = await self.client.call("sendMessage", {**fields, "text": formatted if piece == text else markdown(piece), "parse_mode": "MarkdownV2"})
+                    sent = await self.client.call("sendMessage", {**fields, "text": markdown(piece), "parse_mode": "MarkdownV2"})
                 except FormattingError:
                     sent = await self.client.call("sendMessage", {**fields, "text": piece})
                 ids.append(str(int(sent["message_id"])))
