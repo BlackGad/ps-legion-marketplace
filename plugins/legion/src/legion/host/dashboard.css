@@ -66,6 +66,9 @@ section + section { margin-top:14px }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
 .split > :first-child { min-width:0 }
 .split > .state, .pill { flex:none; white-space:nowrap }
+/* A long badge goes below the title before it squeezes it. */
+.split:has(> .pill) { flex-wrap:wrap }
+.split > b { flex:1 1 130px }
 .group { font-size:17px }
 .pill { border-radius:20px; border:1px solid; font-size:12px; padding:1px 9px }
 .row, .work { display:block; border-top:1px solid var(--border); padding:7px 0; margin-top:7px }

@@ -877,8 +877,10 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
         ("Starting", True, {"state": "starting"}),
         ("Running 12 min", True, {"minutes": 12}),
         ("In progress 12 min", True, {"minutes": 12, "mode": "review"}),
-        ("Overdue", True, {"minutes": 12, "expected": 10}),
-        ("Overdue", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
+        ("Running 12 min", True, {"minutes": 12, "expected": 30}),
+        ("Running 12 min, planned 10", True, {"minutes": 12, "expected": 10}),
+        ("In progress 12 min, planned 10", True, {"minutes": 12, "expected": 10, "mode": "review"}),
+        ("Starting 12 min, planned 10", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
         ("Did not start", False, {"state": "starting", "minutes": 12}),
         ("No watcher", False, {"watched": False}),
         ("Done, not closed", False, {"state": "done"}),
@@ -902,6 +904,20 @@ def test_the_words_of_a_run_and_whether_it_counts(place: DashboardHome, words: s
         assert card_state in text
     assert words in drawn(report(place, project=shop))
     assert dispatch_journal(place.home).read_bytes() == before
+
+
+def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form-1", "river", shop, "Build the card form", minutes=31, expected=25)
+
+    narrow = drawn(report(place), 36)
+    assert "31 min, planned 25" in narrow
+    assert "Running 31" not in narrow
+    shown = browser_read(place)
+    label = shown["display"]["work"]["run:form-1"]
+    assert (label["label"], label["color"], label["state"]) == ("Running 31 min, planned 25", "low", "Running")
+    assert shown["data"]["runs"][0]["state"] == "overdue"
 
 
 def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) -> None:

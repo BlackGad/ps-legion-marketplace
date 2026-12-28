@@ -29,7 +29,6 @@ NO_PROJECT = "No project"
 OPEN_CHAT = "Open chat"  # Says that a row is a conversation and not a piece of work.
 _WORDS = {
     "starting": Cell("Starting", role="running"),
-    "overdue": Cell("Overdue", role="low"),
     "not_started": Cell("Did not start", role="low"),
     "no_watcher": Cell("No watcher", role="low"),
     "done": Cell("Done", role="done"),
@@ -60,21 +59,28 @@ def _clock(at: datetime, now: datetime) -> str:
 
 
 def run_label(run: DashboardRun) -> Cell:
-    if run.state == "running":
-        return Cell("In progress", role="review") if run.review else Cell("Running", role="running")
+    if run.state in ("running", "overdue"):
+        word = Cell("In progress", role="review") if run.review else Cell("Running", role="running")
+        if run.state == "running":
+            return word
+        # Past its estimate. The colour says so, and the state names the plan.
+        return Cell("Starting" if run.started is None else word.text, role="low")
     word = _WORDS[run.state]
     return replace(word, parts=[Cell(", not closed", role="low")]) if run.ended else word
 
 
 def state(run: DashboardRun, now: datetime) -> Cell:
     label = run_label(run)
-    return replace(label, text=f"{label.text} {duration(run, now)} min") if run.state == "running" else label
+    if run.state not in ("running", "overdue"):
+        return label
+    planned = f", planned {run.expected_minutes}" if run.state == "overdue" else ""
+    return replace(label, text=f"{label.text} {duration(run, now)} min{planned}")
 
 
 def _short_state(item: Work, status: Cell) -> Cell:
     if isinstance(item, DashboardConversation):
         return replace(status, text=status.text.removeprefix("active "))
-    if item.state == "running":
+    if item.state in ("running", "overdue"):
         return replace(status, text=status.text.removeprefix(run_label(item).text + " "))
     if item.ended:
         return Cell("not closed", role="low") if item.state == "done" else replace(status, text=status.text.lower(), parts=[])

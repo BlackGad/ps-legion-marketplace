@@ -162,7 +162,7 @@ A conversation that read two projects marks both, because Legion does not know i
 | --- | --- | --- |
 | Starting | Admitted, and the time to claim it is not over | Yes |
 | Running 12 min, or In progress for a review | Its watching process is alive, known by its number and start time | Yes |
-| Overdue, instead of the two above | It takes longer than the minutes that the Guardian expected, if any were given | Yes |
+| Running 31 min, planned 25, in yellow. A review says In progress, and a run not yet started says Starting | It takes longer than the minutes that the Guardian expected, if any were given. The state is `overdue`. Narrow cards show "31 min, planned 25" | Yes |
 | Did not start | The time to claim it is over | No |
 | No watcher | The watching process is gone. The member may still work or may have finished | No |
 | Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
