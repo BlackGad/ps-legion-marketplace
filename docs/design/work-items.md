@@ -25,7 +25,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 6. **Big idea**: a milestone without a goal, with the closing steps if the owner wants them.
 7. **Big idea that interrupts**: the same, and the work in hand is paused.
 
-Questions and quick actions leave no work item, so only the Guardian's state and story show them. **Now** holds a row for each window: **Working** or **Stand by**, and with the story option on, what the Guardian does and why in simple words. [Dashboard](dashboard.md) owns the state and the story.
+Questions and quick actions leave no work item, so only the Guardian's state and story show them. **Now** begins with what the Guardian does and why in simple words when the story option is on, and then shows each window as **Working** or **Stand by**. [Dashboard](dashboard.md) owns the state and the story.
 
 ## Work items without a parent
 
@@ -152,16 +152,18 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
                    │ ╰────────────────────────────────────────────────────╯  │   Customers enter a card.           │
                    │                                                         │ 7 Refunds                      next │
                    │ ╭─ Now ────────────────────────────────────────── 3 ─╮  │ 8 Receipts                  planned │
-                   │ │ • Spring shop                             Stand by │  │ 9 Bank transfer             planned │
-                   │ │   We finished the newsletter. Now I need to know   │  │ 1 more                              │
-                   │ │   what you want next.                              │  ╰─────────────────────────────────────╯
-                   │ │   River · ● claude-a · 2 min ago                   │
-                   │ │                                                    │
-                   │ │ • Questions                                Working │
-                   │ │   You asked why the cart is slow. I am looking at  │
-                   │ │   the pictures first.                              │
-                   │ │   Stone · ● claude-a · just now                    │
-                   │ │                                                    │
+                   │ │ Story · River                            2 min ago │  │ 9 Bank transfer             planned │
+                   │ │ We finished the newsletter, and it is on your site │  │ 1 more                              │
+                   │ │ now.                                               │  ╰─────────────────────────────────────╯
+                   │ │ Before it we worked on paying by card, because     │
+                   │ │ customers cannot pay without it. We stopped there. │
+                   │ │ The next step would be refunds.                    │
+                   │ │ Now I need to know what you want next.             │
+                   │ │ ────────────────────────────────────────────────── │
+                   │ │ • Spring shop · River                     Stand by │
+                   │ │   Your decision · +2                               │
+                   │ │ • Questions · Stone                        Working │
+                   │ │ ────────────────────────────────────────────────── │
                    │ │ ■ Compare three hosts                       12 min │
                    │ │   The shop needs a host with backups.              │
                    │ │   River · ● codex-a                                │
@@ -171,7 +173,13 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
-The row of a window opens the whole story: what was done, why, where the work stopped, and what the Guardian waits for. After an interruption the story names the paused work item and its next step, so the owner can follow the way back.
+**Now** has three blocks with a line between them:
+
+1. **The story**, whole and without a click, from the Guardian that told one last. Without the story option this block is missing.
+2. **The state** of each open window: Working or Stand by, and what it waits for.
+3. **The tasks** that members work on.
+
+The row of a window opens its details with its own whole story: what was done, why, where the work stopped, and what the Guardian waits for. After an interruption the story names the paused work item and its next step, so the owner can follow the way back.
 
 ### Goals
 
