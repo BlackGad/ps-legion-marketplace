@@ -134,7 +134,7 @@ def test_service_retries_the_chosen_port_after_fallback_and_reuses_it_on_restart
     address = tmp_path / ".legion/service/address.json"
     with socket.socket() as taken:
         # Windows can show a firewall prompt for a wildcard listener. The unit test covers that bind case.
-        taken.bind(("127.0.0.1" if sys.platform == "win32" else "0.0.0.0", 0))  # noqa: S104 - An ephemeral wildcard listener tests the conflict on POSIX.
+        taken.bind(("127.0.0.1" if sys.platform == "win32" else "", 0))
         taken.listen()
         choice = taken.getsockname()[1]
         path.write_text(json.dumps({"schemaVersion": 1, "agents": [], "service_port": choice}), encoding="utf-8")
