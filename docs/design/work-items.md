@@ -25,7 +25,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 6. **Big idea**: a milestone without a goal, with the closing steps if the owner wants them.
 7. **Big idea that interrupts**: the same, and the work in hand is paused.
 
-Questions and quick actions are visible while they run, in the Guardian's window and on the dashboard.
+Questions and quick actions leave no work item, so only the Guardian's state and story show them. **Now** holds a row for each window: **Working** or **Stand by**, and with the story option on, what the Guardian does and why in simple words. [Dashboard](dashboard.md) owns the state and the story.
 
 ## Work items without a parent
 
@@ -137,17 +137,28 @@ Legion        │ shop                                                          
   River     1 │ │   What comes next?                  │ │ 6 Card form           stopped here │
   Stone     1 │ │ • Close “Old shop”? 2 tasks open    │ │ 7 Refunds                     next │
               │ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯
-              │ ╭─ On its own ──────────────────── 3 ─╮ ╭─ Artifacts ──────────────────── 7 ─╮
-              │ │ Gift cards                milestone │ │ * Market position        #research │
-              │ │   closing steps · 4 of 4 tasks      │ │ * Payment design           #design │
-              │ │ Compare three hosts            task │ │   Three hosts compared   #research │
-              │ │   active · 1 pack                   │ │   4 more · 12 documents            │
-              │ │ Bigger button on the cart      task │ ╰────────────────────────────────────╯
-              │ │   waits for your merge              │ ╭─ Backlog ────────────────────── 7 ─╮
-              │ ╰─────────────────────────────────────╯ │ Second language             18 Dec │
-              │                                         ╰────────────────────────────────────╯
+              │ ╭─ Now ─────────────────────────── 3 ─╮ ╭─ Artifacts ──────────────────── 7 ─╮
+              │ │ • Spring shop · River      Stand by │ │ * Market position        #research │
+              │ │   We finished the newsletter. Now I │ │ * Payment design           #design │
+              │ │   need to know what you want next.  │ │   Three hosts compared   #research │
+              │ │ • Questions · Stone         Working │ │   4 more · 12 documents            │
+              │ │   You asked why the cart is slow. I │ ╰────────────────────────────────────╯
+              │ │   am looking at the pictures first. │ ╭─ Backlog ────────────────────── 7 ─╮
+              │ │ ■ Compare three hosts        12 min │ │ Second language             18 Dec │
+              │ │   River · for the task on its own   │ ╰────────────────────────────────────╯
+              │ ╰─────────────────────────────────────╯
+              │ ╭─ On its own ──────────────────── 3 ─╮
+              │ │ Gift cards                milestone │
+              │ │   closing steps · 4 of 4 tasks      │
+              │ │ Compare three hosts            task │
+              │ │   active · 1 pack                   │
+              │ │ Bigger button on the cart      task │
+              │ │   waits for your merge              │
+              │ ╰─────────────────────────────────────╯
 [Arrows] Move  [Enter] Open  [Esc] Back
 ```
+
+The row of a window opens the whole story: what was done, why, where the work stopped, and what the Guardian waits for. After an interruption the story names the paused work item and its next step, so the owner can follow the way back.
 
 ### Artifacts
 

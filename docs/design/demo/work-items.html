@@ -67,7 +67,7 @@ h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12p
 </style>
 <body>
 <div class="note"><span>Drawing only, nothing is built. Example data.</span>
-  <span><button data-screen="project" aria-pressed="true">Project</button> <button data-screen="artifacts">Artifacts</button> <button data-screen="item">Work item</button> <button data-screen="console">Console</button></span></div>
+  <span><button data-screen="project" aria-pressed="true">Project</button> <button data-screen="artifacts">Artifacts</button> <button data-screen="item">Work item</button> <button data-screen="window">Guardian window</button> <button data-screen="console">Console</button></span></div>
 <div class="app">
 <nav><h1>Legion</h1><div>All work <small>2</small></div><h2>Projects</h2><div class="on">shop <small>2</small></div><div>blog</div><h2>Guardians</h2><div>River <small>1</small></div><div>Stone <small>1</small></div></nav>
 <main>
@@ -84,6 +84,10 @@ h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12p
         <div class="split" style="margin-top:4px"><span><span class="kind">goal</span>Release for Poland</span><span class="meta">paused 3 weeks ago</span></div><div class="meta">Stopped at “Translate the mails”.</div>
         <div class="meta" style="margin-top:6px">Answer River in the window or on the phone.</div></div>
       <div class="row"><b>Close the goal “Old shop”? 2 tasks are still open.</b><div class="meta">Redirect old links · Export the orders</div><div class="meta">Drop them, keep them for later, or do not close.</div></div></section>
+    <section><h2><span>Now</span><span>3</span></h2>
+      <button class="row" data-screen="window"><span class="split"><b>Spring shop</b><span class="low">Stand by</span></span><span>We finished the newsletter. Now I need to know what you want next.</span><br><span class="meta"><span class="guardian">River</span> · 2 min ago</span></button>
+      <button class="row" data-screen="window"><span class="split"><b>Questions</b><span class="running">Working</span></span><span>You asked why the cart is slow. I am looking at the pictures first.</span><br><span class="meta"><span class="guardian">Stone</span> · just now</span></button>
+      <button class="row" data-screen="item"><span class="split"><b>Compare three hosts</b><span class="running">12 min</span></span><span class="meta">For the task on its own · <span class="guardian">River</span></span></button></section>
     <section class="new"><h2><span>On its own</span><span>3</span></h2>
       <button class="row" data-screen="item"><span class="split"><span><span class="kind">milestone</span>Gift cards</span><span class="done">closing steps</span></span><span class="meta">4 of 4 tasks</span></button>
       <button class="row" data-screen="item"><span class="split"><span><span class="kind">task</span>Compare three hosts</span><span class="running">active</span></span><span class="meta">River · 1 pack</span></button>
@@ -113,6 +117,16 @@ h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12p
     <button class="row" data-screen="artifacts"><span class="meta">Artifacts</span><span class="split"><span>Three hosts compared</span><span class="meta">4 files</span></span></button>
     <div class="row"><div class="meta">After you have read it</div><div class="pills"><span class="meta">Tell River: close it, keep it for later, or build it.</span></div></div></section>
 </div>
+<div id="window" hidden>
+  <div class="head">Spring shop</div>
+  <section style="max-width:760px"><h2><span>Window of <span class="guardian">River</span></span><span class="low">Stand by</span></h2>
+    <div class="row"><div class="meta">Story · 2 min ago</div>
+      <p style="margin:6px 0">We finished the newsletter, and it is on your site now.</p>
+      <p style="margin:6px 0">Before it we worked on paying by card, because customers cannot pay without it. We stopped there when the newsletter came in between. The next step would be refunds.</p>
+      <p style="margin:6px 0">Now I need to know what you want next.</p></div>
+    <div class="row"><div class="owner">Your decision</div>What comes next?<br>Close the goal “Old shop”?</div>
+    <div class="row"><div class="meta">Still running</div>Compare three hosts</div></section>
+</div>
 <div id="console" hidden>
   <div class="head">The same in the console</div>
   <div class="console"><h4>Project</h4><p class="why">Two new boxes: “On its own” and “Artifacts”. In a narrow window the boxes stand below each other, as today.</p><pre>Legion        │ shop                                                                2 need you
@@ -127,15 +141,24 @@ h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12p
   River     1 │ │   What comes next?                  │ │ 6 Card form           stopped here │
   Stone     1 │ │ • Close “Old shop”? 2 tasks open    │ │ 7 Refunds                     next │
               │ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯
-              │ ╭─ On its own ──────────────────── 3 ─╮ ╭─ Artifacts ──────────────────── 7 ─╮
-              │ │ Gift cards                milestone │ │ * Market position        #research │
-              │ │   closing steps · 4 of 4 tasks      │ │ * Payment design           #design │
-              │ │ Compare three hosts            task │ │   Three hosts compared   #research │
-              │ │   active · 1 pack                   │ │   4 more · 12 documents            │
-              │ │ Bigger button on the cart      task │ ╰────────────────────────────────────╯
-              │ │   waits for your merge              │ ╭─ Backlog ────────────────────── 7 ─╮
-              │ ╰─────────────────────────────────────╯ │ Second language             18 Dec │
-              │                                         ╰────────────────────────────────────╯
+              │ ╭─ Now ─────────────────────────── 3 ─╮ ╭─ Artifacts ──────────────────── 7 ─╮
+              │ │ • Spring shop · River      Stand by │ │ * Market position        #research │
+              │ │   We finished the newsletter. Now I │ │ * Payment design           #design │
+              │ │   need to know what you want next.  │ │   Three hosts compared   #research │
+              │ │ • Questions · Stone         Working │ │   4 more · 12 documents            │
+              │ │   You asked why the cart is slow. I │ ╰────────────────────────────────────╯
+              │ │   am looking at the pictures first. │ ╭─ Backlog ────────────────────── 7 ─╮
+              │ │ ■ Compare three hosts        12 min │ │ Second language             18 Dec │
+              │ │   River · for the task on its own   │ ╰────────────────────────────────────╯
+              │ ╰─────────────────────────────────────╯
+              │ ╭─ On its own ──────────────────── 3 ─╮
+              │ │ Gift cards                milestone │
+              │ │   closing steps · 4 of 4 tasks      │
+              │ │ Compare three hosts            task │
+              │ │   active · 1 pack                   │
+              │ │ Bigger button on the cart      task │
+              │ │   waits for your merge              │
+              │ ╰─────────────────────────────────────╯
 [Arrows] Move  [Enter] Open  [Esc] Back</pre></div>
   <div class="console"><h4>Artifacts</h4><p class="why">The list stands on the left, the files of the chosen pack on the right. Typing after [/] filters at once.</p><pre>shop &gt; Artifacts                                                         Find: #research_
 
@@ -173,7 +196,7 @@ const packs = [
 let chosen = packs[2], file = 0, tag = "";
 const $ = id => document.getElementById(id), el = (name, cls, text) => { const e = document.createElement(name); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 function show(screen) {
-  for (const id of ["project","artifacts","item","console"]) $(id).hidden = id !== screen;
+  for (const id of ["project","artifacts","item","window","console"]) $(id).hidden = id !== screen;
   document.querySelectorAll(".note button").forEach(b => b.setAttribute("aria-pressed", b.dataset.screen === screen));
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-screen]"); if (b) { show(b.dataset.screen); scrollTo(0, 0); } });
