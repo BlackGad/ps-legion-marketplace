@@ -408,7 +408,11 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         assert not post.order(edited.letter_id, None).allowed
                     else:
                         bot.files["report"] = b"edited file"
+                        eventually(lambda: bot.offset == 107, "original read", timeout=5)
+                        answers = len(bot.attempts)
                         bot.add(7, message_id=6, edit_date=124, text="hello", link_preview_options={"is_disabled": True}, message_thread_id=20)
+                        eventually(lambda: bot.offset == 108, "unchanged edit read", timeout=5)
+                        assert len(bot.attempts) == answers
                         bot.add(8, message_id=6, edit_date=125, text="one change", message_thread_id=20)
                         bot.add(9, update_id=108, message_id=6, edit_date=125, text="one change", message_thread_id=20)
                         bot.add(10, message_id=6, edit_date=125, caption="two changes", document={"file_id": "report", "file_unique_id": "report"}, message_thread_id=20)

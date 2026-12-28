@@ -28,6 +28,7 @@ from post_fixtures import (
     set_test_topic,
     skill_source,
 )
+from test_post import part
 from test_post_topics import (
     Clock,
     TestChannel,
@@ -191,19 +192,59 @@ def test_edits_respect_the_topic_limit_even_without_originals(post: PostServices
     assert refused.value.code == "backlog"
 
 
-def test_an_unchanged_edit_tells_the_writer_to_send_the_order_again(post: PostServices, clock: Clock) -> None:
-    orders = Orders(post, clock)
+@pytest.mark.parametrize("own_program", [False, True])
+@pytest.mark.parametrize("at_rate_limit", [False, True])
+def test_an_unchanged_edit_keeps_the_order_and_letter(post: PostServices, clock: Clock, own_program: bool, at_rate_limit: bool) -> None:
+    orders = Orders(post, clock, own_program=own_program)
     post.channel.waiting_per_topic = 1
     orders.allow()
     original = orders.message()
     letter = orders.bring(original, "Fix the page")
     post.letters.take(_RIVER, letter)
     assert orders.allowed(letter)
+    before = post.inbox.letter(letter)
+    if at_rate_limit:
+        post.channel.messages_per_minute = 1
 
-    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Fix the page"))
+    edit = orders.message(edits=original.id)
+    receipt = orders.channel.bring(edit, Manifest(text="Fix the page"))
 
     assert receipt.status == "dropped"
-    assert receipt.answer == "The message is unchanged. The earlier message no longer counts as an order. Send it again if you still want it."
+    assert receipt.answer is None
+    assert orders.channel.bring(edit, Manifest(text="Fix the page")) == receipt
+    assert orders.allowed(letter)
+    assert post.inbox.letter(letter) == before
+    assert post.inbox.envelopes() == [before.envelope]
+
+
+def test_an_edit_with_an_unverified_file_ends_the_order_and_saves_the_edit(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    orders.allow()
+    original = orders.message()
+    source = skill_source(post, orders.id)
+    data = b"the same file"
+    manifest = Manifest(text="Fix the page", parts=[part(data)])
+    with post.channel.bring(source, original, manifest) as first:
+        first.upload.start("file")
+        first.upload.write(data)
+        first.upload.end()
+    assert first.receipt is not None
+    assert first.receipt.letter_id is not None
+    letter = first.receipt.letter_id
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    with post.channel.bring(source, orders.message(edits=original.id), manifest) as second:
+        assert not orders.allowed(letter)
+        second.upload.start("file")
+        second.upload.write(data)
+        second.upload.end()
+
+    assert second.receipt is not None
+    assert second.receipt.letter_id is not None
+    replacement = second.receipt.letter_id
+    assert post.letters.take(_RIVER, replacement).manifest == manifest
+    assert orders.allowed(replacement)
     assert not orders.allowed(letter)
 
 
@@ -437,7 +478,14 @@ def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: PostServices, cl
     post.channels.update_capabilities(config.id, capabilities)
     post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", add=True, command="merge", description="Merge", text="Merge it")))
     orders.allow()
-    assert orders.level(orders.write("/merge", menu="merge")) == "order"
+    original = orders.message(menu="merge")
+    letter = orders.bring(original, "/merge")
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+    receipt = orders.channel.bring(orders.message(edits=original.id, menu="merge"), Manifest(text="/merge"))
+    assert receipt.status == "dropped"
+    assert receipt.answer is None
+    assert orders.allowed(letter)
     assert orders.level(orders.write("/merge", menu="merge", sender="Another person")) == "information"
     post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", text="Release it")))
     clock.now += 60

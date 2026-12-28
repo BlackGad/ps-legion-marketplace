@@ -2,7 +2,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import KW_ONLY, dataclass
 from pathlib import Path
 
@@ -39,7 +39,6 @@ type LetterNotice = Callable[[Mailbox, str, str | None], bool]  # Whether a sess
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
-_UNCHANGED = OutsideReceipt(status="dropped", answer="The message is unchanged. The earlier message no longer counts as an order. Send it again if you still want it.")
 _EMOJI = re.compile(r"[0-9#*]\ufe0f?\u20e3|.\ufe0f|ℹ|[①-⒛⓪-⓿❶-➓]")
 
 
@@ -135,11 +134,20 @@ class ChannelMailbox:
             # An own program still sends the whole multipart body on a repeat.
             if prior is not None and isinstance(source, SkillSource):
                 return self._repeat(prior, content)
+            choice = MenuChoice.read(config, message, manifest)
             if prior is None and message.edits is not None and item is not None:
+                previous = previous_version(db, source.channel, item.topic.id, item.epoch, message.edits, self.index.finished_cutoff()) if not manifest.parts else None
+                digest = prepared.digest if choice.manifest is manifest else PackManifest.prepare(choice.manifest).digest
+                # An informational edit can be the caption of a file that could not be loaded.
+                if previous is not None and previous["manifest_digest"] == digest and (not message.informational or previous["authority"] not in {"order", "owner_word"}):
+                    receipt = OutsideReceipt(status="dropped")
+                    with suppress(PostError):
+                        self._check_message(db, config, message, manifest, self.clock(), choice)
+                        self.index.receipts.save(db, "channel", source.channel, message.id, content, receipt.model_dump_json())
+                    return receipt
                 self._end_earlier_orders(db, item, message.edits, message.id)
                 # Keep the withdrawal even if Post refuses the edit or its upload fails.
                 db.commit()
-            choice = MenuChoice.read(config, message, manifest)
             if prior is None:
                 self._check_message(db, config, message, manifest, self.clock(), choice)
                 if message.edits is None:
@@ -162,7 +170,6 @@ class ChannelMailbox:
     ) -> OutsideReceipt:
         channel = source.channel
         addresses = self.topics.addresses(channel)
-        cutoff = self.index.finished_cutoff() if message.edits is not None else float("-inf")
         with self.index.transaction() as db:
             config = self._checked(db, source, message.writer, message.place)
             if config is None:
@@ -189,10 +196,7 @@ class ChannelMailbox:
             elif (starting.epoch if starting is not None else None) != epoch or moved:
                 receipt = _CHANGED
             else:
-                previous = previous_version(db, channel, message.topic, epoch, message.edits, cutoff) if epoch is not None and message.edits is not None else None
-                if previous is not None and previous["manifest_digest"] == pack.digest:
-                    receipt = _UNCHANGED
-                elif current.report is not None:
+                if current.report is not None:
                     receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
                 elif item is None:
                     receipt = _UNREAD
