@@ -125,6 +125,13 @@ def test_the_tool_and_the_instruction_follow_what_the_window_opened_with(monkeyp
     assert "story" not in tools(place)
 
 
+# Copilot offers only the tools that its list names.
+def test_the_list_for_copilot_names_every_tool_a_guardian_can_get(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    listed = json.loads((Path(__file__).parents[3] / "plugins/legion/.mcp.json").read_text(encoding="utf-8"))["mcpServers"]["legion"]["tools"]
+    monkeypatch.setenv(LAUNCH_ID, window(place, story_on=True).launch_id)
+    assert sorted(listed) == sorted(tools(place))
+
+
 def test_hooks_say_working_and_stand_by(monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[bytes], place: DashboardHome) -> None:
     launch = window(place)
     assert stored(place, launch).working is None

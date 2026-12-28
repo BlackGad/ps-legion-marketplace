@@ -84,6 +84,7 @@ section + section { margin-top:14px }
 .need-text { font-weight:600 }
 .now hr { border:0; border-top:2px solid var(--line); margin:10px 0 0 }
 .now hr + .work, .now .window + .window { border-top:0 }
+.now i { font-style:normal }
 .story { white-space:pre-wrap; overflow-wrap:anywhere }
 .need-details { white-space:pre-wrap; margin:8px 0; color:var(--detail) }
 a { color:var(--hint) }
