@@ -2,12 +2,15 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, TextIO, TypedDict
 
@@ -27,15 +30,37 @@ if sys.platform == "win32":
 UV_WAIT_SECONDS = 60
 WINDOWS_DELETE_ATTEMPTS = 30
 FAILURE_PREFIX = "legion handover failed:"
+UPDATE_FAILURE_PREFIX = "Legion could not finish updating."
 REMOVAL_FAILURE_PREFIX = "legion removal failed:"
 UPDATE_COMPLETE = "Legion updated."
 INSTALL_COMPLETE = "Legion installed."
 UPDATE_INSTALL_SECONDS = 180
 SAVED_TOOL_FOLDER = "legion-previous"
+MOVE_REFUSED = "Could not move Legion's files"
+CLOSE_FILES = "Close open Legion sessions and any Claude, Codex or Copilot windows using Legion."
+_PRIVATE_LOCATION = re.compile(r"""(?i)(?:\b[a-z][a-z0-9+.-]*://|(?<![\w.])(?:[a-z]:[\\/]|\\\\|/)).*?(?=[`"]|: |$)""")
+_CREDENTIAL = re.compile(r"(?i)\b(?:(?:token|password|api[_-]?key|authorization)\s*[:=]|bearer\s+).*")
 
 
 class LauncherStartError(Exception):
     pass
+
+
+class MoveRefusedError(OSError):
+    def __init__(self) -> None:
+        super().__init__(f"{MOVE_REFUSED}. {CLOSE_FILES}")
+
+
+class RollbackError(OSError):
+    pass
+
+
+@dataclass(frozen=True)
+class InstallOutcome:
+    code: int
+    reason: str = ""
+    rollback_failed: bool = False
+    launcher_works: bool | None = None
 
 
 class ServiceRegistration(TypedDict):
@@ -155,9 +180,8 @@ def has_saved_files(tool: Path, launcher: Path) -> bool:
 
 def _save(path: Path) -> Path:
     folder = _saved_folder(path)
-    message = "Could not move Legion's files. Close programs using Legion. The installed files were left in place."
     if any(part.is_symlink() or part.is_junction() for part in (folder.parent, folder)):
-        raise OSError(message)
+        raise MoveRefusedError()
     try:
         folder.mkdir(parents=True, exist_ok=True)
         saved = folder / path.name
@@ -169,7 +193,7 @@ def _save(path: Path) -> Path:
         return path.rename(saved)
     except OSError:
         _remove_empty_save_folders(folder)
-        raise OSError(message) from None
+        raise MoveRefusedError() from None
 
 
 def _remove_empty_save_folders(folder: Path) -> None:
@@ -188,7 +212,7 @@ def replace_tool(tool: Path, launcher: Path, install: Callable[[], int], *, upda
             else:
                 missing.append(path)
         for path in missing:
-            rollback.callback(purge_folder, path)
+            rollback.callback(_restore, None, path)
         result = install()
         if result == 0:
             rollback.pop_all()
@@ -218,12 +242,16 @@ def _remove_saved_files(tool: Path, launcher: Path, progress: Callable[[str], No
                 progress("The previous Legion files are still saved. The next update will try to remove them.")
 
 
-def _restore(saved: Path, path: Path) -> None:
-    if not os.path.lexists(saved):
+def _restore(saved: Path | None, path: Path) -> None:
+    if saved is not None and not os.path.lexists(saved):
         return
-    purge_folder(path)
-    saved.rename(path)
-    _remove_empty_save_folders(saved.parent)
+    try:
+        purge_folder(path)
+        if saved is not None:
+            saved.rename(path)
+            _remove_empty_save_folders(saved.parent)
+    except OSError as error:
+        raise RollbackError(f"Could not restore Legion's saved files: {error.strerror or type(error).__name__}") from error
 
 
 def command_works(launcher: Path, flags: int) -> bool:
@@ -251,57 +279,94 @@ def purge_folder(path: Path) -> None:
             time.sleep(1)
 
 
-def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, flags: int, update_version: str | None, failure_prefix: str, replacement: tuple[Path, Path] | None) -> int:
+def _hide(text: str) -> str:
+    return _CREDENTIAL.sub("[credential hidden]", _PRIVATE_LOCATION.sub("[path hidden]", " ".join(text.split())))
+
+
+def _uv_reason(output: bytes) -> str:
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output.decode("utf-8", errors="replace"))
+    lines = text.splitlines()
+    for index, raw in enumerate(lines):
+        line = raw.strip()
+        if line.startswith(("error:", "×")):
+            lines = [line.removeprefix("error:").removeprefix("×"), *lines[index + 1 :]]
+            return "uv reported: " + _hide(" ".join(part.strip(" ╰─▶├│") for part in lines)[:4000])
+    return ""
+
+
+def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, flags: int, update_version: str | None, failure_prefix: str, replacement: tuple[Path, Path] | None) -> InstallOutcome:
+    outcome = InstallOutcome(0)
+
+    def say(message: str) -> None:
+        print(message, file=stream, flush=True)
+
+    def install() -> int:
+        nonlocal outcome
+        if not update_version:
+            return subprocess.run(command, stdout=stream, stderr=stream, check=False, creationflags=flags).returncode
+        with tempfile.TemporaryFile() as output:
+            timeout_reason = ""
+            try:
+                code = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=False, creationflags=flags, timeout=UPDATE_INSTALL_SECONDS).returncode
+            except subprocess.TimeoutExpired:
+                code, timeout_reason = 1, "Installation timed out"
+            if code:
+                output.seek(0)
+                diagnostic = _uv_reason(output.read())
+                reason = ". ".join(part for part in (timeout_reason, diagnostic) if part) or f"uv tool install exited {code}"
+                outcome = InstallOutcome(code, reason)
+            return code
+
     try:
         if update_version:
-            print("Waiting for the Legion command to exit...", file=stream, flush=True)
+            say("Waiting for the Legion command to exit...")
         deadline = time.monotonic() + timeout
         for pid in pids:
             _wait_for_exit(pid, deadline)
-        if command:
+        if not command:
+            say("purging legion folders")
+            return outcome
+        if update_version:
+            say(f"Installing Legion {update_version}...")
+        code = replace_tool(*replacement, install, updating=bool(update_version), progress=say, flags=flags) if replacement else install()
+        if update_version:
+            return outcome if code else InstallOutcome(0, launcher_works=True if replacement else None)
+        message = f"uv tool command exited {code}"
+        say(f"\n{failure_prefix} {message}" if code else f"\n{message}")
+        return InstallOutcome(code)
+    except LauncherStartError as error:
+        return InstallOutcome(1, str(error), launcher_works=False)
+    except OSError as error:
+        if update_version:
+            reason = MOVE_REFUSED if isinstance(error, MoveRefusedError) else outcome.reason or _hide(error.strerror or str(error))
+            return InstallOutcome(1, reason, rollback_failed=isinstance(error, RollbackError))
+        say(f"{failure_prefix} {error}")
+        return InstallOutcome(1)
 
-            def say(message: str) -> None:
-                print(message, file=stream, flush=True)
 
-            if update_version:
-                print(f"Installing Legion {update_version}...", file=stream, flush=True)
-
-                def install() -> int:
-                    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=UPDATE_INSTALL_SECONDS).returncode
-
-                code = replace_tool(*replacement, install, updating=True, progress=say, flags=flags) if replacement else install()
-                if code:
-                    print(f"{FAILURE_PREFIX} uv tool install exited {code}.", file=stream, flush=True)
+def _finish_install(outcome: InstallOutcome, receipt: tuple[str, str | None] | None, cleanup: list[str], stream: TextIO, *, updating: bool) -> InstallOutcome:
+    if not outcome.code and receipt:
+        path, content = receipt
+        try:
+            if content is None:
+                Path(path).unlink(missing_ok=True)
             else:
-
-                def run() -> int:
-                    return subprocess.run(command, stdout=stream, stderr=stream, check=False, creationflags=flags).returncode
-
-                code = replace_tool(*replacement, run, progress=say, flags=flags) if replacement else run()
-                outcome = f"uv tool command exited {code}"
-                print(f"\n{failure_prefix} {outcome}" if code else f"\n{outcome}", file=stream, flush=True)
-            return code
-        print("purging legion folders", file=stream)
-        return 0
-    except subprocess.TimeoutExpired:
-        print(f"{FAILURE_PREFIX} installation timed out.", file=stream, flush=True)
-        return 1
-    except OSError as error:
-        detail = (error.strerror or str(error)) if update_version else str(error)
-        print(f"{failure_prefix} {detail}", file=stream, flush=True)
-        return 1
-
-
-def _record_source(path: str, content: str | None, stream: TextIO) -> int:
-    try:
-        if content is None:
-            Path(path).unlink(missing_ok=True)
-        else:
-            Path(path).write_text(content, encoding="utf-8")
-    except OSError as error:
-        print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream)
-        return 1
-    return 0
+                Path(path).write_text(content, encoding="utf-8")
+        except OSError as error:
+            reason = f"Could not record the installed source: {error.strerror or type(error).__name__}"
+            outcome = replace(outcome, code=1, reason=_hide(reason))
+            if not updating:
+                print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream, flush=True)
+    for path in map(Path, cleanup):
+        try:
+            _remove(path)
+        except OSError as error:
+            if not updating:
+                print(f"legion handover could not remove {path}: {error}", file=stream)
+            elif not outcome.code:
+                reason = f"Could not remove temporary update files: {error.strerror or type(error).__name__}"
+                outcome = replace(outcome, code=1, reason=_hide(reason))
+    return outcome
 
 
 def main() -> int:
@@ -314,30 +379,18 @@ def main() -> int:
             stream = files.enter_context(open(log or os.devnull, "a", encoding="utf-8"))
         except OSError:
             stream = files.enter_context(open(os.devnull, "a", encoding="utf-8"))
-        try:
-            result = _run(pids, timeout, command, stream, flags, update_version, failure_prefix, replacement)
-        except LauncherStartError as error:
-            print(f"{FAILURE_PREFIX} {error}.", file=stream, flush=True)
-            if recovery:
-                print(recovery, file=stream, flush=True)
-            result = 1
-            replacement = register = None
-        if not result and receipt:
-            path, content = receipt
-            result = _record_source(path, content, stream)
-        for path in map(Path, cleanup):
-            try:
-                _remove(path)
-            except OSError as error:
-                if update_version:
-                    if not result:
-                        print(f"{FAILURE_PREFIX} could not remove {path}: {error}", file=stream, flush=True)
-                        result = 1
-                else:
-                    print(f"legion handover could not remove {path}: {error}", file=stream)
-        _finish_replacement(result, replacement, recovery, register, stream, flags, updating=bool(update_version))
-        if update_version and not result:
-            print(UPDATE_COMPLETE, file=stream, flush=True)
+        outcome = _run(pids, timeout, command, stream, flags, update_version, failure_prefix, replacement)
+        outcome = _finish_install(outcome, receipt, cleanup, stream, updating=bool(update_version))
+        result = outcome.code
+        works = outcome.launcher_works
+        if result and works is None and replacement:
+            works = command_works(replacement[1], flags)
+            if not update_version:
+                print("Run `legion install` again." if works else recovery, file=stream, flush=True)
+        if register and works is not False and not outcome.rollback_failed:
+            _register_service(register, stream, flags, report=not update_version or not result or outcome.launcher_works is True)
+        if update_version:
+            print(_update_failure_line(outcome, works, recovery) if result else UPDATE_COMPLETE, file=stream, flush=True)
         elif not result and command[1:3] == ["tool", "install"]:
             print(INSTALL_COMPLETE, file=stream, flush=True)
     if result:
@@ -354,22 +407,26 @@ def main() -> int:
     return result
 
 
-def _finish_replacement(result: int, replacement: tuple[Path, Path] | None, recovery: str | None, register: ServiceRegistration | None, stream: TextIO, flags: int, *, updating: bool) -> None:
-    if result and replacement is not None:
-        if not command_works(replacement[1], flags):
-            print(recovery, file=stream, flush=True)
-            return
-        verb = "update" if updating else "install"
-        print(f"Run `legion {verb}` again.", file=stream, flush=True)
-    if register:
-        _register_service(register, stream, flags)
+def _update_failure_line(outcome: InstallOutcome, works: bool | None, recovery: str | None) -> str:
+    if outcome.rollback_failed:
+        working_state = "Legion's command starts, but the previous version could not be restored."
+    else:
+        working_state = "The new version works." if outcome.launcher_works else "The previous version still works."
+    state = working_state if works else "Legion's command does not work now."
+    reason = outcome.reason
+    close = CLOSE_FILES if outcome.rollback_failed or reason == MOVE_REFUSED or re.search(r"\(os error (?:5|32)\)", reason, re.IGNORECASE) else ""
+    next_step = "Run `legion update` again." if works else recovery
+    detail = f"{reason[:500].rstrip('. ')}."
+    return " ".join(part for part in (UPDATE_FAILURE_PREFIX, state, detail, close, next_step) if part)
 
 
-def _register_service(register: ServiceRegistration, stream: TextIO, flags: int) -> None:
+def _register_service(register: ServiceRegistration, stream: TextIO, flags: int, *, report: bool) -> None:
     try:
         code = subprocess.run(register["command"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"]).returncode
     except (OSError, subprocess.TimeoutExpired):
         code = None
+    if not report:
+        return
     if code == register["unavailable_code"]:
         print(register["skip"], file=stream, flush=True)
     elif code != 0:

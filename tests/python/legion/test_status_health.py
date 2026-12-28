@@ -870,7 +870,11 @@ def test_status_shows_one_row_for_all_waiting_repairs(tmp_path: Path, monkeypatc
     path = tmp_path / ".legion/configuration/personalisation.json"
     path.parent.mkdir(parents=True)
     path.write_text("{" if damaged else '{"schemaVersion":1,"agents":[]}', encoding="utf-8")
-    monkeypatch.setattr(_uv_tool, "handover_problem", lambda _home: handover)
+    if handover:
+        log = tmp_path / _uv_tool.HANDOVER_LOG
+        log.parent.mkdir(parents=True)
+        operation = "handover" if handover == "install" else "removal"
+        log.write_text(f"legion {operation} failed: fixture failure\n", encoding="utf-8")
     commands: list[list[str]] = []
     page = StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False)
     output = read_status_screen(page, monkeypatch, columns=130)

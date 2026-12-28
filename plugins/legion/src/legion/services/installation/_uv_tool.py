@@ -72,6 +72,12 @@ class Result:
     lines: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class HandoverFailure:
+    kind: Literal["install", "uninstall"]
+    message: str = ""
+
+
 class UvToolError(ValueError):
     def __init__(self, message: str, *, recovery: str | None = None) -> None:
         super().__init__(f"{message}. {recovery}" if recovery else message)
@@ -290,10 +296,11 @@ def _hand_over(
 
 
 def handover_failed(home: Path) -> bool:
-    return handover_problem(home) == "install"
+    failure = handover_failure(home)
+    return failure is not None and failure.kind == "install"
 
 
-def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
+def handover_failure(home: Path) -> HandoverFailure | None:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
         return None
@@ -303,17 +310,19 @@ def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
             for line in reversed(stream.read(4096).splitlines()):
                 if line in (_handover.UPDATE_COMPLETE.encode("ascii"), _handover.INSTALL_COMPLETE.encode("ascii")):
                     break
+                if line.startswith(_handover.UPDATE_FAILURE_PREFIX.encode("ascii")):
+                    return HandoverFailure("install", line.decode("utf-8", errors="replace"))
                 if line.startswith(_handover.FAILURE_PREFIX.encode("ascii")):
-                    return "install"
+                    return HandoverFailure("install")
                 if line.startswith(_handover.REMOVAL_FAILURE_PREFIX.encode("ascii")):
-                    return "uninstall"
+                    return HandoverFailure("uninstall")
     except OSError:
         pass
     return None
 
 
 def record_install_complete(home: Path) -> None:
-    if handover_problem(home):
+    if handover_failure(home):
         with (home / HANDOVER_LOG).open("a", encoding="utf-8") as stream:
             print(f"\n{_handover.INSTALL_COMPLETE}", file=stream)
 

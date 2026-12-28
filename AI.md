@@ -139,7 +139,7 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `descriptors.invalid` | Legion could not load its bundled tool descriptions. The message gives the install line that can replace a damaged copy on the same release. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
 | `guardian.needs_duty` | A Guardian with a profile is missing its identity record. `item` is the Guardian ID and `fix` has `command: null` and `needs_person: true`. Enter prompts for a duty in Status. |
-| `version.handover_failed` | Legion could not finish replacing its command. The fix is `legion install` when the command still runs. If the command cannot run, the handover log gives the bootstrap line for the failed operation. If the new launcher fails its version check after uv succeeds, the handover keeps the saved copies. |
+| `version.handover_failed` | For a failed detached Windows update, the issue message matches the final handover log line. It gives the command's state, the reason with private details hidden, what to close if files were in use, and the next command. Run `legion update` if the command works or the bootstrap update line if it cannot start. The helper keeps the saved copies if the new launcher fails its version check. A failed install replacement offers `legion install` in Status. |
 | `version.removal_failed` | Legion could not finish uninstalling. The message gives the outcome of the uninstall. |
 | `command.not_on_path` | On Windows, the installed Legion command folder is missing from saved PATH for new terminals. The fix is `legion install`. |
 | `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
