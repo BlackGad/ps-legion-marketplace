@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from cli_runner import run, terminal
 from fake_cli import write_shim
 from ssh_fake import windows_executable
 
@@ -203,9 +204,10 @@ def test_bootstrap_recovers_a_missing_or_damaged_launcher(tmp_path: Path, pwsh_p
         shutil.rmtree(tool)
 
     uv_script = tmp_path / "uv.py"
+    output_file = tmp_path / "install-progress.txt"
     uv_script.write_text(
         f"""\
-import shutil, sys, venv
+import os, shutil, sys, venv
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -220,6 +222,15 @@ if args[:1] == ['run']:
     _uv_tool.InstalledHost.check = lambda self: 0
     main(args[args.index('legion') + 1:])
 elif args[:2] == ['tool', 'install']:
+    if os.environ.get('FIXTURE_UV_INSTALL_FAILURE'):
+        sys.path.insert(0, {str(Path(__file__).parent)!r})
+        from waiting import eventually
+        print('Preparing uv tool command...', file=sys.stderr, flush=True)
+        eventually(lambda: b'Preparing uv tool command...' in Path({str(output_file)!r}).read_bytes(), 'install to show uv progress before uv exits', timeout=10)
+        print('warning: the tool folder is not on your PATH', file=sys.stderr)
+        print('error: Could not resolve demo at https://fixture.invalid/private', file=sys.stderr)
+        raise SystemExit(1)
+    print('Resolving fixture dependencies...', file=sys.stderr)
     venv.EnvBuilder().create(tool)
     package = tool / 'Lib/site-packages/legion'
     package.mkdir()
@@ -258,19 +269,46 @@ else:
         "exit $LASTEXITCODE\n",
         encoding="utf-8",
     )
-    result = subprocess.run(
-        [str(pwsh_path), "-NoProfile", "-NonInteractive", "-File", str(bootstrap), str(repo / "install.ps1"), str(home)],
-        input="y\n",
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=60,
-    )
+    command = [str(pwsh_path), "-NoProfile", "-NonInteractive", "-File", str(bootstrap), str(repo / "install.ps1"), str(home)]
+    first_install = not updating and not previous
+    log = home / _uv_tool.HANDOVER_LOG
+    if first_install:
+        assert not (home / ".legion").exists()
+        with monkeypatch.context() as failure, output_file.open("wb") as stderr:
+            failure.setenv("FIXTURE_UV_INSTALL_FAILURE", "1")
+            failed = subprocess.run(command, input="y\n", stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8", check=False, timeout=60)
+        progress = output_file.read_text(encoding="utf-8")
+        assert failed.returncode == 1, failed.stdout + progress
+        assert "Preparing uv tool command..." in progress
+        reason = "uv reported: Could not resolve demo at [path hidden]."
+        failure_line = log.read_text(encoding="utf-8").splitlines()[-1]
+        assert reason in failure_line
+        assert "is not on your PATH" not in progress
+        assert "https://fixture.invalid/private" not in progress
+        assert not launcher.exists()
+
+    result = subprocess.run(command, input="y\n", capture_output=True, text=True, encoding="utf-8", check=False, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert ("Legion updated." if updating else "legion command") in result.stdout
+    assert ("Resolving fixture dependencies..." in result.stderr) == (not updating)
     repaired = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=True, timeout=10)
     assert repaired.stdout.strip() == "repaired"
+    if first_install:
+        assert "Install completed." in result.stdout
+        retry_output = (result.stdout + result.stderr).lower()
+        assert "already installed" not in retry_output
+        assert "already set up" not in retry_output
+        assert "damaged" not in retry_output
+        assert log.read_text(encoding="utf-8").splitlines()[-1] == _uv_tool._handover.INSTALL_COMPLETE
+        assert not _uv_tool.handover_failed(home)
+        monkeypatch.chdir(tmp_path)
+        with terminal(monkeypatch, "\x1b\x1b\x1b[A\r", columns=150, rows=24) as screen:
+            assert run(["--home", str(home)]) == 0
+        output = screen.getvalue()
+        assert "No sessions yet." in output
+        assert "your yes" not in output.lower()
+        assert "damaged" not in output.lower()
+        assert "Legion could not finish installing" not in output
 
 
 @pytest.mark.parametrize("failure", ["stop", "install", "register"])

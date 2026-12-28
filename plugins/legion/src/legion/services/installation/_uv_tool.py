@@ -512,9 +512,16 @@ def _install_replacement(command: list[str], paths: tuple[Path, Path], plan: Com
         nonlocal outcome
         if self_replacement:
             _self_replacement.tool_environment_retired = True
-        result = run_command(plan.uv, command[1:])
+        lines: list[str] = []
+
+        def report(line: str) -> None:
+            lines.append(line)
+            if "is not on your PATH" not in line:
+                progress(_handover.hide_private_details(line))
+
+        result = run_command(plan.uv, command[1:], progress=None if plan.updating else report)
         if result.exit_code:
-            reason = _handover.uv_reason(result.error or result.output, result.exit_code, timed_out=result.timed_out)
+            reason = _handover.uv_reason("\n".join(lines) or result.error or result.output, result.exit_code, timed_out=result.timed_out)
             outcome = _handover.InstallOutcome(result.exit_code, reason)
         return result.exit_code
 

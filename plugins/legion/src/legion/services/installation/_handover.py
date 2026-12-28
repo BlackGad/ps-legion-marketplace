@@ -279,7 +279,7 @@ def purge_folder(path: Path) -> None:
             time.sleep(1)
 
 
-def _hide(text: str) -> str:
+def hide_private_details(text: str) -> str:
     return _CREDENTIAL.sub("[credential hidden]", _PRIVATE_LOCATION.sub("[path hidden]", " ".join(text.split())))
 
 
@@ -291,14 +291,14 @@ def uv_reason(output: str, code: int, *, timed_out: bool = False) -> str:
         line = raw.strip()
         if line.startswith(("error:", "×")):
             lines = [line.removeprefix("error:").removeprefix("×"), *lines[index + 1 :]]
-            diagnostic = "uv reported: " + _hide(" ".join(part.strip(" ╰─▶├│") for part in lines)[:4000])
+            diagnostic = "uv reported: " + hide_private_details(" ".join(part.strip(" ╰─▶├│") for part in lines)[:4000])
             return ". ".join(part for part in (timeout, diagnostic) if part)[:500]
     return timeout or f"uv tool install exited {code}"
 
 
 def install_error(error: Exception, reason: str = "") -> InstallOutcome:
     message = error.strerror if isinstance(error, OSError) else None
-    detail = MOVE_REFUSED if isinstance(error, MoveRefusedError) else reason or _hide(message or str(error))
+    detail = MOVE_REFUSED if isinstance(error, MoveRefusedError) else reason or hide_private_details(message or str(error))
     return InstallOutcome(1, detail, rollback_failed=isinstance(error, RollbackError))
 
 
@@ -358,7 +358,7 @@ def record_source(path: Path, content: str | None) -> InstallOutcome:
             path.write_text(content, encoding="utf-8")
     except OSError as error:
         reason = f"Could not record the installed source: {error.strerror or type(error).__name__}"
-        return InstallOutcome(1, _hide(reason), launcher_works=True, receipt_failed=True)
+        return InstallOutcome(1, hide_private_details(reason), launcher_works=True, receipt_failed=True)
     return InstallOutcome(0, launcher_works=True)
 
 
@@ -366,7 +366,7 @@ def remove_temporary(path: Path, progress: Callable[[str], None]) -> None:
     try:
         _remove(path)
     except OSError as error:
-        reason = _hide(error.strerror or type(error).__name__)
+        reason = hide_private_details(error.strerror or type(error).__name__)
         progress(f"Some temporary Legion files could not be removed ({reason}).")
 
 

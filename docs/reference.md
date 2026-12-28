@@ -39,7 +39,7 @@ Install, update and uninstall use the [selected home](#legion-commands) for the 
 
 Each CLI skill supplies the listing and installed manifest formats. Legion checks the marketplace source and the installed copies before reusing them. The default release source refuses an unverified marketplace. With a selected checkout, explicit repository or main ref, Legion can replace an unverified registration after approval. A malformed listing, a linked root or ambiguous copies can stop the affected target.
 
-Approval plans, questions and results appear on standard output. Automatic finish plans and their diagnostics appear on standard error. Progress, warnings and lines beginning with `Error:` appear on standard error. An install that applies changes gives any PATH and CLI guidance before `Install completed.` If command replacement is scheduled, the result names the handover log.
+Approval plans, questions and results appear on standard output. Automatic finish plans and their diagnostics appear on standard error. Progress, warnings and lines beginning with `Error:` appear on standard error. Foreground install shows uv progress as it happens, with private details hidden. An install that applies changes gives any PATH and CLI guidance before `Install completed.` If command replacement is scheduled, the result names the handover log.
 
 ### Legion service
 
