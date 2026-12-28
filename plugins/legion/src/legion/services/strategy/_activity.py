@@ -332,7 +332,10 @@ def _load_session(state: Path, guard: Path, temp: Path, *, repair: bool) -> Stra
         corrupt = True
     current = StrategySession(state, head_path, log_path, head or Head(last="", pending=None), activity, corrupt_log=corrupt)
     if unreadable:
-        current.interrupted = LOST
+        if repair or _dirty_path(state) or corrupt:
+            current.interrupted = LOST
+        else:
+            current.save_head(_lost_head_floor(current))
     elif current.head.pending is not None:
         current.interrupted = current.head.pending.message()
     elif head is None:
@@ -343,6 +346,15 @@ def _load_session(state: Path, guard: Path, temp: Path, *, repair: bool) -> Stra
         elif not repair:
             current.save_head(last)
     return current
+
+
+def _lost_head_floor(current: StrategySession) -> str:
+    last = current.recovery_floor()
+    try:
+        date = current.head_path.stat().st_mtime_ns // 1000 + 1_000_000
+    except FileNotFoundError:
+        return last
+    return max(last, _encode_tag(date)) if date > 0 else last
 
 
 class UntrackedError(StrategyError):
@@ -444,13 +456,7 @@ def repair(repo: Path, stores: Stores, caller: GuardianLaunch | Callable[[], Gua
         if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
             raise StrategyError(f"commit or restore {dirty} first")
         if current.interrupted == LOST:
-            try:
-                date = current.head_path.stat().st_mtime_ns // 1000 + 1_000_000
-            except FileNotFoundError:
-                date = 0
-            last = current.recovery_floor()
-            if date > 0:
-                last = max(last, _encode_tag(date))
+            last = _lost_head_floor(current)
             if not last:
                 raise StrategyError(NO_EVIDENCE)
             current.save_head(last)

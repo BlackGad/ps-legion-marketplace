@@ -929,6 +929,44 @@ def test_continue_warns_about_an_unreadable_conversation(home: Path, repo: Path,
     assert f"session {session.id} conversation record is unreadable" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("problem", ["records", "link", "conversation-folder"])
+def test_session_list_keeps_readable_records_with_damaged_neighbors(home: Path, repo: Path, problem: str) -> None:
+    store = SessionStore(home)
+    broken = store.create_session("fixture", "codex", "codex-a", repo)
+    good = store.create_session("fixture", "codex", "codex-a", repo)
+    broken_session = store.sessions_folder() / broken.id / "session.json"
+    if problem == "link":
+        saved = broken_session.parent.with_name("saved")
+        broken_session.parent.rename(saved)
+        make_link(broken_session.parent, saved)
+        original = saved / "session.json"
+    else:
+        broken_session.write_bytes(b"{")
+        original = broken_session
+    original_bytes = original.read_bytes()
+    extra = store.create_conversation(good.id, "codex", "codex-a", repo)
+    broken_chat = store.sessions_folder() / good.id / "conversations" / f"{extra.id}.json"
+    broken_chat.write_bytes(b"{")
+    if problem == "conversation-folder":
+        folder = broken_chat.parent
+        folder.rename(folder.with_name("saved-conversations"))
+        folder.write_bytes(b"unexpected file")
+
+    warnings: list[str] = []
+    [listed] = store.list_sessions(warnings.append)
+    assert listed.id == good.id
+    assert warnings == [f"session {broken.id} record is unreadable; check or restore {broken_session}"]
+    if problem == "conversation-folder":
+        assert listed.conversations == []
+        assert listed.problems == [f"session {good.id} conversation folder is unreadable at {broken_chat.parent}"]
+        assert broken_chat.parent.read_bytes() == b"unexpected file"
+    else:
+        assert [chat.id for chat in listed.conversations] == [good.conversations[0].id]
+        assert listed.problems == [f"session {good.id} conversation record is unreadable; check or restore {broken_chat}"]
+        assert broken_chat.read_bytes() == b"{"
+    assert original.read_bytes() == original_bytes
+
+
 @pytest.mark.parametrize("missing_account", [False, True])
 def test_console_continues_the_session_on_another_account(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, missing_account: bool) -> None:
     settings = _settings_io.load(home)
