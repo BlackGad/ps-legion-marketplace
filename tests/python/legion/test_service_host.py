@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from filelock import FileLock
+from legion.core._home import settings_path
 from legion.core._launch_record import launch_path
 from legion.host.__main__ import main
 from legion.host._container import build_container
@@ -31,7 +32,7 @@ from pydantic import SecretStr
 
 class FakeRunner:
     def __init__(self) -> None:
-        self.serve: Callable[[Callable[[int], ServiceState], Ready], None] = lambda _make_state, _ready: None
+        self.serve: Callable[[Callable[[int], ServiceState], Ready, int | None], None] = Mock()
 
     def handle_interrupts(self) -> nullcontext[None]:
         return nullcontext()
@@ -72,7 +73,8 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
     state = tmp_path / ".legion/service/state.json"
     stores = Stores(tmp_path)
 
-    def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
+    def serve(make_state: Callable[[int], ServiceState], ready: Ready, preferred_port: int | None) -> None:
+        assert preferred_port is None
         assert not state.exists()
         publication = make_state(9090)
         ready(publication)
@@ -162,7 +164,7 @@ def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner, monke
     parser_log = logging.getLogger("python_multipart.multipart")
     monkeypatch.setattr(parser_log, "disabled", False)
 
-    def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
+    def serve(make_state: Callable[[int], ServiceState], ready: Ready, _preferred_port: int | None) -> None:
         assert parser_log.disabled
         ready(make_state(9090))
         assert host.folder.state.exists()
@@ -171,6 +173,17 @@ def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner, monke
     assert host.run(pid=42, version="1.2.3").code == 0
     assert not parser_log.disabled
     assert not host.folder.state.exists()
+
+
+@pytest.mark.parametrize(("document", "preferred"), [('{"schemaVersion":1,"agents":[],"service_port":49152}', 49152), ('{"schemaVersion":1,"agents":[],"service_port":1}', None), ("{", None)])
+def test_host_runs_with_the_saved_port_or_automatic(host: Host, runner: FakeRunner, document: str, preferred: int | None) -> None:
+    path = settings_path(host.folder.home)
+    path.parent.mkdir(parents=True)
+    path.write_text(document, encoding="utf-8")
+    serve = Mock()
+    runner.serve = serve
+    assert host.run(pid=42, version="1.2.3").code == 0
+    assert serve.call_args.args[2] == preferred
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX service folder permissions")

@@ -26,6 +26,8 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     service = reading.service if reading else ServiceStatus()
     post = "Unknown"
     if reading and service.state == "running":
+        if reading.port_warning:
+            checks.issues.append(Issue(code=IssueCode.SERVICE_PORT_UNAVAILABLE, item="Port", message=reading.port_warning))
         if installed_service_outdated(service.version, installed):
             message = f"{outdated_service(installed, service.version)}."
             if reading.login_start_available:

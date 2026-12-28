@@ -163,6 +163,41 @@ def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, colo
     return screen.getvalue()
 
 
+def test_options_sets_and_clears_the_service_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "service-port"
+    with terminal(monkeypatch, "\r49152\r" + ESC, rows=40) as screen:
+        page.show()
+    assert "Automatic" in screen.getvalue()
+    assert "Counts from the next service start." in screen.getvalue()
+    path = settings_path(tmp_path)
+    assert json.loads(path.read_bytes())["service_port"] == 49152
+
+    with terminal(monkeypatch, "\r" + BACKSPACE * 5 + "1023\r" + ESC + ESC, rows=40) as screen:
+        page.show()
+    assert "Enter a port from 1024 to 65535, or leave it empty for automatic." in screen.getvalue()
+    assert json.loads(path.read_bytes())["service_port"] == 49152
+
+    with terminal(monkeypatch, "\r" + BACKSPACE * 5 + "\r" + ESC, rows=40):
+        page.show()
+    assert "service_port" not in json.loads(path.read_bytes())
+
+
+def test_options_shows_the_fallback_port(monkeypatch: pytest.MonkeyPatch, owner: PostClient) -> None:
+    path = settings_path(owner.home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+    folder = ServiceFolder(owner.home)
+    published = folder.read()
+    warning = f"Port 49152 was taken or blocked. Using port {published.port}."
+    folder.publish(published.model_copy(update={"health": published.health.model_copy(update={"port_warning": warning})}))
+    page = options(owner)
+    page.selected = "service-port"
+    with terminal(monkeypatch, ESC, rows=40) as screen:
+        page.show()
+    assert warning in screen.getvalue()
+
+
 @pytest.mark.usefixtures("quill")
 def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     skill = tmp_path / "packaged/skills/legion-fixture"

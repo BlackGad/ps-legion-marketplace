@@ -256,6 +256,13 @@ def finished_letter_days(home: Path) -> int | None:
         return None
 
 
+def service_port(home: Path) -> int | None:
+    try:
+        return load_unchecked(home).service_port
+    except (SettingsError, OSError):
+        return None
+
+
 # Checks first, then a temp file beside the settings replaces them, so a failed write leaves the old file.
 def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     if settings.schema_uri is not None:

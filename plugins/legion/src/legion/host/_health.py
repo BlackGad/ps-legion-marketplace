@@ -10,3 +10,4 @@ class Health(BaseModel):
     post_available: bool = False
     post_error: str | None = None
     channels: list[ChannelHealth] | None = None
+    port_warning: str | None = Field(default=None, exclude_if=lambda warning: warning is None)

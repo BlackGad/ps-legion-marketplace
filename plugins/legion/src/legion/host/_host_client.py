@@ -63,7 +63,14 @@ class HostClient:
         if isinstance(health, Result):
             return health
         post = "available" if health.post_available else "unavailable"
-        return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})\nPost: {post}")
+        lines = [f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})", f"Post: {post}"]
+        if health.port_warning:
+            lines.append(health.port_warning)
+        return Result(code=0, message="\n".join(lines))
+
+    def port_warning(self) -> str | None:
+        state = self._published_state(ALREADY_STOPPED)
+        return state.health.port_warning if isinstance(state, ServiceState) else None
 
     def stop(self) -> Result:
         state = self._published_state(ALREADY_STOPPED)
@@ -112,6 +119,7 @@ def read_service(home: Path) -> ServiceReading:
             post_available=health.post_available,
             post_error=health.post_error,
             channels=health.channels,
+            port_warning=health.port_warning,
         )
     if health.code != 1:
         return ServiceReading(service=ServiceStatus(), message=health.message)

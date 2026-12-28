@@ -13,6 +13,7 @@ from secrets import token_hex
 from filelock import Timeout as LockTimeout
 from pydantic import SecretStr, ValidationError
 
+from legion.core._settings_io import service_port
 from legion.host._health import Health
 from legion.host._result import STOPPED, Result
 from legion.host._runner import Runner
@@ -48,7 +49,7 @@ class Host:
                         def make_state(port: int) -> ServiceState:
                             return ServiceState(port=port, health=health, key=key)
 
-                        self.runner.serve(make_state, ready)
+                        self.runner.serve(make_state, ready, service_port(self.folder.home))
                     finally:
                         self.folder.remove()
                     log.info("Legion service stopped")

@@ -257,7 +257,7 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 
 ## In a browser
 
-The [local door](service.md#the-local-door) serves the dashboard on this computer. The command opens the default browser and ends.
+The [local door](service.md#the-local-door) serves the dashboard on this computer using the service's current port. Options → Service → Port sets the preferred port for the next start. A new tab still needs an opening code. The command opens the default browser and ends.
 
 ```mermaid
 sequenceDiagram

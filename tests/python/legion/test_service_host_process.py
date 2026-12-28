@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -8,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from legion.core._home import repo_key
+from legion.core._home import repo_key, settings_path
 from legion.core._stop_event import registered
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import caller, mailbox
@@ -125,6 +126,30 @@ def test_service_recovers_after_process_is_killed(service_env: dict[str, str], t
         assert f"PID {replacement.pid}" in command(service_env, "status").stdout
         assert command(service_env, "stop").returncode == 0
         assert replacement.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+
+
+def test_service_retries_the_chosen_port_after_fallback_and_reuses_it_on_restart(service_env: dict[str, str], tmp_path: Path) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    address = tmp_path / ".legion/service/address.json"
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        choice = taken.getsockname()[1]
+        path.write_text(json.dumps({"schemaVersion": 1, "agents": [], "service_port": choice}), encoding="utf-8")
+        with running_host(service_env) as process:
+            active = json.loads(address.read_bytes())["address"]
+            assert active != f"127.0.0.1:{choice}"
+            assert f"Port {choice} was taken or blocked. Using port {active.split(':')[1]}." in command(service_env, "status").stdout
+            assert command(service_env, "stop").returncode == 0
+            assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+
+    for _ in range(2):
+        with running_host(service_env) as process:
+            assert json.loads(address.read_bytes()) == {"address": f"127.0.0.1:{choice}"}
+            assert f"Port {choice} was taken or blocked." not in command(service_env, "status").stdout
+            assert command(service_env, "stop").returncode == 0
+            assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
 
 
 @pytest.mark.parametrize("signal_name", ["CTRL_BREAK_EVENT"] if sys.platform == "win32" else ["SIGTERM", "SIGINT", "SIGHUP"])

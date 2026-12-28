@@ -801,6 +801,18 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
     assert report.legion.post == "Unavailable"
 
 
+def test_status_reports_a_port_fallback_while_service_is_running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    warning = "Port 49152 was taken or blocked. Using port 49153."
+    monkeypatch.setattr(HostClient, "health", lambda host: running(host).model_copy(update={"port_warning": warning}))
+    report = StatusReport(Stores(tmp_path)).read().data
+    [issue] = report.issues
+    assert issue.code == "service.port_unavailable"
+    assert issue.message == warning
+    assert report.legion.service.state == "running"
+    output = CliRunner().invoke(main, ["--home", str(tmp_path), "status"])
+    assert warning in output.output
+
+
 @pytest.mark.parametrize("columns", [100, 80, 40])
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)

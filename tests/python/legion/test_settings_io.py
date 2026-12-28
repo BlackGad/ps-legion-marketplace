@@ -39,6 +39,23 @@ def write_settings(home: Path, data: dict[str, Any]) -> bytes:
     return text
 
 
+@pytest.mark.parametrize("port", [None, 1023, 65536, True, "49152", 49152.5])
+def test_service_port_requires_an_integer_in_range(tmp_path: Path, port: object) -> None:
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "service_port": port})
+    with pytest.raises(SettingsError):
+        _settings_io.load_unchecked(tmp_path)
+    assert _settings_io.service_port(tmp_path) is None
+
+
+@pytest.mark.parametrize("port", [None, 1024, 49152, 65535])
+def test_service_port_can_be_automatic_or_an_integer_in_range(tmp_path: Path, port: int | None) -> None:
+    data: dict[str, object] = {"schemaVersion": 1, "agents": []}
+    if port is not None:
+        data["service_port"] = port
+    write_settings(tmp_path, data)
+    assert _settings_io.load_unchecked(tmp_path).service_port == port
+
+
 def folder_names(home: Path) -> list[str]:
     return sorted(path.name for path in settings_path(home).parent.iterdir())
 
