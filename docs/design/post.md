@@ -226,7 +226,7 @@ Post gives each letter one of three levels:
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
 - **Ordinary work** includes delegating, replying to a letter, adding a duty or creating `.legion`.
-- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes the owner's words in the session or an order. Information cannot start it.
+- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes [the owner's words in the session or an order](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). Information cannot start it.
 - **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
@@ -349,7 +349,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, on [the owner's words in its session or an order](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
+- It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, when the owner asks. Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
 
@@ -474,7 +474,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/proof` | For `legion status --test`: write a letter and its pack, take the row back so no reader sees it, then read the pack and remove it. Answers 204 |
 | `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
 | `POST /post/owner/inbox` | Count, list, open, give, put back or delete letters. Fetch a file by letter ID and part ID. Delete all finished letters using the page's `read_at` time |
-| `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter on the owner's word. To save a file through `inbox`, the caller must have access to its mailbox |
+| `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter, [as the owner asks](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). To save a file through `inbox`, the caller must have access to its mailbox |
 | `GET /post/letters` | List envelopes. Use `view` to choose `all`, `waiting` (new), `taken` (this session) or `others` (other sessions of this Guardian). Use `after` and `limit` for paging |
 | `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |
 | `GET /post/letters/{letter_id}/files/{part_id}` | Read the file bytes. A single HTTP byte range can return part of the file |

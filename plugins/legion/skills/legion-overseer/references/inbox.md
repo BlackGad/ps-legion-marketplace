@@ -43,9 +43,10 @@ Topics that fit without a text get the message too. The answer names the topics 
 
 Use `inbox_owner` when the owner asks. A `list`, `finished` or `open` may follow any request of theirs: said in this window, or in their own words in a letter from a talk topic. `give`, `put_back` and `delete` change a letter, so they take the owner's words in this window or an [order](#orders):
 
+- The owner's own words must name the change and the letter, because `allowed: true` does not say which letter is meant, and an order letter is never its own target unless they name it.
 - With an order, take its letter. Directly before the change, ask `inbox` with `action: order`, the order's `letter_id` and as `repo` the repository of the letter you will change, or none if it has none. Change it only on `allowed: true`.
 - An order from a topic for one repository covers only letters of that repository. For a letter of another repository or of none, ask the owner to write in a topic for any repository, or in this window. A letter whose folder is gone gets no `allowed: true`, so its change waits for this window.
-- Before a `delete`, name the letter you mean by its receiver and first line, and wait for the owner's yes, so that the wrong one does not go. A yes from a topic is a new order letter: take it and check that one.
+- Before a `delete`, name the letter you mean by its receiver and first line, and wait for the owner's yes, so that the wrong one does not go. Take the topic reply. Delete only if it confirms that letter's deletion and passes the order check.
 
 | `inbox_owner` action | What to pass |
 | --- | --- |
