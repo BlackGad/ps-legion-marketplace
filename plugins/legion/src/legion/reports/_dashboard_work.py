@@ -188,8 +188,9 @@ def task_rows(data: Dashboard, run: DashboardRun, project: DashboardProject | No
 
 
 class WorkCells:
-    def __init__(self, data: Dashboard) -> None:
+    def __init__(self, data: Dashboard, *, story_below: bool = False) -> None:
         self.data = data
+        self.story_below = story_below  # The printed forms tell each story in full below the rows.
         self.names = {guardian.id: guardian.name for guardian in data.guardians}
         self.projects = {project.path: project for project in data.projects}
         self.work: list[Work] = [*(data.runs or []), *(chat for guardian in data.guardians for chat in guardian.conversations)]
@@ -272,10 +273,11 @@ class WorkCells:
             if meta:
                 meta.append(Cell(" · ", role="muted"))
             meta.append(account)
-        if not run and (age := self.chat_age(item)):
+        told_below = not run and self.story_below and bool(item.story)
+        if not run and not told_below and (age := self.chat_age(item)):
             meta.append(Cell(f" · {age}", role="muted"))
         notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
-        if not run and (note := self.note(item)):
+        if not run and not told_below and (note := self.note(item)):
             notes.append(Cell("  ", parts=[note]))
         if meta:
             notes.append(Cell("  ", parts=meta))

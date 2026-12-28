@@ -166,6 +166,10 @@ def test_an_interrupt_of_an_older_turn_changes_nothing(monkeypatch: pytest.Monke
     assert stored(place, launch).working is True
     prompt(monkeypatch, place, launch, "turn-end", hook_event_name="Interrupt", turn_id="second")
     assert stored(place, launch).working is False
+    # Standing by, another turn's interrupt leaves the time too.
+    before = stored(place, launch)
+    prompt(monkeypatch, place, launch, "turn-end", hook_event_name="Interrupt", turn_id="first")
+    assert stored(place, launch) == before
 
 
 def test_a_late_prompt_hook_keeps_a_state_written_after_it_began(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
@@ -266,8 +270,10 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     for by, project_id in (("project", None), ("guardian", None), ("project", data.projects[0].id)):
         out = io.StringIO()
         Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(project_id=project_id), by=by), out)
-        for text in ("Story · just now", "That part is being tested.", "Your decision · session", "2 members"):
+        for text in ("Story · just now", "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
             assert out.getvalue().count(text) == 1, (by, project_id, text)
+        # Only the row without a story below keeps its age. A project page lists no window that read no project.
+        assert out.getvalue().count("claude-a · just now") == (0 if project_id else 1), (by, project_id)
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
     assert web["label"] == "Stand by"
     assert web["story"] == STORY.split("\n")

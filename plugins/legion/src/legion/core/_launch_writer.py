@@ -63,6 +63,6 @@ def mark_turn(home: Path, launch: GuardianLaunch, event: Mapping[str, object], *
         # A prompt hook can run in the background and arrive after the end of its own turn.
         if began is not None and now.working_at > began:
             return
-        if event.get("hook_event_name") == "Interrupt" and now.working and turn and now.turn not in ("", turn):
+        if event.get("hook_event_name") == "Interrupt" and turn and now.turn not in ("", turn):
             return
         publish_launch(home, replace(now, working=working, working_at=time.time(), turn=turn if working else now.turn))

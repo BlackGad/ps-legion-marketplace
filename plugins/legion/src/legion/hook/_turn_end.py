@@ -48,6 +48,10 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         rule = hook_rule(launch.tool, "turnEnd")
         if not rule or event.get(rule[0]) != rule[1]:
             return "{}"
+        # A window bound to a chat answers only that chat. Another one can inherit its launch ID.
+        evidence = hook_rule(launch.tool, "threadEvidence")
+        if launch.thread and evidence and event.get(evidence[2]) != launch.thread:
+            return "{}"
         answer = _reminder(home, event, environment, launch)
         if not answer:
             from legion.core._launch_writer import mark_turn
