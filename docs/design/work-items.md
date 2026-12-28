@@ -66,7 +66,7 @@ One flat folder, one file for each closed work item that had no parent:
 
 The name is date and time, kind and a short form of the title that is safe as a file name. Two items closed in the same minute get different names. Legion collects what it knows: the owner's words, everything inside with its own date and outcome, the reason and the links. It cannot know what came out of the work or how it was checked, so the Guardian gives that in one or two sentences with `done`. So one file tells the whole story.
 
-A backlog item that is dropped gets its own file too, with the owner's words and the reason. An item that becomes work gets none, because the work tells its story.
+A backlog item that is dropped gets its own file too, with the owner's words and the reason. When it turns out that a backlog item is already built, it is `done`, and its file says where it was built. An item that becomes work gets none, because the work tells its story.
 
 No new lines go into the yearly history tables. The old tables and files stay as they are, and Legion reads both.
 
