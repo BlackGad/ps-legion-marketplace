@@ -598,7 +598,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
     shop = place.project("shop")
     first = place.chat("river", "Payment page", shop)
     place.says(first.id, "Waiting for hosted tests")
-    place.says(place.chat("river", "Payment page", shop, minutes=2).id, "Review notes")
+    place.says(place.chat("river", "Release page", shop, minutes=2).id, "Review notes")
     place.letter(shop, "A question for you")
     calls = []
     unavailable = Event()
@@ -643,6 +643,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     assert not re.sub(r"\x1b\[[?0-9;]*[A-Za-z]", "", screen.getvalue()[output:]).strip()
                     assert "Conversation" in current()
                     assert "Payment page" in current()
+                    assert "┃ Waiting for hosted tests" in current()
                     place.stores.sessions.delete(first.id)
                     eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
                     pipe.send_text("x")

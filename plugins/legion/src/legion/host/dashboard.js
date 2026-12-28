@@ -8,7 +8,7 @@ const silent = "If Legion was restarted, open Dashboard in Legion or run legion 
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, returnTo, data, work, known, display, projectView, roles, guardianRepairs, previous;
+let by, selection, opened, returnTo, data, work, known, display, projectView, roles, guardianRepairs, quietIds, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -112,11 +112,9 @@ function inProject(item, p) {
   return p ? item.projects.includes(p.path) : !item.projects.length;
 }
 
-function lettersFor(group) {
-  if (!data.letters) return null;
-  if (!group) return data.letters;
-  return data.letters.filter(letter => group.path ? letter.project === group.id : letter.guardian === group.id);
-}
+// The lines or the letters that belong to one page.
+const itemsOf = (items, group) => group ? items.filter(item => group.path ? item.project === group.id : item.guardian === group.id) : items;
+const lettersFor = group => data.letters ? itemsOf(data.letters, group) : null;
 
 function workFor(group) {
   if (!group) return work;
@@ -128,13 +126,8 @@ function shownFor(group) {
   return group && !group.path ? workFor(group) : workFor(group).filter(listed);
 }
 
-function needsFor(group) {
-  if (!group) return data.needs;
-  return data.needs.filter(need => group.path ? need.project === group.id : need.guardian === group.id);
-}
-
 function waiting(group) {
-  return needsFor(group).filter(need => !need.older).length + (lettersFor(group)?.length ?? 0);
+  return itemsOf(data.needs, group).filter(need => !need.older).length + (lettersFor(group)?.length ?? 0);
 }
 
 const needsText = n => n + (n === 1 ? " needs you" : " need you");
@@ -366,7 +359,7 @@ function needsPanel(heading, needs, letters) {
 }
 
 function needsWidget(parent, group, overview = false) {
-  const all = needsFor(group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
+  const all = itemsOf(data.needs, group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
   const letters = lettersFor(group), amount = waiting(group);
   const card = widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs, letters || []));
   if (amount) element("span", card.querySelector("h2"), amount, "owner");
@@ -624,12 +617,6 @@ function drawLimits(counts) {
   if (focused) find("limits").focus({preventScroll:true});
 }
 
-// An open conversation that says nothing still keeps its Guardian, or its project under work, from being quiet.
-function isQuiet(group) {
-  const busy = group.path ? group.under_work : workFor(group).length;
-  return !busy && !shownFor(group).length && !waiting(group);
-}
-
 function allWork() {
   const counts = element("div", view, null, "counts");
   const amount = waiting(null);
@@ -647,11 +634,9 @@ function allWork() {
   drawLimits(counts);
   if (amount || !data.letters || data.needs.length) needsWidget(view, null, true);
   const {left, right} = columns(true);
-  const quiet = [];
   let index = 0;
   for (const group of by === "project" ? data.projects : data.guardians) {
     const items = workFor(group).filter(listed), amountWaiting = waiting(group);
-    if (isQuiet(group)) quiet.push(groupName(group));
     if (!items.length && !amountWaiting) continue;
     const id = groupId(group);
     const card = element("section", index++ % 2 ? right : left);
@@ -670,6 +655,8 @@ function allWork() {
     const card = widget(right, "none", "No project", () => workList("No project", none));
     workRows(card, none, "none", false, true);
   }
+  const groups = by === "project" ? [...data.projects, ...data.guardians] : [...data.guardians, ...data.projects];
+  const quiet = groups.filter(group => quietIds.includes(groupId(group))).map(groupName);
   if (quiet.length) element("section", right, (known ? "Quiet · " : "Not known · ") + quiet.join(", "), "muted");
   if (!data.projects.length && by === "project") element("div", left, "No projects yet. A project appears when a Guardian has read its whole context or works on it.", "muted");
   if (!work.length && known) element("div", left, "Nothing is running.", "muted");
@@ -837,7 +824,7 @@ async function read() {
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    ({known, work:display, project:projectView, roles, guardian_repairs:guardianRepairs} = answer.display);
+    ({known, work:display, project:projectView, roles, guardian_repairs:guardianRepairs, quiet:quietIds} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

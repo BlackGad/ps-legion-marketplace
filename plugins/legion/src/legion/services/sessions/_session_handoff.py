@@ -15,9 +15,10 @@ from legion.core._text import (
 type HandoffState = Literal["ok", "missing", "empty", "damaged", "unreadable"]
 HANDOFF_FILE = "handoff.md"
 _RESTORE = "Restore a regular UTF-8 file beginning with `## Now`."
+_LINE_END = re.compile(r"\r\n|\r|\n")
 _BULLET = re.compile(r"^[-*+](?:[ \t]+|$)(.*)$")
-_MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\(<?([a-z][a-z0-9+.-]*://[^\s<>]*?)>?\)(?!\))", re.IGNORECASE)
-_LINK = re.compile(r"<?([a-z][a-z0-9+.-]*://[^\s<>]+)>?", re.IGNORECASE)
+# Neither part may hold "[", so a search ends at the next one and the work grows with the length of the line.
+_MARKDOWN_LINK = re.compile(r"\[([^\[\]]*)\]\(<?([^ <>\[\]]*?)>?\)(?!\))")
 
 
 # One thing that a Guardian needs from the owner.
@@ -28,34 +29,39 @@ class HandoffLine:
     link: str | None = None
 
 
-def _url(found: str) -> str:
-    # Punctuation and closing marks after a link belong to the sentence around it.
-    while found and (found[-1] in ".,;:!*\"'`" or (found[-1] in ")]" and found.count(found[-1]) > found.count("(" if found[-1] == ")" else "["))):
-        found = found[:-1]
-    return found
-
-
 def _safe_link(url: str) -> bool:
     try:
         parts = urlsplit(url)
         _ = parts.port  # An invalid port raises.
     except ValueError:
         return False
-    # A user name, password or query part can carry a key. A browser reads a backslash as a slash.
-    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname) and "@" not in parts.netloc and "?" not in url.partition("#")[0] and "\\" not in url
+    # No host name is longer. A user name, password or query part can carry a key. A browser reads a backslash as a slash.
+    host = parts.hostname
+    return parts.scheme in ("http", "https") and bool(host) and len(host or "") <= 253 and "@" not in parts.netloc and "?" not in url.partition("#")[0] and "\\" not in url
 
 
-# Handoff text as the dashboard may show it: no unsafe link, and control characters as codes.
+# The link of one word: the word without the punctuation that closes its sentence and without its brackets.
+def _checked(word: str) -> str | None:
+    end, unopened = len(word), word.count(")") - word.count("(")
+    while end and (word[end - 1] in ".,;:!?*\"'`" or (word[end - 1] == ")" and unopened > 0)):
+        unopened -= word[end - 1] == ")"
+        end -= 1
+    url = word[:end]
+    for opening, closing in ("()", "<>"):
+        if url.startswith(opening) and url.endswith(closing):
+            url = url[1:-1]
+    return url if _safe_link(url) else None
+
+
+# Handoff text as the dashboard may show it: control characters as codes, and every word with `://` is a checked link or removed.
 def _shown(line: str) -> str:
-    def keep(found: re.Match[str]) -> str:
-        url = _url(found[1])
-        return found[0] if _safe_link(url) else found[1][len(url) :]
-
-    return safe_text(_LINK.sub(keep, safe_text(line))).rstrip()
+    text = _MARKDOWN_LINK.sub(lambda found: f"{found[1]} <{found[2]}>" if "://" in found[2] else found[0], safe_text(line))
+    return " ".join("[link removed]" if "://" in word and _checked(word) is None else word for word in text.split(" ")).rstrip()
 
 
+# The lines of one section. Only a heading in the first column starts or ends it.
 def _section(lines: list[str], visible: dict[int, str], title: str) -> range:
-    headings = markdown_headings(visible)
+    headings = {index: heading for index, heading in markdown_headings(visible).items() if lines[index].startswith("#")}
     start = next((index for index, heading in headings.items() if heading == (2, title)), None)
     if start is None:
         return range(0)
@@ -63,7 +69,7 @@ def _section(lines: list[str], visible: dict[int, str], title: str) -> range:
 
 
 def activity_line(text: str) -> str | None:
-    lines = text.splitlines()
+    lines = _LINE_END.split(text)
     visible = outside_fences(lines)
     for index in _section(lines, visible, "Now"):
         if index in visible and lines[index].startswith("Activity:"):
@@ -72,22 +78,33 @@ def activity_line(text: str) -> str | None:
     return None
 
 
-def _need(block: list[str]) -> HandoffLine | None:
-    first = _MARKDOWN_LINK.sub(r"\1 <\2>", block[0]).strip()
-    if first.rstrip(".").casefold() in ("", "none"):
+# A name with other letters can look like a well-known one. Its ASCII form tells them apart.
+def _ascii_host(link: str) -> str | None:
+    host = urlsplit(link).hostname or ""
+    if host.isascii():
         return None
-    title = _shown(first).strip()
-    link = None
-    if (found := next(reversed(list(_LINK.finditer(title))), None)) and not title[found.end() :].strip(" ."):
-        link = _url(found[1])
-        title = title[: found.start()].rstrip(" :,-") or link
-    details = "\n".join(_shown(line) for line in dedent("\n".join(block[1:]).expandtabs()).split("\n"))
-    return HandoffLine(title or "A line with a removed link", details.strip("\n"), link)
+    return ".".join(part if part.isascii() else "xn--" + part.encode("punycode").decode() for part in host.split("."))
+
+
+def _need(block: list[str]) -> HandoffLine | None:
+    title = _shown(block[0]).strip()
+    if title.rstrip(".").casefold() in ("", "none"):
+        return None
+    details = "\n".join(_shown(line) for line in dedent("\n".join(block[1:]).expandtabs()).split("\n")).strip("\n")
+    head, _, last = title.rstrip(" .").rpartition(" ")
+    link = _checked(last) if "://" in last else None
+    if link:
+        # The title loses a link that stands by itself.
+        if last in (link, f"<{link}>", f"({link})"):
+            title = head.rstrip(" :,-") or link
+        if host := _ascii_host(link):
+            details = f"{details}\n\nLink host in ASCII: {host}".lstrip("\n")
+    return HandoffLine(title, details, link)
 
 
 # The top bullets under `## Needs you`. Their indented lines are the full question.
 def needs_you_lines(text: str) -> list[HandoffLine]:
-    lines = text.splitlines()
+    lines = _LINE_END.split(text)
     visible = outside_fences(lines)
     blocks: list[list[str]] = []
     open_block = False
@@ -110,6 +127,7 @@ class SessionHandoff:
     text: str | None = None
     now: str = ""
     repair: str = ""
+    whole: bool = True  # False when the size limit cut the text or some of it could not be decoded.
 
     @property
     def tags(self) -> dict[str, str]:

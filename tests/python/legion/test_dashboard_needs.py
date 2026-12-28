@@ -13,6 +13,7 @@ from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._widget_book import WidgetBook
 from legion.core._home import repo_key
+from legion.reports._dashboard import DashboardGroup
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_dashboard import (
@@ -132,16 +133,20 @@ def test_a_name_that_matches_no_project_stays_in_the_text(place: DashboardHome) 
     assert [(need.text, need.project is None) for need in read(place).needs] == [("blog: Publish it", True), ("Merge it", False), ("shop:nothing", True)]
 
 
-@pytest.mark.parametrize("damage", ["binary", "long", "folder"])
+@pytest.mark.parametrize("damage", ["binary", "cut", "long now", "folder"])
 def test_one_bad_handoff_leaves_the_others_on_the_dashboard(place: DashboardHome, damage: str) -> None:
     place.guardian("River")
     good = place.chat("river", "Good")
     bad = place.chat("river", "Bad")
     place.handoff(good.id, "- Merge it")
-    path = place.handoff(bad.id, "- Still read", rest="x" * 3000)
+    path = place.handoff(bad.id, "- Still read")
     if damage == "binary":
-        path.write_bytes(b"\xff\xfe## Needs you\n")
-    elif damage == "long":
+        path.write_bytes(b"## Now\n## Needs you\n- Half \xff\n")
+    elif damage == "cut":
+        # The size limit cuts the link of this line in the middle.
+        head = "## Now\n## Needs you\n- Merge https://example.com/pull/"
+        path.write_text(head.replace("- Merge", "x" * (1024 * 1024 - len(head) - 1) + "\n- Merge") + "612345\n", encoding="utf-8", newline="\n")
+    elif damage == "long now":
         path.write_text("## Now\n" + "x" * 2000 + "\n## Needs you\n- Still read\n", encoding="utf-8")
     else:
         path.unlink()
@@ -149,9 +154,38 @@ def test_one_bad_handoff_leaves_the_others_on_the_dashboard(place: DashboardHome
 
     data = read(place)
 
-    assert sorted(need.text for need in data.needs) == (["Merge it", "Still read"] if damage == "long" else ["Merge it"])
-    assert bool(data.problems) == (damage == "folder")
+    assert sorted(need.text for need in data.needs) == (["Merge it", "Still read"] if damage == "long now" else ["Merge it"])
+    assert [bad.id in problem.message for problem in data.problems if damage != "folder"] == ([] if damage in ("long now", "folder") else [True])
+    assert bool(data.problems) == (damage != "long now")
     assert data.known
+
+
+def test_each_bullet_is_its_own_row_and_a_new_link_closes_the_open_one(place: DashboardHome) -> None:
+    place.guardian("River")
+    session = place.chat("river", "Payment page")
+    one, two, three = (f"- Merge <https://example.com/pull/{number}>" for number in (1, 2, 3))
+    place.handoff(session.id, one, two, two)
+
+    before = read(place).needs
+    assert [need.link for need in before] == [f"https://example.com/pull/{number}" for number in (1, 2, 2)]
+    assert len({need.id for need in before}) == 3
+    place.handoff(session.id, three, two, two)
+    after = read(place).needs
+    assert [need.id for need in after[1:]] == [need.id for need in before[1:]]
+    assert after[0].id != before[0].id
+
+
+@pytest.mark.parametrize("by", ["project", "guardian"])
+def test_the_terminal_and_the_browser_call_the_same_names_quiet(place: DashboardHome, by: DashboardGroup) -> None:
+    place.guardian("River")
+    place.project("shop")
+
+    reading = browser_read(place)
+
+    assert sorted(reading["display"]["quiet"]) == sorted(["guardian:river", f"project:{reading['data']['projects'][0]['id']}"])
+    quiet = next(line for line in drawn(report(place, by=by)).splitlines() if "Quiet" in line)
+    assert "River" in quiet
+    assert "shop" in quiet
 
 
 def test_every_printed_form_lists_the_lines_with_their_links(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:

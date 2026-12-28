@@ -75,20 +75,17 @@ def _work(cells: WorkCells, group: Group) -> list[Work]:
     return [item for item in cells.work if cells.guardian(item) == group.id]
 
 
-def _mail(letters: list[DashboardLetter] | None, group: Group | None) -> list[DashboardLetter] | None:
-    if letters is None or group is None:
-        return letters
-    if isinstance(group, DashboardProject):
-        return [letter for letter in letters if letter.project == group.id]
-    return [letter for letter in letters if letter.guardian == group.id]
-
-
-def _needs(data: Dashboard, group: Group | None) -> list[DashboardNeed]:
+# The lines or the letters that belong to one page.
+def _of[T: (DashboardNeed, DashboardLetter)](items: list[T], group: Group | None) -> list[T]:
     if group is None:
-        return data.needs
+        return items
     if isinstance(group, DashboardProject):
-        return [need for need in data.needs if need.project == group.id]
-    return [need for need in data.needs if need.guardian == group.id]
+        return [item for item in items if item.project == group.id]
+    return [item for item in items if item.guardian == group.id]
+
+
+def _mail(letters: list[DashboardLetter] | None, group: Group | None) -> list[DashboardLetter] | None:
+    return None if letters is None else _of(letters, group)
 
 
 def _shown(cells: WorkCells, group: Group | None) -> list[Work]:
@@ -102,7 +99,13 @@ def _quiet(cells: WorkCells, group: Group) -> bool:
     data = cells.data
     # An open conversation that says nothing still keeps its Guardian, or its project under work, from being quiet.
     busy = group.under_work if isinstance(group, DashboardProject) else _work(cells, group)
-    return not busy and not _shown(cells, group) and not total(_needs(data, group), _mail(data.letters, group))
+    return not busy and not _shown(cells, group) and not total(_of(data.needs, group), _mail(data.letters, group))
+
+
+# The projects and Guardians that both the terminal and the browser name as quiet.
+def quiet_ids(data: Dashboard) -> set[str]:
+    cells = WorkCells(data)
+    return {_id(group) for group in [*data.projects, *data.guardians] if _quiet(cells, group)}
 
 
 def _work_box(
@@ -155,13 +158,10 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
         counters.append(Box(label, Cell(), [BoxRow(Cell(str(len(items)) if data.known or items else "Not known", role="strong"), notes=[Cell(label, role="muted")])], detail=box.detail))
     groups: Iterable[Group] = data.projects if by == "project" else data.guardians
     boxes = []
-    quiet = []
     for group in groups:
         items = [item for item in _work(cells, group) if listed(item)]
         letters = _mail(data.letters, group)
-        waiting = total(_needs(data, group), letters)
-        if _quiet(cells, group):
-            quiet.append(_group_name(group, repairs))
+        waiting = total(_of(data.needs, group), letters)
         if not items and not waiting:
             continue
         project = isinstance(group, DashboardProject)
@@ -181,7 +181,8 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
             else:
                 grid.columns[1].append(box)
     other: Iterable[Group] = data.guardians if by == "project" else data.projects
-    quiet.extend(_group_name(group, repairs) for group in other if _quiet(cells, group))
+    quiet = quiet_ids(data)
+    names = [_group_name(group, repairs) for group in [*groups, *other] if _id(group) in quiet]
     pieces: list[Piece] = [BoxGrid([[box] for box in counters], minimum_width=65), *_problems(cells, data.work_problems)]
     if amount or data.letters is None or any(need.older for need in data.needs):
         pieces.append(BoxGrid([[needs]]))
@@ -191,9 +192,9 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
         pieces.append(Lines(["Nothing is running."]))
     if not data.projects and by == "project" and not any(problem.about == "projects" for problem in data.problems):
         pieces.append(Lines(["No projects yet. A project appears when a Guardian has read its whole context or works on it."]))
-    if quiet or not data.known:
+    if names or not data.known:
         title = "Quiet" if data.known else "Not known"
-        pieces.append(Lines([Cell(f"{title}  {' · '.join(quiet)}".rstrip(), role="muted")]))
+        pieces.append(Lines([Cell(f"{title}  {' · '.join(names)}".rstrip(), role="muted")]))
     return View(pieces)
 
 
@@ -218,7 +219,7 @@ def _account_box(cells: WorkCells, items: list[Work]) -> Box:
 def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
     data = cells.data
     items, letters = _shown(cells, group), _mail(data.letters, group)
-    needs = _needs(data, group)
+    needs = _of(data.needs, group)
     project = isinstance(group, DashboardProject)
     waiting = total(needs, letters)
     status = needs_text(waiting) if waiting else "Inbox · Not known" if letters is None else ""
@@ -276,7 +277,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
             entries.extend([PageEntry("", Cell()), PageEntry("", Cell(label, role="muted"))])
         for group in group_list:
             items, letters = _shown(cells, group), _mail(data.letters, group)
-            waiting = total(_needs(data, group), letters)
+            waiting = total(_of(data.needs, group), letters)
             key = _id(group)
             project = isinstance(group, DashboardProject)
             groups[key] = group

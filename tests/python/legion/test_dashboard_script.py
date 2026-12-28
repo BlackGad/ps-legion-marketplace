@@ -146,6 +146,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         "  Red \x1b[31m text \u202e and <script>alert(2)</script>.",
         "  Signed: https://example.com/a?sig=secret",
         "- Rent a host [here](javascript:alert(3)) <https://user:secret@example.com/>",
+        "- Open other:<ftp://example.org>//example.org",
     )
     old = place.chat("river", "Old", shop, minutes=20000)
     place.handoff(old.id, "- shop: An old question <https://example.com/old>", days=8)
@@ -159,10 +160,10 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     for need in needs[:2]:
         assert need["text"] in result["texts"]
         assert need["text"] in printed
-    assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned:"
+    assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned: [link removed]"
     assert needs[0]["details"] in result["texts"]
     assert result["links"] == ["https://example.com/pull/1"]
-    assert {"3 need you", "2 need you", "1 older line"} & set(result["texts"])
+    assert {"4 need you", "3 need you", "1 older line"} & set(result["texts"])
     assert result["status"] == ""
 
 
@@ -179,3 +180,5 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
         assert "Merge pull request 612" in result["texts"]
+        if selection == "all":
+            assert "Quiet · garden, Fern, Moss" in result["texts"]

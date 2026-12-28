@@ -182,40 +182,45 @@ class DashboardReader:
     # Reads what each session saved, and gives its open conversations their activity.
     def _handoffs(self, conversations: dict[str, list[DashboardConversation]]) -> list[DashboardNeed]:
         open_chats: dict[str, list[DashboardConversation]] = defaultdict(list)
-        for items in conversations.values():
+        owners: dict[str, str] = {}
+        for guardian, items in conversations.items():
             for item in items:
                 open_chats[item.session].append(item)
+                owners[item.session] = guardian
         needs: list[DashboardNeed] = []
         for session in self.stores.sessions.session_ids():
             try:
-                needs.extend(self._handoff(session, open_chats.get(session, [])))
+                needs.extend(self._handoff(session, open_chats.get(session, []), owners.get(session)))
             except (OSError, OverflowError, ValueError) as error:
                 if not self.stores.sessions.session_removed(session):
                     self._error("sessions", str(error))
         return sorted(needs, key=lambda need: need.confirmed, reverse=True)
 
-    def _handoff(self, session: str, chats: list[DashboardConversation]) -> list[DashboardNeed]:
+    def _handoff(self, session: str, chats: list[DashboardConversation], guardian: str | None) -> list[DashboardNeed]:
         store = self.stores.sessions
         handoff = store.read_handoff(session)
         if handoff.state == "missing" or store.session_removed(session):
             return []
-        # A handoff that the save would refuse can still be read for its lines.
-        if handoff.text is None:
+        # A handoff that the save would refuse can still be read for its lines. A part of one could change a link.
+        if handoff.text is None or not handoff.whole:
             self._error("sessions", handoff.message)
             return []
-        activity = activity_line(handoff.text)
-        for chat in chats:
-            chat.activity = activity
+        if chats:
+            activity = activity_line(handoff.text)
+            for chat in chats:
+                chat.activity = activity
         lines = needs_you_lines(handoff.text)
         if not lines:
             return []
-        guardian = store.read(session).guardian
+        guardian = guardian or store.read(session).guardian
         confirmed = datetime.fromtimestamp(handoff.path.stat().st_mtime, UTC)
-        found: dict[str, DashboardNeed] = {}
+        seen: Counter[str] = Counter()  # Tells equal bullets apart.
+        found = []
         for line in lines:
-            identifier = f"{session}:{text_tag(f'{line.text}\n{line.details}')[:12]}"
-            found[identifier] = DashboardNeed(
-                id=identifier,
+            content = f"{line.text}\n{line.details}\n{line.link}"
+            seen[content] += 1
+            need = DashboardNeed(
+                id=f"{session}:{text_tag(f'{content}\n{seen[content]}')[:12]}",
                 session=session,
                 guardian=guardian,
                 project=None,
@@ -226,7 +231,8 @@ class DashboardReader:
                 chat_closed=not chats,
                 older=self.now - confirmed > _CONFIRMED_FOR,
             )
-        return list(found.values())
+            found.append(need)
+        return found
 
     def _name_projects(self, needs: list[DashboardNeed], projects: list[DashboardProject]) -> None:
         # A bullet starts with the name of its project. Any other word before a colon is part of the text.

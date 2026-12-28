@@ -1,4 +1,8 @@
 # The lines and the activity that a saved handoff shows on the dashboard.
+import re
+import time
+from pathlib import Path
+
 import pytest
 from legion.services.sessions._session_handoff import HandoffLine, activity_line, needs_you_lines
 
@@ -43,7 +47,7 @@ def test_text_without_a_bullet_makes_no_line(body: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "link",
+    "word",
     [
         "https://user:secret@example.com/a",
         "https://user@example.com/a",
@@ -52,40 +56,71 @@ def test_text_without_a_bullet_makes_no_line(body: str) -> None:
         "file:///secret",
         "https://example.com\\@secret.example",
         "https://[secret",
+        "_https://example.com/a?sig=secret",
+        "1https://example.com/a?sig=secret",
+        "**https://example.com/secret**",
+        # A rejected part must not leave two halves that join into a new link.
+        "other:<ftp://example.org>//secret.example",
+        "https:<https://example.org>//secret.example?q=1",
     ],
 )
-def test_an_unsafe_link_is_dropped_from_every_line(link: str) -> None:
-    text = f"## Now\nActivity: Waiting for <{link}>\n## Needs you\n- Merge it <{link}>\n  See {link}, then answer.\n"
+def test_a_word_that_fails_the_link_check_is_removed_whole(word: str) -> None:
+    text = f"## Now\nActivity: Waiting for {word}\n## Needs you\n- Merge it {word}\n  See {word} then answer.\n"
     (line,) = needs_you_lines(text)
-    assert (line.link, line.text) == (None, "Merge it")
-    assert "secret" not in line.details + (activity_line(text) or "")
+    assert line == HandoffLine("Merge it [link removed]", "See [link removed] then answer.")
+    assert activity_line(text) == "Waiting for [link removed]"
 
 
 @pytest.mark.parametrize(
     ("bullet", "text", "link"),
     [
         ("Merge it https://example.com/pull/1.", "Merge it", "https://example.com/pull/1"),
+        ("Merge it (https://example.com/pull/1).", "Merge it", "https://example.com/pull/1"),
+        ("Merge it (see https://example.com/pull/1)", "Merge it (see https://example.com/pull/1)", "https://example.com/pull/1"),
+        ("Merge it <https://example.org/a!>.", "Merge it", "https://example.org/a!"),
         ("Merge [pull request 1](http://example.com/wiki/A_(b))", "Merge pull request 1", "http://example.com/wiki/A_(b)"),
         ("Read <https://example.com/a> and answer", "Read <https://example.com/a> and answer", None),
         ("Run <javascript:alert(1)>", "Run <javascript:alert(1)>", None),
+        ("Open https:/example.org/?q=1", "Open https:/example.org/?q=1", None),
         ("https://example.com/pull/1", "https://example.com/pull/1", "https://example.com/pull/1"),
     ],
 )
-def test_the_link_at_the_end_of_a_bullet_opens(bullet: str, text: str, link: str | None) -> None:
+def test_the_checked_link_at_the_end_of_a_bullet_opens(bullet: str, text: str, link: str | None) -> None:
     assert needs_you_lines(f"## Now\n## Needs you\n- {bullet}\n") == [HandoffLine(text, "", link)]
 
 
-@pytest.mark.parametrize("before", ["_", "1", "(", "**"])
-def test_an_unsafe_link_glued_to_other_text_is_dropped_too(before: str) -> None:
-    (line,) = needs_you_lines(f"## Now\n## Needs you\n- Merge it\n  {before}https://example.com/a?sig=secret\n")
-    assert "secret" not in line.details
+@pytest.mark.parametrize("word", ["x" * 200_000, "x" * 200_000 + " https://example.com/a", "[](x" * 50_000, "https://" + "\u044f" * 100_000, "https://example.com/" + ")" * 200_000])
+def test_a_long_word_is_read_at_once(word: str) -> None:
+    started = time.perf_counter()
+    needs_you_lines(f"## Now\n## Needs you\n- {word}\n  {word}\n")
+    # A generous bound: the quadratic search took minutes on these.
+    assert time.perf_counter() - started < 5
 
 
-def test_bold_marks_are_not_part_of_a_link() -> None:
-    (line,) = needs_you_lines("## Now\n## Needs you\n- Merge it **https://example.com/pull/1**\n")
-    assert line.link == "https://example.com/pull/1"
+def test_a_host_that_is_not_plain_ascii_is_shown_in_ascii_in_the_details() -> None:
+    (line,) = needs_you_lines("## Now\n## Needs you\n- Merge it https://ex\u0430mple.org/pull/1\n  Tests are green.\n")
+    assert line.link == "https://ex\u0430mple.org/pull/1"
+    assert line.details == "Tests are green.\n\nLink host in ASCII: xn--exmple-4nf.org"
+
+
+def test_only_a_heading_in_the_first_column_starts_or_ends_a_section() -> None:
+    evidence = "## Now\n## Recent evidence\n- A list item\n  ## Needs you\n- evidence, not a need\n"
+    assert needs_you_lines(evidence) == []
+    detail = "## Now\n## Needs you\n- First\n\n  ## Why\n  It costs less.\n- Second\n"
+    assert [(line.text, line.details) for line in needs_you_lines(detail)] == [("First", "## Why\nIt costs less."), ("Second", "")]
+    controls = "## Now\nNext.\n## Branch\nmain\x0b## Needs you\x0b\n- trailing, not a need\n"
+    assert needs_you_lines(controls) == []
+    assert activity_line("## Now\n  ## Why\nActivity: Waiting\r\n## Branch\r\n") == "Waiting"
 
 
 def test_markup_stays_text_and_control_characters_show_as_codes() -> None:
     (line,) = needs_you_lines("## Now\n## Needs you\n- <b>[red]</b> \x1b[31m\u202eevil\n\t\x07bell\n")
     assert line == HandoffLine("<b>[red]</b> \\x1b[31m\\u202eevil", "\\x07bell")
+
+
+def test_the_example_bullet_of_the_overseer_skill_makes_a_line_with_its_link() -> None:
+    rule = Path(__file__).parents[3] / "plugins/legion/skills/legion-overseer/references/communication.md"
+    (example,) = re.findall(r"```markdown\n(- .+?)\n```", rule.read_text(encoding="utf-8"), re.DOTALL)
+    (line,) = needs_you_lines(f"## Now\n## Needs you\n{example}\n")
+    assert line.text.startswith("my-project: ")
+    assert line.link == "https://example.com/my-project/pull/12"

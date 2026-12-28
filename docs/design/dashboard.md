@@ -54,7 +54,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
-Below 80 columns the list stands above, the counts and cards stack, and a line keeps only its age beside the text:
+Below 80 columns the list stands above and the counts and cards stack. In a box narrower than 56 columns a line keeps only its age beside the text:
 
 ```text
 ╭─ Needs you ──────────────────────────────── 3 ─╮
@@ -176,8 +176,10 @@ Activity: Waiting for the hosted tests of pull request 615
 ```
 
 - One top bullet is one line. Indented lines are the full question. `none`, plain paragraphs and code fences make no line.
-- A bullet that starts with a project's name and a colon stands at that project. Otherwise the whole bullet is its text and it stands under All work and the Guardian.
-- A link at the end of the bullet opens from the details. Only `http` and `https` links are kept, and a link with a user name, password or query part is removed from the text.
+- Only a heading in the first column, outside a code fence, starts or ends `## Needs you` and `## Now`. An indented one is part of the question.
+- A bullet that starts with a project's name, a colon and a space stands at that project. Otherwise the whole bullet is its text and it stands under All work and the Guardian.
+- A word with `://` is a link, without the `<>` or `()` around it and the punctuation after it. A markdown link counts by its address. A link must be `http` or `https` with a host and no user name, password, query part or backslash. Any other such word shows as `[link removed]`.
+- The link at the end of a bullet opens from the details, exactly as checked. For a host with other than ASCII letters the details also give its `xn--` form.
 - The text is shown as text, never as markup. Control characters show as codes.
 - Only these bullets and the `Activity:` line of `## Now` leave the handoff.
 - A line's age is the time of the last save of its handoff, because a save confirms every bullet in it. A line not confirmed for 7 days moves to "older lines" and leaves the count.
@@ -185,7 +187,7 @@ Activity: Waiting for the hosted tests of pull request 615
 - Lines stand first, the newest save on top, then letters.
 - The answer to a save says how many lines the dashboard shows from it. Nothing is refused.
 
-A handoff that cannot be read is named on the page. The other handoffs still show.
+A handoff that cannot be read or decoded, or is over the size limit, gives no lines and is named on the page. The other handoffs still show.
 
 ## Under work
 

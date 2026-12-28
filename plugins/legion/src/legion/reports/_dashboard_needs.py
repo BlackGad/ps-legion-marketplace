@@ -60,7 +60,7 @@ class _Needs:
             lines.extend(["", need.link])
         return lines
 
-    def row(self, need: DashboardNeed) -> BoxRow:
+    def row(self, need: DashboardNeed, detail: list[str | Cell]) -> BoxRow:
         age = age_text(need.confirmed, self.cells.data.read_at)
         link = [Cell(f"  {need.link}", role="muted")] if self.printed and need.link else []
 
@@ -74,7 +74,7 @@ class _Needs:
             Cell(wide_value, role="muted"),
             notes(closed=not self.overview),
             f"need:{need.id}",
-            _panel([self.detail(need)]),
+            _panel([detail]),
             link=need.link or "",
             compact_value=Cell(age, role="muted"),
             compact_notes=notes(closed=True),
@@ -100,8 +100,8 @@ class _Needs:
         where = self.projects.get(letter.project or "")
         return f"Letter in {where}" if where else "Letter"
 
-    def letter(self, letter: DashboardLetter) -> BoxRow:
-        return BoxRow(Cell(self.title(letter), mark="bullet"), Cell(letter.reason, role="owner"), id=f"letter:{letter.id}", detail=_panel([self.letter_detail(letter)]))
+    def letter(self, letter: DashboardLetter, detail: list[str | Cell]) -> BoxRow:
+        return BoxRow(Cell(self.title(letter), mark="bullet"), Cell(letter.reason, role="owner"), id=f"letter:{letter.id}", detail=_panel([detail]))
 
 
 def needs_box(
@@ -109,9 +109,11 @@ def needs_box(
 ) -> Box:
     drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, overview=overview, printed=printed)
     current = [need for need in needs if not need.older]
-    rows = [*(drawn.row(need) for need in current), *(drawn.letter(letter) for letter in letters or [])]
-    detail = _panel([*(drawn.detail(need) for need in current), *(drawn.letter_detail(letter) for letter in letters or [])])
-    amount = total(needs, letters)
+    lines = [drawn.detail(need) for need in current]
+    mail = [drawn.letter_detail(letter) for letter in letters or []]
+    rows = [*map(drawn.row, current, lines), *map(drawn.letter, letters or [], mail)]
+    detail = _panel([*lines, *mail])
+    amount = len(rows)
     if not rows:
         rows = [BoxRow(Cell("Nothing needs you" if letters is not None else "Not known", role="muted"))]
     footer = None

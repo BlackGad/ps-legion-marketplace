@@ -15,7 +15,12 @@ from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_roadmap import ROLES, project_display
-from legion.reports._dashboard_view import GUARDIAN_REPAIR_DETAIL, GUARDIAN_REPAIR_MARK, guardian_repair_ids
+from legion.reports._dashboard_view import (
+    GUARDIAN_REPAIR_DETAIL,
+    GUARDIAN_REPAIR_MARK,
+    guardian_repair_ids,
+    quiet_ids,
+)
 from legion.reports._dashboard_work import browser_work
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
@@ -150,7 +155,7 @@ class DashboardDoor:
         data["problems"] = [problem.model_dump(mode="json") for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
-        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs}
+        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
             project = next(project for project in reading.data.projects if project.id == details.id)
             display["project"] = jsonable_encoder(project_display(project, details, terminal=False))
