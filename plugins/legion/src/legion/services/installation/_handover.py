@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,11 +28,13 @@ if sys.platform == "win32":
 UV_WAIT_SECONDS = 60
 WINDOWS_DELETE_ATTEMPTS = 30
 FAILURE_PREFIX = "legion handover failed:"
+UPDATE_FAILURE_PREFIX = "Legion could not finish updating."
 REMOVAL_FAILURE_PREFIX = "legion removal failed:"
 UPDATE_COMPLETE = "Legion updated."
 INSTALL_COMPLETE = "Legion installed."
 UPDATE_INSTALL_SECONDS = 180
 SAVED_TOOL_FOLDER = "legion-previous"
+_LOCKED_FILE = re.compile(r"""(failed to remove (?:directory|file) [`'"]?).*?([\\/](?:Scripts|legion\.exe)[`'"]?:.*\(os error (?:5|32)\))""", re.IGNORECASE)
 
 
 class LauncherStartError(Exception):
@@ -251,7 +254,36 @@ def purge_folder(path: Path) -> None:
             time.sleep(1)
 
 
-def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, flags: int, update_version: str | None, failure_prefix: str, replacement: tuple[Path, Path] | None) -> int:
+def _diagnostic_lines(output: bytes) -> list[str]:
+    lines = output.decode("utf-8", errors="replace").splitlines()
+    tail = []
+    for raw in [line.strip() for line in lines if line.strip()][-8:]:
+        line = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
+        line = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://\S+", "[URL hidden]", line)
+        line = _LOCKED_FILE.sub(r"\1...\2", line)
+        line = re.sub(r"""(?i)([`'"])(?:[a-z]:[\\/]|\\\\|/).*?\1""", r"\1[path hidden]\1", line)
+        line = re.sub(r"(?i)(?:[a-z]:[\\/]Users[\\/]|/(?:home|Users)/)[^\\/'`\"]+", "[home hidden]", line)
+        line = re.sub(r"(?i)(?<![\w.])(?:[a-z]:[\\/]|\\\\|/)\S+", "[path hidden]", line)
+        line = re.sub(r"(?i)\b(?:token|password|api[_-]?key|authorization)\s*[:=].*", "[credential hidden]", line)
+        tail.append(line[:500])
+    return tail
+
+
+def _update_failure(code: int, output: bytes, stream: TextIO) -> str:
+    lines = _diagnostic_lines(output)
+    for line in lines:
+        print(f"  uv: {line}", file=stream)
+    locked = next((line for line in reversed(lines) if _LOCKED_FILE.search(line)), "")
+    reason = locked or (lines[-1] if lines else "")
+    reason = reason.lstrip(" ╰─▶├│×").removeprefix("error: ")
+    detail = f"uv reported: {reason.rstrip('.')}." if reason else f"uv tool install exited {code}."
+    if locked:
+        detail += " A program is probably still using Legion's files. Close open Legion sessions and any Claude, Codex or Copilot windows using Legion."
+    return detail
+
+
+def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, flags: int, update_version: str | None, failure_prefix: str, replacement: tuple[Path, Path] | None) -> tuple[int, str]:
+    detail = ""
     try:
         if update_version:
             print("Waiting for the Legion command to exit...", file=stream, flush=True)
@@ -267,11 +299,21 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
                 print(f"Installing Legion {update_version}...", file=stream, flush=True)
 
                 def install() -> int:
-                    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=UPDATE_INSTALL_SECONDS).returncode
+                    nonlocal detail
+                    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags) as process:
+                        try:
+                            output, _ = process.communicate(timeout=UPDATE_INSTALL_SECONDS)
+                        except subprocess.TimeoutExpired:
+                            # A build child can still hold the pipe. Wait for uv without draining it again.
+                            process.kill()
+                            process.wait()
+                            raise
+                        code = process.wait()
+                    if code:
+                        detail = _update_failure(code, output, stream)
+                    return code
 
                 code = replace_tool(*replacement, install, updating=True, progress=say, flags=flags) if replacement else install()
-                if code:
-                    print(f"{FAILURE_PREFIX} uv tool install exited {code}.", file=stream, flush=True)
             else:
 
                 def run() -> int:
@@ -280,16 +322,18 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
                 code = replace_tool(*replacement, run, progress=say, flags=flags) if replacement else run()
                 outcome = f"uv tool command exited {code}"
                 print(f"\n{failure_prefix} {outcome}" if code else f"\n{outcome}", file=stream, flush=True)
-            return code
+            return code, detail
         print("purging legion folders", file=stream)
-        return 0
+        return 0, ""
     except subprocess.TimeoutExpired:
         print(f"{FAILURE_PREFIX} installation timed out.", file=stream, flush=True)
-        return 1
+        return 1, ""
     except OSError as error:
-        detail = (error.strerror or str(error)) if update_version else str(error)
-        print(f"{failure_prefix} {detail}", file=stream, flush=True)
-        return 1
+        message = str(error)
+        if update_version:
+            message = " ".join(_diagnostic_lines((error.strerror or message).encode("utf-8", errors="replace")))
+        print(f"{failure_prefix} {message}", file=stream, flush=True)
+        return 1, detail
 
 
 def _record_source(path: str, content: str | None, stream: TextIO) -> int:
@@ -299,9 +343,16 @@ def _record_source(path: str, content: str | None, stream: TextIO) -> int:
         else:
             Path(path).write_text(content, encoding="utf-8")
     except OSError as error:
-        print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream)
+        print(f"{FAILURE_PREFIX} could not record the installed source: {error.strerror or type(error).__name__}", file=stream)
         return 1
     return 0
+
+
+def _replacement_identity(paths: tuple[Path, Path]) -> tuple[tuple[int, int], ...]:
+    try:
+        return tuple((info.st_dev, info.st_ino) for info in (path.stat() for path in paths))
+    except OSError:
+        return ()
 
 
 def main() -> int:
@@ -314,14 +365,17 @@ def main() -> int:
             stream = files.enter_context(open(log or os.devnull, "a", encoding="utf-8"))
         except OSError:
             stream = files.enter_context(open(os.devnull, "a", encoding="utf-8"))
+        previous = _replacement_identity(replacement) if update_version and replacement else ()
         try:
-            result = _run(pids, timeout, command, stream, flags, update_version, failure_prefix, replacement)
+            result, detail = _run(pids, timeout, command, stream, flags, update_version, failure_prefix, replacement)
         except LauncherStartError as error:
             print(f"{FAILURE_PREFIX} {error}.", file=stream, flush=True)
             if recovery:
                 print(recovery, file=stream, flush=True)
             result = 1
             replacement = register = None
+            detail = ""
+        update_install_failed = bool(update_version and result)
         if not result and receipt:
             path, content = receipt
             result = _record_source(path, content, stream)
@@ -331,11 +385,11 @@ def main() -> int:
             except OSError as error:
                 if update_version:
                     if not result:
-                        print(f"{FAILURE_PREFIX} could not remove {path}: {error}", file=stream, flush=True)
+                        print(f"{FAILURE_PREFIX} could not remove temporary update files: {error.strerror or type(error).__name__}", file=stream, flush=True)
                         result = 1
                 else:
                     print(f"legion handover could not remove {path}: {error}", file=stream)
-        _finish_replacement(result, replacement, recovery, register, stream, flags, updating=bool(update_version))
+        _finish_replacement(result, replacement, recovery, register, stream, flags, updating=bool(update_version), detail=detail, previous=previous, report_login=not update_install_failed)
         if update_version and not result:
             print(UPDATE_COMPLETE, file=stream, flush=True)
         elif not result and command[1:3] == ["tool", "install"]:
@@ -354,22 +408,44 @@ def main() -> int:
     return result
 
 
-def _finish_replacement(result: int, replacement: tuple[Path, Path] | None, recovery: str | None, register: ServiceRegistration | None, stream: TextIO, flags: int, *, updating: bool) -> None:
-    if result and replacement is not None:
+def _finish_replacement(
+    result: int,
+    replacement: tuple[Path, Path] | None,
+    recovery: str | None,
+    register: ServiceRegistration | None,
+    stream: TextIO,
+    flags: int,
+    *,
+    updating: bool,
+    detail: str,
+    previous: tuple[tuple[int, int], ...],
+    report_login: bool,
+) -> None:
+    if detail:
+        works = replacement is not None and command_works(replacement[1], flags)
+        restored = works and replacement is not None and bool(previous) and _replacement_identity(replacement) == previous
+        outcome = "The previous version is back." if restored else "Legion could not put the previous version back into working order."
+        next_step = "Run `legion update` again." if restored else recovery
+        print(f"{UPDATE_FAILURE_PREFIX} {outcome} {detail} {next_step or ''}".rstrip(), file=stream, flush=True)
+        if not works and replacement is not None:
+            return
+    elif result and replacement is not None:
         if not command_works(replacement[1], flags):
             print(recovery, file=stream, flush=True)
             return
         verb = "update" if updating else "install"
         print(f"Run `legion {verb}` again.", file=stream, flush=True)
     if register:
-        _register_service(register, stream, flags)
+        _register_service(register, stream, flags, report=report_login)
 
 
-def _register_service(register: ServiceRegistration, stream: TextIO, flags: int) -> None:
+def _register_service(register: ServiceRegistration, stream: TextIO, flags: int, *, report: bool) -> None:
     try:
         code = subprocess.run(register["command"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"]).returncode
     except (OSError, subprocess.TimeoutExpired):
         code = None
+    if not report:
+        return
     if code == register["unavailable_code"]:
         print(register["skip"], file=stream, flush=True)
     elif code != 0:

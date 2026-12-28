@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 from typing import TextIO
+from unittest.mock import MagicMock
 
 import pytest
 from app_fakes import make_link
@@ -161,16 +162,23 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
         assert pid == 42
         assert log.read_text(encoding="utf-8") == "Waiting for the Legion command to exit...\n"
 
-    def run(arguments: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+    def start(arguments: list[str], **options: object) -> MagicMock:
         assert arguments == command
-        assert options["stdout"] == options["stderr"] == subprocess.DEVNULL
+        assert options["stdout"] == subprocess.PIPE
+        assert options["stderr"] == subprocess.STDOUT
         assert log.read_text(encoding="utf-8").splitlines()[-1] == "Installing Legion 1.2.3..."
-        return subprocess.CompletedProcess(arguments, 0)
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.communicate.return_value = (b"uv progress\n", None)
+        process.wait.return_value = 0
+        return process
 
     monkeypatch.setattr(_handover, "_wait_for_exit", wait)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", start)
     assert _handover.main() == int(receipt_fails)
-    last_line = log.read_text(encoding="utf-8").splitlines()[-1]
+    output = log.read_text(encoding="utf-8")
+    assert "uv progress" not in output
+    last_line = output.splitlines()[-1]
     if receipt_fails:
         assert last_line.startswith(f"{_handover.FAILURE_PREFIX} could not record the installed source")
         assert _uv_tool.handover_failed(tmp_path)
@@ -180,7 +188,7 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
         assert not _uv_tool.handover_failed(tmp_path)
 
 
-@pytest.mark.parametrize(("install_exit", "register_exit"), [(0, 0), (0, 2), (2, 0), (2, 2), (0, 11)])
+@pytest.mark.parametrize(("install_exit", "register_exit"), [(0, 0), (0, 2), (2, 0), (2, 2), (0, 11), (2, 11)])
 def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exit: int, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
     log = tmp_path / "handover.log"
     stopped = tmp_path / "stop"
@@ -198,20 +206,27 @@ def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exi
     monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[], 10, [str(stopped)], [], install, str(log), None, 0, "1.2.3", register, None, None])])
     commands: list[list[str]] = []
 
+    def start(arguments: list[str], **_options: object) -> MagicMock:
+        commands.append(arguments)
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.communicate.return_value = (b"", None)
+        process.wait.return_value = install_exit
+        return process
+
     def run(arguments: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
         commands.append(arguments)
-        if arguments == install:
-            return subprocess.CompletedProcess(arguments, install_exit)
         assert not stopped.exists()
         assert "Legion updated." not in log.read_text(encoding="utf-8")
         return subprocess.CompletedProcess(arguments, register_exit)
 
+    monkeypatch.setattr(subprocess, "Popen", start)
     monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == install_exit
     assert commands == [install, register["command"]]
     lines = log.read_text(encoding="utf-8").splitlines()
-    assert lines.count(skip) == (1 if register_exit == 11 else 0)
-    assert (warning in lines) is (register_exit == 2)
+    assert (skip in lines) is (install_exit == 0 and register_exit == 11)
+    assert (warning in lines) is (install_exit == 0 and register_exit == 2)
     assert (lines[-1] == "Legion updated.") is (install_exit == 0)
 
 
@@ -264,7 +279,8 @@ def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_
     version.write_text("0.55.0", encoding="ascii")
     stop = tmp_path / "stop"
     stop.touch()
-    log = tmp_path / "handover.log"
+    log = tmp_path / _uv_tool.HANDOVER_LOG
+    log.parent.mkdir(parents=True)
     service = tmp_path / "registered"
     installer = tmp_path / "uv-ran"
     script = tmp_path / "legion.py"
@@ -292,6 +308,7 @@ def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_
         sys.executable,
         "-c",
         f"""
+import sys
 from pathlib import Path
 from shutil import copy2
 tool, launcher, installer, new_launcher = map(Path, {list(map(str, (tool, launcher, installer, new_launcher)))!r})
@@ -300,6 +317,10 @@ tool.mkdir()
 (tool / 'version').write_text('partial install', encoding='ascii')
 copy2(new_launcher, launcher)
 installer.touch()
+if {state in ("failed", "broken")}:
+    print('progress only\\n' * 20, end='')
+    print('Could not fetch https://fixture-user:fixture-password@example.invalid/pkg?token=fixture-key', flush=True)
+    print(r'error: failed to remove directory `C:\\Users\\fixture-owner\\uv\\legion\\Scripts`: Access is denied. (os error 5)', file=sys.stderr)
 raise SystemExit({0 if launcher_fails else 2})
 """,
     ]
@@ -345,6 +366,22 @@ Path({str(service)!r}).touch()
     assert ("Run `legion update` again." in output) is (state in ("failed", "held"))
     assert ("Run `legion install` again." in output) is (state == "install")
     assert "service register" not in output
+    if state in ("failed", "broken"):
+        outcome = "The previous version is back." if state == "failed" else "Legion could not put the previous version back into working order."
+        next_step = "Run `legion update` again." if state == "failed" else recovery
+        reason = r"uv reported: failed to remove directory `...\Scripts`: Access is denied. (os error 5)."
+        close = "A program is probably still using Legion's files. Close open Legion sessions and any Claude, Codex or Copilot windows using Legion."
+        message = f"Legion could not finish updating. {outcome} {reason} {close} {next_step}"
+        [issue] = [issue for issue in status(Stores(tmp_path), read_service).issues if issue.code == "version.handover_failed"]
+        assert issue.message == message
+        assert issue.fix is not None
+        assert issue.fix.command is None
+        assert message in output
+        assert "Could not fetch [URL hidden]" in output
+        assert output.count("progress only") < 20
+        for private in ("fixture-owner", "fixture-user", "fixture-password", "fixture-key"):
+            assert private not in output
+            assert private not in issue.message
 
 
 def test_recovery_update_keeps_the_selected_release_track() -> None:

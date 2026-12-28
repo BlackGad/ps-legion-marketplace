@@ -55,8 +55,10 @@ def outdated_service(installed: str | None, running: str | None) -> str:
 
 
 def _version(home: Path, checks: Checks) -> str:
-    problem = _uv_tool.handover_problem(home)
-    if problem == "install":
+    problem, message = _uv_tool.handover_failure(home) or (None, "")
+    if problem == "install" and message:
+        checks.manual(IssueCode.HANDOVER_FAILED, "Version", message)
+    elif problem == "install":
         checks.repair(IssueCode.HANDOVER_FAILED, "Version", "Legion could not finish updating.", "install")
     elif problem == "uninstall":
         checks.manual(IssueCode.REMOVAL_FAILED, "Version", "Legion could not finish uninstalling")

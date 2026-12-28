@@ -294,6 +294,11 @@ def handover_failed(home: Path) -> bool:
 
 
 def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
+    failure = handover_failure(home)
+    return failure[0] if failure else None
+
+
+def handover_failure(home: Path) -> tuple[Literal["install", "uninstall"], str] | None:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
         return None
@@ -303,10 +308,12 @@ def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
             for line in reversed(stream.read(4096).splitlines()):
                 if line in (_handover.UPDATE_COMPLETE.encode("ascii"), _handover.INSTALL_COMPLETE.encode("ascii")):
                     break
+                if line.startswith(_handover.UPDATE_FAILURE_PREFIX.encode("ascii")):
+                    return "install", line.decode("utf-8", errors="replace")
                 if line.startswith(_handover.FAILURE_PREFIX.encode("ascii")):
-                    return "install"
+                    return "install", ""
                 if line.startswith(_handover.REMOVAL_FAILURE_PREFIX.encode("ascii")):
-                    return "uninstall"
+                    return "uninstall", ""
     except OSError:
         pass
     return None
