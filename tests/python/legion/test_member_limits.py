@@ -175,6 +175,7 @@ def test_unsafe_cache_values_are_missing(tmp_path: Path) -> None:
 def init_repo(repo: Path) -> None:
     repo.mkdir(parents=True)
     git(repo, "init", "--quiet", "--template=")
+    git(repo, "config", "maintenance.auto", "false")
     git(repo, "config", "user.name", "Fixture")
     git(repo, "config", "user.email", "fixture@example.invalid")
 
