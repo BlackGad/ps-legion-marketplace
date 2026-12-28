@@ -6,8 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TextIO
-from unittest.mock import MagicMock
+from typing import BinaryIO, TextIO
 
 import pytest
 from app_fakes import make_link
@@ -156,40 +155,41 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     if receipt_fails:
         receipt.mkdir()
     command = ["fake-uv", "tool", "install", "legion"]
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", None, None, None])])
+    tool, launcher = tmp_path / "tool", tmp_path / "legion.exe"
+    paths = list(map(str, (tool, launcher)))
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", None, paths, None])])
 
     def wait(pid: int, _deadline: float) -> None:
         assert pid == 42
         assert log.read_text(encoding="utf-8") == "Waiting for the Legion command to exit...\n"
 
-    def start(arguments: list[str], **options: object) -> MagicMock:
-        assert arguments == command
-        assert options["stdout"] == subprocess.PIPE
-        assert options["stderr"] == subprocess.STDOUT
-        assert log.read_text(encoding="utf-8").splitlines()[-1] == "Installing Legion 1.2.3..."
-        process = MagicMock()
-        process.__enter__.return_value = process
-        process.communicate.return_value = (b"uv progress\n", None)
-        process.wait.return_value = 0
-        return process
+    def run(arguments: list[str], *, stdout: BinaryIO | int, stderr: int, **_options: object) -> subprocess.CompletedProcess[bytes]:
+        if arguments == command:
+            assert not isinstance(stdout, int)
+            assert stderr == subprocess.STDOUT
+            assert log.read_text(encoding="utf-8").splitlines()[-1] == "Installing Legion 1.2.3..."
+            stdout.write(b"uv progress\n")
+        else:
+            assert arguments == [str(launcher), "--version"]
+        return subprocess.CompletedProcess(arguments, 0)
 
     monkeypatch.setattr(_handover, "_wait_for_exit", wait)
-    monkeypatch.setattr(subprocess, "Popen", start)
+    monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == int(receipt_fails)
     output = log.read_text(encoding="utf-8")
     assert "uv progress" not in output
     last_line = output.splitlines()[-1]
     if receipt_fails:
-        assert last_line.startswith(f"{_handover.FAILURE_PREFIX} could not record the installed source")
-        assert _uv_tool.handover_failed(tmp_path)
+        assert last_line.startswith("Legion could not finish updating. The new version works. Could not record the installed source:")
+        assert_update_failure(tmp_path, last_line.removeprefix("Legion could not finish updating. "))
     else:
         assert last_line == "Legion updated."
         assert receipt.read_text(encoding="utf-8") == "test source"
         assert not _uv_tool.handover_failed(tmp_path)
 
 
-@pytest.mark.parametrize(("install_exit", "register_exit"), [(0, 0), (0, 2), (2, 0), (2, 2), (0, 11), (2, 11)])
-def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exit: int, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("register_exit", [0, 2, 11])
+def test_handover_registers_after_uv(tmp_path: Path, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
     log = tmp_path / "handover.log"
     stopped = tmp_path / "stop"
     stopped.touch()
@@ -206,28 +206,100 @@ def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exi
     monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[], 10, [str(stopped)], [], install, str(log), None, 0, "1.2.3", register, None, None])])
     commands: list[list[str]] = []
 
-    def start(arguments: list[str], **_options: object) -> MagicMock:
-        commands.append(arguments)
-        process = MagicMock()
-        process.__enter__.return_value = process
-        process.communicate.return_value = (b"", None)
-        process.wait.return_value = install_exit
-        return process
-
     def run(arguments: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
         commands.append(arguments)
+        if arguments == install:
+            return subprocess.CompletedProcess(arguments, 0)
         assert not stopped.exists()
         assert "Legion updated." not in log.read_text(encoding="utf-8")
         return subprocess.CompletedProcess(arguments, register_exit)
 
-    monkeypatch.setattr(subprocess, "Popen", start)
     monkeypatch.setattr(subprocess, "run", run)
-    assert _handover.main() == install_exit
+    assert _handover.main() == 0
     assert commands == [install, register["command"]]
     lines = log.read_text(encoding="utf-8").splitlines()
-    assert (skip in lines) is (install_exit == 0 and register_exit == 11)
-    assert (warning in lines) is (install_exit == 0 and register_exit == 2)
-    assert (lines[-1] == "Legion updated.") is (install_exit == 0)
+    assert (skip in lines) is (register_exit == 11)
+    assert (warning in lines) is (register_exit == 2)
+    assert lines[-1] == "Legion updated."
+
+
+@pytest.mark.parametrize(
+    ("fault", "uv_output", "reason"),
+    [
+        ("wait", "", "Timed out waiting for the legion command to exit."),
+        ("start", "", "The system cannot find the file specified."),
+        ("timeout", "error: index did not respond", "Installation timed out. uv reported: index did not respond."),
+        ("rollback", "", "uv tool install exited 2."),
+        (
+            "exit",
+            (
+                "Resolving...\n  × No solution found when resolving dependencies:\n"
+                "  ╰─▶ Because demo==2.0 is unavailable and you require it,\n      your requirements are unsatisfiable.\n  hint: Check the index."
+            ),
+            "uv reported: No solution found when resolving dependencies: Because demo==2.0 is unavailable and you require it, your requirements are unsatisfiable. hint: Check the index.",
+        ),
+        (
+            "exit",
+            (
+                r"""error: D:\Client Files\Jane Doe\repo\x.lock: denied, \\fileserver\Team Share\Jane Doe\x: denied, 'C:\Users\O'Brien\AppData\x': denied"""
+                '\nproxy.corp.example:8080, 10.20.30.40:443, "https://fixture.invalid/private": failed to copy (os error 32), invalid header Bearer fixture-token'
+            ),
+            (
+                """uv reported: [path hidden]: denied, [path hidden]: denied, '[path hidden]: denied proxy.corp.example:8080, 10.20.30.40:443, """
+                """"[path hidden]": failed to copy (os error 32), invalid header [credential hidden]. """
+                "Close open Legion sessions and any Claude, Codex or Copilot windows using Legion."
+            ),
+        ),
+    ],
+)
+def test_update_failure_preserves_the_reason_in_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str, uv_output: str, reason: str) -> None:
+    log = tmp_path / _uv_tool.HANDOVER_LOG
+    log.parent.mkdir(parents=True)
+    tool, launcher = tmp_path / "tool", tmp_path / "legion.exe"
+    tool.mkdir()
+    launcher.touch()
+    command = ["fake-uv", "tool", "install", "legion"]
+    register = {"command": ["fake-register"], "unavailable_code": 11, "skip": "unavailable", "warning": "warning", "timeout": 10}
+    pids = [os.getpid()] if fault == "wait" else []
+    payload = [pids, 0, [], [], command, str(log), None, 0, "1.2.3", register, list(map(str, (tool, launcher))), _uv_tool.bootstrap_recovery()]
+    registered = False
+
+    def run(arguments: list[str], *, stdout: BinaryIO | int, **_options: object) -> subprocess.CompletedProcess[bytes]:
+        nonlocal registered
+        if arguments == register["command"]:
+            registered = True
+            return subprocess.CompletedProcess(arguments, 0)
+        if arguments == [str(launcher), "--version"]:
+            assert launcher.is_file()
+            return subprocess.CompletedProcess(arguments, 0)
+        assert arguments == command
+        assert fault != "wait"
+        assert not isinstance(stdout, int)
+        if fault == "start":
+            raise FileNotFoundError(2, "The system cannot find the file specified", str(tool))
+        stdout.write(uv_output.encode())
+        if fault == "timeout":
+            raise subprocess.TimeoutExpired(arguments, 1)
+        return subprocess.CompletedProcess(arguments, 2)
+
+    rename = Path.rename
+
+    def rename_saved(path: Path, destination: Path) -> Path:
+        if destination == tool:
+            raise PermissionError(13, "Permission denied", str(path))
+        return rename(path, destination)
+
+    if fault == "rollback":
+        monkeypatch.setattr(Path, "rename", rename_saved)
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps(payload)])
+    monkeypatch.setattr(subprocess, "run", run)
+    assert _handover.main() == (2 if fault == "exit" else 1)
+    assert registered is (fault != "rollback")
+    assert _handover.has_saved_files(tool, launcher) is (fault == "rollback")
+    assert_update_failure(tmp_path, f"The previous version still works. {reason} Run `legion update` again.")
+    log_text = log.read_text(encoding="utf-8")
+    for private in ("Client Files", "Jane Doe", "fileserver", "O'Brien", "fixture.invalid", "fixture-token", str(tool)):
+        assert private not in log_text
 
 
 @pytest.mark.integration
@@ -270,8 +342,8 @@ sys.stdin.read()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("state", ["failed", "install", "broken", "new version does not start", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
-def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_path: Path, state: str) -> None:
+@pytest.mark.parametrize("state", ["failed", "install", "broken", "new version does not start", "child", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
+def test_handover_keeps_the_working_installation(tmp_path: Path, state: str) -> None:
     launcher_fails = state == "new version does not start"
     tool = tmp_path / "tools/legion"
     tool.mkdir(parents=True)
@@ -304,11 +376,23 @@ def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_
         new_launcher.write_text("#!/bin/sh\nexit 1\n" if launcher_fails else "#!/bin/sh\nprintf '%s\\n' 0.55.1\n", encoding="utf-8")
         new_launcher.chmod(0o755)
 
+    release, done = tmp_path / "release-child", tmp_path / "child-done"
+    child = """
+import sys
+import time
+from pathlib import Path
+release, done = map(Path, sys.argv[1:])
+deadline = time.monotonic() + 20
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+done.touch()
+"""
     replace = [
         sys.executable,
         "-c",
         f"""
 import sys
+import subprocess
 from pathlib import Path
 from shutil import copy2
 tool, launcher, installer, new_launcher = map(Path, {list(map(str, (tool, launcher, installer, new_launcher)))!r})
@@ -321,7 +405,9 @@ if {state in ("failed", "broken")}:
     print('progress only\\n' * 20, end='')
     print('Could not fetch https://fixture-user:fixture-password@example.invalid/pkg?token=fixture-key', flush=True)
     print(r'error: failed to remove directory `C:\\Users\\fixture-owner\\uv\\legion\\Scripts`: Access is denied. (os error 5)', file=sys.stderr)
-raise SystemExit({0 if launcher_fails else 2})
+if {state == "child"}:
+    subprocess.Popen([sys.executable, '-c', {child!r}, {str(release)!r}, {str(done)!r}], stdin=subprocess.DEVNULL)
+raise SystemExit({0 if launcher_fails or state == "child" else 2})
 """,
     ]
     register = [
@@ -331,7 +417,7 @@ raise SystemExit({0 if launcher_fails else 2})
 from pathlib import Path
 import subprocess
 assert not Path({str(stop)!r}).exists()
-assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).strip() == '0.55.0'
+assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).strip() == {"0.55.1" if state == "child" else "0.55.0"!r}
 Path({str(service)!r}).touch()
 """,
     ]
@@ -340,15 +426,29 @@ Path({str(service)!r}).touch()
     payload = [[], 10, [str(stop)], [], replace, str(log), None, 0, None if state == "install" else "0.55.1", registration, [str(tool), str(launcher)], recovery]
     script_path = Path(_handover.__file__)
     command = [sys.executable, "-I", str(script_path), json.dumps(payload)]
-    with version.open("rb") if state == "held" else open(os.devnull, "rb"):
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+    try:
+        with version.open("rb") if state == "held" else open(os.devnull, "rb"):
+            result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+        if state == "child":
+            assert not done.exists()
+    finally:
+        if state == "child":
+            release.touch()
+            eventually(done.exists, "uv child to close the inherited output")
 
     assert not stop.exists()
     assert installer.exists() is (state != "held")
     output = log.read_text(encoding="utf-8")
+    if state == "child":
+        assert result.returncode == 0, result.stderr
+        assert launcher.read_bytes() == new_launcher.read_bytes()
+        assert not _handover.has_saved_files(tool, launcher)
+        assert service.exists()
+        assert output.splitlines()[-1] == "Legion updated."
+        return
     if launcher_fails:
         assert result.returncode == 1, result.stderr
-        assert f"{_handover.FAILURE_PREFIX} The new Legion version does not start" in output
+        assert_update_failure(tmp_path, f"Legion's command does not work now. The new Legion version does not start. {recovery}")
         assert recovery in output
         assert "Legion updated." not in output
         assert not service.exists()
@@ -361,27 +461,32 @@ Path({str(service)!r}).touch()
     assert version.read_text(encoding="ascii") == "0.55.0"
     assert not list(tmp_path.rglob(_handover.SAVED_TOOL_FOLDER))
     if state == "held":
-        assert "The installed files were left in place" in output
+        assert_update_failure(tmp_path, f"The previous version still works. Could not move Legion's files. {CLOSE_FILES} Run `legion update` again.")
     assert (recovery in output) is (state == "broken")
     assert ("Run `legion update` again." in output) is (state in ("failed", "held"))
     assert ("Run `legion install` again." in output) is (state == "install")
     assert "service register" not in output
     if state in ("failed", "broken"):
-        outcome = "The previous version is back." if state == "failed" else "Legion could not put the previous version back into working order."
+        outcome = "The previous version still works." if state == "failed" else "Legion's command does not work now."
         next_step = "Run `legion update` again." if state == "failed" else recovery
-        reason = r"uv reported: failed to remove directory `...\Scripts`: Access is denied. (os error 5)."
-        close = "A program is probably still using Legion's files. Close open Legion sessions and any Claude, Codex or Copilot windows using Legion."
-        message = f"Legion could not finish updating. {outcome} {reason} {close} {next_step}"
-        [issue] = [issue for issue in status(Stores(tmp_path), read_service).issues if issue.code == "version.handover_failed"]
-        assert issue.message == message
-        assert issue.fix is not None
-        assert issue.fix.command is None
-        assert message in output
-        assert "Could not fetch [URL hidden]" in output
-        assert output.count("progress only") < 20
+        reason = "uv reported: failed to remove directory `[path hidden]`: Access is denied. (os error 5)."
+        assert_update_failure(tmp_path, f"{outcome} {reason} {CLOSE_FILES} {next_step}")
         for private in ("fixture-owner", "fixture-user", "fixture-password", "fixture-key"):
             assert private not in output
-            assert private not in issue.message
+
+
+CLOSE_FILES = "Close open Legion sessions and any Claude, Codex or Copilot windows using Legion."
+
+
+def assert_update_failure(home: Path, detail: str) -> None:
+    message = f"Legion could not finish updating. {detail}"
+    lines = (home / _uv_tool.HANDOVER_LOG).read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith(_handover.UPDATE_FAILURE_PREFIX)] == [message]
+    assert lines[-1] == message
+    [issue] = [issue for issue in status(Stores(home), read_service).issues if issue.code == "version.handover_failed"]
+    assert issue.message == message
+    assert issue.fix is not None
+    assert issue.fix.command is None
 
 
 def test_recovery_update_keeps_the_selected_release_track() -> None:
