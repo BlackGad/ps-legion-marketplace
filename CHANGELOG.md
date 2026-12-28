@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.55.3](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.2...v0.55.3) (2026-12-28)
+
+
+### Fixes
+
+* **console:** say that a session can continue on another account ([#625](https://github.com/BlackGad/ps-legion-marketplace/issues/625)) ([bd865d8](https://github.com/BlackGad/ps-legion-marketplace/commit/bd865d8c147e591a89a4ed4e56c8f30e2a01684d))
+* **update:** go back when the new version does not start ([#622](https://github.com/BlackGad/ps-legion-marketplace/issues/622)) ([189aee3](https://github.com/BlackGad/ps-legion-marketplace/commit/189aee3af71fd2c49640ff9e3526416045d43201))
+
 ## [0.55.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.1...v0.55.2) (2026-12-28)
 
 
