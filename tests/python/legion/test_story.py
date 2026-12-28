@@ -1,7 +1,9 @@
 # What a Guardian window does right now, and the story it may tell on the dashboard.
 import asyncio
 import io
+import json
 import os
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -11,12 +13,17 @@ from dashboard_home import DashboardHome
 from legion.console._box_grid import BoxGrid
 from legion.console._renderer import Renderer
 from legion.core._home import settings_path
-from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, read_guardian_launch
-from legion.core._launch_writer import publish_launch
-from legion.hook._hook import main, mode_text
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    GuardianLaunch,
+    launch_path,
+    read_guardian_launch,
+)
+from legion.core._launch_writer import mark_turn, publish_launch
+from legion.hook._hook import main, mode_text, record_thread
 from legion.hook._turn_end import turn_end
 from legion.mcp.server import build
-from legion.reports._dashboard_view import dashboard_book
+from legion.reports._dashboard_view import dashboard_book, dashboard_view
 from legion.reports._dashboard_work import browser_work
 from legion.services.context._context import overseer_pack
 from legion.services.dashboard._models import Dashboard
@@ -39,9 +46,9 @@ def turn_on(home: Path, on: bool = True) -> None:
 
 
 # The launcher registry holds one window for each process, so a second window needs another live one.
-def window(place: DashboardHome, title: str = "Requests", pid: int | None = None) -> GuardianLaunch:
+def window(place: DashboardHome, title: str = "Requests", pid: int | None = None, *, story_on: bool = False) -> GuardianLaunch:
     launch = place.launch("river", title, place.root, pid=pid)
-    launch = replace(launch, thread=f"thread-{title}")
+    launch = replace(launch, thread=f"thread-{title}", story_on=story_on)
     publish_launch(place.home, launch)
     return launch
 
@@ -59,14 +66,14 @@ def environment(place: DashboardHome, launch: GuardianLaunch) -> dict[str, str]:
 def prompt(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, launch: GuardianLaunch, mode: str = "turn-start", **event: str) -> None:
     for name, value in environment(place, launch).items():
         monkeypatch.setenv(name, value)
-    body = {"session_id": launch.thread, **event}
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(str(body).replace("'", '"').encode())))
+    body = json.dumps({"session_id": launch.thread, **event})
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(body.encode())))
     assert main(["--format", mode]) == 0
 
 
 def stop(place: DashboardHome, launch: GuardianLaunch, **event: object) -> None:
     body = {"hook_event_name": "Stop", "stop_hook_active": False, "session_id": launch.thread, **event}
-    turn_end(str(body).replace("'", '"').replace("False", "false").replace("True", "true"), place.home, environment(place, launch))
+    turn_end(json.dumps(body), place.home, environment(place, launch))
 
 
 def tools(place: DashboardHome) -> dict:
@@ -98,19 +105,22 @@ def printed(data: Dashboard, selected: str = "all") -> str:
     return out.getvalue()
 
 
-def test_the_story_tool_and_instruction_exist_only_when_the_option_is_on(place: DashboardHome) -> None:
-    launch = window(place)
-    stores = place.stores
-    assert "story" not in tools(place)
-    off = overseer_pack(stores, launch, show_extras=False)
-    assert "`story`" not in off.text
-    assert "Dashboard story" not in off.text
-
+def test_the_tool_and_the_instruction_follow_what_the_window_opened_with(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    off, on = window(place), window(place, "Checkout", os.getppid(), story_on=True)
     turn_on(place.home)
+    monkeypatch.setenv(LAUNCH_ID, off.launch_id)
+    assert "story" not in tools(place)
+    assert "Dashboard story" not in overseer_pack(place.stores, off, show_extras=False).text
+
+    turn_on(place.home, False)
+    monkeypatch.setenv(LAUNCH_ID, on.launch_id)
     assert set(tools(place)["story"].inputSchema["properties"]) == {"session", "text"}
-    on = overseer_pack(stores, launch, show_extras=False, story=True)
-    assert "`story`" in on.text
-    assert on.read_tag == off.read_tag
+    pack = overseer_pack(place.stores, on, show_extras=False)
+    assert "`story`" in pack.text
+    assert pack.read_tag == overseer_pack(place.stores, off, show_extras=False).read_tag
+    # An open chat has no window.
+    monkeypatch.delenv(LAUNCH_ID)
+    assert "story" not in tools(place)
 
 
 def test_hooks_say_working_and_stand_by(monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[bytes], place: DashboardHome) -> None:
@@ -119,9 +129,7 @@ def test_hooks_say_working_and_stand_by(monkeypatch: pytest.MonkeyPatch, capsysb
     prompt(monkeypatch, place, launch)
     assert stored(place, launch).working is True
     assert capsysbinary.readouterr().out == b""
-    stop(place, launch)
-    assert stored(place, launch).working is False
-    for event in ({"stop_hook_active": True}, {"hook_event_name": "Stop"}):
+    for event in ({}, {"stop_hook_active": True}):
         prompt(monkeypatch, place, launch)
         stop(place, launch, **event)
         assert stored(place, launch).working is False
@@ -134,6 +142,10 @@ def test_subagents_and_other_chats_change_nothing(monkeypatch: pytest.MonkeyPatc
     launch = window(place)
     prompt(monkeypatch, place, launch, agent_id="helper")
     prompt(monkeypatch, place, launch, session_id="another-chat")
+    prompt(monkeypatch, place, launch, session_id="")
+    for body in (b"", b"not json", b"{}"):
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(body)))
+        assert main(["--format", "turn-start"]) == 0
     assert stored(place, launch).working is None
 
 
@@ -147,9 +159,43 @@ def test_a_session_start_stands_by_and_keeps_a_working_turn(place: DashboardHome
     assert stored(place, launch).working is True
 
 
+def test_an_interrupt_of_an_older_turn_changes_nothing(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    prompt(monkeypatch, place, launch, turn_id="second")
+    prompt(monkeypatch, place, launch, "turn-end", hook_event_name="Interrupt", turn_id="first")
+    assert stored(place, launch).working is True
+    prompt(monkeypatch, place, launch, "turn-end", hook_event_name="Interrupt", turn_id="second")
+    assert stored(place, launch).working is False
+
+
+def test_a_late_prompt_hook_keeps_a_state_written_after_it_began(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    publish_launch(place.home, replace(launch, working=False, working_at=time.time() + 60))
+    prompt(monkeypatch, place, launch)
+    assert stored(place, launch).working is False
+
+
+def test_a_late_hook_writes_only_its_own_fields(place: DashboardHome) -> None:
+    old = window(place, story_on=True)
+    publish_launch(place.home, replace(old, story=STORY, story_at=1.0, thread="newer"))
+    mark_turn(place.home, old, {"session_id": "newer"}, working=True)
+    found = stored(place, old)
+    assert (found.working, found.story, found.thread) == (True, STORY, "newer")
+    # The thread moved on since this hook read the launch.
+    mark_turn(place.home, old, {"session_id": old.thread}, working=False)
+    assert record_thread(place.stores.sessions, old, {"hook_event_name": "SessionStart", "source": "startup", "session_id": "stray"}) is False
+    assert stored(place, old).working is True
+    assert stored(place, old).thread == "newer"
+
+    launch_path(place.home, old.launch_id).unlink()
+    mark_turn(place.home, old, {"session_id": old.thread}, working=False)
+    record_thread(place.stores.sessions, old, {"hook_event_name": "SessionStart", "source": "resume", "session_id": old.thread})
+    assert not launch_path(place.home, old.launch_id).exists()
+
+
 def test_the_story_stays_over_a_stop_and_each_window_keeps_its_own(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     turn_on(place.home)
-    first, second = window(place), window(place, "Checkout", os.getppid())
+    first, second = window(place, story_on=True), window(place, "Checkout", os.getppid())
     assert not tell(place, monkeypatch, first, STORY)[0]
     told = stored(place, first)
     stop(place, first)
@@ -170,11 +216,10 @@ def test_a_closed_window_leaves_the_dashboard(place: DashboardHome) -> None:
 
 @pytest.mark.parametrize(
     ("text", "reason"),
-    [("  ", "empty"), ("word " * 200, "too long"), ("bad \x1b[31m text", "control characters"), ("a\u202eb", "control characters")],
+    [("  ", "empty"), ("word " * 200, "too long"), ("a://b " * 100, "too long"), ("bad \x1b[31m text", "control characters"), ("a\u202eb", "control characters"), ("ok\x1f", "control characters")],
 )
 def test_a_bad_story_is_refused_with_a_plain_reason(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, text: str, reason: str) -> None:
-    turn_on(place.home)
-    launch = window(place)
+    launch = window(place, story_on=True)
     failed, message = tell(place, monkeypatch, launch, text)
     assert failed
     assert reason in message
@@ -182,8 +227,7 @@ def test_a_bad_story_is_refused_with_a_plain_reason(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_story_loses_unsafe_links(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    turn_on(place.home)
-    launch = window(place)
+    launch = window(place, story_on=True)
     tell(place, monkeypatch, launch, "See https://user:secret@example.com/a now.")
     assert stored(place, launch).story == "See [link removed] now."
 
@@ -191,7 +235,7 @@ def test_a_story_loses_unsafe_links(monkeypatch: pytest.MonkeyPatch, place: Dash
 def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     turn_on(place.home)
     shop = place.project("shop")
-    launch = window(place)
+    launch = window(place, story_on=True)
     place.read_places(launch, shop)
     free = window(place, "Receipts", os.getppid())
     for one in (launch, free):
@@ -219,6 +263,11 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     Renderer(width=100).write(view, out)
     for text in ("Stand by", "Story · just now", "That part is being tested.", "Your decision · session", "Use the name Requests?", "2 members", "Test cards", "Review checkout"):
         assert text in out.getvalue()
+    for by, project_id in (("project", None), ("guardian", None), ("project", data.projects[0].id)):
+        out = io.StringIO()
+        Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(project_id=project_id), by=by), out)
+        for text in ("Story · just now", "That part is being tested.", "Your decision · session", "2 members"):
+            assert out.getvalue().count(text) == 1, (by, project_id, text)
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
     assert web["label"] == "Stand by"
     assert web["story"] == STORY.split("\n")

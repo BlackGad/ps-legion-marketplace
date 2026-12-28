@@ -191,13 +191,13 @@ A handoff that cannot be read or decoded, or is over the size limit, gives no li
 
 ## Each window
 
-A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
+A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end: the last state Legion saw, so a wake or a cancel without a hook leaves the old one. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
 
 Below the title stands the first line of the Guardian's story. Without a story, a window on Stand by shows what Legion knows: **Your decision** (the session's current [Needs you](#needs-you) lines, shared by all its windows), else the count of runs under work that this window started, else **Free**, or **Not known** when a read failed. `+N` counts what the line leaves out. A working window without a story shows no line. The age at the end of the row is the story's, or the last activity without one.
 
-The details show the state, the whole story with its age, and every decision and run that is waited for.
+The details show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show the story, its age and all reasons once per window.
 
-The story exists only with the `guardian_story` option. It is saved on the window's launch receipt, stays over the end of a turn until the next one replaces it, and is hidden when the option is off.
+The story exists only for windows opened with the `guardian_story` option on. The launch receipt keeps that answer, and the tool list and the instruction both read it. The story is saved on the window's launch receipt, stays over the end of a turn until the next one replaces it, and is hidden when the option is off.
 
 ## Under work
 

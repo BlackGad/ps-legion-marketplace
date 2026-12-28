@@ -82,6 +82,8 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     [start] = codex["SessionStart"][0]["hooks"]
     for event, state in (("UserPromptSubmit", "turn-start"), ("Interrupt", "turn-end")):
         [turn] = codex[event][0]["hooks"]
+        # Only the prompt hook runs without making the owner wait.
+        assert turn.get("async", False) is (state == "turn-start")
         script = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" "${PLUGIN_ROOT}/hooks/session_start.py" --format '
         assert turn["command"] == script + state + " || exit 0"
         assert turn["commandWindows"].endswith(rf'"$env:PLUGIN_ROOT\hooks\session_start.py" --format {state}; exit 0')

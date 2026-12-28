@@ -34,7 +34,7 @@ _CUSTOM = "Custom"
 _ACCESS_HELP = {**MODE_HELP, _CUSTOM: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
 _PORT_TIMING = "Counts from the next service start."
-_STORY_HELP = "Guardians tell their story on the dashboard, which uses some tokens, in sessions opened afterwards."
+_STORY_HELP = "In new sessions, Guardians use some tokens to explain their work on the dashboard."
 
 
 def _parse_port(value: str) -> int | None:

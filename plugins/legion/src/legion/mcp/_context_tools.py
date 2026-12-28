@@ -5,7 +5,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from legion.mcp._context_view import read_context, read_session_handoff
-from legion.mcp._fastmcp import close_tool_schemas, has_tool
+from legion.mcp._fastmcp import close_tool_schemas
 from legion.mcp._paging import Page, PageBudget, PageNumber
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder
@@ -25,7 +25,7 @@ def add_context_tools(server: FastMCP) -> None:
             raise ValueError("Read a place by path or a handoff by short session ID in separate calls.")
         if handoff_session is not None:
             return await read_session_handoff(stores.sessions, launch, handoff_session, page, tag, max_tokens)
-        return await read_context(stores, launch, path, page, tag, max_tokens, story=has_tool(ctx.fastmcp, "story"))
+        return await read_context(stores, launch, path, page, tag, max_tokens)
 
     @server.tool(
         description="Save one durable owner choice or lesson. Requires current base context and, for repo or team notes, the current place context.",

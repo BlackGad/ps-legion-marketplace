@@ -26,6 +26,7 @@ This document says how Claude Code does what Legion needs from a tool. The needs
 | Rules of the repository | It reads `CLAUDE.md` and the files that it imports |
 | The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID, also after `/clear` and after a chat was shortened |
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
+| A cancelled turn | The `Interrupt` hook, known to Claude Code 2.1.335 and later |
 | News from a run | A background command reports by itself when it ends |
 
 The start script puts the chat and name first, then the owner's arguments and the prompt.

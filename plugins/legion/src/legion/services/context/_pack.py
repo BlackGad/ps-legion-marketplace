@@ -56,7 +56,7 @@ _OVERSEER_DEFAULT = (
 )
 # Only when the owner turned the option on, together with the story tool.
 _STORY = (
-    "When you start a piece of work, when something important changes, and before a wait whose reason changed, call `story` with your call ID as session and the new text. "
+    "When you start a piece of work, when something important changes, and before you wait for a new reason, call `story` with your call ID as session and the new text. "
     "Skip quick replies, and do not call it every turn. "
     "Write simple English for a reader who is not technical: where the work is going, what is done, what you do now and why, and what you wait for. "
     "The first line must make sense alone. No ids, counts, file names or tool names, and no secrets or private details. At most about 120 words."

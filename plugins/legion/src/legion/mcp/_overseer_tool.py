@@ -12,7 +12,7 @@ from legion.core._launch_record import GuardianLaunch
 from legion.core._validate import load_descriptors
 from legion.mcp._bridge import JsonObject
 from legion.mcp._context_view import read_context
-from legion.mcp._fastmcp import close_tool_schemas, has_tool
+from legion.mcp._fastmcp import close_tool_schemas
 from legion.mcp._paging import DEFAULT_PAGE_TOKENS, Page, PageBudget
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext
@@ -121,7 +121,7 @@ def add_overseer_tool(server: FastMCP) -> None:
         elif handoff is not None:
             answer = await finish_in_thread(lambda: _save_session_handoff(launch, handoff, tags or {}, sessions=stores.sessions))
         else:
-            base = await read_context(stores, launch, None, 1, None, max_tokens, attaching=True, story=has_tool(ctx.fastmcp, "story"))
+            base = await read_context(stores, launch, None, 1, None, max_tokens, attaching=True)
             answer = _overseer_answer(launch, base, max_tokens)
         # The context that attaching reads already carries the warning.
         if (title is not None or handoff is not None) and (warning := await finish_in_thread(lambda: silent_hook_warning(stores.home, launch))):

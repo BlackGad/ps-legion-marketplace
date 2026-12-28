@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import replace
@@ -33,10 +34,15 @@ FAILURE = "Legion could not read the launch. Tell the owner and do not act as a 
 
 
 def main(argv: list[str]) -> int:
+    began = time.time()
     if argv[-2:] in (["--format", "turn-start"], ["--format", "turn-end"]):
-        # Silent, and it never holds back a prompt.
+        # Silent, and a failure never holds back a prompt.
         with suppress(Exception):
-            mark_turn_event(os.environ, session_input(sys.stdin), working=argv[-1] == "turn-start")
+            if found := guardian_launch(os.environ):
+                from legion.core._launch_writer import mark_turn
+
+                working = argv[-1] == "turn-start"
+                mark_turn(*found, session_input(sys.stdin), working=working, began=began if working else None)
         return 0
     as_json = argv[-2:] == ["--format", "context-json"]
     try:
@@ -61,13 +67,6 @@ def guardian_launch(environment: Mapping[str, str]) -> tuple[Path, GuardianLaunc
     home = Path(configured_home) if configured_home else Path.home()
     launch = read_guardian_launch(home, launch_id)
     return (home, launch) if launch is not None and launch.call_id else None
-
-
-def mark_turn_event(environment: Mapping[str, str], event: Mapping[str, object], *, working: bool) -> None:
-    if found := guardian_launch(environment):
-        from legion.core._launch_writer import mark_turn
-
-        mark_turn(*found, event, working=working)
 
 
 def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None = None) -> str:
@@ -108,10 +107,13 @@ def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping
             if not accepts_thread(launch, event, thread):
                 return False
             sessions.save_conversation_thread(launch.session_id, launch.conversation_id, thread)
-        from legion.core._launch_writer import publish_launch
+        from legion.core._launch_writer import current_launch, publish_launch
 
+        now = current_launch(sessions.home, launch)
+        if now is None or not accepts_thread(now, event, thread):
+            return False
         # A new window stands by. A start in the middle of a turn keeps it working.
-        publish_launch(sessions.home, replace(launch, thread=thread, hook_reported=True, working=launch.working is True))
+        publish_launch(sessions.home, replace(now, thread=thread, hook_reported=True, working=now.working is True))
     return True
 
 

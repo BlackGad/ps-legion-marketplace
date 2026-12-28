@@ -245,6 +245,15 @@ class WorkCells:
             found.append((self.nothing_waits(), []))
         return found
 
+    # The story and every reason, for the details and the printed forms.
+    def told(self, chat: DashboardConversation) -> list[str | Cell]:
+        lines: list[str | Cell] = []
+        if chat.story and chat.story_at:
+            lines.extend(["", Cell(f"Story · {age_text(chat.story_at, self.data.read_at)}", role="muted"), *chat.story.split("\n")])
+        for heading_cell, waiting in self.reasons(chat):
+            lines.extend(["", heading_cell, *waiting])
+        return lines
+
     def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
         run = isinstance(item, DashboardRun)
         title = (item.title or item.id) if run else (item.title or "Untitled conversation")
@@ -288,10 +297,7 @@ class WorkCells:
         run = isinstance(item, DashboardRun)
         lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="strong"), status]
         if not run:
-            if item.story and item.story_at:
-                lines.extend(["", Cell(f"Story · {age_text(item.story_at, now)}", role="muted"), *item.story.split("\n")])
-            for heading_cell, waiting in self.reasons(item):
-                lines.extend(["", heading_cell, *waiting])
+            lines.extend(self.told(item))
         facts = {"Guardian": guardian, "Account": account if item.account else Cell("Not known", role="muted")}
         if not run:
             facts["Last activity"] = Cell(activity_text(item.last_activity, now, clock=True))

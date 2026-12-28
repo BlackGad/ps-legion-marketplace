@@ -18,7 +18,8 @@
             "type": "command",
             "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${PLUGIN_ROOT}/hooks/session_start.py\" --format turn-start || exit 0",
             "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:PLUGIN_ROOT\\hooks\\session_start.py\" --format turn-start; exit 0",
-            "timeout": 3
+            "timeout": 3,
+            "async": true
           }
         ]
       }

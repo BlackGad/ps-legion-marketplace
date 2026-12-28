@@ -28,6 +28,7 @@ from legion.reports._dashboard_work import (
 from legion.reports._name_cells import activity_cell
 from legion.services.dashboard._models import (
     Dashboard,
+    DashboardConversation,
     DashboardGuardian,
     DashboardLetter,
     DashboardNeed,
@@ -259,10 +260,16 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
 def dashboard_view(data: Dashboard, *, by: str) -> View:
     # The printed forms, which have no details to open.
     cells = WorkCells(data)
-    if data.project:
-        project = next(item for item in data.projects if item.id == data.project.id)
-        return _focus(cells, project, printed=True)
-    return _all(cells, by, printed=True)
+    project = next((item for item in data.projects if data.project and item.id == data.project.id), None)
+    view = _focus(cells, project, printed=True) if project else _all(cells, by, printed=True)
+    # Print has no details to open, so each window's story and reasons follow, once.
+    pieces = list(view.pieces)
+    for chat in _work(cells, project) if project else cells.work:
+        if isinstance(chat, DashboardConversation) and (chat.story or any(cells.waits(chat))):
+            guardian = Cell(cells.names.get(cells.guardian(chat), cells.guardian(chat)), role="guardian")
+            name = Cell(parts=[Cell(chat.title or "Untitled conversation", role="strong"), Cell(" · "), guardian])
+            pieces.append(Lines([name, *cells.told(chat)]))
+    return View(pieces)
 
 
 def dashboard_book(data: Dashboard) -> WidgetBook:

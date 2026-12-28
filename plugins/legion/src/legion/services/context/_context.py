@@ -44,7 +44,7 @@ def _handoff_summary(launch: GuardianLaunch, *, sessions: SessionStore) -> str:
     return "\n".join(lines)
 
 
-def overseer_pack(stores: Stores, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None, show_extras: bool = True, story: bool = False) -> ContextPack:
+def overseer_pack(stores: Stores, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None, show_extras: bool = True) -> ContextPack:
     home = stores.home
     if place is not None:
         hooks = {} if launch.open_chat else tool_hooks(launch.tool)
@@ -70,7 +70,7 @@ def overseer_pack(stores: Stores, launch: GuardianLaunch, place: Place | None = 
         handoff=_handoff_summary(launch, sessions=stores.sessions) if show_extras else "",
         knowledge=knowledge,
         reread=reread,
-        story=story,
+        story=launch.story_on,
     )
 
 

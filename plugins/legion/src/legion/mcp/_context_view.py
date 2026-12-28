@@ -15,7 +15,7 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
 
-async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, story: bool = False, attaching: bool = False) -> str | Page:
+async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, attaching: bool = False) -> str | Page:
     home = stores.home
     reads = Reads(stores.sessions, launch)
     place = await finish_in_thread(lambda: find_place(Path(path), home)) if path is not None else None
@@ -23,7 +23,7 @@ async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None,
 
     try:
         generation = await finish_in_thread(lambda: reads.generation)
-        pack = await finish_in_thread(lambda: overseer_pack(stores, launch, place, show_extras=tag is None, story=story))
+        pack = await finish_in_thread(lambda: overseer_pack(stores, launch, place, show_extras=tag is None))
 
         async def produce() -> str:
             mail = await context_mail(home, launch, place.main if place else None)
