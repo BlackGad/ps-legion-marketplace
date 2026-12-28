@@ -21,6 +21,8 @@ _MARKUP = re.compile(
     r"```[\s\S]*?```|`(?:\\.|[^`\\\n])*`"
     r"|\[(?P<label>(?:\\.|[^\]\\\n])*)\](?P<address>\((?:\\.|[^)\\\n])*\))"
     r"|\\[!-/:-@\[-`{-~]|(?:\*\*(?P<bold>(?:\\.|[^*\\\n])+)\*\*)"
+    r"|(?P<quote>^> ?)",
+    re.MULTILINE,
 )
 _SPECIAL = re.compile(r"[_*\[\]()~`>#+\-=|{}.!\\]")
 
@@ -33,15 +35,17 @@ def markdown(text: str) -> str:
     return convert(text) if any(match["bold"] is not None for match in _MARKUP.finditer(text)) else text
 
 
-def convert(text: str) -> str:
+def convert(text: str, *, quote_lines: bool = True) -> str:
     converted = []
     start = 0
     for match in _MARKUP.finditer(text):
         converted.append(escape(text[start : match.start()]))
         if match["bold"] is not None:
-            converted.append(f"*{convert(match['bold'])}*")
+            converted.append(f"*{convert(match['bold'], quote_lines=False)}*")
         elif match["address"] is not None:
-            converted.append(f"[{convert(match['label'])}]{match['address']}")
+            converted.append(f"[{convert(match['label'], quote_lines=False)}]{match['address']}")
+        elif match["quote"] is not None:
+            converted.append(">" if quote_lines else escape(match[0]))
         else:
             converted.append(match[0])
         start = match.end()

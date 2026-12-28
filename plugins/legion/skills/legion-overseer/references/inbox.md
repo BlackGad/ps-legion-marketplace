@@ -32,7 +32,7 @@ Open chats pass their call ID as `session`. If Post is down, continue other work
 ## Telling the owner's topics
 
 1. For news of one repository use its list and pass `repo` to both calls. Otherwise use the list without `repo`. If context does not show all of that list, read `inbox` with `action: topics` through [every page](read-tools.md#paged-reads) before deciding whether anything fits.
-2. Send `inbox_write` with `action: tell_topics`, `version`, every ID that fits in `text_ids`, and `text`, `files` or both. Send one message for each subject, in plain text without a provider's formatting.
+2. Send `inbox_write` with `action: tell_topics`, `version`, every ID that fits in `text_ids`, and `text`, `files` or both. Send one message for each subject. Use plain text outside any [quoted gates](communication.md#gate-format).
 
 Topics that fit without a text get the message too. The answer names the topics that took it and those left out, with the reason. On `nobody` no topic took it. On `current` the list changed and nothing was sent. For news, judge again and stop if your reason to send is gone.
 
