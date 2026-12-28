@@ -90,13 +90,13 @@ class PackFiles:
                     raise PostError("Post index has an unsafe file", code="unavailable")
                 if file != database and not database.exists():
                     raise PostError("Post index is missing beside its side files", code="unavailable")
-        if not database.exists() and PackFiles.has_packs(root):
+        if not database.exists() and PackFiles.packs(root):
             raise PostError("Post index is missing beside stored packs", code="unavailable")
         return database
 
     @staticmethod
-    def has_packs(root: Path) -> bool:
-        return any(entry.name.startswith("pack-") for entry in root.iterdir())
+    def packs(root: Path) -> set[str]:
+        return {entry.name.removeprefix("pack-") for entry in root.iterdir() if entry.name.startswith("pack-")}
 
     @contextmanager
     def stage(self, letter_id: str, manifest: bytes) -> Iterator[Path]:

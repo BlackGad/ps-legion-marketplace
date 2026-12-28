@@ -4,7 +4,7 @@ const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), 
 const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, returnTo, data, work, known, display, projectView, roles, previous;
+let by, selection, opened, returnTo, data, work, known, display, projectView, roles, guardianRepairs, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -32,7 +32,7 @@ function find(id) {
 function split(parent, title, value, color, pill = false) {
   const line = element("span", parent, null, "split");
   element(pill ? "b" : "span", line, title);
-  if (value) element("span", line, value, pill ? "pill " + color : color);
+  if (value) element("span", line, value, (pill ? "pill " : "state ") + color);
   return line;
 }
 
@@ -54,6 +54,11 @@ function date(time) {
 
 function guardian(id) {
   return data.guardians.find(g => g.id === id)?.name || id || "Unassigned";
+}
+
+function groupName(group) {
+  const repair = !group.path && guardianRepairs.ids.includes(group.id);
+  return repair ? group.name + " (" + guardianRepairs.mark + ")" : group.name;
 }
 
 function project(path) {
@@ -112,7 +117,7 @@ function choose(id) {
 
 function navigation(group) {
   const id = groupId(group), items = workFor(group), n = items.length, letters = lettersFor(group);
-  const node = button(nav, id, group?.name || "All work", () => choose(id), "split");
+  const node = button(nav, id, group ? groupName(group) : "All work", () => choose(id), "split");
   if (id === selection) node.setAttribute("aria-current", "page");
   const amount = known || n ? String(n) : "Not known";
   if (letters?.length) element("small", node, amount + " · " + count(letters.length, "letter"), "owner");
@@ -170,6 +175,41 @@ if (!("closedBy" in panel)) {
     startedOutside = false;
   };
 }
+
+const panelEdge = $("#panel-edge");
+const panelWidthKey = "legion-dashboard-panel-width";
+try {
+  const width = Number(localStorage.getItem(panelWidthKey));
+  if (Number.isFinite(width) && width > 0) panel.style.setProperty("--preferred-panel-width", width + "px");
+} catch {}
+
+let panelDrag;
+panelEdge.onpointerdown = event => {
+  if (event.button !== 0 || panelDrag) return;
+  event.preventDefault();
+  panelDrag = {id:event.pointerId, x:event.clientX, width:panel.getBoundingClientRect().width};
+  panelEdge.setPointerCapture(event.pointerId);
+  panel.classList.add("resizing");
+};
+panelEdge.onpointermove = event => {
+  if (event.pointerId !== panelDrag?.id || (event.clientX === panelDrag.x && !panelDrag.moved)) return;
+  panelDrag.moved = true;
+  panel.style.setProperty("--preferred-panel-width", (panelDrag.width + panelDrag.x - event.clientX) + "px");
+};
+panelEdge.onlostpointercapture = event => {
+  if (event.pointerId !== panelDrag?.id) return;
+  if (panelDrag.moved && panel.open) {
+    const width = panel.getBoundingClientRect().width;
+    panel.style.setProperty("--preferred-panel-width", width + "px");
+    try { localStorage.setItem(panelWidthKey, String(width)); } catch {}
+  }
+  panelDrag = null;
+  panel.classList.remove("resizing");
+};
+panelEdge.ondblclick = () => {
+  panel.style.removeProperty("--preferred-panel-width");
+  try { localStorage.removeItem(panelWidthKey); } catch {}
+};
 
 function title(label, text) {
   element("h2", details, label);
@@ -300,17 +340,22 @@ function goalPanel({goal, steps, goal_notes, others}) {
     if (cell.progress != null) progress(details, cell.progress, 1, cell.role);
     else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
   }
-  const line = element("ol", details);
-  for (const {label, value, notes, stage, goal_tasks} of steps) {
-    const row = timeline(line, label.text, value.text, stage, value.role);
-    description(row, notes[0]?.text);
-    for (const task of goal_tasks) taskRow(row, task);
+  if (steps.length) {
+    const line = element("ol", details);
+    for (const {label, value, notes, stage, goal_tasks} of steps) {
+      const row = timeline(line, label.text, value.text, stage, value.role);
+      description(row, notes[0]?.text);
+      for (const task of goal_tasks) taskRow(row, task);
+    }
   }
-  for (const other of others) {
+  for (const {goal:other, done, notice} of others) {
     const fold = element("details", details);
     fold.dataset.goal = other.id;
-    element("summary", fold, other.title + " · " + other.status);
+    const summary = element("summary", fold);
+    split(summary, other.title, other.status, "muted").classList.add("fold-heading");
     description(fold, other.description);
+    if (notice) element("div", fold, notice, "muted");
+    for (const name of done) split(fold, name, "done", "done");
     for (const m of other.milestones || []) {
       split(fold, m.title, m.status, "muted");
       description(fold, m.description);
@@ -357,7 +402,7 @@ function projectCard(parent, id, box, render, steps = []) {
       const node = row.id ? opener(slot, "milestone:" + row.id, null, () => milestonePanel(box, row)) : slot;
       if (!row.id) slot.onclick = event => event.stopPropagation();
       element("b", node, row.label.text).title = row.label.text;
-      element("span", node, row.value.text + (row.stage === "current" && row.total ? " tasks" : ""), row.value.role);
+      element("span", node, row.value.text + (row.stage === "current" && row.total ? " tasks" : ""), "state " + row.value.role);
     } else if (row.id) {
       const node = button(card, id + ":" + row.id, null, () => { heading.click(); returnTo = node.dataset.id; }, "row " + (row.label.role || ""));
       split(node, row.label.text, row.value.text, row.value.role);
@@ -412,6 +457,7 @@ function focusView(group) {
     projectCard(left, "backlog", backlog, () => backlogPanel(backlog.detail.pieces));
     projectCard(right, "milestone", milestone, () => milestonePanel(goal, steps[current_index]));
   } else {
+    if (guardianRepairs.ids.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     const {left, right} = columns();
     const projects = [...data.projects, null].filter(p => items.some(item => inProject(item, p)));
     const closing = items.filter(toClose).length;
@@ -525,14 +571,14 @@ function allWork() {
   for (const group of by === "project" ? data.projects : data.guardians) {
     const items = workFor(group), mail = lettersFor(group);
     if (!items.length && !mail?.length) {
-      quiet.push(group.name);
+      quiet.push(groupName(group));
       continue;
     }
     const id = groupId(group);
     const card = element("section", index++ % 2 ? right : left);
     card.onclick = event => { if (!event.target.closest("button")) choose(id); };
     const open = button(card, "card:" + id, null, () => choose(id));
-    const line = split(open, group.name, mail?.length ? count(mail.length, "letter") : "", "owner", true);
+    const line = split(open, groupName(group), mail?.length ? count(mail.length, "letter") : "", "owner", true);
     line.firstChild.className = "group " + (group.path ? "project" : "guardian");
     if (group.path) {
       element("span", open, heading(group), "muted");
@@ -714,7 +760,7 @@ async function read() {
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    ({known, work:display, project:projectView, roles} = answer.display);
+    ({known, work:display, project:projectView, roles, guardian_repairs:guardianRepairs} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
