@@ -39,6 +39,7 @@ type LetterNotice = Callable[[Mailbox, str, str | None], bool]  # Whether a sess
 
 _CHANGED = OutsideReceipt(status="changed", answer="This topic changed. Please send it again.")
 _UNREAD = OutsideReceipt(status="unread", answer="Nobody reads this topic.")
+_UNCHANGED = OutsideReceipt(status="dropped", answer="The message is unchanged. The earlier message no longer counts as an order. Send it again if you still want it.")
 _EMOJI = re.compile(r"[0-9#*]\ufe0f?\u20e3|.\ufe0f|ℹ|[①-⒛⓪-⓿❶-➓]")
 
 
@@ -141,7 +142,8 @@ class ChannelMailbox:
             choice = MenuChoice.read(config, message, manifest)
             if prior is None:
                 self._check_message(db, config, message, manifest, self.clock(), choice)
-                self._check_waiting(db, message, item, choice)
+                if message.edits is None:
+                    self._check_waiting(db, item, choice)
             return Intake(prepared, content, item, choice)
 
     def _repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
@@ -189,13 +191,13 @@ class ChannelMailbox:
             else:
                 previous = previous_version(db, channel, message.topic, epoch, message.edits, cutoff) if epoch is not None and message.edits is not None else None
                 if previous is not None and previous["manifest_digest"] == pack.digest:
-                    receipt = OutsideReceipt(status="dropped")
+                    receipt = _UNCHANGED
                 elif current.report is not None:
                     receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
                 elif item is None:
                     receipt = _UNREAD
                 else:
-                    self._check_waiting(db, message, item, current)
+                    self._check_waiting(db, item, current)
                     missing = message.answers is not None and quoted is None
                     seen_right = starting.orders_id if starting is not None else None
                     receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
@@ -242,9 +244,7 @@ class ChannelMailbox:
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
 
-    def _check_waiting(self, db: sqlite3.Connection, message: OutsideMessage, item: SavedTopic | None, choice: MenuChoice) -> None:
-        if message.edits is not None:
-            return
+    def _check_waiting(self, db: sqlite3.Connection, item: SavedTopic | None, choice: MenuChoice) -> None:
         if item is not None and choice.report is None and item.active and (item.topic.purpose != "follow" or choice.item_message):
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",
@@ -294,6 +294,15 @@ class ChannelMailbox:
         self.files.publish(pack.folder, pack.id)
         has_words = any(character.isalnum() for character in _EMOJI.sub("", manifest.text))
         owner_word = talk and message.own_word and (has_words or any(part.voice for part in manifest.parts))
+        order_right = item.order_right(seen_right, message.written_at, at, choice.changed_at) if owner_word else None
+        if (
+            order_right is not None
+            and db.execute(
+                "SELECT 1 FROM letters WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ? AND reply_to = ? LIMIT 1",
+                [channel, item.topic.id, item.epoch, message.id],
+            ).fetchone()
+        ):
+            order_right = None
         insert_letter(
             db,
             letter_id=pack.id,
@@ -311,7 +320,7 @@ class ChannelMailbox:
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
             owner_word=owner_word,
-            order_right=item.order_right(seen_right, message.written_at, at, choice.changed_at) if owner_word else None,
+            order_right=order_right,
             answer_missing=answer_missing,
         )
         return OutsideReceipt(status="accepted", letter_id=pack.id)

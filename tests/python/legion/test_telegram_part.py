@@ -53,6 +53,7 @@ from test_skill_channels import (
     poll,
     talk,
 )
+from test_post_topics import Clock
 from waiting import eventually
 
 state = test_skill_channels.state
@@ -312,14 +313,16 @@ async def until(condition: Callable[[], bool]) -> None:
     await asyncio.to_thread(eventually, condition, "fake Telegram update", timeout=4)
 
 
-@pytest.mark.parametrize("check", ["restart", "attachments", "kind"])
+@pytest.mark.parametrize("check", ["restart", "attachments", "kind", "oversize-edit", "refused-edit"])
 def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, caplog: pytest.LogCaptureFixture, check: str) -> None:
     caplog.set_level(logging.DEBUG)
     safe = MemorySafe()
     stores = Stores(tmp_path)
     events = ProgramEvents()
+    clock = Clock()
+    clock.now = 1
     with (
-        open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: 1, entries_ready=events.signal) as mail,
+        open_test_post(tmp_path, session_exists=lambda _: True, clock=clock, entries_ready=events.signal) as mail,
         open_test_app(state, lambda: None, stores, mail, events, library=SkillLibrary(tmp_path), safe=safe, notices=PostNotices(stores.sessions, lambda *_: False, lambda _: True)) as app,
     ):
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
@@ -356,7 +359,16 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                 assert client.patch(BASE + "/fern", json={"mode": "topics"}, headers={"Prefer": "wait=2"}).is_success
                 assert bot.enabled
                 assert mail.queue.pending("fern") == []
-            bot.add(6, text="hello", message_thread_id=20)
+            bad_attachment = check in {"oversize-edit", "refused-edit"}
+            if bad_attachment:
+                eventually(lambda: not mail.queue.pending("fern"), "topic saved", timeout=5)
+                topic = next(item for item in mail.topics.topic_statuses("fern") if item.id == "t")
+                mail.orders.allow("fern", "t", topic.revision)
+                clock.now = 124
+                bot.files["original"] = b"photo"
+                bot.add(6, caption="Merge it", photo=[{"file_id": "original", "file_unique_id": "original", "width": 10, "height": 10}], message_thread_id=20)
+            else:
+                bot.add(6, text="hello", message_thread_id=20)
             [letter] = eventually(mail.inbox.envelopes, "letter", timeout=5)
             assert dropped_messages(mail, "fern") == 1
             if check != "restart":
@@ -376,6 +388,24 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         assert [sent["text"] for sent in bot.sent] == ["The code is right. Continue in Legion."]
                         if bot.new_key in client.get(BASE).text + caplog.text:
                             pytest.fail("The replacement token escaped")
+                    elif bad_attachment:
+                        post.take(letter.letter_id)
+                        assert post.order(letter.letter_id, None).allowed
+                        photo = {"file_id": "replacement", "file_unique_id": "replacement", "width": 10, "height": 10}
+                        if check == "oversize-edit":
+                            photo["file_size"] = 20 * 1024**2 + 1
+                            expected = "This file is too big. Telegram gives a bot files up to 20 MB."
+                        else:
+                            expected = "This file is no longer available."
+                        bot.add(7, message_id=6, edit_date=124, caption="Do not merge", photo=[photo], message_thread_id=20)
+                        eventually(lambda: bot.offset == 108, "edit read", timeout=5)
+                        assert any(attempt["text"] == expected and attempt["reply_parameters"]["message_id"] == 6 for attempt in bot.attempts)
+                        assert not post.order(letter.letter_id, None).allowed
+                        [edited] = [item for item in mail.inbox.envelopes() if item.edits == "6"]
+                        edit = post.take(edited.letter_id)
+                        assert edit.envelope.authority == "information"
+                        assert edit.manifest == Manifest(text="Do not merge")
+                        assert not post.order(edited.letter_id, None).allowed
                     else:
                         bot.files["report"] = b"edited file"
                         bot.add(7, message_id=6, edit_date=124, text="hello", link_preview_options={"is_disabled": True}, message_thread_id=20)

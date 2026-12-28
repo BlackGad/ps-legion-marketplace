@@ -52,7 +52,7 @@ _TEXTS = {
     "what_to_send": ("What to send", "Only messages that fit are sent. Empty means everything."),
     "what_comes_in": ("What comes in", "What people usually send here. Empty is fine."),
 }
-_ORDERS_HELP = "Deleting a Telegram message leaves its order in effect, so edit it or switch Orders off. Programs on this computer that run as you can give orders in your name."
+_ORDERS_HELP = "Deleting a message in the chat does not end its order. Edit it or switch Orders off. Programs on this computer that run as you can give orders in your name."
 
 
 class TopicPage:

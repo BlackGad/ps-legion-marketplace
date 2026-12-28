@@ -153,6 +153,7 @@ def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, c
     result = post.orders.check(_RIVER, letter, None)
     assert not result.allowed
     assert "a newer version" in (result.answer or "")
+    assert "Post may not have kept it" in (result.answer or "")
     if text == "/status":
         assert receipt.action == "status"
     else:
@@ -160,8 +161,7 @@ def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, c
         assert orders.level(receipt.letter_id) == ("order" if text == "Do not merge" else "information")
 
 
-@pytest.mark.parametrize(("text", "status"), [("Merge it", "dropped"), ("Do not merge", "accepted")])
-def test_an_edit_ends_an_order_even_when_the_inbox_is_full(post: PostServices, clock: Clock, text: str, status: str) -> None:
+def test_an_edit_ends_an_order_even_when_the_inbox_is_full(post: PostServices, clock: Clock) -> None:
     orders = Orders(post, clock)
     post.channel.waiting_per_topic = 1
     orders.allow()
@@ -172,10 +172,62 @@ def test_an_edit_ends_an_order_even_when_the_inbox_is_full(post: PostServices, c
     with pytest.raises(PostError, match="Wait for existing messages"):
         orders.write()
 
-    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text=text))
+    with pytest.raises(PostError, match="Wait for existing messages") as refused:
+        orders.write("Do not merge", edits=original.id)
 
-    assert receipt.status == status
+    assert refused.value.code == "backlog"
     assert not orders.allowed(letter)
+
+
+def test_edits_respect_the_topic_limit_even_without_originals(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.waiting_per_topic = 3
+    for index in range(3):
+        orders.write(edits=f"missing-{index}")
+
+    with pytest.raises(PostError, match="Wait for existing messages") as refused:
+        orders.write(edits="another-missing")
+
+    assert refused.value.code == "backlog"
+
+
+def test_an_unchanged_edit_tells_the_writer_to_send_the_order_again(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.waiting_per_topic = 1
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original, "Fix the page")
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Fix the page"))
+
+    assert receipt.status == "dropped"
+    assert receipt.answer == "The message is unchanged. The earlier message no longer counts as an order. Send it again if you still want it."
+    assert not orders.allowed(letter)
+
+
+def test_retrying_a_rate_limited_message_after_its_edit_gives_no_order(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock, own_program=True)
+    post.channel.messages_per_minute = 1
+    orders.allow()
+    orders.write("Check the build")
+    original = orders.message()
+    with pytest.raises(PostError, match="Wait before sending more messages") as refused:
+        orders.bring(original)
+    assert refused.value.code == "rate"
+
+    clock.now += 61
+    edit = orders.write("Do not merge", edits=original.id)
+    post.letters.take(_RIVER, edit)
+    assert orders.allowed(edit)
+
+    clock.now += 61
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+
+    assert not orders.allowed(letter)
+    assert orders.allowed(edit)
 
 
 def test_an_edit_ends_an_order_even_when_the_minute_limit_refuses_it(post: PostServices, clock: Clock) -> None:

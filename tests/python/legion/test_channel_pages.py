@@ -506,9 +506,9 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
     talk(tmp_path, channels, client)
 
     def switch(screen: Screen) -> None:
-        screen.step(_ORDERS, "Deleting a Telegram message leaves its order in effect")
-        screen.see("edit it or switch Orders off")
-        screen.see("this computer that run as you can give orders in your name")
+        screen.step(_ORDERS, "Deleting a message in the chat does not end its order.")
+        screen.see("Edit it or switch Orders off.")
+        screen.see("can give orders in your name.")
         screen.step(ENTER, "Type yes to allow orders")
         screen.see("Allow orders?")
         screen.see("Fern / all messages")
