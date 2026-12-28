@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._home import settings_path
-from legion.core._settings_io import DAMAGE_HINT, repairable
+from legion.core._settings_io import DAMAGE_HINT, read_repair, repairable
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._validate import (
     Problem,
@@ -65,7 +65,9 @@ def settings_status(home: Path, checks: Checks | None = None) -> SettingsStatus:
         if reading.has_retired_settings and not newer_settings(reading.problems):
             checks.issues.append(Issue(code=IssueCode.SETTINGS_RETIRED, item="Settings", message="An old setting is still in the file"))
         path = settings_path(home)
-        if reading.state.state == "invalid" and repairable(home, reading.problems):
+        if reading.state.state == "missing" and (repair := read_repair(home)) is not None and repair.kind == "copy" and repair.original is None:
+            checks.repair(IssueCode.SETTINGS_INVALID, "Settings", f"The settings file is missing. Run {checks.command} install to restore the last good copy.", "install")
+        elif reading.state.state == "invalid" and repairable(home, reading.problems):
             checks.repair(IssueCode.SETTINGS_INVALID, "Settings", DAMAGE_HINT, "install")
         else:
             for problem in reading.problems:

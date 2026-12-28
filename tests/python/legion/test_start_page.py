@@ -164,11 +164,31 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     assert not home.exists()
 
 
-@pytest.mark.parametrize("damaged", [False, True])
-def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, damaged: bool) -> None:
+@pytest.mark.parametrize("settings", ["fresh", "damaged", "missing"])
+def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], settings: str) -> None:
     path = settings_path(tmp_path)
-    path.parent.mkdir(parents=True)
-    path.write_text("{" if damaged else '{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+    copy = tmp_path / ".legion/backup/personalisation.last-good.json"
+    if settings == "damaged":
+        path.parent.mkdir(parents=True)
+        path.write_text("{", encoding="utf-8")
+    elif settings == "missing":
+        copy.parent.mkdir(parents=True)
+        copy.write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+
+    repair = settings != "fresh"
+    assert run(["--home", str(tmp_path), "status"]) == 0
+    status = capsys.readouterr().out
+    assert ("Next: add your first account" in status) is not repair
+    assert run(["--home", str(tmp_path), "status", "--json"]) == 0
+    issues = json.loads(capsys.readouterr().out)["data"]["issues"]
+    settings_issues = [issue for issue in issues if issue["code"] == "settings.invalid"]
+    assert len(settings_issues) == int(repair)
+    if repair:
+        assert settings_issues[0]["fix"]["command"].endswith(" install")
+        assert not settings_issues[0]["fix"]["needs_person"]
+    if settings == "missing":
+        assert not path.exists()
+        assert copy.read_text(encoding="utf-8") == '{"schemaVersion":1,"agents":[]}'
     calls = []
 
     def install(args: list[str], *, standalone_mode: bool) -> int:
@@ -184,7 +204,7 @@ def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.Monke
 
         def choose() -> None:
             try:
-                if damaged:
+                if repair:
                     eventually(lambda: "1 thing needs your yes" in screen.getvalue(), "Start has the background Status result")
                     pipe.send_text("\x1b[A\r")
                     return
@@ -193,14 +213,14 @@ def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.Monke
                 pipe.send_text("\x1b\x1b\x1b[A\r")
 
         driving = driver.submit(choose)
-        if damaged:
+        if repair:
             with pytest.raises(click.exceptions.Exit):
                 page.show()
         else:
             assert page.show() == 0
         driving.result()
-    assert ("1 thing needs your yes" in screen.getvalue()) is damaged
-    assert calls == ([["--home", str(tmp_path), "--no-color", "install"]] if damaged else [])
+    assert ("1 thing needs your yes" in screen.getvalue()) is repair
+    assert calls == ([["--home", str(tmp_path), "--no-color", "install"]] if repair else [])
 
 
 def test_selecting_a_session_with_no_account_explains_how_to_choose_an_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
