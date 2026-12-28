@@ -5,7 +5,7 @@ from threading import Lock
 
 from legion.cli._page_actions import PageActions, repair_row
 from legion.cli._previews import Previews
-from legion.cli._session_actions import SessionActions
+from legion.cli._session_actions import ACCOUNT, SessionActions
 from legion.reports._session_view import session_list_view
 from legion.reports._sessions import SessionsReport
 from legion.reports._status import StatusReport, install_issues
@@ -16,6 +16,7 @@ from legion.core._settings_models import Agent
 from legion.services.sessions._session_row import SessionRow
 
 RECENT = 5
+ALL = "All sessions"
 
 
 @dataclass(frozen=True)
@@ -49,33 +50,36 @@ class StartPage:
         self.color = color
         self.previews = Previews({entry.name: entry.preview for entry in entries if entry.preview is not None})
         self.actions = PageActions()
-        self.show_all = False
+        self.session_page = ""
         self.code: int | None = None
 
     def show(self, *, notice: Cell | None = None) -> int:
         while self.code is None:
             reading = self.sessions.read()
-            shown = reading.data if self.show_all else reading.data[:RECENT]
+            first = not self.session_page
+            shown = reading.data[:RECENT] if first else reading.data
+            if self.session_page == ACCOUNT:
+                shown = sorted(shown, key=lambda row: (row.last_activity, row.id), reverse=True)
             if self.actions.selected in {row.id for row in reading.data} - {row.id for row in shown}:
-                self.show_all = True
+                self.session_page = ALL
                 continue
-            view = session_list_view(show_all=self.show_all, message=self.actions.message, warnings=reading.warnings, command=self.command, notice=notice)
+            view = session_list_view(heading=self.session_page, message=self.actions.message, warnings=reading.warnings, command=self.command, notice=notice)
             groups = self._groups(shown, more=len(reading.data) > len(shown), show_empty=not reading.warnings)
             action = Page(view, groups, color=self.color).choose(
-                first=not self.show_all,
+                first=first,
                 selected=self.actions.selected,
-                previews=None if self.show_all else self.previews.values,
-                load_previews=None if self.show_all else self.previews.refresh,
-                reload=None if self.show_all else partial(self._with_status, view, groups),
+                previews=self.previews.values if first else None,
+                load_previews=self.previews.refresh if first else None,
+                reload=partial(self._with_status, view, groups) if first else None,
                 manual_refresh=False,
             )
             notice = None
             self.actions.message = ""
             if action is not None:
                 action()
-            elif self.show_all:
-                self.show_all = False
-                self.actions.selected = "all"
+            elif self.session_page:
+                self.actions.selected = self.session_page
+                self.session_page = ""
             else:
                 return 0
         return self.code
@@ -87,14 +91,18 @@ class StartPage:
             apply=self.actions.run,
             switch_account=self._run_session,
             show_empty=show_empty,
+            account_only=self.session_page == ACCOUNT,
         )
         groups = [sessions]
-        if not self.show_all:
+        if not self.session_page:
             new = partial(self.actions.run, "new", partial(self._run_session, None))
-            groups.insert(0, ActionGroup([Action("new", Cell("New session", mark="add", role="add"), new, enter="Open")]))
+            choices = [Action("new", Cell("New session", mark="add", role="add"), new, enter="Open")]
+            if shown:
+                choices.append(Action(ACCOUNT, Cell(ACCOUNT, role="hint"), partial(self._open_sessions, ACCOUNT), enter="Open"))
+            groups.insert(0, ActionGroup(choices))
         if more:
-            groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), self._open_all, enter="Open")]))
-        if not self.show_all:
+            groups.append(ActionGroup([Action(ALL, Cell("Show all", role="side"), partial(self._open_sessions, ALL), enter="Open")]))
+        if not self.session_page:
             views = [Action(entry.name, Cell(entry.name, role="hint"), partial(self.actions.run, entry.name, entry.open), enter="Open") for entry in self.entries]
             groups.append(ActionGroup(views, "Legion views"))
         return groups
@@ -112,6 +120,6 @@ class StartPage:
         self.actions.selected = identity or "new"
         self.code = self.session_actions.launch(identity, self.launch, account)
 
-    def _open_all(self) -> None:
-        self.show_all = True
+    def _open_sessions(self, heading: str) -> None:
+        self.session_page = heading
         self.actions.selected = ""
