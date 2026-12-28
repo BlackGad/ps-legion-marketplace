@@ -165,6 +165,7 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
                    │ │ ■ Compare three hosts                       12 min │
                    │ │   The shop needs a host with backups.              │
                    │ │   River · ● codex-a                                │
+                   │ ╰────────────────────────────────────────────────────╯
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓←→] Move  [Enter] Open  [Esc] Back
