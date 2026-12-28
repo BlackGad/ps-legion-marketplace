@@ -138,8 +138,16 @@ class ChannelMailbox:
             if prior is None and message.edits is not None and item is not None:
                 previous = previous_version(db, source.channel, item.topic.id, item.epoch, message.edits, self.index.finished_cutoff()) if not manifest.parts else None
                 digest = prepared.digest if choice.manifest is manifest else PackManifest.prepare(choice.manifest).digest
-                # An informational edit can be the caption of a file that could not be loaded.
-                if previous is not None and previous["manifest_digest"] == digest and (not message.informational or previous["authority"] not in {"order", "owner_word"}):
+                quoted = self._quoted(db, source.channel, message) if previous is not None else None
+                quote_id = quoted["message_id"] if quoted is not None and quoted["kind"] != "answer" else None
+                if (
+                    previous is not None
+                    and previous["authority"] != "edited"
+                    and previous["manifest_digest"] == digest
+                    and previous["quoted_message_id"] == quote_id
+                    and (message.own_word or previous["authority"] not in {"order", "owner_word"})
+                ):
+                    self._end_earlier_orders(db, item, message.edits, previous["message_id"])
                     receipt = OutsideReceipt(status="dropped")
                     with suppress(PostError):
                         self._check_message(db, config, message, manifest, self.clock(), choice)

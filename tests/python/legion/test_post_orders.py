@@ -13,6 +13,7 @@ from legion.services.post.channels import (
     MenuChange,
     OutsideMessage,
     Pick,
+    Result,
     Topic,
     TopicChange,
 )
@@ -33,6 +34,7 @@ from test_post_topics import (
     Clock,
     TestChannel,
     add_channel,
+    submit,
 )
 from test_repository import git
 
@@ -248,27 +250,69 @@ def test_an_edit_with_an_unverified_file_ends_the_order_and_saves_the_edit(post:
     assert not orders.allowed(letter)
 
 
-def test_retrying_a_rate_limited_message_after_its_edit_gives_no_order(post: PostServices, clock: Clock) -> None:
+def test_an_edit_matching_a_late_original_ends_the_other_order(post: PostServices, clock: Clock) -> None:
     orders = Orders(post, clock, own_program=True)
     post.channel.messages_per_minute = 1
     orders.allow()
     orders.write("Check the build")
     original = orders.message()
     with pytest.raises(PostError, match="Wait before sending more messages") as refused:
-        orders.bring(original)
+        orders.bring(original, "Do not merge")
     assert refused.value.code == "rate"
 
     clock.now += 61
-    edit = orders.write("Do not merge", edits=original.id)
+    edit = orders.write("Merge it", edits=original.id)
     post.letters.take(_RIVER, edit)
     assert orders.allowed(edit)
 
     clock.now += 61
-    letter = orders.bring(original)
+    letter = orders.bring(original, "Do not merge")
     post.letters.take(_RIVER, letter)
 
     assert not orders.allowed(letter)
     assert orders.allowed(edit)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Do not merge"))
+
+    assert receipt.status == "dropped"
+    assert receipt.answer is None
+    assert not orders.allowed(edit)
+    assert orders.level(letter) == "owner_word"
+
+
+def test_a_same_text_edit_with_another_quote_ends_the_order(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock, own_program=True)
+    for question in ("first", "second"):
+        assert submit(post, _RIVER, question).status == "accepted"
+        [entry] = post.queue.ready(orders.id)
+        post.delivery.record(orders.id, entry.id, Result(status="arrived", message_ids=[f"remote-{question}"]))
+    orders.allow()
+    original = orders.message(answers="remote-first")
+    letter = orders.bring(original)
+    assert post.letters.take(_RIVER, letter).envelope.reply_to == "first"
+    assert orders.allowed(letter)
+
+    replacement = orders.write(edits=original.id, answers="remote-second")
+
+    assert not orders.allowed(letter)
+    assert post.letters.take(_RIVER, replacement).envelope.reply_to == "second"
+    assert orders.allowed(replacement)
+
+
+@pytest.mark.parametrize("fields", [{"sender": "Another person"}, {"forwarded": True}, {"informational": True}])
+def test_a_same_text_edit_without_the_owners_word_ends_the_order(post: PostServices, clock: Clock, fields: dict[str, Any]) -> None:
+    orders = Orders(post, clock, own_program=True)
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    replacement = orders.write(edits=original.id, **fields)
+
+    assert not orders.allowed(letter)
+    assert post.letters.take(_RIVER, replacement).envelope.authority == "information"
+    assert not orders.allowed(replacement)
 
 
 def test_an_edit_ends_an_order_even_when_the_minute_limit_refuses_it(post: PostServices, clock: Clock) -> None:

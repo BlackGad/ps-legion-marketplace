@@ -313,7 +313,7 @@ async def until(condition: Callable[[], bool]) -> None:
     await asyncio.to_thread(eventually, condition, "fake Telegram update", timeout=4)
 
 
-@pytest.mark.parametrize("check", ["restart", "attachments", "kind", "oversize-edit", "refused-edit"])
+@pytest.mark.parametrize("check", ["restart", "attachments", "kind", "oversize-edit", "refused-edit", "restored-order"])
 def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, caplog: pytest.LogCaptureFixture, check: str) -> None:
     caplog.set_level(logging.DEBUG)
     safe = MemorySafe()
@@ -360,15 +360,16 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                 assert bot.enabled
                 assert mail.queue.pending("fern") == []
             bad_attachment = check in {"oversize-edit", "refused-edit"}
-            if bad_attachment:
+            if bad_attachment or check == "restored-order":
                 eventually(lambda: not mail.queue.pending("fern"), "topic saved", timeout=5)
                 topic = next(item for item in mail.topics.topic_statuses("fern") if item.id == "t")
                 mail.orders.allow("fern", "t", topic.revision)
                 clock.now = 124
+            if bad_attachment:
                 bot.files["original"] = b"photo"
                 bot.add(6, caption="Merge it", photo=[{"file_id": "original", "file_unique_id": "original", "width": 10, "height": 10}], message_thread_id=20)
             else:
-                bot.add(6, text="hello", message_thread_id=20)
+                bot.add(6, text="Merge it" if check == "restored-order" else "hello", message_thread_id=20)
             [letter] = eventually(mail.inbox.envelopes, "letter", timeout=5)
             assert dropped_messages(mail, "fern") == 1
             if check != "restart":
@@ -406,6 +407,20 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         assert edit.envelope.authority == "information"
                         assert edit.manifest == Manifest(text="Do not merge")
                         assert not post.order(edited.letter_id, None).allowed
+                    elif check == "restored-order":
+                        post.take(letter.letter_id)
+                        assert post.order(letter.letter_id, None).allowed
+                        bot.add(7, message_id=6, edit_date=124, text="/status", message_thread_id=20)
+                        eventually(lambda: bot.offset == 108, "menu edit read", timeout=5)
+                        assert not post.order(letter.letter_id, None).allowed
+                        assert len(mail.inbox.envelopes()) == 1
+
+                        clock.now = 125
+                        bot.add(8, message_id=6, edit_date=125, text="Merge it", message_thread_id=20)
+                        eventually(lambda: bot.offset == 109, "restored edit read", timeout=5)
+                        [restored] = [item for item in mail.inbox.envelopes() if item.edits == "6"]
+                        assert post.take(restored.letter_id).manifest.text == "Merge it"
+                        assert post.order(restored.letter_id, None).allowed
                     else:
                         bot.files["report"] = b"edited file"
                         eventually(lambda: bot.offset == 107, "original read", timeout=5)
