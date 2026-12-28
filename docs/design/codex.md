@@ -85,6 +85,8 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 **Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions.
 
+The write restrictions below apply to the member's checkout. See [how Legion commits a Limited build](safety.md#how-it-works).
+
 Legion leaves reads and network access available.
 
 ```text

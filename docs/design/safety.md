@@ -28,6 +28,8 @@ The [Options page](visual-identity.md#options) has the same choice under "Local 
 
 Each tool uses the protection it ships. See [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits) for what each protects. Install and Options show a warning with the Limited choice on Windows and macOS.
 
+Claude Code's Windows shell and commands that tools run outside their sandboxes already have the owner's rights, and Legion uses the same commit procedure for their Limited builds.
+
 ## What Limited protects
 
 | | A member must not | Protected |
@@ -70,7 +72,7 @@ sequenceDiagram
 ```
 
 1. **The tool sets the limits.** Legion uses the protection that a tool already ships. Only the script of the tool knows its words. Legion gives it the places to open.
-2. **Legion commits Limited builds after the run.** The member changes files and writes the commit message beside its report. Legion commits remaining changes outside `.legion/` that Git does not ignore, even if the run failed. The private checkout uses the host Git ignore files and line-ending setting. Legion checks the index before and after staging and refuses the commit if it would add a nested Git repository. It also refuses a checkout with Git filter configuration or configuration includes. Without a usable message Legion uses the task or run name. When Legion cannot commit, the work stays in the run folder and the reason names it. With Full access, members commit their own builds. Reviews need no commit.
+2. **Legion commits Limited builds after the run.** Before the member starts, Legion copies the admitted Git metadata outside the tool's write grants. After the member stops, Legion uses that copy to stage the member's files and return at most one commit on the admitted commit, even if the run failed. Staging skips `.legion/`, respects the host Git ignore and line-ending rules, and refuses nested Git repositories. The member can write a commit message beside its report. Legion uses the task or run name if there is no usable message. See [recovering work](../reference.md#member-security) if Legion cannot commit.
 3. **A refused write is a normal error.** The member does not work around it. It names the path in its report and goes on. The Guardian tells the owner.
 4. **Legion keeps the selected access.** The tool pages explain what happens when its limits cannot start.
 

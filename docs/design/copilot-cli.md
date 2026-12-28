@@ -85,7 +85,9 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 | Writes outside, by commands and by Copilot's own edits | Refused |
 | Reading outside its places and the folders of its tools | Refused, the home folder included |
 | Asking to run a command outside the limits | Refused, because nobody can answer |
-| The Git folder | Open except its settings and hooks |
+| The member's Git folder | Open except its settings and hooks |
+
+See [how Legion commits a Limited build](safety.md#how-it-works).
 
 On Ubuntu 24.04, Copilot's file tool refuses writes outside the allowed places. A shell command that writes to the home folder or `/tmp` can report success. The file stays inside the sandbox and disappears after the run.
 

@@ -12,6 +12,8 @@ The launch prompt asks the member to read the complete staged brief and announce
 
 The owner's access choice on the Options page applies to the next local start, including on resume. See [Copilot CLI Limited mode](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/design/copilot-cli.md#limits).
 
+If the limits cannot start, the run still exits successfully without running shell commands. Check the report for this before accepting the result.
+
 For interactive launches, use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance). Legion gives a fresh Copilot conversation a UUID. The start hook records Copilot's `sessionId` on startup, resume and new conversation events. The launcher checks the exact saved session folder before reopening. If the folder is missing, it starts a fresh conversation. Legion names every fresh chat `<guardian-id> · <repository-folder>`. A reopened chat keeps its existing name. Reread the base and current place after Copilot shortens the conversation. Its start hook has no compaction event.
 
 ## Keep the session responsive

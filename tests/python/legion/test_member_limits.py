@@ -1,9 +1,14 @@
 import json
+import os
 import runpy
+import shlex
+import shutil
 import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 import pytest
+from app_fakes import make_link
 from pydantic import ValidationError
 
 from legion.core import _exchange_archive, _settings_io
@@ -11,6 +16,8 @@ from legion.core._home import resolve_directory
 from legion.core._settings_models import PersonalisationSettings
 from legion.services.dispatch._member_places import package_caches, writable_places
 from legion.services.runs._named_run import Launch, commit_changes
+
+git = _exchange_archive.git
 
 
 @pytest.mark.parametrize("resume", [None, "fixture-session"])
@@ -164,6 +171,19 @@ def test_unsafe_cache_values_are_missing(tmp_path: Path) -> None:
         assert caches["UV_CACHE_DIR"] is None, path
 
 
+def init_repo(repo: Path) -> None:
+    repo.mkdir(parents=True)
+    git(repo, "init", "--quiet", "--template=")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.invalid")
+
+
+def copy_git(repo: Path) -> Path:
+    private = repo.parent.with_name("commit-copy")
+    shutil.copytree(repo / ".git", private / ".git")
+    return private
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("ignored", ["ignored.txt\n", "ignored.txt\n.legion/\n"])
 @pytest.mark.parametrize(
@@ -179,12 +199,9 @@ def test_unsafe_cache_values_are_missing(tmp_path: Path) -> None:
     ],
 )
 def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes | None, expected: str | None, ignored: str) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git = _exchange_archive.git
-    git(repo, "init", "--quiet", "--template=")
-    git(repo, "config", "user.name", "Fixture")
-    git(repo, "config", "user.email", "fixture@example.invalid")
+    root = tmp_path / "run"
+    repo = root / "repo"
+    init_repo(repo)
     (repo / ".gitignore").write_text(ignored, encoding="utf-8")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "--quiet", "-m", "Initial")
@@ -195,6 +212,7 @@ def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes
     hook.chmod(0o755)
     git(repo, "config", "commit.gpgsign", "true")
     git(repo, "config", "user.signingkey", "unavailable-test-key")
+    private = copy_git(repo)
 
     (repo / "ignored.txt").touch()
     (repo / ".legion" / "temp").mkdir(parents=True)
@@ -202,54 +220,161 @@ def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes
     if changed:
         (repo / "result.txt").touch()
     if message is not None:
-        (tmp_path / "out").mkdir()
-        (tmp_path / "out" / "commit.md").write_bytes(message)
+        (root / "out").mkdir()
+        (root / "out" / "commit.md").write_bytes(message)
     launch = Launch.model_validate_json(json.dumps({"args": [], "stdin": True, "mode": mode, "author": ["Fixture", "fixture@example.invalid"], "commit_title": "Fixture task"}))
-    admitted = git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip()
-    assert commit_changes(tmp_path, launch, admitted) is None
-    assert git(repo, "log", "-1", "--format=%s", stdout=subprocess.PIPE).stdout.decode().strip() == (expected or "Initial")
-    assert git(repo, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.decode().splitlines() == ([".gitignore", "result.txt"] if expected else [".gitignore"])
-    assert git(repo, "log", "-1", "--format=%an <%ae>", stdout=subprocess.PIPE).stdout.decode().strip() == "Fixture <fixture@example.invalid>"
+    assert commit_changes(root, launch, private) is None
+    assert git(private, "log", "-1", "--format=%s", stdout=subprocess.PIPE).stdout.decode().strip() == (expected or "Initial")
+    assert git(private, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.decode().splitlines() == ([".gitignore", "result.txt"] if expected else [".gitignore"])
+    assert git(private, "log", "-1", "--format=%an <%ae>", stdout=subprocess.PIPE).stdout.decode().strip() == "Fixture <fixture@example.invalid>"
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["new gitlink", "untracked nested repo", "existing gitlink", "filter config", "config include"])
-def test_limited_commit_checks_checkout_before_staging(tmp_path: Path, change: str) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git = _exchange_archive.git
-    git(repo, "init", "--quiet", "--template=")
-    git(repo, "config", "user.name", "Fixture")
-    git(repo, "config", "user.email", "fixture@example.invalid")
+@pytest.mark.parametrize("nested_case", ["nested", "unborn", "scratch", "scratch unborn", "ignored", "dangling gitfile", "ordinary folder", "index only"])
+def test_limited_commit_checks_nested_repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_case: str) -> None:
+    root = tmp_path / "run"
+    repo = root / "repo"
+    init_repo(repo)
+    (repo / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+    git(repo, "add", ".gitignore")
     git(repo, "commit", "--quiet", "--allow-empty", "-m", "Initial")
-    initial = git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip()
-    if change.endswith("gitlink"):
-        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{initial},sub module")
-    if change == "existing gitlink":
-        git(repo, "commit", "--quiet", "-m", "With submodule")
-    if change == "untracked nested repo":
-        nested = repo / "nested"
-        nested.mkdir()
-        git(nested, "init", "--quiet", "--template=")
-        git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "Nested")
-    if change == "filter config":
-        git(repo, "config", "filter.fixture.required", "true")
-    if change == "config include":
-        git(repo, "config", "include.path", "fixture-config")
     admitted = git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip()
+    private = copy_git(repo)
+    if nested_case == "index only":
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{admitted},sub module")
+    elif nested_case in {"dangling gitfile", "ordinary folder"}:
+        folder = repo / "ordinary"
+        folder.mkdir()
+        (folder / "tracked.txt").touch()
+        if nested_case == "dangling gitfile":
+            (folder / ".git").write_text("gitdir: missing\n", encoding="utf-8")
+    else:
+        nested = repo / {"scratch": ".legion/temp/nested", "scratch unborn": ".LEGION/test/nested", "ignored": "ignored", "nested": "nested", "unborn": "nested"}[nested_case]
+        init_repo(nested)
+        if not nested_case.endswith("unborn"):
+            git(nested, "commit", "--quiet", "--allow-empty", "-m", "Nested")
     (repo / "result.txt").write_text("Work to keep", encoding="utf-8")
     launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
+    trace = tmp_path / "add.jsonl"
+    run = subprocess.run
 
-    reason = commit_changes(tmp_path, launch, admitted)
+    def trace_add(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if "add" in command and "--all" in command:
+            kwargs["env"]["GIT_TRACE2_EVENT"] = str(trace)
+        return run(command, **kwargs)
 
-    if change == "existing gitlink":
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", trace_add)
+        reason = commit_changes(root, launch, private)
+
+    events = [json.loads(line)["event"] for line in trace.read_text(encoding="utf-8").splitlines()]
+    assert "cmd_name" in events
+    assert "child_start" not in events
+    if nested_case in {"nested", "unborn"}:
+        assert reason is not None
+        detail = "nested Git repository" if nested_case == "nested" else "does not have a commit checked out"
+        assert detail in reason
+        assert f"Copy the files out of {repo} without running Git there." in reason
+        assert (root / "keep-checkout").is_file()
+        assert (repo / "result.txt").read_text(encoding="utf-8") == "Work to keep"
+        assert git(private, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip() == admitted
+    else:
         assert reason is None
-        assert git(repo, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.splitlines() == [b"result.txt", b"sub module"]
-        return
-    detail = "it adds a nested Git repository" if change in {"new gitlink", "untracked nested repo"} else "its Git configuration can load commands"
-    assert reason == f"Could not commit the member's changes because {detail}, so the work was kept at {repo}."
-    assert (tmp_path / "keep-checkout").is_file()
-    assert (repo / "result.txt").read_text(encoding="utf-8") == "Work to keep"
-    assert git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip() == admitted
-    if change != "untracked nested repo":
-        assert b"result.txt" not in git(repo, "ls-files", stdout=subprocess.PIPE).stdout
+        expected = [b".gitignore", b"result.txt"]
+        if nested_case in {"dangling gitfile", "ordinary folder"}:
+            expected.insert(1, b"ordinary/tracked.txt")
+        assert git(private, "ls-tree", "-r", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.splitlines() == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("metadata", ["folder link", "file symlink", "file hardlink", "config hook", "fsmonitor", "unreadable config"])
+def test_limited_commit_uses_only_legions_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata: str) -> None:
+    root = tmp_path / "run"
+    repo = root / "repo"
+    init_repo(repo)
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Initial")
+    private = copy_git(repo)
+    sentinel = tmp_path / "outside.txt"
+    sentinel.write_bytes(b"unchanged")
+    elsewhere = tmp_path / "outside"
+    elsewhere.mkdir()
+    marker = tmp_path / "marker"
+
+    if metadata == "folder link":
+        logs = repo / ".git/logs"
+        logs.rename(repo / ".git/original-logs")
+        make_link(logs, elsewhere)
+    elif metadata in {"file symlink", "file hardlink"}:
+        message = repo / ".git/COMMIT_EDITMSG"
+        message.unlink()
+        if metadata == "file hardlink":
+            message.hardlink_to(sentinel)
+        else:
+            try:
+                message.symlink_to(sentinel)
+            except OSError as error:
+                if os.name == "nt" and error.winerror == 1314:
+                    pytest.skip("Windows does not grant file symlinks")
+                raise
+    elif metadata == "unreadable config":
+        (repo / ".git/config").write_text("[invalid\n", encoding="ascii")
+    else:
+        script = tmp_path / "record.sh"
+        script.write_bytes(f"#!/bin/sh\nprintf called > {shlex.quote(marker.as_posix())}\n".encode())
+        script.chmod(0o755)
+        key = "hook.pre-commit.command" if metadata == "config hook" else "core.fsmonitor"
+        git(repo, "config", key, f"sh {shlex.quote(script.as_posix())}")
+
+    (repo / "result.txt").touch()
+    launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
+    run = subprocess.run
+
+    def require_private_git(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        # Check the subprocess boundary before allowing Git to see any fixture metadata.
+        assert command[1:3] == ["-C", str(private)]
+        assert f"--git-dir={private / '.git'}" in command
+        assert f"--work-tree={repo}" in command
+        return run(command, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", require_private_git)
+        assert commit_changes(root, launch, private) is None
+
+    assert sentinel.read_bytes() == b"unchanged"
+    assert not list(elsewhere.iterdir())
+    assert not marker.exists()
+    assert git(private, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.splitlines() == [b"result.txt"]
+
+
+@pytest.mark.integration
+def test_limited_commit_stages_the_final_files(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    repo = root / "repo"
+    init_repo(repo)
+    git(repo, "config", "core.autocrlf", "true")
+    (repo / "remove.txt").touch()
+    (repo / "old name.txt").write_bytes(b"keep this\n")
+    executable = repo / "tool.sh"
+    executable.write_bytes(b"first\n")
+    executable.chmod(0o755)
+    git(repo, "add", "--all")
+    git(repo, "update-index", "--chmod=+x", "tool.sh")
+    git(repo, "commit", "--quiet", "-m", "Initial")
+    private = copy_git(repo)
+
+    (repo / "remove.txt").unlink()
+    odd_name = "étrange [name].txt" if os.name == "nt" else os.fsdecode(b"new\tline\n\xff.txt")
+    (repo / "old name.txt").rename(repo / odd_name)
+    executable.write_bytes(b"second\r\n")
+    (repo / ".gitattributes").write_bytes(b"*.bin filter=fixture\n")
+    (repo / "raw.bin").write_bytes(b"\x00fixture\xff")
+    launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
+
+    assert commit_changes(root, launch, private) is None
+
+    entries = git(private, "ls-tree", "-z", "HEAD", stdout=subprocess.PIPE).stdout.split(b"\0")
+    modes = {entry.split(b"\t", 1)[1]: entry.split(b" ", 1)[0] for entry in entries if entry}
+    assert modes == {b".gitattributes": b"100644", b"raw.bin": b"100644", b"tool.sh": b"100755", os.fsencode(odd_name): b"100644"}
+    assert git(private, "show", f"HEAD:{odd_name}", stdout=subprocess.PIPE).stdout == b"keep this\n"
+    assert git(private, "show", "HEAD:tool.sh", stdout=subprocess.PIPE).stdout == b"second\n"
+    assert git(private, "show", "HEAD:raw.bin", stdout=subprocess.PIPE).stdout == b"\x00fixture\xff"
