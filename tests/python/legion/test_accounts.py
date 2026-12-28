@@ -284,7 +284,7 @@ def test_remove_validates_remaining_settings(world: World, capsys: pytest.Captur
     before = world.settings_bytes()
     capsys.readouterr()
     assert account(world, "remove", "codex-a") == 1
-    assert "unexpected setting" in says(capsys)[1]
+    assert "Your settings are damaged. Run legion install to put them back." in says(capsys)[1]
     assert world.settings_bytes() == before
 
 
@@ -292,7 +292,7 @@ def test_add_refuses_unknown_settings(world: World, capsys: pytest.CaptureFixtur
     write_settings(world.home, {"schemaVersion": 1, "agents": [], "unexpected": []})
     before = world.settings_bytes()
     assert add(world) == 1
-    assert "unexpected setting" in says(capsys)[1]
+    assert "Your settings are damaged. Run legion install to put them back." in says(capsys)[1]
     assert world.settings_bytes() == before
 
 

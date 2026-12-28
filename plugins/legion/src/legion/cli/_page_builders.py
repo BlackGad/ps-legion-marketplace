@@ -30,12 +30,12 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Guardians", partial(_open_guardians, stores, guardians, color), partial(_guardian_names, guardians)),
         StartEntry("Channels", partial(open_channels, stores, color), partial(_channels_preview, stores.home)),
         StartEntry("Limits", ReportPage("Limits", LimitsReport(stores.home, command=command), color=color).show),
-        StartEntry("Status", partial(_open_status, stores.home, status, color), partial(_status_problems, status)),
+        StartEntry("Status", partial(_open_status, stores.home, status, color)),
         StartEntry("Dashboard", partial(_open_dashboard, stores, color)),
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
         StartEntry("Options", partial(_open_options, stores.home, color)),
     ]
-    return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, command=command, color=color)
+    return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, partial(_run_install, stores.home, color), status, command=command, color=color)
 
 
 def open_channels(stores: Stores, color: bool, *, channel_id: str | None = None) -> None:
@@ -84,13 +84,17 @@ def _open_status(home: Path, report: StatusReport, color: bool) -> None:
 
     def run(args: list[str]) -> None:
         if args == ["install"]:
-            from legion.cli import main
-
-            # On Windows, the replacement waits for this process to exit.
-            raise click.exceptions.Exit(main.main(["--home", str(home), *([] if color else ["--no-color"]), *args], standalone_mode=False) or 0)
+            _run_install(home, color)
         run_page_command(home, args, "Status")
 
     StatusPage(report, run, color=color).show()
+
+
+def _run_install(home: Path, color: bool) -> None:
+    from legion.cli import main
+
+    # On Windows, command replacement waits for this process to exit.
+    raise click.exceptions.Exit(main.main(["--home", str(home), *([] if color else ["--no-color"]), "install"], standalone_mode=False) or 0)
 
 
 def _open_dashboard(stores: Stores, color: bool) -> None:
@@ -131,11 +135,6 @@ def _open_options(home: Path, color: bool) -> None:
 
 def _guardian_names(report: GuardiansReport) -> Cell:
     return Cell(", ".join(row.name for row in report.read().data if row.name), role="guardian")
-
-
-def _status_problems(report: StatusReport) -> Cell:
-    count = len(report.read().data.issues)
-    return Cell(f"{count} {'problem' if count == 1 else 'problems'}" if count else "", role="low")
 
 
 def _inbox_count(home: Path) -> Cell:

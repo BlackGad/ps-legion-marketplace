@@ -51,8 +51,6 @@ def hub_status(home: Path) -> Literal["ready", "missing", "invalid"]:
 
 def registry_status(home: Path) -> Literal["ready", "missing", "damaged", "unavailable"]:
     path = home_path(HUB_PATH, home) / "wikis.json"
-    if not owner_path_safe(path, home):
-        return "unavailable"
     try:
         registry = json.loads(read_text(path))
     except FileNotFoundError:
@@ -93,6 +91,8 @@ def _hub_value(data: dict[str, object]) -> object:
 def needs_initialization(home: Path) -> bool:
     if hub_status(home) != "ready":
         return True
+    if not can_prepare_hub(home):
+        return False
     try:
         if not _hub_value(_pointer(home / ".config/llm-wiki/config.json")):
             return True
@@ -162,7 +162,7 @@ def _track(hub: Path, lines: list[str]) -> bool:
 
 def initialize(home: Path, lines: list[str], *, repair_registry: bool = False) -> bool:
     hub = home_path(HUB_PATH, home)
-    if repair_registry and not can_prepare_hub(home):
+    if not can_prepare_hub(home):
         raise KnowledgeError("Legion cannot safely prepare the knowledge hub.")
     changed = not (hub / "topics").is_dir()
     (hub / "topics").mkdir(parents=True, exist_ok=True)

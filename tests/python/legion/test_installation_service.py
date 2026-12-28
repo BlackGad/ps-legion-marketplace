@@ -82,6 +82,8 @@ class InstalledTool:
         return RunResult(exit_code=code, output=output, error="", timed_out=False)
 
     def run_host(self, args: Sequence[str]) -> int:
+        if list(args[:4]) == ["-I", "-B", "-c", _installed_host.DESCRIPTOR_PROBE]:
+            return 0
         if "-c" in args:
             assert not self.has_host or self.broken
             return 0 if self.has_host else 3

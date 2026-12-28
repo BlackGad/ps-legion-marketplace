@@ -131,7 +131,7 @@ def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
     try:
         settings = load_unchecked(home)
     except SettingsError as error:
-        raise LimitsError("legion settings are not valid: " + str(error)) from None
+        raise LimitsError(str(error)) from None
     seen: set[str] = set()
     for agent in settings.agents:
         if agent.id in seen:

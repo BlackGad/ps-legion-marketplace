@@ -29,7 +29,7 @@ Use the [remember guide](references/remember.md) as soon as the owner states a c
 
 ## Use the owner's settings
 
-1. [Check the settings](references/fields.md#check-settings). For missing settings, follow [setup](references/create.md). For invalid settings, explain the problems and make only owner-requested corrections. Install and account add create missing notes from the [notes template](references/notes-template.md).
+1. [Check the settings](references/fields.md#check-settings). For missing or damaged settings, show the owner [the install plan](references/create.md#account-commands) before following setup. The plan can recover a missing file from a backup. Follow the reported action for settings that need the owner's attention. Install and account add create missing notes from the [notes template](references/notes-template.md).
 2. Read the workflow for repository choices when the place has one. Follow the notes for account purposes, exclusions and careful-use choices. Ask before paid use. Use the [shared terms](../legion-overseer/SKILL.md#terms-and-work-size) for accounts and models and the [model mapping](references/foundry-models.md) for Foundry. Before operating on an account, read its [tool skill](references/fields.md).
 3. Use the [account conversation](#add-an-account) for account changes and the [launcher guide](references/launcher.md) for a requested session. Pass only explicit choices from the owner. Point the owner to **Channels** in Legion for pairing and topic changes and [legion-voice](../legion-voice/SKILL.md) for voice messages and requests. Learn knowledge and other preferences from the owner's words after setup.
 

@@ -286,7 +286,7 @@ def test_status_checks_the_path_for_new_terminals(tmp_path: Path, monkeypatch: p
     assert issue["code"] == "command.not_on_path"
     assert issue["fix"]["command"].endswith(" install")
     commands = []
-    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
+    output = read_status_screen(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch, key="\r")
     assert "New terminals cannot find the Legion command." in output
     assert "Repair" in output
     assert commands == [["install"]]
@@ -324,7 +324,7 @@ def test_status_opens_install_for_an_incomplete_hub(tmp_path: Path, monkeypatch:
     assert issue["code"] == "knowledge.unavailable"
     assert issue["fix"]["command"].endswith(" install")
     commands = []
-    output = select_issue(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch)
+    output = read_status_screen(StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False), monkeypatch, key="\r")
     assert "The knowledge hub is incomplete or damaged." in output
     assert "Repair" in output
     assert commands == [["install"]]
@@ -552,6 +552,7 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
     report = StatusReport(Stores(tmp_path))
     reading = report.read()
     reads = 0
+    finish_unchanged = Event()
     finish_retry = Event()
     slow_read = Event()
     finish_read = Event()
@@ -561,6 +562,8 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
     def read() -> Reading[StatusData]:
         nonlocal reads
         reads += 1
+        if reads == 2:
+            eventually(finish_unchanged.is_set, "permission to finish the unchanged read", timeout=10)
         if reads == 3:
             raise OSError("fixture report failed")
         if reads == 4:
@@ -596,6 +599,8 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
 
                 eventually(stayed_idle, "no read without a trigger", timeout=8)
                 pipe.send_text("\x1b[15~")
+                eventually(lambda: "Loading…" in frame(), "unchanged refresh started", timeout=8)
+                finish_unchanged.set()
                 eventually(lambda: reads == 2 and "Loading…" not in frame() and "❯ Back" in frame(), "unchanged report leaves Back selected", timeout=8)
                 pipe.send_text("\x1b[15~")
                 eventually(lambda: warning in frame(), "failed report warning", timeout=8)
@@ -615,6 +620,7 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
                 eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
             finally:
                 pipe.send_text("\x1b")
+                finish_unchanged.set()
                 finish_retry.set()
                 finish_read.set()
 
@@ -809,7 +815,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
     output = read_status_screen(page, monkeypatch, color=True)
-    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
+    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Legion could not finish updating.", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 
 
@@ -821,10 +827,29 @@ def test_status_page_repairs_the_unfinished_update(tmp_path: Path, monkeypatch: 
     assert issue["fix"]["command"].endswith(" install")
     commands: list[list[str]] = []
     page.run = commands.append
-    output = select_issue(page, monkeypatch, columns=160)
+    output = read_status_screen(page, monkeypatch, columns=160, key="\r")
     assert "Repair" in output
     assert "Legion could not finish updating." in output
     assert commands == [["install"]]
+
+
+@pytest.mark.parametrize("handover", ["install", "uninstall", None])
+def test_status_shows_one_row_for_all_waiting_repairs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handover: str | None) -> None:
+    damaged = handover == "install"
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{" if damaged else '{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+    monkeypatch.setattr(_uv_tool, "handover_problem", lambda _home: handover)
+    commands: list[list[str]] = []
+    page = StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False)
+    output = read_status_screen(page, monkeypatch, columns=130)
+    assert ("2 things need your yes" in output) is damaged
+    if handover == "uninstall":
+        assert "Legion could not finish uninstalling" in output
+        assert "Repair" not in output
+    if damaged:
+        read_status_screen(page, monkeypatch, columns=130, key="\r")
+    assert commands == ([["install"]] if damaged else [])
 
 
 def status_with_three_problems(home: Path, monkeypatch: pytest.MonkeyPatch, *, color: bool) -> StatusPage:

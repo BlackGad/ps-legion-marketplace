@@ -2,7 +2,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from legion.core._generated import legion_hint
-from legion.core._home import settings_path
 from legion.core._settings_models import placement
 from legion.services.dispatch._contained import CommandTimeoutError
 from legion.services.dispatch._container_base import BaseEngine, EngineNotRunningError
@@ -15,7 +14,6 @@ from legion.services.status._checks import Checks
 from legion.services.status._legion import legion_status
 from legion.services.status._models import (
     ContainerStatus,
-    Issue,
     IssueCode,
     ServiceReading,
     StatusReport,
@@ -28,17 +26,11 @@ from legion.services.stores import Stores
 def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, command: str | None = None, progress: Callable[[str], None] | None = None) -> StatusReport:
     home = stores.home
     checks = Checks(command or legion_hint(home))
-    configuration = checks.read("Settings", lambda: settings_status(home))
+    configuration = checks.read("Settings", lambda: settings_status(home, checks))
     settings = configuration.settings if configuration else None
     tools = configuration.tools if configuration else []
-    if configuration:
-        if configuration.has_retired_settings:
-            checks.issues.append(Issue(code=IssueCode.SETTINGS_RETIRED, item="Settings", message="An old setting is still in the file"))
-        for problem in configuration.problems:
-            checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}. File: {settings_path(home)}")
-        if not configuration.descriptors_ready:
-            checks.manual(IssueCode.DESCRIPTORS_INVALID, "Descriptors", descriptor_recovery())
-
+    if configuration and not configuration.descriptors_ready:
+        checks.manual(IssueCode.DESCRIPTORS_INVALID, "Descriptors", descriptor_recovery())
     guardians = checks.read("Guardians", stores.guardians.list_guardians)
     if guardians:
         for guardian, problem in guardians.problems.items():

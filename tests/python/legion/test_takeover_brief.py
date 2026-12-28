@@ -590,6 +590,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
         git(repo / ".legion", "add", "configuration", "scripts", "state")
     assert reserve(home, "pending", repo=repo)
     monkeypatch.chdir(repo / ".legion/configuration")
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    capsys.readouterr()
     before = snapshot(repo.parent)
 
     brief = read_brief(capsys)
@@ -720,6 +722,7 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
     brief = json.loads(output)["data"]
     assert "private setting value" not in output
     assert brief["settings"]["state"] == "invalid"
+    assert "Your settings are damaged. Run legion install to put them back." in brief["warnings"]
     assert brief["accounts"]["items"] == []
     assert brief["limits"] == []
 
