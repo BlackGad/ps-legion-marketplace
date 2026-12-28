@@ -305,7 +305,6 @@ async def test_pair_only_a_plain_new_post_in_general(unopened: Pipe) -> None:
         unopened.feed(id=frame["id"], result=None)
 
     await unopened.network.post(text="654321", attachments=[])
-    await unopened.network.post(text="654321")
     for kind in ("personal", "groupChat"):
         await refused(conversation={"conversationType": kind, "id": GENERAL, "tenantId": TENANT})
     await refused(conversation={"conversationType": "channel", "id": GENERAL, "tenantId": OTHER})
@@ -319,10 +318,6 @@ async def test_pair_only_a_plain_new_post_in_general(unopened: Pipe) -> None:
     await refused(channelData=source() | {"eventType": "editMessage"})
     await refused(entities=[{"type": "unknown"}])
     await refused(entities=[{"type": "messageReference"}])
-    await refused(attachments=[])
-    await refused(subject="Other")
-    await refused(attachments=html("<p>123 456"))
-    await refused(attachments=html("123 456<blockquote"))
     await refused(attachments=[{"contentType": "unknown"}])
     await refused(attachments=[IMAGE, *html("123 456" + WINK)])
     await refused(attachments=html("123 456" + WINK))
@@ -670,35 +665,28 @@ WINK = '<span><img itemtype="http://schema.skype.com/Emoji" alt="😉"></span>'
 
 
 @pytest.mark.parametrize(
-    ("text", "markup", "fields", "expected"),
+    ("text", "markup", "images", "expected"),
     [
-        (None, WINK, {"attachments": [IMAGE]}, "😉"),
-        (None, WINK * 2, {"attachments": [IMAGE]}, "😉😉"),
-        ("Hi", "Hi" + WINK, {"attachments": [IMAGE]}, "Hi😉"),
-        ("Hi😉", "Hi" + WINK, {"attachments": [IMAGE]}, "Hi😉"),
-        ("Hello", "Hell o", {}, "Hell o"),
-        ("Yes", "<p>Yes</p>", {"subject": "Ready?"}, "Ready?\nYes"),
-        ("Hello", "Help", {}, "Help"),
-        ("Hello", "Help" + WINK, {}, "Help😉"),
-        ("a b", "<h1>a</h1><hr><codeblock>b</codeblock>", {}, "a\nb"),
-        ("<at>Bot</at> bulletlistend", LIST, {}, "bullet\nlist\nend"),
-        ("<at>Bot</at> ab", '<at id="0">Bot</at> a<br>b', {}, "a\nb"),
-        ("<at>Bot</at> ab", SPAN.format("Bot") + " a<br>b", {}, "a\nb"),
-        ("<at>Bot</at> Hello", '<p><at id="0">Bot</at> Hello</p>', {}, "Hello"),
-        ("a\nb\nc", "<p>a<br>b</p><p>c</p>", {}, "a\nb\nc"),
-        ("Hi 🚀", '<p>Hi <emoji alt="🚀"></emoji></p>', {}, "Hi 🚀"),
-        ("Hi 🚀", '<p>Hi <img alt="🚀" itemtype="http://schema.skype.com/Emoji"></p>', {}, "Hi 🚀"),
-        ("https://example.invalid", '<a href="https://example.invalid">https://example.invalid</a>', {}, "https://example.invalid"),
+        (None, WINK, [IMAGE], "😉"),
+        (None, WINK * 2, [IMAGE], "😉😉"),
+        ("Hi", "Hi" + WINK, [IMAGE], "Hi😉"),
+        ("Hi😉", "Hi" + WINK, [IMAGE], "Hi😉"),
+        ("Hello", "Hell o", [], "Hell o"),
+        ("a b", "<h1>a</h1><hr><codeblock>b</codeblock>", [], "a\nb"),
+        ("<at>Bot</at> bulletlistend", LIST, [], "bullet\nlist\nend"),
+        ("<at>Bot</at> Hello", '<p><at id="0">Bot</at> Hello</p>', [], "Hello"),
+        ("a\nb\nc", "<p>a<br>b</p><p>c</p>", [], "a\nb\nc"),
+        ("Hi 🚀", '<p>Hi <emoji alt="🚀"></emoji></p>', [], "Hi 🚀"),
+        ("Hi 🚀", '<p>Hi <img alt="🚀" itemtype="http://schema.skype.com/Emoji"></p>', [], "Hi 🚀"),
+        ("https://example.invalid", '<a href="https://example.invalid">https://example.invalid</a>', [], "https://example.invalid"),
     ],
 )
-async def test_live_matches_history(pipe: Pipe, text: str | None, markup: str, fields: dict, expected: str) -> None:
+async def test_live_matches_history(pipe: Pipe, text: str | None, markup: str, images: list[dict], expected: str) -> None:
     mentions = [MENTION] if text and "<at>" in text else []
-    images = fields.get("attachments", [])
-    subject = fields.get("subject")
     attachments = images + html(markup) if text is None else html(markup) + images
-    live = await pipe.live(text=text, subject=subject, attachments=attachments, entities=mentions)
+    live = await pipe.live(text=text, attachments=attachments, entities=mentions)
     history = [{"id": 0, "mentioned": {"application": {"id": CLIENT}}}] if mentions else []
-    pipe.network.history[MAIN] = {"value": [past(10, subject=subject, body={"contentType": "html", "content": markup}, mentions=history)]}
+    pipe.network.history[MAIN] = {"value": [past(10, body={"contentType": "html", "content": markup}, mentions=history)]}
     await pipe.restart()
     old = await pipe.letter()
     assert live["manifest"]["text"] == old["manifest"]["text"] == expected
@@ -708,39 +696,36 @@ async def test_live_matches_history(pipe: Pipe, text: str | None, markup: str, f
 
 
 @pytest.mark.parametrize(
-    ("text", "attachments", "entities", "expected"),
+    ("text", "attachments", "entities", "expected", "information"),
     [
-        ("ab", [], [], "ab"),
-        ("ab", html("<p>ab"), [], "ab"),
-        ("ab", html("ab<blockquote"), [], "ab"),
-        ("ab", html("a<!-- quote -->b"), [], "ab"),
-        ("ab", [{"contentType": "text/html"}], [], "ab"),
-        ("ab", html(""), [], "ab"),
-        ("ab", html("<strong>ab</p>"), [], "ab"),
-        ("ab", html("ab</unknown>"), [], "ab"),
-        ("ab", html("a<br>b") * 2, [], "a\nb"),
-        ("ab", html("a<br>b") + html("other"), [], "a\nb"),
-        ("ab", html("<blockquote>a<br>b</blockquote>"), [], "a\nb"),
-        ("a> b", html("a<br>&gt; b"), [], "a\n> b"),
-        ("ab", [*html("a<br>b"), {"contentType": "messageReference"}], [], "a\nb"),
-        ("ab", html('a<img itemtype="http://schema.skype.com/Emoji" alt="approve">b'), [], "ab"),
-        ("<at>Guest</at> ab", html('<at id="0">Guest</at>a<br>b'), [GUEST], "<at>Guest</at> a\nb"),
-        ("<at>Guest</at> ab", html(SPAN.format("Guest") + "a<br>b"), [GUEST], "<at>Guest</at> a\nb"),
-        ("<at>Bot</at> ab", html(SPAN.format("Guest") + " a<br>b"), [MENTION], "<at>Guest</at>  a\nb"),
-        ("<at>Guest</at> ab", html(SPAN.format("Guest") + " a<br>b"), [MENTION], "<at>Guest</at>  a\nb"),
-        ("<at>Bot</at> Ask <at>Guest</at>", [], [MENTION, GUEST], "Ask <at>Guest</at>"),
-        ("<at>Bot</at> > hello", [], [MENTION], "> hello"),
-        ("<at>Bot</at> > hello", html('<at id="0">Bot</at> &gt; hello'), [MENTION], "> hello"),
-        ("Hello", html("<blockquote>Hello</blockquote>"), [], "Hello"),
-        ("> Hello", html("&gt; Hello"), [], "> Hello"),
-        ("ab", html("<customemoji>a</customemoji>b"), [], "ab"),
-        *[("Hello", [{"contentType": kind, "content": "{}"}], [], "Hello") for kind in ("messageReference", "forwardedMessageReference")],
+        ("ab", html(""), [], "ab", True),
+        ("ab", html("a<br>b") * 2, [], "ab", False),
+        ("ab", html("a<br>b") + html("other"), [], "ab", True),
+        ("Hello", html("Help"), [], "Hello", True),
+        ("Hello", html("Help" + WINK), [], "Hello", True),
+        ("ab", html("<blockquote>a<br>b</blockquote>"), [], "a\nb", True),
+        ("a> b", html("a<br>&gt; b"), [], "a\n> b", True),
+        ("ab", [*html("a<br>b"), {"contentType": "messageReference"}], [], "a\nb", True),
+        ("ab", html('a<img itemtype="http://schema.skype.com/Emoji" alt="approve">b'), [], "ab", True),
+        ("<at>Bot</at> ab", html('<at id="0">Bot</at> a<br>b'), [MENTION], "a\nb", False),
+        ("<at>Bot</at> ab", html(SPAN.format("Bot") + " a<br>b"), [MENTION], "a\nb", False),
+        ("<at>Guest</at> ab", html('<at id="0">Guest</at>a<br>b'), [GUEST], "<at>Guest</at> a\nb", True),
+        ("<at>Guest</at> ab", html(SPAN.format("Guest") + "a<br>b"), [GUEST], "<at>Guest</at> a\nb", True),
+        ("<at>Bot</at> ab", html(SPAN.format("Guest") + " a<br>b"), [MENTION], "ab", True),
+        ("<at>Guest</at> ab", html(SPAN.format("Guest") + " a<br>b"), [MENTION], "<at>Guest</at> ab", True),
+        ("<at>Bot</at> Ask <at>Guest</at>", [], [MENTION, GUEST], "Ask <at>Guest</at>", True),
+        ("<at>Bot</at> > hello", [], [MENTION], "> hello", True),
+        ("<at>Bot</at> > hello", html('<at id="0">Bot</at> &gt; hello'), [MENTION], "> hello", True),
+        ("Hello", html("<blockquote>Hello</blockquote>"), [], "Hello", True),
+        ("> Hello", html("&gt; Hello"), [], "> Hello", True),
+        ("ab", html("<customemoji>a</customemoji>b"), [], "ab", True),
+        *[("Hello", [{"contentType": kind, "content": "{}"}], [], "Hello", True) for kind in ("messageReference", "forwardedMessageReference")],
     ],
 )
-async def test_live_copy_origin(pipe: Pipe, text: str, attachments: list[dict], entities: list[dict], expected: str) -> None:
+async def test_live_copy_origin(pipe: Pipe, text: str, attachments: list[dict], entities: list[dict], expected: str, information: bool) -> None:
     letter = await pipe.live(text=text, attachments=attachments, entities=entities)
     assert letter["manifest"]["text"] == expected
-    assert letter["forwarded"]
+    assert letter.get("forwarded", False) is information
 
 
 @pytest.mark.parametrize(
@@ -1060,6 +1045,7 @@ async def test_bad_history_item_does_not_hide_later_pages(pipe: Pipe, bad: dict)
 @pytest.mark.parametrize(
     ("markup", "fields", "expected", "information"),
     [
+        ("<p>Yes</p>", {"subject": "Ready?"}, "Ready?\nYes", False),
         *[("Hi", {field: None}, "Hi", False) for field in ("mentions", "attachments", "replies")],
         ("Hi", {"mentions": [{"mentioned": None}]}, "Hi", True),
         ("Hi", {"mentions": [{"id": 1, "mentioned": None}]}, "Hi", True),

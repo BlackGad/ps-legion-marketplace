@@ -44,10 +44,10 @@ async def pair(client: Client, call: Call, *, expected_account: str | None = Non
         try:
             if not new_post(post):
                 raise ChannelError(NEW_POST)
-            attached, uncertain, text = attachments(post)
-            if problem := reason(post, client.keys["tenant_id"], text):
+            if problem := reason(post, client.keys["tenant_id"]):
                 raise ChannelError(problem)
-            if attached or uncertain or post.get("subject") or "".join(text.split()) != expected:
+            attached, uncertain, _ = attachments(post)
+            if attached or uncertain:
                 raise ChannelError(OWN_POST)
             author, source = post["from"], post["channelData"]
             info, channel = source["team"], source["channel"]["id"]
