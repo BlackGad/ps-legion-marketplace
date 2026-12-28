@@ -9,7 +9,11 @@ from legion.services.stores import Stores
 
 if TYPE_CHECKING:
     from legion.console import View
-    from legion.services.status._models import StatusReport as StatusData
+    from legion.services.status._models import Issue, StatusReport as StatusData
+
+
+def install_issues(issues: list[Issue], command: str) -> list[Issue]:
+    return [issue for issue in issues if issue.fix and not issue.fix.needs_person and issue.fix.command == f"{command} install"]
 
 
 class StatusReport:

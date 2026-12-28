@@ -13,6 +13,7 @@ from legion.core._home import (
 )
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._place import find_place
+from legion.core._settings_io import DAMAGE_HINT, repairable
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.limits._summary import limit_summary
 from legion.services.repository._repository import (
@@ -139,6 +140,7 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
     repo = place.main
     reading = read_settings_state(home)
     settings = reading.settings
+    settings_warnings = [DAMAGE_HINT] if reading.state.state == "invalid" and repairable(home, reading.problems) else []
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, session=receipt.session_id or None)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
     limits: list[str] = []
@@ -186,5 +188,5 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
         strategy=_strategy(repo, full=full),
         dispatches=_collection(dispatches, FULL_TAKEOVER, full=full, read_failed=dispatch_read_failed),
         recent_dispatches=recent,
-        warnings=dispatch_warnings + handoff_warning + repository_warnings,
+        warnings=settings_warnings + dispatch_warnings + handoff_warning + repository_warnings,
     )

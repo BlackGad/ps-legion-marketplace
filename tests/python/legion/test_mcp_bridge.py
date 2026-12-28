@@ -73,7 +73,7 @@ def test_mcp_status_read_is_usable_and_shell_repairs_the_home(tmp_path: Path, mo
     output = capsys.readouterr()
     assert json.loads(output.out)["data"]["issues"] == []
     assert "Legion removed the old channel settings and kept a copy." in output.err
-    [copy] = (tmp_path / ".legion/backup").iterdir()
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
     assert copy.read_bytes() == original
 
 

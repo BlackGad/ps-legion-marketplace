@@ -17,7 +17,7 @@ To run members in [local containers](#member-placement), the host also needs a w
 
 ## Install
 
-The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it. If Legion cannot read its bundled tool descriptions, it gives the install line for a fresh release.
+The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it. If Legion cannot read its bundled tool descriptions, use the install line it gives. The bootstrap checks the installed copy and offers to replace it even on the same release.
 
 ### Bootstrap and approve the plan
 
@@ -219,7 +219,7 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
 - **After a version change.** Launch finishes safe work and names what needs `legion install` or a repair. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
-- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.`
+- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, missing notes, and missing or damaged settings. Install removes only unknown fields when the rest of the file has a valid shape. An unknown worker or tool keeps its own Status issue. For missing or damaged settings, the plan can offer the last good copy with its date, accounts and local member access. If a good copy is unavailable, defaults use the same access choice as first setup. Legion keeps the damaged file before replacing it. A newer settings format requires a newer Legion release. A dry run previews the repair. An already complete plan prints `skip:` lines and `Nothing to do.`
 - **Version record.** Install updates `<home>/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
 
 #### Command installation and PATH
@@ -234,7 +234,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 
 #### Settings and Claude permissions
 
-- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file. When an owner command removes a retired setting, Legion keeps the original in `~/.legion/backup` and shows one line about it.
+- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file. Legion keeps the newest valid save at `~/.legion/backup/personalisation.last-good.json` when it can. An owner command can make the first copy from valid settings already in the home. Creating settings while a backup exists preserves that backup. Legion keeps a separate time-stamped copy when it removes a retired setting or repairs damaged settings.
 - `member_mode` is the global choice for local members. It accepts `Full access` or `Limited`. Omit it to use each tool's choice. Saved member `mode` values in `tool_options.member` accept the same two words.
 - `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
@@ -250,7 +250,7 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. A channel connection problem shows the reason from the channel's page. Press Enter to open it. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
 
-On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. **Repair** leaves Status and opens the install plan. On Windows, that plan can fix the saved PATH as its only step. **Restart** asks before restarting an older running service when login start is available. Otherwise Status explains how to restart it by hand. **Check again** retries removal of a retired setting if it is still present. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
+Start and Status show one **Repair** row when Status finds issues that need install approval. Press Enter on it to leave the page and open the install plan. On Windows, the plan can fix the saved PATH as its only step. In Status, press F5 or choose Refresh to read again. Press Enter on another issue to see its details or follow its fix. **Restart** asks before restarting an older running service when login start is available. Otherwise Status explains how to restart it by hand. **Check again** retries removal of a retired setting if it is still present. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
 
 #### Check that Legion works
 

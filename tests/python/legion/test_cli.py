@@ -451,6 +451,8 @@ def test_container_info_projects_current_images_without_writing(tmp_path: Path, 
         for name, tool, worker in [("codex-a", "codex", "container:analysis"), ("claude-a", "claude", "container:analysis"), ("codex-default", "codex", "container")]
     ]
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    capsys.readouterr()
 
     def info(*selector: str) -> str:
         def snapshot() -> dict[Path, bytes]:

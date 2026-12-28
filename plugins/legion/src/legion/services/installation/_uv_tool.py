@@ -293,6 +293,12 @@ def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
     return None
 
 
+def record_install_complete(home: Path) -> None:
+    if handover_problem(home):
+        with (home / HANDOVER_LOG).open("a", encoding="utf-8") as stream:
+            print(f"\n{_handover.INSTALL_COMPLETE}", file=stream)
+
+
 def descriptor_recovery() -> str:
     return f"Legion could not read its tool descriptions and needs the install line `{install_line()}`."
 
@@ -356,6 +362,8 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
         refresh = not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
         refresh = shutil.which(TOOL, path=str(folder)) is None
+    if not refresh and not updating and installed == version:
+        refresh = (service or InstalledHost(uv, home)).descriptors_damaged()
     if refresh:
         installed = None
     check = service.check() if service is not None and installed == version else None
@@ -390,7 +398,10 @@ def install(
     plan = plan_command(uv, plugin_root, home, receipt, updating=updating, worker=worker)
     if notice := plan.notice:
         progress(notice)
-    return apply_command(plugin_root, home, plan, progress)
+    result = apply_command(plugin_root, home, plan, progress)
+    if not updating and result.state != "scheduled":
+        record_install_complete(home)
+    return result
 
 
 # Updating the shell profile or saved PATH requires the owner's approval.
@@ -398,14 +409,13 @@ def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[
     check_home_path(home)
     with _settings_io.writer(home, require_existing=False):
         if settings_path(home).is_file():
-            _settings_io.load(home)
+            _settings_io.load_or_empty(home, references=plan.updating or "host" not in plan.extras)
     uv, version = plan.uv, plan.version
     if plan.replace:
         if scheduled := _replace(root, home, plan, progress):
             return Result("scheduled", (scheduled,))
-        if handover_failed(home):
-            with (home / HANDOVER_LOG).open("a", encoding="utf-8") as stream:
-                print(f"\n{_handover.INSTALL_COMPLETE}", file=stream)
+        if plan.updating and handover_failed(home):
+            record_install_complete(home)
         instruction = _path_result(uv, version, update_shell=plan.update_shell)
         return Result("not on PATH", (instruction,)) if instruction else Result("installed", (f"legion command {version} installed",))
     service_result = None

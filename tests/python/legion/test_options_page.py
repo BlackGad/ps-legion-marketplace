@@ -364,7 +364,7 @@ def test_unreadable_settings_show_no_value_and_save_nothing(monkeypatch: pytest.
     settings_path(tmp_path).write_text("{", encoding="utf-8")
     output = walk_options(monkeypatch, tmp_path, "\r")
     assert "unknown" in output
-    assert "personalisation.json" in output
+    assert "Your settings are damaged." in output
     assert settings_path(tmp_path).read_text(encoding="utf-8") == "{"
 
 

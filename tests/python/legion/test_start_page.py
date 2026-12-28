@@ -7,8 +7,10 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import cast
 
+import click
 import pytest
 from cli_runner import run, terminal
+from legion.cli import main
 from legion.reports._limits_view import remaining_capacity_cell
 from legion.cli._page_builders import start_page
 from legion.cli._status_page import StatusPage
@@ -43,6 +45,7 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status._models import ServiceReading, ServiceStatus, StatusReport
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
+from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.input import PipeInput
 from vt_screen import shown
 from waiting import eventually
@@ -64,9 +67,12 @@ def test_opening_legion_removes_retired_channels_once(monkeypatch: pytest.Monkey
     assert json.loads(path.read_bytes()) == settings
     assert load(tmp_path).agents == []
     backup = tmp_path / ".legion/backup"
-    [copy] = backup.iterdir()
-    assert copy.read_bytes() == original
-    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in (path, copy)}
+    copies = list(backup.iterdir())
+    assert len(copies) == 2
+    assert (backup / "personalisation.last-good.json").read_bytes() == path.read_bytes()
+    [retired_copy] = backup.glob("*-personalisation.json")
+    assert retired_copy.read_bytes() == original
+    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in [path, *copies]}
     with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
         assert run(["--home", str(tmp_path)]) == 0
     assert CHANNELS_REMOVED not in screen.getvalue()
@@ -84,7 +90,7 @@ def test_opening_legion_keeps_other_settings_problems(monkeypatch: pytest.Monkey
     assert CHANNELS_REMOVED in screen.getvalue()
     assert run(["--home", str(tmp_path), "status", "--json"]) == 0
     [issue] = json.loads(capsys.readouterr().out)["data"]["issues"]
-    assert issue["message"].startswith("personalisation.json agents: Input should be a valid array.")
+    assert issue["message"] == "Your settings are damaged. Run legion install to put them back."
     assert json.loads(path.read_bytes()) == {"schemaVersion": 1, "agents": False}
     [copy] = (tmp_path / ".legion/backup").iterdir()
     assert copy.read_bytes() == original
@@ -118,7 +124,7 @@ def test_failed_channels_removal_is_visible_in_status_and_retried(monkeypatch: p
     with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
         assert run(["--home", str(tmp_path)]) == 0
     assert CHANNELS_REMOVED in screen.getvalue()
-    [copy] = backup.iterdir()
+    [copy] = backup.glob("*-personalisation.json")
     assert copy.read_bytes() == original
 
 
@@ -140,7 +146,7 @@ def test_member_start_leaves_retired_channels_for_owner_status(monkeypatch: pyte
     assert json.loads(output.out)["data"]["issues"] == []
     assert output.err.splitlines() == [CHANNELS_REMOVED]
     assert json.loads(path.read_bytes()) == {"schemaVersion": 1, "agents": []}
-    [copy] = (tmp_path / ".legion/backup").iterdir()
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
     assert copy.read_bytes() == original
 
 
@@ -156,6 +162,45 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     for label in ("Guardians", "Limits", "Status", "Dashboard", "Inbox", "Leave Legion?", "Exit"):
         assert label in output
     assert not home.exists()
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, damaged: bool) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text("{" if damaged else '{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+    calls = []
+
+    def install(args: list[str], *, standalone_mode: bool) -> int:
+        assert not standalone_mode
+        assert get_app_or_none() is None
+        calls.append(args)
+        return 0
+
+    page = start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0)
+    monkeypatch.setattr(main, "main", install)
+    with terminal(monkeypatch, None, columns=130, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def choose() -> None:
+            try:
+                if damaged:
+                    eventually(lambda: "1 thing needs your yes" in screen.getvalue(), "Start has the background Status result")
+                    pipe.send_text("\x1b[A\r")
+                    return
+                eventually(lambda: "New session" in screen.getvalue(), "Start is drawn")
+            finally:
+                pipe.send_text("\x1b\x1b\x1b[A\r")
+
+        driving = driver.submit(choose)
+        if damaged:
+            with pytest.raises(click.exceptions.Exit):
+                page.show()
+        else:
+            assert page.show() == 0
+        driving.result()
+    assert ("1 thing needs your yes" in screen.getvalue()) is damaged
+    assert calls == ([["--home", str(tmp_path), "--no-color", "install"]] if damaged else [])
 
 
 def test_selecting_a_session_with_no_account_explains_how_to_choose_an_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

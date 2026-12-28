@@ -72,6 +72,7 @@ class Page[T]:
         previews: Mapping[str, Cell] | None = None,
         load_previews: Callable[[Callable[[], None]], None] | None = None,
         reload: Callable[[], Page[T]] | None = None,
+        manual_refresh: bool = True,
         # Read again after this many seconds. Without it, the owner asks for a refresh.
         every: float | None = None,
         scroll_view: bool = False,
@@ -82,7 +83,7 @@ class Page[T]:
             return None
 
         first_read = not self.groups
-        manual = reload is not None and every is None
+        manual = reload is not None and every is None and manual_refresh
 
         leave = back or ("Leave" if first else "Back")
         last = back or ("Exit" if first else "Back")
@@ -150,7 +151,7 @@ class Page[T]:
 
         keys.bind("escape", leave, lambda event: event.app.exit(), eager=True)
         keys.cancel()
-        intro = self._choice_intro(keys, lambda: self.view, scroll_view, lambda: self._read_notice(reading.loading, reading.failed))
+        intro = self._choice_intro(keys, lambda: self.view, scroll_view, lambda: self._read_notice(reading.loading and manual_refresh, reading.failed and manual_refresh))
         layout = Layout(HSplit([*intro, body, keys.window(self.color)]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:

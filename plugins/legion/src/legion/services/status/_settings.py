@@ -2,17 +2,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._home import settings_path
+from legion.core._settings_io import DAMAGE_HINT, repairable
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._validate import (
     Problem,
     check_text,
     finding,
     has_retired_settings,
+    newer_settings,
     read_text,
     settings_reference_problems,
     validation_descriptors,
 )
-from legion.services.status._models import SettingsState
+from legion.services.status._checks import Checks
+from legion.services.status._models import Issue, IssueCode, SettingsState
 
 
 @dataclass
@@ -52,10 +55,19 @@ def read_settings_state(home: Path) -> SettingsReading:
     return SettingsReading(SettingsState(state="invalid" if problems else "ok", path=str(file)), settings, problems, has_retired_settings(text))
 
 
-def settings_status(home: Path) -> SettingsStatus:
+def settings_status(home: Path, checks: Checks | None = None) -> SettingsStatus:
     reading = read_settings_state(home)
     tools = validation_descriptors()
     settings = reading.settings
     if settings is not None:
         reading.problems.extend(settings_reference_problems(settings, tools))
+    if checks is not None:
+        if reading.has_retired_settings and not newer_settings(reading.problems):
+            checks.issues.append(Issue(code=IssueCode.SETTINGS_RETIRED, item="Settings", message="An old setting is still in the file"))
+        path = settings_path(home)
+        if reading.state.state == "invalid" and repairable(home, reading.problems):
+            checks.repair(IssueCode.SETTINGS_INVALID, "Settings", DAMAGE_HINT, "install")
+        else:
+            for problem in reading.problems:
+                checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}. File: {path}")
     return SettingsStatus(settings, tools or [], reading.problems, tools is not None, reading.has_retired_settings)

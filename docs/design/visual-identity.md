@@ -234,7 +234,7 @@ Workers ────────────────────────
 ```
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
-- A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
+- The Legion group shows one **Repair** row for problems that need install approval, such as a damaged settings file. Other problems without a row of their own appear in that group with their own action.
 - Channels appears below Accounts when Post has channels. If the service is stopped, their state is Unknown and only the service adds a problem. When the service is running and Post is ready, a failed channel read adds a Channels problem. A channel that is connecting, retrying its first connection failure, waiting for its first program call or installing packages adds no problem.
 - Containers appears when an account uses a local container. It has one row for the engine. The row says Not running when Docker reports the daemon is stopped and Not available when another problem prevents a working Linux engine from being confirmed.
 - Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.

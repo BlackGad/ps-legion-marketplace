@@ -132,7 +132,7 @@ def test_error_line_flattens_and_keeps_one_prefix() -> None:
 
 
 def test_a_failed_report_prints_a_text_error(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(_home: Path) -> None:
+    def broken(*_: object) -> None:
         raise OSError("cannot read home settings")
 
     monkeypatch.setattr(_settings, "settings_status", broken)
