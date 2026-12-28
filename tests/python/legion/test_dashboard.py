@@ -149,8 +149,12 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter"):
+    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter", "Open chat with River", "Open chat with Stone"):
         assert word in text
+    # The Guardian page leaves out its own name.
+    guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
+    assert "Open chat · " in guardian_page
+    assert "Open chat with" not in guardian_page
 
 
 def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,6 +217,8 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "The end of the description." not in text
     assert text.index("Coupons") < text.index("Gift cards")
     assert "Compare three hosts" not in text
+    assert "1 more goal" in text
+    assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"]["label"]["text"] == "1 more goal"
     reading = source.read()
     panels = {}
     for piece in source.view(reading).pieces:
@@ -357,6 +363,41 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("2 of 2")
                 pipe.send_text("\x1b")
                 see("❯ Current milestone")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_the_line_of_other_goals_opens_the_goal_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Open the spring shop", "Payment")
+    assert "more goal" not in drawn(report(place, project=shop))
+    assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"] is None
+    other = "20260601-100200-a001"
+    write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Second goal", "planned"))
+    # Enough tasks to push the other goals below the first screen of the panel.
+    write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [(str(n), f"Task {n}", "planned", None) for n in range(1, 41)])
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 104, 34)), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("1 more goal")  # The roadmap is read, not its placeholder.
+                pipe.send_text("\x1b[C")
+                see("❯ Payment")
+                pipe.send_text("\x1b[C")
+                see("❯1 more goal")
+                pipe.send_text("\r")
+                see("┃ Second goal")
             finally:
                 pipe.send_text("\x03")
 
@@ -837,8 +878,11 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
         ("Starting", True, {"state": "starting"}),
         ("Running 12 min", True, {"minutes": 12}),
         ("In progress 12 min", True, {"minutes": 12, "mode": "review"}),
-        ("Overdue", True, {"minutes": 12, "expected": 10}),
-        ("Overdue", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
+        ("Running 12 min", True, {"minutes": 12, "expected": 30}),
+        ("Running 12 min, planned 10", True, {"minutes": 12, "expected": 10}),
+        ("In progress 12 min, planned 10", True, {"minutes": 12, "expected": 10, "mode": "review"}),
+        ("Running 26 min, planned 25", True, {"minutes": 25.01, "expected": 25}),
+        ("Starting 12 min, planned 10", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
         ("Did not start", False, {"state": "starting", "minutes": 12}),
         ("No watcher", False, {"watched": False}),
         ("Done, not closed", False, {"state": "done"}),
@@ -862,6 +906,24 @@ def test_the_words_of_a_run_and_whether_it_counts(place: DashboardHome, words: s
         assert card_state in text
     assert words in drawn(report(place, project=shop))
     assert dispatch_journal(place.home).read_bytes() == before
+
+
+def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form-1", "river", shop, "Build the card form", minutes=31, expected=25)
+
+    narrow = drawn(report(place), 36)
+    assert "31 min, planned 25" in narrow
+    assert "Running 31" not in narrow
+    shown = browser_read(place)
+    label = shown["display"]["work"]["run:form-1"]
+    assert (label["label"], label["color"], label["state"]) == ("Running 31 min, planned 25", "low", "Running")
+    assert shown["data"]["runs"][0]["state"] == "overdue"
+    place.run("form-2", "river", shop, "Receipts", minutes=15001, expected=15000)
+    lines = drawn(report(place), 28).splitlines()
+    assert any("15001 min, planned 15000" in line for line in lines)
+    assert any("■ Receipts" in line for line in lines)
 
 
 def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) -> None:

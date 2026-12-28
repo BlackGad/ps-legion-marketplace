@@ -15,7 +15,10 @@ nav [aria-current] { background:var(--selected); color:var(--hint); font-weight:
 nav small { font-size:12px; flex-shrink:0; max-width:65% }
 .quiet { color:var(--quiet) }
 main { padding:18px 20px; overflow:auto }
-#status, #notice, .low { color:var(--low) }
+#status, #panel-status, #notice, .low { color:var(--low) }
+/* A read failure stays in sight while the page or the panel scrolls. */
+#status:not(:empty), #panel-status:not(:empty) { position:sticky; top:-18px; z-index:2; padding:6px 0; background:var(--background) }
+#panel-status:not(:empty) { background:var(--panel) }
 header { margin-bottom:14px }
 header > div:first-child { display:flex; gap:12px; align-items:baseline }
 header b { font-size:22px }
@@ -66,6 +69,10 @@ section + section { margin-top:14px }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
 .split > :first-child { min-width:0 }
 .split > .state, .pill { flex:none; white-space:nowrap }
+.split > .pill { flex:0 1 auto; max-width:100%; white-space:normal }
+/* A long badge goes below the title before it squeezes it. */
+.split:has(> .pill) { flex-wrap:wrap }
+.split > b { flex:1 1 130px }
 .group { font-size:17px }
 .pill { border-radius:20px; border:1px solid; font-size:12px; padding:1px 9px }
 .row, .work { display:block; border-top:1px solid var(--border); padding:7px 0; margin-top:7px }
@@ -140,4 +147,5 @@ li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
   dialog { width:100% }
   #panel-edge { display:none }
   main, footer { padding:10px }
+  #status:not(:empty) { top:-10px }
 }

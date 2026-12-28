@@ -247,7 +247,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         display = overview.json()["display"]
         assert display["known"]
         (chat,) = display["work"].values()
-        assert chat == {"label": "active just now", "color": "done"}
+        assert chat == {"label": "active just now", "color": "done", "kind": "Open chat"}
         assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
         assert data["letters"][0]["guardian"] == "missing"
         assert data["letters"][0]["project"] == repo_key(project)

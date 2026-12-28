@@ -484,7 +484,10 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
     reading = Lock()
     overlaps = []
 
-    def read(_stores: Stores, _read_service: object, **_options: str) -> StatusReport:
+    def read(stores: Stores, _read_service: object, **_options: str) -> StatusReport:
+        if stores.home != home:
+            # A page of an earlier test can still be reading in the background.
+            return report
         if not reading.acquire(blocking=False):
             overlaps.append("status")
             return report
