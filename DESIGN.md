@@ -57,6 +57,8 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP app owns the live [Post](docs/design/post.md#service-boundary-and-extension) store and workers. Local programs use their own Post keys, which the store keeps as fingerprints. The public address file can be replaced independently of private service state.
 
+The service reads the owner's `service_port` at startup and publishes the address it actually bound. A blocked or taken port falls back to a system-assigned one, with the fallback recorded in service health for Options and Status.
+
 The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI include `--home` for an alternate home and preserve an explicit `--home`. The CLI and the MCP server find the home with `checked_home` in `core/_home.py`.
 
 | Package | Role |
@@ -65,7 +67,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `mcp/` | `server.py` puts the tool groups together, serves them and runs one from a shell. Each tool group has its own file, `_call_checks.py` holds what every call passes, and only `_fastmcp.py` reaches into private parts of FastMCP. |
 | `reports/` | Holds the answer model, reads typed service data and builds views. The command output sends the same data to JSON or draws the view. Interactive report pages use the same reads and diagnostics. The console, the service and the MCP tools use this package, and it does not import `cli/`. |
 | `console/` | Measures and draws sections, lists, tables, facts, problems and widget boxes for terminal pages, text and saved HTML. The style module supplies colours, borders and marks. Tool descriptors supply their account colours. Pages own selection, keys and hints. The widget page also draws a list and detail panel. Both pages share the background reload engine. [Console design](docs/design/console.md) |
-| `host/` | Service lifetime, per-user login start, local HTTP door, health and the live browser dashboard. `legion dashboard` opens the dashboard, which exchanges a one-use opening code for an in-memory view key. Work and account limits use separate workers. The page uses reset timestamps and the limits report's countdown rules to update reset text between readings. [Service design](docs/design/service.md) |
+| `host/` | Service lifetime, per-user login start, local HTTP door, health and the live browser dashboard. `legion dashboard` opens the dashboard, which exchanges a one-use opening code for the view key. The service keeps that key in memory, and the browser tab keeps a copy for reloads. Work and account limits use separate workers. The page uses reset timestamps and the limits report's countdown rules to update reset text between readings. [Service design](docs/design/service.md) |
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |

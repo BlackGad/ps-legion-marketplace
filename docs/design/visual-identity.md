@@ -251,7 +251,7 @@ Workers ────────────────────────
 **Built.** The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange letter counts and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
-- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): Overdue, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
+- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): A run past its estimate, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
 - The number of letters that need the owner is amber.
 
 ### Guardians
@@ -942,6 +942,9 @@ Overseer ───────────────────────�
 
 Letters ───────────────────────────────────────────────────────────────
   Keep finished letters   3 days
+
+Service ───────────────────────────────────────────────────────────────
+  Port                    Automatic
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
@@ -956,6 +959,7 @@ Letters ────────────────────────
 - The help line stands below the current row. After a change of a tool's option the page says "Counts from the next start."
 - A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
+- Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. If the last service start fell back to another port, the row shows both ports.
 
 ## Where the look lives
 

@@ -26,9 +26,9 @@ from legion.services.sessions._session import activity_text
 type Work = DashboardRun | DashboardConversation
 
 NO_PROJECT = "No project"
+OPEN_CHAT = "Open chat"  # Says that a row is a conversation and not a piece of work.
 _WORDS = {
     "starting": Cell("Starting", role="running"),
-    "overdue": Cell("Overdue", role="low"),
     "not_started": Cell("Did not start", role="low"),
     "no_watcher": Cell("No watcher", role="low"),
     "done": Cell("Done", role="done"),
@@ -51,7 +51,9 @@ def progress(done: int, total: int, role: CellRole = "done") -> Cell:
 
 
 def duration(run: DashboardRun, now: datetime) -> int:
-    return elapsed_minutes(((run.ended or now) - (run.started or run.requested)).total_seconds())
+    minutes = elapsed_minutes(((run.ended or now) - (run.started or run.requested)).total_seconds())
+    # A run past its estimate never reads as exactly on plan.
+    return max(minutes, run.expected_minutes + 1) if run.state == "overdue" and run.expected_minutes else minutes
 
 
 def _clock(at: datetime, now: datetime) -> str:
@@ -59,21 +61,28 @@ def _clock(at: datetime, now: datetime) -> str:
 
 
 def run_label(run: DashboardRun) -> Cell:
-    if run.state == "running":
-        return Cell("In progress", role="review") if run.review else Cell("Running", role="running")
+    if run.state in ("running", "overdue"):
+        word = Cell("In progress", role="review") if run.review else Cell("Running", role="running")
+        if run.state == "running":
+            return word
+        # Past its estimate. The colour says so, and the state names the plan.
+        return Cell("Starting" if run.started is None else word.text, role="low")
     word = _WORDS[run.state]
     return replace(word, parts=[Cell(", not closed", role="low")]) if run.ended else word
 
 
 def state(run: DashboardRun, now: datetime) -> Cell:
     label = run_label(run)
-    return replace(label, text=f"{label.text} {duration(run, now)} min") if run.state == "running" else label
+    if run.state not in ("running", "overdue"):
+        return label
+    planned = f", planned {run.expected_minutes}" if run.state == "overdue" else ""
+    return replace(label, text=f"{label.text} {duration(run, now)} min{planned}")
 
 
 def _short_state(item: Work, status: Cell) -> Cell:
     if isinstance(item, DashboardConversation):
         return replace(status, text=status.text.removeprefix("active "))
-    if item.state == "running":
+    if item.state in ("running", "overdue"):
         return replace(status, text=status.text.removeprefix(run_label(item).text + " "))
     if item.ended:
         return Cell("not closed", role="low") if item.state == "done" else replace(status, text=status.text.lower(), parts=[])
@@ -109,6 +118,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             display[f"chat:{chat.session}:{chat.id}"] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
+                "kind": OPEN_CHAT,
             }
     return display
 
@@ -182,6 +192,8 @@ class WorkCells:
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
         meta = [] if hide_guardian else [guardian]
+        if not run:
+            meta.insert(0, Cell(OPEN_CHAT if hide_guardian else f"{OPEN_CHAT} with ", role="muted"))
         if item.account:
             if meta:
                 meta.append(Cell(" · ", role="muted"))
@@ -199,6 +211,7 @@ class WorkCells:
             project.id if details and run and item.task_key and project else "",
             compact_value=short,
             fit_notes=True,
+            wrap_value=isinstance(item, DashboardRun) and item.state == "overdue",
         )
 
     def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:

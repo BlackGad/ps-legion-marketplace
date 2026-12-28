@@ -22,3 +22,4 @@ class Box:
     attention: bool = False
     intro: list[Cell] = field(default_factory=list)
     timeline: bool = False
+    footer: BoxRow | None = None  # A last row of its own, below the timeline.

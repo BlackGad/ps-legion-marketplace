@@ -76,6 +76,7 @@ class WidgetPage:
         self.opened = False
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
+        self.anchor = 0
         self.notice = ""
         self.view = book.view(self.entry)
         self.reading = PageReload(partial(load, ""), self._publish, interval, initial=True)
@@ -118,7 +119,7 @@ class WidgetPage:
 
     def _rows(self) -> list[BoxRow]:
         box = self._box()
-        return [row for row in box.rows if row.id] if box else []
+        return [row for row in [*box.rows, box.footer] if row and row.id] if box else []
 
     def _row(self) -> BoxRow | None:
         return next((row for row in self._rows() if row.id == self.row), None)
@@ -272,6 +273,8 @@ class WidgetPage:
         elif self._details() is not None:
             self.opened = True
             self.panel_offset = 0
+            row = self._row()
+            self.anchor = row.anchor if row else 0
             self.notice = ""
             self._refresh()
 
@@ -338,7 +341,11 @@ class WidgetPage:
         main = main[self.offset : self.offset + height]
         panel_lines = []
         if detail is not None:
-            panel_lines = page_renderer((panel or content) - 2, self.color).screen_lines(detail)
+            drawer = page_renderer((panel or content) - 2, self.color)
+            panel_lines = drawer.screen_lines(detail)
+            if self.anchor:
+                # Only the drawing knows how many lines stand above the piece.
+                self.panel_offset, self.anchor = len(drawer.screen_lines(View(detail.pieces[: self.anchor]))), 0
             self.panel_offset = _offset(self.panel_offset, len(panel_lines), height)
             panel_lines = panel_lines[self.panel_offset : self.panel_offset + height]
             if not panel:

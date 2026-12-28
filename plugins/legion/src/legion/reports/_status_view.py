@@ -64,7 +64,7 @@ def _row_issue(issues: list[Issue], item: str, code: IssueCode, failed: str) -> 
 
 
 def _problem_state(issue: Issue) -> Cell:
-    if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH):
+    if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.SERVICE_PORT_UNAVAILABLE):
         return Cell(issue.message, role="low")
     state = {
         IssueCode.SETTINGS_INVALID: "Needs attention",

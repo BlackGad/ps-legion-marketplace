@@ -1036,11 +1036,12 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     assert result.exit_code == 0, result.output
     tool = get_tool("quill")
     letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
-    access, role, letters_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
+    access, role, letters_group, service_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
     assert access.heading == "Local members"
     assert role.heading == request.param.removesuffix(" only")
     assert [row.label.text.strip() for row in role.actions] == ["Quill", "Mode" if request.param == "Member only" else "No options"]
     assert letters_group.heading == "Letters"
+    assert service_group.heading == "Service"
     program = tmp_path / "bin/quill"
     program.parent.mkdir(exist_ok=True)
     program.touch()
