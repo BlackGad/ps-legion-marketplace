@@ -221,16 +221,76 @@ def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path
             send(post, sender=_SECOND, destination=sender, reply_to=letter)
         with pytest.raises(PostError, match="original sender"):
             send(post, sender=_FIRST, reply_to=letter)
-        with pytest.raises(PostError, match="no longer holds"), post.letters.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
+        with pytest.raises(PostError, match="has not taken"), post.letters.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
             post.letters.put_back(_SECOND, letter, taken_at)
         post.letters.take(_FIRST, letter)
         answer = send(post, sender=_FIRST, destination=sender, reply_to=letter)
         reply = post.letters.fetch(_SENDER, answer).envelope
         assert reply.reply_to == letter
         assert reply.reply_session == _SENDER.session
+        finished = post.letters.finish(_FIRST, letter, "News will follow")
+        later = send(post, "later-answer", sender=_SECOND, destination=sender, reply_to=letter)
+        assert post.letters.fetch(_SENDER, later).envelope.reply_to == letter
+        assert send(post, "later-answer", sender=_FIRST, destination=sender, reply_to=letter) == later
+        assert send(post, "last-answer", sender=_FIRST, destination=sender, reply_to=letter) != later
+        assert post.letters.fetch(_FIRST, letter).envelope == finished
+        with post.letters.upload(_FIRST, sender, "during", Manifest(text="Reply"), reply_to=letter):
+            pass
+
+
+def test_an_upload_can_end_after_the_letter_is_done(tmp_path: Path) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+        post.letters.take(_FIRST, letter)
+        with post.letters.upload(_FIRST, Mailbox(guardian=_SENDER.guardian), "slow", Manifest(text="News"), reply_to=letter) as upload:
+            post.letters.finish(_FIRST, letter)
+        assert upload.letter_id is not None
+        assert post.letters.fetch(_SENDER, upload.letter_id).envelope.reply_to == letter
+
+
+def test_only_the_finishing_guardian_answers_a_done_letter(tmp_path: Path) -> None:
+    places = frozenset({tmp_path.resolve()})
+    holder = Reader("keeper", "2000", "first-chat", places)
+    unread = Reader("keeper", "3000", "second-chat")
+    other = Reader("other", "4000", "other-chat", places)
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post, destination=Mailbox(repository=tmp_path))
+        post.letters.take(holder, letter)
+        post.letters.finish(holder, letter)
+        sender = Mailbox(guardian=_SENDER.guardian)
+        with pytest.raises(PostError, match=r"Only the Guardian that finished it can still answer it\."):
+            send(post, sender=other, destination=sender, reply_to=letter)
+        assert post.letters.fetch(unread, letter).envelope.state == "done"
+        send(post, sender=unread, destination=sender, reply_to=letter)
+
+
+@pytest.mark.parametrize("during_upload", [False, True])
+@pytest.mark.parametrize("gone", ["deleted", "expired"])
+def test_an_answer_to_a_letter_that_is_gone_says_so(tmp_path: Path, gone: str, during_upload: bool) -> None:
+    clock = Clock()
+    default_settings(tmp_path)
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        letter = send(post)
+        post.letters.take(_FIRST, letter)
         post.letters.finish(_FIRST, letter)
-        with pytest.raises(PostError, match=r"This letter is done\. Send a new letter instead\."):
-            send(post, "another-answer", sender=_FIRST, destination=sender, reply_to=letter)
+
+        def remove() -> None:
+            if gone == "expired":
+                clock.now += 3 * _DAY
+            else:
+                saved = post.inbox.letter(letter).envelope
+                assert post.inbox.change(InboxSelection(letter_id=letter, revision=saved.revision), "delete")
+
+        def answer() -> None:
+            with post.letters.upload(_FIRST, Mailbox(guardian=_SENDER.guardian), "late", Manifest(text="News"), reply_to=letter):
+                if during_upload:
+                    remove()
+
+        if not during_upload:
+            remove()
+        with pytest.raises(PostError, match="deleted or its kept time has ended"):
+            answer()
+        assert post.letters.waiting(_SENDER) == []
 
 
 @pytest.mark.parametrize("data", [b"a", b"abd", b"abcd"])

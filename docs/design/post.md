@@ -314,12 +314,14 @@ Take a new letter before starting work on it. When a talk letter is taken, Post 
 - Only the session that took a letter can finish it. A repeat returns the first note and time.
 - Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
 - When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them. If the record cannot be read, the letters stay taken.
-- A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
+- A session answers a letter it has taken. A done letter is answered by any session of the Guardian that finished it, for as long as Post [keeps it](#looking-back). One letter can get several answers. A letter that is new or taken by another session is refused, and so is a letter that another Guardian finished.
+- A reply to a Guardian's letter goes to the original sender as a new letter that names the one it answers. A reply to a channel letter goes [back through its topic](#the-way-back). Finishing needs no reply.
+- An answer leaves a done letter done, with its note and times, and does not extend the time it is kept. After that time, or once the owner deletes it, Post says that the letter may be gone.
 
 The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
 
 - If another conversation of the session is still active, leave the letter to it.
-- After a pause, look whether the session still has the letter before replying or finishing.
+- After a pause, look whether the session still has the letter before finishing it or answering a letter that is not done.
 - Any other session of the Guardian, and the owner, can put back the letters of a session that nobody opens again.
 
 ### Letters that need the owner
@@ -377,7 +379,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 
 | Caller | Allowed work |
 | --- | --- |
-| Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
+| Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, reply to and finish letters it has taken, and read and reply to letters its Guardian has finished |
 | Member, container, SSH worker or unverified chat | No access |
 | Owner on the computer | Inspect all mail, give, put back and delete letters. Manage channels in `legion` through owner HTTP calls. Only the owner can confirm a pairing |
 | Channel | Bring or carry mail within its rights through the internal Python interface or the local HTTP calls for own programs |
@@ -386,7 +388,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 
 The [local door](service.md#the-local-door) checks the host key. Post also requires the [call ID](guardians.md#the-session-id) that the Guardian uses for its tools. `GuardianCaller` resolves it against the local launch or the saved conversation of an open chat. Post checks the Guardian, session and conversation against their records and rechecks the caller before accepting an upload. Call IDs travel in the `Legion-Call-Id` header. Post keeps them out of letters, URLs, errors and logs.
 
-Every operation checks the caller. Looking up another mailbox's letter ID gives the same result as looking up an unknown letter. The taking Guardian can put back its letters by ID, even from another conversation that has yet to read that repository's context.
+Every session of a Guardian can read a letter that its Guardian finished, also a repository letter whose place it has not read, so that it can answer it. Every operation checks the caller. Looking up another mailbox's letter ID gives the same result as looking up an unknown letter. The taking Guardian can put back its letters by ID, even from another conversation that has yet to read that repository's context.
 
 ## What travels
 
@@ -532,7 +534,7 @@ What a channel can do is one piece of JSON:
 - Post sends a letter to the topics that can carry it and names each skipped topic with its reason. A resting topic with its own text is named only if the news was meant for it. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
-**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text. The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
+**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text and can include [quoted gates](../../plugins/legion/skills/legion-overseer/references/communication.md#gate-format). The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
 
 ### The mode of a channel
 

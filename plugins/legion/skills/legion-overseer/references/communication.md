@@ -6,16 +6,17 @@ Use [Owner communication](../../legion-personalisation/SKILL.md#owner-communicat
 
 A report for the owner includes a small diagram (flow, before and after, or branch state) in a monospace block when it makes a problem or choice clearer.
 
-A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
+A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
+<a id="gate-format"></a>Set each warning, knowledge gate and waiting gate between `----` lines in the Guardian's window. In a channel, quote each gate by starting each line with `> ` and keep its heading in `**bold**`, including in news. Leave a blank line between quoted gates.
 
-Keep the recorded roadmap listing's indentation, line breaks and order. Send news for topics in plain text.
+Keep the recorded roadmap listing's indentation, line breaks and order. Use plain text for topic news outside any [quoted gates](#gate-format).
 
 Use the [account limits readout](read-tools.md#account-limits) for limits replies.
 
-<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson. Set it apart like the warning, with one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**. Put each label on its own line and follow it with one or two short lines. Use **Verdict** for a new lesson, an update of the named lesson or a contradiction quoting both lessons. Then use **What we learned**, **What changes** and **Why keep it**. Use plain words. The owner's yes files it.
+<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson. Use one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**. Put each label on its own line and follow it with one or two short lines. Use **Verdict** for a new lesson, an update of the named lesson or a contradiction quoting both lessons. Then use **What we learned**, **What changes** and **Why keep it**. Use plain words. The owner's yes files it.
 
-<a id="waiting-gate"></a>When you stop and wait for the owner (a decision, a test bed, anything only the owner can do), set the waiting gate apart like the warning. Head it **⏸️ STOPPED - WAITING FOR YOU**, followed in the same gate by one plain line naming exactly what is needed. Never use it while work continues. The Guardian's profile may reword the waiting heading. Keep the gate and its place.
+<a id="waiting-gate"></a>Use a waiting gate when you stop and wait for the owner (a decision, a test bed, anything only the owner can do). Head it **⏸️ STOPPED - WAITING FOR YOU**, followed in the same gate by one plain line naming exactly what is needed. Never use it while work continues. The Guardian's profile may reword the waiting heading. Keep the gate and its place.
 
 Use the [channel letter rule](../../legion-personalisation/SKILL.md#channel-letters) for follow-ups. Send the result where the owner asked for it. When a warning and a stop coincide, put the warning first, the waiting gate next, then the item's title and size. The profile never changes this order. A warning or waiting gate on its own opens the message. For a pickup, put the title and size immediately after any required gate, or first when no gate applies. When the owner is away, put open decisions before the rest of the update.
 

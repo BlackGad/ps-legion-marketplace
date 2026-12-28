@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
+from legion.core._home import settings_path
 from legion.services.post.channels import (
     Capabilities,
     Channel,
@@ -301,6 +302,31 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         assert letter.envelope.what_comes_in == "code issues"
         assert letter.envelope.destination.repository == shop
         assert submit(post, shop_reader, "no-reply", shop, reply_to=notes.letter_id).status == "no_way_back"
+
+
+def test_a_finished_channel_letter_is_answered_through_its_topic(tmp_path: Path) -> None:
+    clock = Clock()
+    later = Reader(_RIVER.guardian, "later-session", "later-chat")
+    settings_path(tmp_path).parent.mkdir(parents=True)
+    settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "chat")
+        set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        channel = TestChannel(post, "chat")
+        channel.establish_topics()
+        letter = channel.bring(OutsideMessage(id="question", topic="main", writer="owner", place="paired", written_at=clock.now)).letter_id
+        assert letter is not None
+        post.letters.take(_RIVER, letter)
+        post.letters.finish(_RIVER, letter, "I will write when it is ready")
+        with pytest.raises(PostError, match="Letter not found"):
+            submit(post, _STONE, "not-mine", reply_to=letter)
+        sent = submit(post, later, "news", reply_to=letter)
+        assert [topic.id for topic in sent.topics] == ["main"]
+        assert submit(post, _RIVER, "news", reply_to=letter) == sent
+        assert post.letters.fetch(later, letter).envelope.state == "done"
+        clock.now += 3 * _DAY
+        with pytest.raises(PostError, match="deleted or its kept time has ended"):
+            submit(post, later, "too-late", reply_to=letter)
 
 
 def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_path: Path) -> None:

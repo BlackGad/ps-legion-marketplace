@@ -18,8 +18,7 @@ from legion.services.post._inbox_models import (
     InboxRow,
     InboxSelection,
 )
-from legion.services.post._letters import missing_letter
-from legion.services.post._mail_index import MailIndex, envelope
+from legion.services.post._mail_index import MailIndex, envelope, missing_letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._part import Attachment
