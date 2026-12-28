@@ -30,8 +30,9 @@ ACCOUNT = "Continue on another account"
 
 
 class SessionActions:
-    def __init__(self, stores: Stores, *, color: bool) -> None:
+    def __init__(self, stores: Stores, command: str, *, color: bool) -> None:
         self.stores = stores
+        self.command = command
         self.color = color
 
     def group(
@@ -52,7 +53,7 @@ class SessionActions:
             if next_id == session.id:
                 next_id = sessions[index - 1].id if index else ""
             shortcuts = [
-                Action("account", Cell("Account", role="hint"), partial(apply, session.id, partial(self.switch, session.id, switch_account)), key="a"),
+                Action("account", Cell(ACCOUNT, role="hint"), partial(apply, session.id, partial(self.switch, session.id, switch_account)), key="a"),
                 Action("rename", Cell("Rename", role="hint"), partial(apply, session.id, partial(self.rename, session.id)), key="r"),
                 Action("pin", Cell("Unpin" if session.pinned else "Pin", role="hint"), partial(apply, session.id, partial(self.stores.sessions.pin_session, session.id, not session.pinned)), key="p"),
                 Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session, next_id)), key="x"),
@@ -108,7 +109,8 @@ class SessionActions:
             summary["Now on"] = account_cell(current, session.latest.tool, account_tools([session.latest.tool]).get(session.latest.tool)) if current else Cell("")
         facts = Facts(summary)
         if not accounts:
-            Page(View([Section(heading), facts, Lines([line for line in (note, "No other account is available.") if line])]), color=self.color).choose(first=False)
+            lines = [note, "No other account is available.", f"Run {self.command} account add to see the tools."]
+            Page(View([Section(heading), facts, Lines([line for line in lines if line])]), color=self.color).choose(first=False)
             return None
 
         previous = {}

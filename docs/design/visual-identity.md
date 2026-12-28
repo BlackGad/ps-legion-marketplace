@@ -140,7 +140,8 @@ Legion views ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
+↑/↓ Move · [Enter] Open · [A] Continue on another account · [R] Rename
+· [P] Pin · [X] Delete · [Esc] Leave
 ```
 
 | Part | How it looks |
@@ -352,7 +353,8 @@ All sessions ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Continue · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
+↑/↓ Move · [Enter] Continue · [A] Continue on another account · [R]
+Rename · [P] Pin · [X] Delete · [Esc] Back
 ```
 
 - One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits. The compact list leaves out the account details.

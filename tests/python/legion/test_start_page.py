@@ -314,7 +314,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
     assert selected == [session.id]
 
 
-@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (100, True)])
+@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (80, True), (100, True)])
 def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, shows_earlier: bool) -> None:
     store = SessionStore(tmp_path)
     session = store.create_session("river", "codex", "codex-a", tmp_path)
@@ -344,7 +344,35 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
         choosing.result()
     assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
-    assert "Continue on another account" in screen.getvalue()
+    assert f"{session.id} / Continue on another account" in screen.getvalue()
+
+
+@pytest.mark.parametrize("columns", [50, 80, 120])
+@pytest.mark.parametrize(("sessions", "keys"), [(1, "\x1b[B"), (6, "\x1b[B" * 6 + "\r")], ids=["start", "all"])
+def test_session_keys_say_that_it_can_continue_on_another_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, sessions: int, keys: str) -> None:
+    for _ in range(sessions):
+        SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+
+    with terminal(monkeypatch, keys, columns=columns, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
+
+    # The last page as it stood before the terminal left it, with the wrapped key line joined again.
+    text = " ".join(" ".join(shown(screen.getvalue().split("\x1b[?1049l")[-2], columns, 30)).split())
+    assert ("All sessions" in screen.getvalue()) == (sessions > 1)
+    assert "[A] Continue on another account" in text
+
+
+def test_account_page_says_how_to_add_an_account_when_there_is_no_other(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": "codex-a", "tool": "codex", "configDir": str(tmp_path / "codex")}]}), encoding="utf-8")
+
+    with terminal(monkeypatch, "\x1b[Ba", columns=80, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
+
+    assert "No other account is available." in screen.getvalue()
+    assert "Run legion account add to see the tools." in screen.getvalue()
 
 
 @pytest.mark.parametrize(
