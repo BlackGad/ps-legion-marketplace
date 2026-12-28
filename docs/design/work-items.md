@@ -127,7 +127,7 @@ The chosen project unfolds in the list on the left: **Goals**, **Backlog**, **Ar
 
 ### A project
 
-The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. The question what comes next, and the question before a forced close, stand in **Needs you**. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to close with open work. Paused goals do not stand there. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
 
 ```text
  Legion            │ shop                                                                                 2 need you
@@ -143,20 +143,18 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
   blog             │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
   Guardians        │ ╭─ Needs you ──────────────────────────────────── 2 ─╮  ╭─ Current milestone ─────── 5 of 10 ─╮
-  River          2 │ │ • “Newsletter” is done. What next?       2 min ago │  │ Payment                             │
-  Stone          1 │ │   Paused: Open the spring shop, Release for Poland │  │ Customers can pay by card.          │
-                   │ │   River                                            │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-                   │ │ • Close “Old shop”? 2 tasks are open    1 hour ago │  │                                     │
-                   │ │   Drop them, keep them for later, or do not close. │  │ 5 tasks                        done │
-                   │ │   River                                            │  │ 6 Card form            stopped here │
-                   │ ╰────────────────────────────────────────────────────╯  │   Customers enter a card.           │
-                   │                                                         │ 7 Refunds                      next │
-                   │ ╭─ Now ────────────────────────────────────────── 3 ─╮  │ 8 Receipts                  planned │
-                   │ │ Story · River                            2 min ago │  │ 9 Bank transfer             planned │
-                   │ │ We finished the newsletter, and it is on your site │  │ 1 more                              │
-                   │ │ now.                                               │  ╰─────────────────────────────────────╯
-                   │ │ Before it we worked on paying by card, because     │
-                   │ │ customers cannot pay without it. We stopped there. │
+  River          2 │ │ • What do you want to do next?           2 min ago │  │ Payment                             │
+  Stone          1 │ │   River                                            │  │ Customers can pay by card.          │
+                   │ │ • Close “Old shop” with 2 open tasks?   1 hour ago │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │ │   River                                            │  │                                     │
+                   │ ╰────────────────────────────────────────────────────╯  │ 5 tasks                        done │
+                   │                                                         │ 6 Card form            stopped here │
+                   │ ╭─ Now ────────────────────────────────────────── 3 ─╮  │   Customers enter a card.           │
+                   │ │ Story · River                            2 min ago │  │ 7 Refunds                      next │
+                   │ │ We finished the newsletter, and it is on your site │  │ 8 Receipts                  planned │
+                   │ │ now.                                               │  │ 9 Bank transfer             planned │
+                   │ │ Before it we worked on paying by card, because     │  │ 1 more                              │
+                   │ │ customers cannot pay without it. We stopped there. │  ╰─────────────────────────────────────╯
                    │ │ The next step would be refunds.                    │
                    │ │ Now I need to know what you want next.             │
                    │ │ ────────────────────────────────────────────────── │
@@ -167,7 +165,6 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
                    │ │ ■ Compare three hosts                       12 min │
                    │ │   The shop needs a host with backups.              │
                    │ │   River · ● codex-a                                │
-                   │ ╰────────────────────────────────────────────────────╯
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓←→] Move  [Enter] Open  [Esc] Back
