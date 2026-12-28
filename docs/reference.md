@@ -393,7 +393,7 @@ From Start, open **Guardians** to create, rename or delete a Guardian. **+ New G
 
 The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 
-Select a session and press `A` to continue on another account. Legion reopens its latest conversation on that account, or starts one in the same session. The title and handoff are shared. When the latest conversation has no usable account, Enter opens the account picker. If the new conversation cannot start, the session stays selected. Start shows recent sessions with pinned sessions first. Show all lists every session.
+Select a session and press `A` to continue on another account; the key is there when another account can take the session. Legion reopens its latest conversation on that account, or starts one in the same session. The title and handoff are shared. When the latest conversation has no usable account, Enter opens the account picker. If the new conversation cannot start, the session stays selected. Start shows recent sessions with pinned sessions first. Show all lists every session.
 
 #### Set up or dismiss a repository
 

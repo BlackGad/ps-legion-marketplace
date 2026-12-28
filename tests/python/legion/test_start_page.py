@@ -314,7 +314,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
     assert selected == [session.id]
 
 
-@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (100, True)])
+@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (80, True), (100, True)])
 def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, shows_earlier: bool) -> None:
     store = SessionStore(tmp_path)
     session = store.create_session("river", "codex", "codex-a", tmp_path)
@@ -344,7 +344,29 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
         choosing.result()
     assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
-    assert "Continue on another account" in screen.getvalue()
+    assert f"{session.id} / Continue on another account" in screen.getvalue()
+
+
+@pytest.mark.parametrize("columns", [50, 80, 120])
+@pytest.mark.parametrize(("sessions", "keys"), [(1, "\x1b[B"), (6, "\x1b[B" * 6 + "\r")], ids=["start", "all"])
+@pytest.mark.parametrize(("others", "offered"), [(["claude-a"], True), ([], False)])
+def test_session_keys_offer_another_account_only_when_there_is_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, sessions: int, keys: str, others: list[str], offered: bool) -> None:
+    for _ in range(sessions):
+        SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    agents = [{"id": "codex-a", "tool": "codex", "configDir": str(tmp_path / "codex")}]
+    agents += [{"id": other, "tool": "claude", "configDir": str(tmp_path / other)} for other in others]
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
+
+    with terminal(monkeypatch, keys, columns=columns, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
+
+    # The last page as it stood before the terminal left it, with the wrapped key line joined again.
+    text = " ".join(" ".join(shown(screen.getvalue().split("\x1b[?1049l")[-2], columns, 30)).split())
+    assert "[R] Rename" in text
+    assert ("[A] Continue on another account" in text) == offered
+    assert ("[A]" in text) == offered
 
 
 @pytest.mark.parametrize(

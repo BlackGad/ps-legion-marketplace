@@ -459,7 +459,7 @@ def home(state: State, leave: str) -> str:
     return answer
 
 
-SESSION_KEYS = {"Enter": "continue", "a": "account", "r": "rename", "p": "pin or unpin", "x": "delete"}
+SESSION_KEYS = {"Enter": "continue", "a": "continue on another account", "r": "rename", "p": "pin or unpin", "x": "delete"}
 
 
 SESSION_HEADINGS = ["ID", "Guardian", "Working on", "Account", "Last activity", ""]
