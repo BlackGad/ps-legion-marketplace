@@ -27,6 +27,7 @@ SHIPPED_SETTINGS = {
     "member_mode",
     "reread_hours",
     "schemaVersion",
+    "service_port",
     "tool_options",
     "tool_options.member",
     "tool_options.overseer",
