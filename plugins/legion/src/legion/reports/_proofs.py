@@ -21,7 +21,7 @@ from legion.core._service_contract import MANUAL_RESTART
 from legion.host._host_client import read_service
 from legion.host._post_client import PostClient, post_http
 from legion.services.installation._update import older_version
-from legion.services.installation._uv_tool import bin_directory, find_uv, install_line
+from legion.services.installation._uv_tool import bin_directory, bootstrap_recovery, find_uv
 from legion.services.post.letters import PostError
 from legion.services.status._legion import outdated_service
 from legion.services.status._models import Proof
@@ -110,7 +110,7 @@ def _post(home: Path, command: str) -> None:
 # A Guardian session in an empty home: the hook must answer with that session's call ID.
 def _hook(command: str) -> None:
     if (uv := find_uv()) is None:
-        raise _ProofError("uv was not found", f"Run the install line `{install_line()}`")
+        raise _ProofError("uv was not found", bootstrap_recovery(updating=False).rstrip("."))
     with tempfile.TemporaryDirectory(prefix="legion-proof-", ignore_cleanup_errors=True) as folder:
         home = Path(folder)
         launch = GuardianLaunch("claude", "proof", uuid4().hex, "proof", home, session_id=uuid4().hex[:4])
@@ -136,7 +136,7 @@ def _tools(command: str) -> str | None:
     install = f"Run `{command} install`"
     # The launcher in uv's tool folder is the installed release, whatever PATH finds first.
     if (uv := find_uv()) is None or (folder := bin_directory(uv)) is None or (installed := shutil.which(str(folder / "legion"))) is None:
-        raise _ProofError("No installed Legion command was found in uv's tool folder, so its tools were not tested", f"Run the install line `{install_line()}`")
+        raise _ProofError("No installed Legion command was found in uv's tool folder, so its tools were not tested", bootstrap_recovery(updating=False).rstrip("."))
     env = {name: value for name, value in launch_environment().items() if name not in (LAUNCH_ID, "LEGION_ROLE", "LEGION_TASK", "PYTHONPATH")}
     with tempfile.TemporaryDirectory(prefix="legion-proof-", ignore_cleanup_errors=True) as folder, open(os.devnull, "w", encoding="utf-8") as quiet:
         env["LEGION_HOME"] = folder

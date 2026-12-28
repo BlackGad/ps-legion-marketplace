@@ -152,13 +152,22 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     log = tmp_path / _uv_tool.HANDOVER_LOG
     log.parent.mkdir(parents=True)
     receipt = tmp_path / "source"
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
     if receipt_fails:
         receipt.mkdir()
     command = ["fake-uv", "tool", "install", "legion"]
     tool, launcher = tmp_path / "tool", tmp_path / "legion.exe"
     paths = list(map(str, (tool, launcher)))
     register = {"command": ["fake-register"], "unavailable_code": 11, "skip": "service login start is unavailable", "warning": "warning", "timeout": 10}
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", register, paths, None])])
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [str(temporary)], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", register, paths, None])])
+
+    rmtree = shutil.rmtree
+
+    def remove(path: Path) -> None:
+        if path == temporary:
+            raise PermissionError(13, "Permission denied")
+        rmtree(path)
 
     def wait(pid: int, _deadline: float) -> None:
         assert pid == 42
@@ -177,11 +186,13 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
         return subprocess.CompletedProcess(arguments, 0)
 
     monkeypatch.setattr(_handover, "_wait_for_exit", wait)
+    monkeypatch.setattr(shutil, "rmtree", remove)
     monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == int(receipt_fails)
     output = log.read_text(encoding="utf-8")
     assert "uv progress" not in output
     assert "service login start is unavailable" in output
+    assert "Some temporary Legion files could not be removed (Permission denied)." in output
     last_line = output.splitlines()[-1]
     if receipt_fails:
         assert last_line.startswith("Legion could not finish updating. The new version works. Could not record the installed source:")
@@ -349,9 +360,24 @@ sys.stdin.read()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("state", ["failed", "install", "broken", "new version does not start", "child", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
+@pytest.mark.parametrize(
+    "state",
+    [
+        "failed",
+        "install",
+        "broken",
+        "update launcher",
+        "install launcher",
+        "first update",
+        "first install",
+        "child",
+        pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing")),
+    ],
+)
 def test_handover_keeps_the_working_installation(tmp_path: Path, state: str) -> None:
-    launcher_fails = state == "new version does not start"
+    first = state.startswith("first")
+    updating = "install" not in state
+    launcher_fails = first or state.endswith("launcher")
     tool = tmp_path / "tools/legion"
     tool.mkdir(parents=True)
     version = tool / "version"
@@ -373,6 +399,9 @@ def test_handover_keeps_the_working_installation(tmp_path: Path, state: str) -> 
         launcher.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(script)])} "$@"\n', encoding="utf-8")
         launcher.chmod(0o755)
     old_launcher = launcher.read_bytes()
+    if first:
+        launcher.unlink()
+        shutil.rmtree(tool)
     new_launcher = tmp_path / "new" / launcher.name
     new_launcher.parent.mkdir()
     if WINDOWS:
@@ -428,9 +457,9 @@ assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).stri
 Path({str(service)!r}).touch()
 """,
     ]
-    recovery = _uv_tool.bootstrap_recovery(updating=state != "install")
+    recovery = _uv_tool.bootstrap_recovery(updating=updating)
     registration = {"command": register, "unavailable_code": 11, "skip": "unavailable", "warning": "Try legion service register later.", "timeout": 10}
-    payload = [[], 10, [str(stop)], [], replace, str(log), None, 0, None if state == "install" else "0.55.1", registration, [str(tool), str(launcher)], recovery]
+    payload = [[], 10, [str(stop)], [], replace, str(log), None, 0, "0.55.1" if updating else None, registration, [str(tool), str(launcher)], recovery]
     script_path = Path(_handover.__file__)
     command = [sys.executable, "-I", str(script_path), json.dumps(payload)]
     try:
@@ -455,12 +484,19 @@ Path({str(service)!r}).touch()
         return
     if launcher_fails:
         assert result.returncode == 1, result.stderr
-        assert_update_failure(tmp_path, f"Legion's command does not work now. The new Legion version does not start. {recovery}")
-        assert recovery in output
-        assert "Legion updated." not in output
-        assert not service.exists()
-        assert (tool.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion/version").read_text(encoding="ascii") == "0.55.0"
-        assert (launcher.parent / _handover.SAVED_TOOL_FOLDER / "saved" / launcher.name).read_bytes() == old_launcher
+        prefix = "Legion could not finish updating." if updating else "Legion could not finish installing."
+        working = "Legion's command does not work now." if first else "The previous version still works."
+        verb = "update" if updating else "install"
+        next_step = recovery if first else f"Run `legion {verb}` again."
+        assert output.splitlines()[-1] == f"{prefix} {working} The new Legion version does not start. {next_step}"
+        assert service.exists() is not first
+        if first:
+            assert not launcher.exists()
+            assert not tool.exists()
+        else:
+            assert launcher.read_bytes() == old_launcher
+            assert version.read_text(encoding="ascii") == "0.55.0"
+        assert not _handover.has_saved_files(tool, launcher)
         return
     assert result.returncode == (1 if state == "held" else 2), result.stderr
     assert launcher.read_bytes() == old_launcher
@@ -493,7 +529,8 @@ def assert_update_failure(home: Path, detail: str) -> None:
     [issue] = [issue for issue in status(Stores(home), read_service).issues if issue.code == "version.handover_failed"]
     assert issue.message == message
     assert issue.fix is not None
-    assert issue.fix.command is None
+    assert issue.fix.command
+    assert issue.fix.command.endswith(" install")
 
 
 def test_recovery_update_keeps_the_selected_release_track() -> None:

@@ -61,10 +61,8 @@ def _version(home: Path, checks: Checks) -> str:
     if failure:
         if failure.kind == "uninstall":
             checks.manual(IssueCode.REMOVAL_FAILED, "Version", "Legion could not finish uninstalling")
-        elif failure.message:
-            checks.manual(IssueCode.HANDOVER_FAILED, "Version", failure.message)
         else:
-            checks.repair(IssueCode.HANDOVER_FAILED, "Version", "Legion could not finish updating.", "install")
+            checks.repair(IssueCode.HANDOVER_FAILED, "Version", failure.message or "Legion could not finish updating.", "install")
     return version("legion")
 
 
