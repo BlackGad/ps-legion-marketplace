@@ -159,6 +159,7 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     assert "❯ + New session" in output
     assert "◆ L E G I O N" in output
     assert "No sessions yet." in output
+    assert "Continue on another account" not in output
     for label in ("Guardians", "Limits", "Status", "Dashboard", "Inbox", "Leave Legion?", "Exit"):
         assert label in output
     assert not home.exists()
@@ -277,10 +278,10 @@ def test_show_all_uses_shared_rows_and_width_rules(monkeypatch: pytest.MonkeyPat
         def open_all() -> None:
             try:
                 eventually(lambda: "Show all" in full.getvalue(), "Start shows the recent rows", timeout=5)
-                pipe.send_text("\x1b[B" * 6 + "\r")
+                pipe.send_text("\x1b[B" * 7 + "\r")
                 eventually(lambda: "All sessions" in full.getvalue() and ids[1] in full.getvalue(), "All sessions includes the older row", timeout=5)
             finally:
-                pipe.send_text("\x1b" + "\x1b[A" * 7 + "\r")
+                pipe.send_text("\x1b" + "\x1b[A" * 8 + "\r")
 
         driving = driver.submit(open_all)
         assert run(argv) == 0
@@ -308,13 +309,91 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
             conversation_id=session.conversations[0].id,
         ),
     )
-    with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
+    with terminal(monkeypatch, "\x1b[B\x1b[B\r", rows=24) as screen:
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
 
-@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (100, True)])
+@pytest.mark.parametrize("width", [40, 100])
+def test_start_shows_an_account_continuation_entry_below_new_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, width: int) -> None:
+    SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    with terminal(monkeypatch, None, columns=width, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def read_start() -> list[str]:
+            try:
+                eventually(lambda: "[Esc] Leave" in screen.getvalue(), "Start menu")
+                return shown(screen.getvalue(), width, 30)
+            finally:
+                pipe.send_text("\x1b[A\r")
+
+        reading = driver.submit(read_start)
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: pytest.fail("unexpected launch")).show() == 0
+
+    rows = reading.result()
+    new = next(index for index, row in enumerate(rows) if "❯ + New session" in row)
+    assert rows[new + 1].strip() == "Continue on another account"
+
+
+def test_account_continuation_lists_all_sessions_newest_first_and_launches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    sessions = [store.create_session("river", "codex", "codex-a", tmp_path) for _ in range(6)]
+    store.pin_session(sessions[0].id, True)
+    for at, session in enumerate(sessions, 1):
+        [record] = store.sessions_folder().joinpath(session.id).rglob(f"{session.conversations[0].id}.json")
+        os.utime(record, (at * 1000, at * 1000))
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    account = {"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")}
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account]}), encoding="utf-8")
+    monkeypatch.setattr(limits, "limits", lambda *_args, **_kwargs: [])
+
+    def launch(session_id: str | None, selected: Agent | None) -> int:
+        assert session_id == sessions[0].id
+        assert selected is not None
+        assert selected.id == "claude-a"
+        return 7
+
+    with terminal(monkeypatch, None, columns=100, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def choose() -> str:
+            pipe.send_text("\x1b[B\r")
+            try:
+                eventually(lambda: "[Enter] Choose account" in screen.getvalue(), "session list")
+                return screen.getvalue().split("\x1b[?1049l")[-1]
+            finally:
+                pipe.send_text("\x1b[B" * 5 + "\r\r\x03")
+
+        choosing = driver.submit(choose)
+        assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 7
+
+    picker = choosing.result()
+    assert "Continue on another account ─" in picker
+    newest_first = [session.id for session in reversed(sessions)]
+    row_ids = [row.lstrip("❯ ").partition(" ")[0] for row in shown(picker, 100, 30)]
+    assert [session_id for session_id in row_ids if session_id in newest_first] == newest_first
+    assert "[Enter] Choose account" in picker
+    assert all(label not in picker for label in ("[R]", "[P]", "[X]"))
+    assert f"{sessions[0].id} / Continue on another account" in screen.getvalue()
+
+
+def test_account_continuation_esc_returns_through_single_session_list_to_menu_entry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    with terminal(monkeypatch, "\x1b[B\r\r\x1b\x1b", columns=80, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: pytest.fail("unexpected launch")).show()
+
+    _, picker, accounts, returned_picker, start, _ = screen.getvalue().split("\x1b[?1049l")
+    for page in (picker, returned_picker):
+        assert "Continue on another account ─" in page
+        assert f"❯ {session.id}" in page
+        assert "[Enter] Choose account" in page
+    assert f"{session.id} / Continue on another account" in accounts
+    assert "❯ Continue on another account" in start
+
+
+@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (80, True), (100, True)])
 def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, shows_earlier: bool) -> None:
     store = SessionStore(tmp_path)
     session = store.create_session("river", "codex", "codex-a", tmp_path)
@@ -338,13 +417,41 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
             try:
                 eventually(lambda: session.id in screen.getvalue(), "Start shows the session", timeout=5)
             finally:
-                pipe.send_text("\x1b[Ba\r")
+                pipe.send_text("\x1b[B\x1b[Ba\r")
 
         choosing = driver.submit(choose)
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
         choosing.result()
     assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
-    assert "Continue on another account" in screen.getvalue()
+    assert f"{session.id} / Continue on another account" in screen.getvalue()
+
+
+@pytest.mark.parametrize("columns", [50, 80, 120])
+@pytest.mark.parametrize(("sessions", "keys"), [(1, "\x1b[B" * 2), (6, "\x1b[B" * 7 + "\r")], ids=["start", "all"])
+def test_session_keys_say_that_it_can_continue_on_another_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, sessions: int, keys: str) -> None:
+    for _ in range(sessions):
+        SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+
+    with terminal(monkeypatch, keys, columns=columns, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
+
+    # The last page as it stood before the terminal left it, with the wrapped key line joined again.
+    text = " ".join(" ".join(shown(screen.getvalue().split("\x1b[?1049l")[-2], columns, 30)).split())
+    assert ("All sessions" in screen.getvalue()) == (sessions > 1)
+    assert "[A] Continue on another account" in text
+
+
+def test_account_page_says_how_to_add_an_account_when_there_is_no_other(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": "codex-a", "tool": "codex", "configDir": str(tmp_path / "codex")}]}), encoding="utf-8")
+
+    with terminal(monkeypatch, "\x1b[B\x1b[Ba", columns=80, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
+
+    assert "No other account is available." in screen.getvalue()
+    assert "Run legion account add to see the tools." in screen.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -385,7 +492,7 @@ def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_pa
         assert session_id == next_row.id
         return 0
 
-    with terminal(monkeypatch, "\x1b[B\x1b[Bxyes\r\r", rows=30):
+    with terminal(monkeypatch, "\x1b[B" * 3 + "xyes\r\r", rows=30):
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert list((SessionStore(tmp_path).sessions_folder() / deleted.id).iterdir()) == []
 
@@ -401,7 +508,7 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
         selected.append(session_id)
         return 0
 
-    with terminal(monkeypatch, "prx\x1b[B\x1b[B" + keys + "\r", rows=24, columns=100) as screen:
+    with terminal(monkeypatch, "prx" + "\x1b[B" * 3 + keys + "\r", rows=24, columns=100) as screen:
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=launch).show() == 0
     assert "[P] Unpin" in screen.getvalue()
     assert selected == [first.id]
@@ -412,7 +519,7 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
 def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, expected: str) -> None:
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="Old title"))
-    with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
+    with terminal(monkeypatch, "\x1b[B" * 2 + keys + "\x1b[A" * 3 + "\r", rows=24) as screen:
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")).show() == 0
     assert "Rename session" in screen.getvalue()
     assert "Old title" in screen.getvalue()
@@ -433,8 +540,8 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     environment = {LAUNCH_ID: launch_id}
     assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None
 
-    exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
-    with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
+    exits = "\x1b[A" * (1 if answer == "yes\r" else 3)
+    with terminal(monkeypatch, "\x1b[B" * 2 + "x" + answer + exits + "\r", columns=34, rows=30) as screen:
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")).show() == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
@@ -590,7 +697,7 @@ def test_report_error_leaves_the_page_once(monkeypatch: pytest.MonkeyPatch) -> N
     assert screen.getvalue().count("\x1b[?1049l") == 1
 
 
-@pytest.mark.parametrize(("steps", "report"), [(5, "Next: add your first account"), (6, "Nothing is running.")])
+@pytest.mark.parametrize(("steps", "report"), [(6, "Next: add your first account"), (7, "Nothing is running.")])
 def test_start_page_opens_the_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, steps: int, report: str) -> None:
     home = tmp_path / "home"
     SessionStore(home).create_session("river", "fixture", "sample", tmp_path)

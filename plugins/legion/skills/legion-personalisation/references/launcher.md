@@ -12,7 +12,7 @@ Use `legion guardian list` to see Guardian names, IDs, duties and latest session
 
 To change a Guardian, point the owner to **Guardians** on the `legion` start page. **+ New Guardian** creates one without starting a session. Select a Guardian and press Enter to change its name, character, notes or duties, or to see the fix for a damaged file. `R` renames it from the list. `X` asks for a typed `yes` to delete it.
 
-On Start and All sessions, the owner can select a session and press `R` to rename it, `P` to pin or unpin it, or `X` to ask before deleting it. Press `A` to continue on another account with the same session title and handoff.
+On Start and All sessions, the owner can select a session and press `R` to rename it, `P` to pin or unpin it, or `X` to ask before deleting it. Choose **Continue on another account** on Start to pick a session and an account, or press `A` on a session row to open the account picker directly. The session keeps its title and handoff.
 
 For a new session, Legion uses the sole eligible account after applying the requested tool. If several accounts fit, the account page starts on the most recently used eligible account for this Guardian in the folder. Use Up and Down to move and Enter to choose. Esc goes back, asking whether to leave on the first page. Ctrl+C cancels the launch. The launcher offers local accounts whose tool can start an overseer window. An explicit ineligible account or tool is refused with `Tool <tool> cannot oversee this repository. Choose an overseer account.`
 

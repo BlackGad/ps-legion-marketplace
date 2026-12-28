@@ -1024,10 +1024,8 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan_start = partial(_plan, tool, settings, request, session, layout, placement=destination)
-                plan = plan_start(caches={})
-                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
-                plan = plan_start(caches=caches) if any(caches.values()) else plan
+                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local")
+                plan = _plan(tool, settings, request, session, layout, placement=destination, caches=caches)
                 plan.require_local_version(tool, program)
                 if destination == "container":
                     _require_no_update(home)

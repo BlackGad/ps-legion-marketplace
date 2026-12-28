@@ -25,7 +25,7 @@ from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._inbox_page import InboxPage
 from legion.cli._options_page import OptionsPage
 from legion.cli._page_builders import start_page
-from legion.core import _plugin, _validate
+from legion.core import _member_mode, _plugin, _validate
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._validate import load_descriptors
@@ -221,6 +221,16 @@ def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tm
     for text in ("Overseer", "Member", "Letters", "Sample Studio", "No options"):
         assert text in output
     assert "❯ Access" in output
+
+
+@pytest.mark.usefixtures("quill")
+@pytest.mark.parametrize(("platform", "warning"), [("win32", "On Windows, Claude Code restricts file edits. Its shell commands keep full access."), ("darwin", "Limited has not been tried on macOS.")])
+def test_access_explains_platform_limits(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, warning: str) -> None:
+    monkeypatch.setattr(_member_mode, "sys", Mock(platform=platform))
+    choose_options(tmp_path, {})
+    press_after_a_change(monkeypatch, tmp_path, "\r" + UP, warning, lambda: None, "\r", "Counts from the next start.")
+    member = options(PostClient(Mock(), tmp_path)).groups()[0]
+    assert warning in member.actions[0].help
 
 
 @pytest.mark.usefixtures("quill")
