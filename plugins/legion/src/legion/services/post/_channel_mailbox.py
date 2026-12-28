@@ -122,22 +122,26 @@ class ChannelMailbox:
         return OutsideReceipt(status="dropped")
 
     def _inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Intake | OutsideReceipt:
-        with self.index.connection() as db:
+        connect = self.index.connection if message.edits is None else self.index.transaction
+        with connect() as db:
             config = self._checked(db, source, message.writer, message.place)
             if config is None:
                 return OutsideReceipt(status="dropped")
             prepared = PackManifest.prepare(manifest)
             content = fingerprint(message.model_dump_json(), prepared.digest)
             item = self.topics.topic(db, source.channel, message.topic)
+            prior = self.index.receipts.find(db, "channel", source.channel, message.id)
+            # An own program still sends the whole multipart body on a repeat.
+            if prior is not None and isinstance(source, SkillSource):
+                return self._repeat(prior, content)
+            if prior is None and message.edits is not None and item is not None:
+                self._end_earlier_orders(db, item, message.edits, message.id)
+                # Keep the withdrawal even if Post refuses the edit or its upload fails.
+                db.commit()
             choice = MenuChoice.read(config, message, manifest)
-            if prior := self.index.receipts.find(db, "channel", source.channel, message.id):
-                # A program still sends the whole multipart body.
-                if isinstance(source, SkillSource):
-                    return self._repeat(prior, content)
-            else:
+            if prior is None:
                 self._check_message(db, config, message, manifest, self.clock(), choice)
-                if message.edits is None:
-                    self._check_waiting(db, item, choice)
+                self._check_waiting(db, message, item, choice)
             return Intake(prepared, content, item, choice)
 
     def _repeat(self, prior: sqlite3.Row, content: str) -> OutsideReceipt:
@@ -191,17 +195,12 @@ class ChannelMailbox:
                 elif item is None:
                     receipt = _UNREAD
                 else:
-                    self._check_waiting(db, item, current)
+                    self._check_waiting(db, message, item, current)
                     missing = message.answers is not None and quoted is None
                     seen_right = starting.orders_id if starting is not None else None
                     receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
-                if message.edits is not None and receipt.status == "accepted":
-                    db.execute(
-                        """UPDATE letters SET authority = 'edited', order_right = NULL
-                           WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
-                             AND (message_id = ? OR reply_to = ?) AND state <> 'done' AND letter_id IS NOT ?""",
-                        [channel, message.topic, epoch, message.edits, message.edits, receipt.letter_id],
-                    )
+                if message.edits is not None and item is not None and receipt.status == "accepted":
+                    self._end_earlier_orders(db, item, message.edits, message.id)
             # A repeated menu choice returns its receipt without starting another answer.
             saved = receipt.model_dump_json(exclude={"action", "epoch"})
             self.index.receipts.save(db, "channel", channel, message.id, content, saved)
@@ -218,14 +217,23 @@ class ChannelMailbox:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt
 
+    @staticmethod
+    def _end_earlier_orders(db: sqlite3.Connection, item: SavedTopic, original: str, edit: str) -> None:
+        db.execute(
+            """UPDATE letters SET authority = 'edited', order_right = NULL
+               WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
+                 AND (message_id = ? OR reply_to = ?) AND state <> 'done' AND message_id <> ?""",
+            [item.channel.id, item.topic.id, item.epoch, original, original, edit],
+        )
+
     def _check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, choice: MenuChoice) -> None:
         if config.own_program and message.written_at > at + CLOCK_SECONDS:
             raise PostError("The message time or topic is invalid")
         if (
             not config.capabilities.incoming
-            or not carries(config.capabilities.incoming, manifest)
+            or not carries(config.capabilities.incoming, needs_text=bool(manifest.text), needs_files=bool(manifest.parts))
             # What goes on as a letter is checked like typed text.
-            or (choice.report is None and not choice.gone and not carries(config.capabilities.incoming, choice.manifest))
+            or (choice.report is None and not choice.gone and not carries(config.capabilities.incoming, needs_text=bool(choice.manifest.text), needs_files=bool(choice.manifest.parts)))
             or (config.mode == "simple" and message.topic is not None)
             or (message.menu is not None and not config.has_menu)
         ):
@@ -234,7 +242,9 @@ class ChannelMailbox:
         if recent >= self.messages_per_minute:
             raise PostError("Wait before sending more messages", code="rate")
 
-    def _check_waiting(self, db: sqlite3.Connection, item: SavedTopic | None, choice: MenuChoice) -> None:
+    def _check_waiting(self, db: sqlite3.Connection, message: OutsideMessage, item: SavedTopic | None, choice: MenuChoice) -> None:
+        if message.edits is not None:
+            return
         if item is not None and choice.report is None and item.active and (item.topic.purpose != "follow" or choice.item_message):
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",

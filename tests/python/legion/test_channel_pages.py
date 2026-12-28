@@ -215,6 +215,7 @@ def test_owner_connects_a_program_and_the_key_stays_on_that_page(
         connected = client.get("/channel", headers=program(keys[0])).status_code
         assert connected == 200
         screen.see("What is it for?")
+        screen.see("a Guardian answers and can start work")
         screen.press(ENTER)
         screen.see("Which Guardian?")
         screen.press(ENTER)
@@ -505,7 +506,10 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
     talk(tmp_path, channels, client)
 
     def switch(screen: Screen) -> None:
-        screen.step(_ORDERS + ENTER, "Type yes to allow orders")
+        screen.step(_ORDERS, "Deleting a Telegram message leaves its order in effect")
+        screen.see("edit it or switch Orders off")
+        screen.see("this computer that run as you can give orders in your name")
+        screen.step(ENTER, "Type yes to allow orders")
         screen.see("Allow orders?")
         screen.see("Fern / all messages")
         screen.see("any repository")

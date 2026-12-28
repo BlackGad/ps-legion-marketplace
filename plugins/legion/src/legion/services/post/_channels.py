@@ -1,10 +1,10 @@
 import re
 import sqlite3
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import uuid4
 
 from legion.services.post._channel_change import ChannelChange
-from legion.services.post._channel_save import ChannelSave
 from legion.services.post._channel_setup import ChannelSetup
 from legion.services.post._entries import Entries
 from legion.services.post._error import PostError
@@ -20,6 +20,13 @@ from legion.services.post._topic_data import (
 from legion.services.post._topics import Topics
 
 OTHER_ACCOUNT = "This belongs to another account. Connect a new channel for it."
+
+
+@dataclass(frozen=True)
+class ChannelSave:
+    id: str
+    previous: Binding | None = None
+    warning: str = ""
 
 
 def new_channel_id(db: sqlite3.Connection, name: str, kind: str) -> str:

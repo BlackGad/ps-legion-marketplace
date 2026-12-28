@@ -26,7 +26,7 @@ from legion.services.sessions._session import activity_text
 ARROWS = {"talk": "⇄  ", "follow": "→  ", "leave": "←  "}
 PURPOSES = {"talk": "Talk with a Guardian", "follow": "Follow the work", "leave": "Leave messages for a repository"}
 PURPOSE_HINTS = {
-    "talk": ("Talk with a Guardian", "You write, a Guardian answers"),
+    "talk": ("Talk with a Guardian", "You write, a Guardian answers and can start work"),
     "follow": ("Follow the work", "Guardians tell you what happens in a repository"),
     "leave": ("Leave messages", "You write, the letters wait for a repository"),
 }

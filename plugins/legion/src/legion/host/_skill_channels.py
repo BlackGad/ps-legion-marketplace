@@ -10,10 +10,10 @@ from pydantic import SecretStr
 
 from legion.host._channel_pipe import ChannelPipe
 from legion.host._menu_replies import MenuQuestion, MenuReplies
-from legion.host._option_edit import OptionEdit
 from legion.host._pairing import Pairing
 from legion.host._skill_runner import MenuAnswer, SkillRunner
 from legion.host._post_metadata import read_post_data
+from legion.host._program_data import OptionEdit
 from legion.services.installation._skill_environment import SkillEnvironment
 from legion.services.post.channels import (
     CLEANUP_WARNING,

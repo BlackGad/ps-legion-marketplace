@@ -160,17 +160,38 @@ def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, c
         assert orders.level(receipt.letter_id) == ("order" if text == "Do not merge" else "information")
 
 
-def test_an_unchanged_edit_does_not_need_room_in_the_inbox(post: PostServices, clock: Clock) -> None:
+@pytest.mark.parametrize(("text", "status"), [("Merge it", "dropped"), ("Do not merge", "accepted")])
+def test_an_edit_ends_an_order_even_when_the_inbox_is_full(post: PostServices, clock: Clock, text: str, status: str) -> None:
     orders = Orders(post, clock)
     post.channel.waiting_per_topic = 1
     orders.allow()
     original = orders.message()
     letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+    with pytest.raises(PostError, match="Wait for existing messages"):
+        orders.write()
 
-    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Merge it"))
+    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text=text))
 
-    assert receipt.status == "dropped"
-    assert orders.level(letter) == "order"
+    assert receipt.status == status
+    assert not orders.allowed(letter)
+
+
+def test_an_edit_ends_an_order_even_when_the_minute_limit_refuses_it(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.messages_per_minute = 1
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    with pytest.raises(PostError, match="Wait before sending more messages") as refused:
+        orders.write("Do not merge", edits=original.id)
+
+    assert refused.value.code == "rate"
+    assert not orders.allowed(letter)
 
 
 def test_a_topic_of_one_repository_covers_only_that_one(post: PostServices, clock: Clock, tmp_path: Path) -> None:
