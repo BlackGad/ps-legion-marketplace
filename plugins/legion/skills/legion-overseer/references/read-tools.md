@@ -83,7 +83,7 @@ A write stopped partway, or its commit failed. Keep the call you sent: its words
 - **A commit is listed:** the write is done. Check its files, run `legion repair` in the main checkout and stop. Do not repeat the call.
 - **No commit is listed:**
   1. Read `git -C .legion/state status --untracked-files=all -- .` and the differences. Save edits that are not from this call outside `.legion/state`, undo them there and put them back after the retry.
-  2. Ask `git -C .legion/state ls-tree -r --name-only HEAD -- <listed files>` which listed files the last commit has. Move every other listed file that exists, a new file of this call, outside `.legion/state` and remove folders this leaves empty. Keep these copies until the retry is checked.
+  2. Ask `git -C .legion/state ls-tree -r --name-only HEAD -- <listed files>` which listed files the last commit has. Move every other listed file that exists, a new file of this call, outside `.legion/state` and remove folders this leaves empty. Keep these copies until the retry is checked. For long lists, run each Git command in small batches and collect all `ls-tree` results before you move files.
   3. Restore the listed files in the index with `git -C .legion/state reset HEAD -- <listed files>`, then in the folder with `git -C .legion/state checkout HEAD -- <files ls-tree printed>` when it printed any.
   4. Run `legion repair`, read again and repeat the call with the same words.
 
