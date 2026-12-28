@@ -3160,7 +3160,8 @@ def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: L
     for name in ("plugin.json", "tools.json", "post-format.txt"):
         shutil.copyfile(plugin / name, resources / name)
     descriptor = resources / "skills/legion-codex/tool.json"
-    good = descriptor.read_bytes()
+    healthy = lifecycle.home / "healthy"
+    shutil.copytree(environment, healthy, symlinks=True)
     descriptor.write_text("{broken", encoding="utf-8")
     words = [str(python), "-I", "-B", "-m", "legion.cli", "--home", str(lifecycle.home), "status", "--json"]
 
@@ -3171,7 +3172,8 @@ def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: L
 
     def replenish(state_file: Path, operands: list[str]) -> None:
         fake_install(state_file, operands)
-        descriptor.write_bytes(good)
+        shutil.rmtree(environment, ignore_errors=True)
+        shutil.copytree(healthy, environment, symlinks=True)
 
     monkeypatch.setattr(fake_uv, "install", replenish)
     assert QUESTION in lifecycle.install().output
