@@ -229,7 +229,7 @@ def _restore(saved: Path, path: Path) -> None:
 def command_works(launcher: Path, flags: int) -> bool:
     try:
         return (
-            subprocess.run([str(launcher), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=15).returncode == 0
+            subprocess.run([str(launcher), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=60).returncode == 0
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
