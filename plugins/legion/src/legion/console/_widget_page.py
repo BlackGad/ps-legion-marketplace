@@ -294,6 +294,9 @@ class WidgetPage:
             label, badge = renderer.screen_cell(entry.label), renderer.screen_cell(entry.badge)
             pointer = self.focus == "list" and entry.id == chosen and not self.opened
             prefix = Text().append(_style.POINTER, _style.POINTER_ROLE) if pointer else Text("  ")
+            badge_room = badge.cell_len + 1 if badge.plain else 0
+            if entry.compact_label is not None and prefix.cell_len + label.cell_len + badge_room > width - 1:
+                label = renderer.screen_cell(entry.compact_label)
             picked = entry.id == self.entry
             if picked:
                 label.stylize("hint")

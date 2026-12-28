@@ -41,9 +41,10 @@ from legion.console._action_group import ActionGroup
 from legion.console._box_grid import BoxGrid
 from legion.console._page import Page as ConsolePage
 from legion.console._widget_book import WidgetBook
-from legion.core._home import dispatch_journal, repository_notes_path
+from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core import _place
 from legion.core._run import RunResult
+from legion.host._dashboard_door import DashboardDoor
 from legion.host._post_refusal import PostRefusalError
 from legion.host._health import Health
 from legion.host._service_folder import ServiceFolder
@@ -60,6 +61,7 @@ from legion.services.post.letters import (
     PostError,
 )
 from legion.services.sessions._reads import Reads
+from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -106,9 +108,31 @@ def project(data: Dashboard, name: str) -> DashboardProject:
 
 
 def drawn(source: DashboardReport, width: int = 104) -> str:
+    return drawn_view(source.view(source.read()), width)
+
+
+def drawn_view(view: View, width: int = 104) -> str:
     output = StringIO()
-    Renderer(width=width, color=True).write(source.view(source.read()), output, screen=True)
+    Renderer(width=width, color=True).write(view, output, screen=True)
     return re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())
+
+
+def browser_read(place: DashboardHome, project_id: str | None = None) -> dict:
+    with ThreadPoolExecutor() as worker:
+        response = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker).render(project_id)
+    assert response.status_code == 200
+    return json.loads(bytes(response.body))
+
+
+def goal_panel(place: DashboardHome, shop: Path) -> View:
+    book = DashboardPage(report(place), color=True).read(repo_key(shop))
+    for piece in book.view(f"project:{repo_key(shop)}").pieces:
+        if isinstance(piece, BoxGrid):
+            for column in piece.columns:
+                for box in column:
+                    if box.title.text == "Goal" and box.detail:
+                        return box.detail
+    raise AssertionError("Goal panel missing")
 
 
 def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,7 +305,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\r")
                 see("┃ Goal")
                 see("card details.")
-                assert any("┃      their card details." in line for line in current())
+                assert any("┃ │" in line and "card details." in line for line in current())
                 pipe.send_text("\x1b")
                 see("❯ Goal")
                 pipe.send_text("\x1b[C")
@@ -381,6 +405,81 @@ def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str
     assert ambiguous is not None
     assert ambiguous.done_milestones == []
     assert "not known" in ambiguous.history_problems[0]
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardHome, damaged: bool, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    state = shop / ".legion/state"
+    archived, empty = "20260501-110000-a001", "20260501-120000-a002"
+    write_json(state / f"goals/{archived}/goal.json", item(archived, "Simplify the shop", "paused"))
+    write_json(state / f"goals/{empty}/goal.json", item(empty, "Open another shop", "planned"))
+    history = state / "history/goals-2026.md"
+    history.parent.mkdir()
+    history.write_text(
+        "| a | milestone | Simplify checkout | Simplify the shop | 2026-01-01 | done | shipped | - |\n"
+        "| b | milestone | One order form | Simplify the shop | 2026-01-02 | done | shipped | - |\n" + ("| damaged |\n" if damaged else ""),
+        encoding="utf-8",
+    )
+    notice = "Earlier milestones · Not known" if damaged else "No milestones yet"
+    reads = []
+    read_text = Path.read_text
+
+    def watch_read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if path == history:
+            reads.append(path)
+        return read_text(path, encoding, errors)
+
+    monkeypatch.setattr(Path, "read_text", watch_read)
+    panel = drawn_view(goal_panel(place, shop), 70)
+    assert reads == [history]
+    assert re.search(r"Simplify the shop +paused\n(?:.*Not known\n)?  Simplify checkout +done\n  One order form +done", panel)
+    assert re.search(rf"Open another shop +planned\n  {re.escape(notice)}", panel)
+    browser = browser_read(place, repo_key(shop))
+    archived_view, empty_view = browser["display"]["project"]["others"]
+    assert archived_view["goal"]["id"] == archived
+    assert archived_view["done"] == ["Simplify checkout", "One order form"]
+    assert bool(archived_view["notice"]) is damaged
+    assert empty_view["goal"]["id"] == empty
+    assert (empty_view["done"], empty_view["notice"]) == ([], notice)
+    cli = ["--home", str(place.home), "dashboard", "--json", "--project", str(shop)]
+    assert run(cli) == 0
+    found = answer(capsys.readouterr().out)["project"]["milestone_history"]
+    assert found == browser["data"]["project"]["milestone_history"]
+    assert found[archived]["done"] == ["Simplify checkout", "One order form"]
+    assert found[empty]["done"] == []
+    assert bool(found[empty]["problems"]) is damaged
+
+
+@pytest.mark.parametrize("width", [32, 66])
+@pytest.mark.parametrize("last_is_current", [False, True])
+def test_goal_panel_timeline_connects_wrapped_rows(place: DashboardHome, width: int, last_is_current: bool) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones"
+    description = "Customers can pay by card and receive their receipt right away."
+    write_json(folder / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "done" if last_is_current else "active", goalId=GOAL, description=description))
+    write_json(
+        folder / MILESTONE / "tasks/1.json",
+        item("1", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description="Enter the card details and confirm the order before leaving the page."),
+    )
+    later = "20260501-110100-b002"
+    shipping = "Show the delivery options and let the customer choose a time."
+    write_json(folder / later / "milestone.json", item(later, "Shipping", "active" if last_is_current else "planned", goalId=GOAL, description=shipping))
+    write_tasks(folder / later, GOAL, later, [("1", "Delivery time", "active", None)])
+    lines = Renderer(width=width, color=True).screen_lines(goal_panel(place, shop))
+    start = next(i for i, line in enumerate(lines) if "Payment" in line.plain)
+    end = next(i for i, line in enumerate(lines) if "Shipping" in line.plain)
+    between = lines[start + 1 : end]
+    assert " ".join(line.plain[1:].strip() for line in between).startswith(description)
+    assert between[0].plain.startswith("│  Customers")
+    assert any(line.plain == "│" for line in between)
+    assert all(line.plain.startswith("│") and any(span.start == 0 and span.style == "line" for span in line.spans) for line in between)
+    assert any(re.search(r"^│ +1 Card form +active$", line.plain) for line in between) is not last_is_current
+    after = lines[end + 1 :]
+    assert " ".join(line.plain.strip() for line in after).startswith(shipping)
+    assert any(re.search(r"^ +1 Delivery time +active$", line.plain) for line in after) is last_is_current
+    assert all(line.plain.strip() and not line.plain.startswith("│") for line in after)
+    assert max(line.cell_len for line in lines) <= width
 
 
 def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -849,6 +948,57 @@ def test_the_first_active_goal_and_milestone_count_before_a_waiting_one(place: D
     assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("First", None)
 
 
+@pytest.mark.parametrize("newest", [None, "planned", "done", "missing", "missing task"])
+def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest: str | None, capsys: pytest.CaptureFixture[str]) -> None:
+    shop = place.project("shop", "Unstaffed goal")
+    place.guardian("River")
+    fallback_goal, fallback_milestone = "20260501-110000-a001", "20260501-110100-b001"
+    run_goal, run_milestone = "20260501-120000-a001", "20260501-120100-b001"
+    goals = shop / ".legion/state/goals"
+    write_json(goals / fallback_goal / "goal.json", item(fallback_goal, "Shop goal", "active"))
+    fallback = goals / fallback_goal / "milestones" / fallback_milestone
+    write_json(fallback / "milestone.json", item(fallback_milestone, "Payment", "active", goalId=fallback_goal))
+    write_tasks(fallback, fallback_goal, fallback_milestone, [("1", "Old task", "active", None)])
+    write_json(goals / run_goal / "goal.json", item(run_goal, "Repair goal", "active"))
+    target = goals / run_goal / "milestones" / run_milestone
+    if newest is not None:
+        place.run("old", "river", shop, "Old task", minutes=5, task_key=f"{fallback_milestone}/1")
+        place.run("new", "river", shop, "New task", minutes=1, task_key=f"{run_milestone}/1")
+    if newest not in (None, "missing"):
+        write_json(target / "milestone.json", item(run_milestone, "Self repair", "done" if newest == "done" else "planned", goalId=run_goal))
+        if newest != "missing task":
+            write_tasks(target, run_goal, run_milestone, [("1", "New task", "active", None)])
+    expected = ("Repair goal", "Self repair") if newest == "planned" else ("Shop goal", "Payment")
+    if newest == "planned":
+        (shop / ".legion/state/history").mkdir()
+        (shop / ".legion/state/history/goals-2026.md").write_text("| a | milestone | Earlier repair | Repair goal | 2026-01-01 | done | shipped | - |\n", encoding="utf-8")
+
+    overview = project(read(place), "shop")
+    assert (overview.goal, overview.milestone) == expected
+    book = DashboardPage(report(place), color=False).read(repo_key(shop))
+    terminal_view = drawn_view(book.view(f"project:{repo_key(shop)}"))
+    assert all(word in terminal_view for word in expected)
+    browser = browser_read(place, repo_key(shop))
+    card = browser["data"]["projects"][0]
+    shown = browser["display"]["project"]
+    assert (card["goal"], card["milestone"]) == expected
+    assert (shown["goal"]["intro"][0]["text"], shown["milestone"]["intro"][0]["text"]) == expected
+    if newest == "planned":
+        assert shown["steps"][0]["label"]["text"] == "Earlier repair"
+        assert shown["steps"][shown["current_index"]]["value"]["text"].startswith("now")
+
+    command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
+    assert run([*command, "--text"]) == 0
+    output = capsys.readouterr().out
+    assert all(word in output for word in expected)
+    assert run([*command, "--json"]) == 0
+    card = answer(capsys.readouterr().out)["projects"][0]
+    assert (card["goal"], card["milestone"]) == expected
+
+    brief = takeover_brief(shop, place.stores.sessions, place.launch("river", "Take over", shop))
+    assert (brief.strategy.goal, brief.strategy.milestone, brief.strategy.tasks) == ("Shop goal", "Payment", ["1"])
+
+
 def test_nothing_runs_and_no_projects(place: DashboardHome) -> None:
     assert "Nothing is running." in drawn(report(place))
     place.guardian("River")
@@ -950,6 +1100,18 @@ def test_a_damaged_run_of_another_project_does_not_reach_the_takeover_brief(plac
     assert warnings == []
     assert dispatch_status(shop, place.home, warnings) == []
     assert "is not a readable journal" in warnings[0]
+
+
+def test_browser_keeps_run_damage_above_the_work(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("broken", "river", shop, "Lost work")
+    place.change("UPDATE dispatches SET request = '{}' WHERE id = 'broken'")
+
+    page = browser_read(place)
+    assert page["data"]["projects"][0]["under_work"] is None
+    assert page["data"]["problems"][0]["message"] == "The record of run broken is damaged"
+    assert page["display"]["known"] is False
 
 
 def test_a_start_that_waits_ranks_by_the_time_it_was_asked_for(place: DashboardHome) -> None:
@@ -1055,15 +1217,82 @@ def test_a_damaged_read_makes_no_project_quiet(place: DashboardHome, damage: str
     assert "Repair the session reads file" in problem.message
 
 
-def test_a_damaged_guardian_record_leaves_the_work_known(place: DashboardHome) -> None:
+@pytest.mark.parametrize("missing", [True, False])
+def test_guardian_repair_is_local_to_its_entry(place: DashboardHome, missing: bool, capsys: pytest.CaptureFixture[str]) -> None:
     place.guardian("River")
     place.guardian("Stone")
     place.project("shop")
-    next(place.home.glob(".legion/guardians/stone/*.json")).write_text("{", encoding="utf-8")
+    record = place.home / ".legion/guardians/stone/guardian.json"
+    if missing:
+        record.unlink()
+    else:
+        record.write_text("{", encoding="utf-8")
     text = drawn(report(place), 200)
     assert "Nothing is running." in text
-    assert "Quiet  shop · River" in text
+    assert "Quiet  shop · River · stone (needs repair)" in text
+    assert "guardian.json" not in text
     assert project(read(place), "shop").under_work is False
+    book = DashboardPage(report(place), color=False).read()
+    details = drawn_view(book.view("guardian:stone"))
+    assert "Finish the repair under Status in Legion." in details
+    assert "guardian.json" not in details
+
+    command = ["--home", str(place.home), "dashboard"]
+    for form in ("--text", "--html"):
+        assert run([*command, form]) == 0
+        output = capsys.readouterr().out
+        assert "stone (needs repair)" in output
+        assert "guardian.json" not in output
+    assert run([*command, "--json"]) == 0
+    repairs = [problem for problem in answer(capsys.readouterr().out)["problems"] if problem["about"] == "guardian"]
+    (repair,) = repairs
+    assert repair["id"] == "stone"
+    assert "guardian.json" in repair["message"]
+    assert repair["fix"]
+
+    browser = browser_read(place)
+    assert browser["display"]["known"]
+    assert browser["display"]["guardian_repairs"] == {
+        "ids": ["stone"],
+        "mark": "needs repair",
+        "detail": "Finish the repair under Status in Legion.",
+    }
+    assert not any(problem["about"] == "guardian" for problem in browser["data"]["problems"])
+
+
+@pytest.mark.parametrize(("width", "label"), [(70, "stone needs repair"), (104, "! stone")])
+def test_live_guardian_repair_mark_fits_the_list(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, width: int, label: str) -> None:
+    place.guardian("Stone")
+    (place.home / ".legion/guardians/stone/guardian.json").unlink()
+    with terminal(monkeypatch, None, columns=width, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def visit() -> None:
+            try:
+                eventually(lambda: any(line.strip().startswith(label) for line in shown(screen.getvalue(), width, 24)), label, timeout=5)
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            DashboardPage(report(place), color=False).show()
+        visiting.result()
+
+
+def test_unreadable_guardian_list_leaves_work_visible(place: DashboardHome) -> None:
+    place.project("shop")
+    roster = place.home / ".legion/guardians"
+    roster.parent.mkdir(parents=True, exist_ok=True)
+    roster.touch()
+    data = read(place)
+    (problem,) = data.problems
+    assert problem.about == "guardians"
+    text = drawn(report(place), 200)
+    assert "Quiet  shop" in text
+    assert problem.message.split(": ", 1)[0] in text
+    page = browser_read(place)
+    assert page["display"]["known"]
+    assert page["data"]["problems"] == [problem.model_dump()]
 
 
 @pytest.mark.parametrize(
