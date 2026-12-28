@@ -469,6 +469,7 @@ def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, monkeypat
             result = closed.result(timeout=30)
             assert result.exit_code == 0, result.output
             assert json.loads(result.stdout)["data"].startswith("closed: dispatch run-1")
+            assert result.stderr.splitlines().count("Waiting for the repository...") == 1
     else:
         with _guard.guard(dispatch.repo):
             started = monotonic()
@@ -481,7 +482,7 @@ def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, monkeypat
 def test_close_reports_repository_guard_io_failure(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     finish_for_resume(dispatch, cleanup=False)
 
-    def denied(lock: FileLock) -> None:
+    def denied(lock: FileLock, **_kwargs: Any) -> None:
         raise PermissionError(errno.EACCES, "fixture cannot open the repository guard", lock.lock_file)
 
     monkeypatch.setattr(FileLock, "acquire", denied)

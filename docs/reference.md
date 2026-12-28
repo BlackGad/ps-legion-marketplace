@@ -451,9 +451,9 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. A Guardian session with current base context and, for a named project, current repository context can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
 3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing preserves the journal and evidence and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
-Close waits up to 15 seconds for the repository guard. Closing tries to remove the private attachment snapshot. If cleanup fails, Legion closes the dispatch and says it will retry on the next collection or new dispatch.
+Close reports when it waits for the repository guard and waits up to 15 seconds. Closing tries to remove the private attachment snapshot. If cleanup fails, Legion closes the dispatch and says it will retry on the next collection or new dispatch.
 
-If a leftover local run folder has no open dispatch or signs of work to recover, Legion moves it to `<home>/.legion/backup/` under a timestamped name and continues the new dispatch.
+When you dispatch from the same checkout again, Legion moves a settled and closed local run's leftover folder, including a kept checkout, to `<home>/.legion/backup/` under a timestamped name. The start receipt gives the backup path. Legion can also move a folder with no journal row or recovery marker protecting it. An abandoned local run protects its folder until cleanup is confirmed. Abandoned worker and container runs leave local folder admission to the local journal and recovery markers.
 
 #### Account limits
 

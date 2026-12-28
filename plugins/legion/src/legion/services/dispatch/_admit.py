@@ -522,7 +522,7 @@ def matches_launch_account(launch: Mapping[str, object], worker: ResolvedWorker,
 
 def _receipt_warning(launch: Mapping[str, object], worktree: str) -> str | None:
     folder = f"Legion build folder: {worktree}" if "generated" in launch else None
-    return "\n".join(part for part in (folder, launch.get("attachment_warning")) if isinstance(part, str)) or None
+    return "\n".join(part for part in (folder, launch.get("attachment_warning"), launch.get("backup_warning")) if isinstance(part, str)) or None
 
 
 def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
@@ -660,12 +660,12 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
     return fields
 
 
-def _prepare_run_folder(home: Path, directory: Path) -> None:
+def _prepare_run_folder(home: Path, directory: Path) -> str | None:
     if not _home.owner_path_safe(directory, home):
         raise _RefusalError(_home.link_refusal(directory))
     if not directory.exists():
-        return
-    refusal = f"{directory} is left from an earlier run; remove it before dispatching again"
+        return None
+    refusal = f"Cannot reuse {directory}. The folder may hold work or be open in a program."
     try:
         recovery = {KEEP_CHECKOUT, RESULT, STARTED, SUPERVISOR}
         marked = any(os.path.normcase(entry.name) in recovery for entry in directory.iterdir())
@@ -674,7 +674,9 @@ def _prepare_run_folder(home: Path, directory: Path) -> None:
         backup = move_to_backup(home, directory)
     except OSError:
         raise _RefusalError(refusal) from None
-    print(f"Moved an earlier run folder to {backup}.", file=sys.stderr, flush=True)
+    warning = f"Moved the earlier run folder {directory} to {backup}."
+    print(warning, file=sys.stderr, flush=True)
+    return warning
 
 
 def _reserve_and_spawn(
@@ -701,8 +703,6 @@ def _reserve_and_spawn(
     key = os.path.normcase(str(worktree))
     commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit, generated=generated)
     destination = worker.kind
-    if destination == "local":
-        _prepare_run_folder(home, Path(layout.directory))
     report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root, generated)
     if generated is not None and not _home.owner_path_safe(generated / ".git", root or Path(generated.anchor)):
         raise _RefusalError(_home.link_refusal(generated / ".git"))
@@ -757,6 +757,8 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, placement_repo, worktree), folder)):
             raise _RefusalError("the account folder changed during admission; dispatch again")
+        if destination == "local" and (backup_warning := _prepare_run_folder(home, Path(layout.directory))):
+            launch["backup_warning"] = backup_warning
         _journal.reserve(
             home,
             request.id,
@@ -837,7 +839,9 @@ def close_dispatch(
     request = json.loads(row["request"])
     launch = json.loads(row["launch"])
     repo = _journal.project(row)
-    with _guard.guard(repo, timeout=15) if repo is not None else nullcontext() as guard:
+    report_progress = progress or partial(print, file=sys.stderr, flush=True)
+    waiting = partial(report_progress, "Waiting for the repository...")
+    with _guard.guard(repo, timeout=15, on_wait=waiting) if repo is not None else nullcontext() as guard:
         guardian = _repository.require_guardian(repo, stores, caller)
         result = _journal.close_dispatch(home, id)
         if result.startswith("closed:") and repo is not None and guard is not None:
@@ -860,7 +864,8 @@ def close_dispatch(
             worker = resolve_worker(settings, agent.worker)
             if "fingerprint" not in launch or matches_launch_account(launch, worker, fingerprint(home, agent, worker)):
                 probe = partial(probe_worker_account, worker, agent) if worker.kind == "ssh" else None
-                return f"{result}\n{limit_summary(home, agent, worker, guest_probe=probe, progress=progress)}"
+                limit_progress: Callable[[str], None] | None = (lambda account: report_progress(f"Checking limits for {account}...")) if progress is not None else None
+                return f"{result}\n{limit_summary(home, agent, worker, guest_probe=probe, progress=limit_progress)}"
     return f"{result}\n{account}: unknown (account unavailable)"
 
 

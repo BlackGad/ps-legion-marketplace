@@ -306,11 +306,12 @@ def run_folder_protected(home: Path, token: str, *, marked: bool) -> bool:
         rows = connection.execute(
             """SELECT json_extract(launch, '$.run_token') AS run_token,
                       json_extract(launch, '$.worker') AS worker,
-                      CASE WHEN closed_at IS NULL OR state IN ('starting', 'running')
-                             OR json_extract(launch, '$.remote') IS NOT NULL
-                             OR json_extract(launch, '$.remote_outcome') = 'abandoned'
-                           THEN 1 ELSE 0 END AS protected
-               FROM dispatches WHERE protected OR (worker = 'local' AND run_token = ?)""",
+                      CASE WHEN state IN ('starting', 'running') OR json_extract(launch, '$.remote') IS NOT NULL THEN 1
+                           WHEN json_extract(launch, '$.remote_outcome') = 'abandoned'
+                             THEN COALESCE(json_extract(launch, '$.worker'), 'local') = 'local'
+                                  AND json_extract(launch, '$.abandon_cleanup_confirmed') IS NOT 1
+                           ELSE closed_at IS NULL END AS protected
+               FROM dispatches WHERE protected OR (worker = 'local' AND run_token = ? AND closed_at IS NOT NULL)""",
             (token,),
         )
         for value, worker, protected in rows:
@@ -550,7 +551,11 @@ def confirm_abandon_cleanup(home: Path, id: str, reason: str) -> bool:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return False
-        confirmed = connection.execute("UPDATE dispatches SET reason = ? WHERE id = ? AND json_extract(launch, '$.remote_outcome') = 'abandoned'", (reason, id))
+        confirmed = connection.execute(
+            """UPDATE dispatches SET reason = ?, launch = json_set(launch, '$.abandon_cleanup_confirmed', json('true'))
+               WHERE id = ? AND json_extract(launch, '$.remote_outcome') = 'abandoned'""",
+            (reason, id),
+        )
     return confirmed.rowcount == 1
 
 
