@@ -4,7 +4,8 @@ from functools import cached_property
 from pathlib import Path
 from typing import Optional
 
-from legion.core._home import resolve_directory
+from legion.core._home import resolve_directory, same_path
+from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult, run_command
 from legion.core import _service_contract
 from legion.services.installation._handover import ServiceRegistration
@@ -25,6 +26,12 @@ if (
     or find_spec("uvicorn") is None
 ):
     raise SystemExit({NO_HOST})
+"""
+DESCRIPTOR_PROBE = """\
+from sys import argv
+from legion.core._validate import load_descriptors
+
+raise SystemExit(not set(argv[1:]).issubset(tool.id for tool in load_descriptors()))
 """
 
 
@@ -66,6 +73,19 @@ class InstalledHost:
         ):
             return result.exit_code
         return NO_HOST if self._host_absent() else None
+
+    def descriptors_damaged(self) -> bool:
+        try:
+            python = self.python
+        except (OSError, CommandTimeoutError):
+            return False
+        environment = python.parent.parent
+        if same_path(resolve_directory(Path(sys.prefix)), resolve_directory(environment)):
+            return False
+        if not python.is_file():
+            return environment.exists()
+        result = self._run([str(python), "-I", "-B", "-c", DESCRIPTOR_PROBE, *packaged_skills()])
+        return result is None or result.exit_code != 0
 
     def change_existing(self, verb: str) -> bool:
         try:

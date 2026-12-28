@@ -9,8 +9,10 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
+import venv
 import zipfile
 from collections.abc import (
     Callable,
@@ -3035,6 +3037,7 @@ def test_install_removes_only_unknown_settings(lifecycle: Lifecycle, name: str, 
     lifecycle.settings.write_bytes(original)
     result = lifecycle.install()
     assert f"Remove {label}" in result.output
+    assert "Local member access is Full access by default" in result.output
     assert "fixture-private-value" not in result.output
     if name != label:
         assert name not in result.output
@@ -3042,6 +3045,117 @@ def test_install_removes_only_unknown_settings(lifecycle: Lifecycle, name: str, 
     assert read_json(lifecycle.settings) == settings
     [damaged] = (lifecycle.home / ".legion/backup").glob("*-personalisation.json")
     assert damaged.read_bytes() == original
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_restores_deleted_settings_and_account_add_keeps_the_copy(lifecycle: Lifecycle) -> None:
+    for tool in ("codex", "claude", "copilot"):
+        lifecycle.enable(tool)
+        lifecycle.add(tool)
+    previous = lifecycle.settings.read_bytes()
+    copy = lifecycle.home / ".legion/backup/personalisation.last-good.json"
+    lifecycle.settings.unlink()
+    preview = lifecycle.install(answer="n\n")
+    assert "3 accounts: codex1, claude1, copilot1" in preview.output
+    assert not lifecycle.settings.exists()
+    lifecycle.install()
+    assert lifecycle.settings.read_bytes() == previous == copy.read_bytes()
+
+    lifecycle.settings.unlink()
+    lifecycle.invoke("account", "add", "codex", "codex-new", "--source", str(lifecycle.source), "--yes")
+    assert [account["id"] for account in read_json(lifecycle.settings)["agents"]] == ["codex-new"]
+    assert copy.read_bytes() == previous
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_removes_unknown_settings_without_losing_an_unknown_worker(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("codex")
+    lifecycle.add("codex")
+    copy = lifecycle.home / ".legion/backup/personalisation.last-good.json"
+    previous = copy.read_bytes()
+    settings = read_json(lifecycle.settings)
+    account = settings["agents"][0]
+    account.pop("configDir")
+    account["worker"] = "ssh:missing"
+    lifecycle.settings.write_text(json.dumps(settings | {"memberMode": "Limited"}), encoding="utf-8")
+    result = lifecycle.install()
+    assert "Remove memberMode and keep the rest of the settings" in result.output
+    assert read_json(lifecycle.settings) == settings
+    assert copy.read_bytes() == previous
+    report = lifecycle.invoke("status", "--json")
+    assert "uses an unknown worker" in report.output
+    assert "Your settings are damaged" not in report.output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("prefix", [_uv_tool._handover.FAILURE_PREFIX, _uv_tool._handover.REMOVAL_FAILURE_PREFIX])
+def test_completed_install_clears_the_old_failure(lifecycle: Lifecycle, prefix: str) -> None:
+    lifecycle.install()
+    log = lifecycle.home / _uv_tool.HANDOVER_LOG
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(f"{prefix} fixture failed\n", encoding="utf-8")
+    lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run")
+    assert prefix in log.read_text(encoding="utf-8")
+    lifecycle.install()
+    assert all(not issue["code"].startswith("version.") for issue in json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"])
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.install()
+    tools = lifecycle.home / "uv tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    environment = tools / "legion"
+    venv.EnvBuilder().create(environment)
+    python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    site = Path(sysconfig.get_path("purelib", vars={"base": str(environment)}))
+    (site / "dependencies.pth").write_text(f"{sysconfig.get_path('purelib')}\n", encoding="utf-8")
+    plugin = REPO / "plugins/legion"
+    package = site / "legion"
+    shutil.copytree(plugin / "src/legion", package, ignore=shutil.ignore_patterns("__pycache__"))
+    resources = package / "_plugin_data"
+    shutil.copytree(plugin / "skills", resources / "skills")
+    for name in ("plugin.json", "tools.json", "post-format.txt"):
+        shutil.copyfile(plugin / name, resources / name)
+    descriptor = resources / "skills/legion-codex/tool.json"
+    good = descriptor.read_bytes()
+    descriptor.write_text("{broken", encoding="utf-8")
+    words = [str(python), "-I", "-B", "-m", "legion.cli", "--home", str(lifecycle.home), "status", "--json"]
+
+    broken = subprocess.run(words, capture_output=True, text=True, check=False, timeout=30)
+    assert broken.returncode == 0, broken.stderr
+    assert "descriptors.invalid" in broken.stdout
+    fake_install = fake_uv.install
+
+    def replenish(state_file: Path, operands: list[str]) -> None:
+        fake_install(state_file, operands)
+        descriptor.write_bytes(good)
+
+    monkeypatch.setattr(fake_uv, "install", replenish)
+    assert QUESTION in lifecycle.install().output
+    repaired = subprocess.run(words, capture_output=True, text=True, check=False, timeout=30)
+    assert repaired.returncode == 0, repaired.stderr
+    assert "descriptors.invalid" not in repaired.stdout
+    assert "Nothing to do." in lifecycle.install().output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_healthy_linked_knowledge_hub_needs_no_repair(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    lifecycle.invoke("install", "--source", str(lifecycle.source), "--knowledge", "--yes")
+    hub = lifecycle.home / ".legion/knowledge"
+    target = hub.rename(lifecycle.home / "other-disk")
+    make_link(hub, target)
+    before = (target / "wikis.json").read_bytes()
+    assert "knowledge.unavailable" not in lifecycle.invoke("status", "--json").output
+    assert "Nothing to do." in lifecycle.install().output
+    assert (target / "wikis.json").read_bytes() == before
+
+    (target / "wikis.json").write_bytes(b"{broken")
+    assert "Legion cannot safely repair the knowledge hub" in lifecycle.invoke("status", "--json").output
+    assert "Legion cannot safely prepare the knowledge hub." in lifecycle.install(code=1).output
+    assert (target / "wikis.json").read_bytes() == b"{broken"
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3171,6 +3285,7 @@ def test_repair_defaults_offer_member_access(lifecycle: Lifecycle, monkeypatch: 
         tty = SimpleNamespace(isatty=lambda: True)
         monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
     result = lifecycle.install(answer="y\nLimited\n")
+    assert "Local member access is Full access by default" in result.output
     if interactive:
         assert "Access for local members" in result.output
         assert read_json(lifecycle.settings)["member_mode"] == "Limited"

@@ -24,23 +24,29 @@ NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-t
 def add_home_steps(changes: Plan, home: Path, *, yes: bool, repair: _settings_io.SettingsRepair | None) -> None:
     file = settings_path(home)
     if repair:
+        settings = repair.settings
         if repair.kind == "copy":
-            accounts = [account.id for account in repair.settings.agents]
+            accounts = [account.id for account in settings.agents]
             account_list = f"{len(accounts)} {'accounts' if len(accounts) != 1 else 'account'}: {', '.join(accounts)}" if accounts else "no accounts"
-            mode = repair.settings.member_mode
-            access = mode or f"{FULL_ACCESS} by default"
-            if mode is None:
-                tool_modes = (repair.settings.tool_options or {}).get("member", {})
-                overrides = [f"{tool} has {options[MODE_OPTION]}" for tool, options in tool_modes.items() if MODE_OPTION in options]
-                if overrides:
-                    access += f" ({', '.join(overrides)})"
-            offer = f"Restore the last good settings from {repair.copy_date} ({account_list}). Local member access is {access}"
+            offer = f"Restore the last good settings from {repair.copy_date} ({account_list})"
         elif repair.kind == "unknown":
             offer = f"Remove {repair.reason} and keep the rest of the settings"
         else:
             offer = "Start with new default settings"
-        reason = "" if repair.kind == "unknown" else f" ({repair.reason})"
-        line = f"Settings are damaged{reason}. {offer}. Keep the damaged file in ~/.legion/backup."
+        if repair.kind == "copy" or settings.member_mode is None:
+            mode = settings.member_mode
+            access = mode or f"{FULL_ACCESS} by default"
+            if mode is None:
+                tool_modes = (settings.tool_options or {}).get("member", {})
+                overrides = [f"{tool} has {options[MODE_OPTION]}" for tool, options in tool_modes.items() if MODE_OPTION in options]
+                if overrides:
+                    access += f" ({', '.join(overrides)})"
+            offer += f". Local member access is {access}"
+        if repair.original is None:
+            line = f"Settings are missing. {offer}."
+        else:
+            reason = "" if repair.kind == "unknown" else f" ({repair.reason})"
+            line = f"Settings are damaged{reason}. {offer}. Keep the damaged file in ~/.legion/backup."
         changes.steps.append(
             Step(
                 line,

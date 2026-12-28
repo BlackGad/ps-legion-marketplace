@@ -61,7 +61,7 @@ def _run_lifecycle(
     from legion.core._apply import apply
     from legion.core._run import bound_commands
     from legion.core._settings_io import load_or_empty
-    from legion.services.installation import _tool_install
+    from legion.services.installation import _tool_install, _uv_tool
     from legion.services.lifecycle import _install_plan, _plugins, _uninstall
     from legion.services.lifecycle._account_guidance import account_guidance
     from legion.services.lifecycle._errors import ERRORS, INSTALL_ERRORS
@@ -94,9 +94,10 @@ def _run_lifecycle(
             if intent == "install" and code == 0 and COMMAND_TARGET in results.ready_targets:
                 if any(step.target == COMMAND_TARGET for step in changes.steps):
                     VersionStamp(home).record_installed()
-                if not load_or_empty(home).agents:
+                if not load_or_empty(home, references=False).agents:
                     guidance = account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools, legion=owner_hint(context))
                     click.echo("No accounts yet.\n" + "\n".join(guidance), err=True)
+                _uv_tool.record_install_complete(home)
             if results.summary:
                 click.echo(results.summary)
     except errors as error:

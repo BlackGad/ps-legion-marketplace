@@ -103,7 +103,7 @@ The reason that a skill gives is one plain sentence without keys or raw answers 
 
 ## What the owner sees
 
-**Built.** Status offers **Check again** when a retired setting is still present. The action tries the home repair again before reading Status. The shared **Repair** row includes damaged settings, unfinished command replacement, missing saved PATH on Windows and knowledge repairs. Start takes it from the background Status read. A failed uninstall has its own message. If the packaged tool descriptions are unreadable, Status and install give the install line for a fresh release. The installed command reports an older running service and offers **Restart** when login start is available. Otherwise it explains how to restart the service by hand.
+**Built.** Status offers **Check again** when a retired setting is still present. The action tries the home repair again before reading Status. The shared **Repair** row includes damaged settings, unfinished command replacement, missing saved PATH on Windows and knowledge repairs. Start takes it from the background Status read. A failed uninstall has its own message. A completed install clears an earlier update or uninstall failure. If the packaged tool descriptions are unreadable, Status and install give the install line. The bootstrap checks the installed command's tool descriptions and can replace a damaged copy on the same release. The installed command reports an older running service and offers **Restart** when login start is available. Otherwise it explains how to restart the service by hand.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 
@@ -135,7 +135,9 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 **Built** for settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
 
-**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings are valid. Otherwise it offers the last good copy with its date, accounts and local member access, or new defaults with first setup's access choice. It keeps the damaged file under a time-stamped name before replacing it. A file using a newer settings format needs a newer Legion release.
+**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Creating a missing file preserves an existing copy. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings have a valid shape. Unknown tools or workers keep their own issues and prevent the result from becoming the last good copy. The plan names the resulting local member access when there is no saved choice. For other damage or a missing file, it offers the last good copy with its date, accounts and access. If the file is damaged and there is no usable copy, the plan offers defaults with first setup's access choice. Install keeps damaged files under a time-stamped name before replacing them. A file using a newer settings format needs a newer Legion release.
+
+Status can read a healthy knowledge hub through a link. Install requires a regular hub path for repairs that write.
 
 - A copy contains the whole file and is private to the owner.
 - If the settings path is a link, Legion repairs nothing.

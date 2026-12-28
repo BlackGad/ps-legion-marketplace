@@ -32,7 +32,7 @@ class SettingsError(Exception):
 
 @dataclass(frozen=True)
 class SettingsRepair:
-    original: bytes
+    original: bytes | None
     replacement: bytes
     settings: PersonalisationSettings
     reason: str
@@ -124,10 +124,12 @@ def repairable(home: Path, problems: list[_validate.Problem]) -> bool:
     return not _validate.newer_settings(problems) and owner_file(settings_path(home), home)
 
 
-def _keep_last_good(home: Path, data: bytes) -> None:
+def _keep_last_good(home: Path, data: bytes, *, preserve_existing: bool = False) -> None:
     with suppress(OSError):
         if owner_file(settings_path(home), home):
             destination = backup_folder(home) / LAST_GOOD
+            if preserve_existing and os.path.lexists(destination):
+                return
             if owner_path_safe(destination, home) and (not destination.is_file() or destination.read_bytes() != data):
                 atomic_write_bytes(destination, data, keep_mode=False)
 
@@ -150,27 +152,32 @@ def _remove_unknown(data: object, unknown: list[list[str | int]]) -> bytes | Non
 
 def read_repair(home: Path) -> SettingsRepair | None:
     path = settings_path(home)
-    try:
-        if not owner_file(path, home):
-            return None
-        original = path.read_bytes()
-    except OSError:
+    if not owner_path_safe(path, home):
         return None
-    unknown: list[list[str | int]] = []
-    try:
-        text = decode_text(original)[0]
-    except UnicodeError:
-        reason = "the file has an unreadable text encoding"
-    else:
-        _, problems = _validate.check_text(PersonalisationSettings, text, references=False, name_unknown=True, unknown=unknown)
-        if not problems or _validate.newer_settings(problems):
+    original = None
+    reason = "the file is missing"
+    if os.path.lexists(path):
+        try:
+            if not owner_file(path, home):
+                return None
+            original = path.read_bytes()
+        except OSError:
             return None
-        reason = ". ".join(problem["problem"].removeprefix("personalisation.json").lstrip(": ").rstrip(".") for problem in problems)
-        if unknown and (replacement := _remove_unknown(_validate.personalisation_data(text).data, unknown)) is not None:
-            settings, problems = _validate.check_text(PersonalisationSettings, replacement.decode())
-            if settings is not None and not problems:
-                names = [_validate.unknown_name(path[-1]) or "a setting that Legion does not know" for path in unknown]
-                return SettingsRepair(original, replacement, settings, ", ".join(names), "unknown")
+        unknown: list[list[str | int]] = []
+        try:
+            text = decode_text(original)[0]
+        except UnicodeError:
+            reason = "the file has an unreadable text encoding"
+        else:
+            _, problems = _validate.check_text(PersonalisationSettings, text, references=False, name_unknown=True, unknown=unknown)
+            if not problems or _validate.newer_settings(problems):
+                return None
+            reason = ". ".join(problem["problem"].removeprefix("personalisation.json").lstrip(": ").rstrip(".") for problem in problems)
+            if unknown and (replacement := _remove_unknown(_validate.personalisation_data(text).data, unknown)) is not None:
+                settings, problems = _validate.check_text(PersonalisationSettings, replacement.decode(), references=False)
+                if settings is not None and not problems:
+                    names = [_validate.unknown_name(path[-1]) or "a setting that Legion does not know" for path in unknown]
+                    return SettingsRepair(original, replacement, settings, ", ".join(names), "unknown")
     copy = home / ".legion" / "backup" / LAST_GOOD
     with suppress(OSError, ValueError):
         if owner_file(copy, home):
@@ -179,10 +186,10 @@ def read_repair(home: Path) -> SettingsRepair | None:
                 copied = datetime.fromtimestamp(os.fstat(stream.fileno()).st_mtime, UTC).astimezone().date()
             text = decode_text(data)[0]
             settings, problems = _validate.check_text(PersonalisationSettings, text)
-            if settings is not None and (not problems or problems == [_validate.DESCRIPTOR_PROBLEM]):
-                document = _validate.personalisation_data(text)
-                replacement = (json.dumps(document.data, indent=2) + "\n").encode() if document.retired else data
-                return SettingsRepair(original, replacement, settings, reason, "copy", copied)
+            if settings is not None and not problems:
+                return SettingsRepair(original, data, settings, reason, "copy", copied)
+    if original is None:
+        return None
     return SettingsRepair(original, (EMPTY + "\n").encode(), PersonalisationSettings.model_validate_json(EMPTY), reason, "defaults")
 
 
@@ -191,17 +198,21 @@ def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | Non
     data = repair.replacement
     if repair.kind == "defaults" and member_mode is not None:
         data = (repair.settings.model_copy(update={"member_mode": member_mode}).model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n").encode()
-    with writer(home, wait=False):
+    with writer(home, require_existing=repair.original is not None, wait=False):
 
         def unchanged() -> bool:
+            if repair.original is None:
+                return owner_path_safe(path, home) and not os.path.lexists(path)
             return owner_file(path, home) and path.read_bytes() == repair.original
 
-        if (backup := _copy_for_backup(home, path, repair.original)) is None:
+        backup = _copy_for_backup(home, path, repair.original) if repair.original is not None else None
+        if repair.original is not None and backup is None:
             raise SettingsError("Could not keep a copy of the damaged settings in ~/.legion/backup.")
         _replace(path, data, unchanged, backup=backup)
-        _keep_last_good(home, data)
+        if repair.kind != "unknown" or not _validate.settings_issues(repair.settings):
+            _keep_last_good(home, data, preserve_existing=repair.kind == "defaults")
     result = {"unknown": "removed unknown settings", "copy": "restored the last good settings", "defaults": "started with new default settings"}[repair.kind]
-    return f"{result} and kept the damaged file"
+    return result if repair.original is None else f"{result} and kept the damaged file"
 
 
 def repair_home(home: Path) -> tuple[str, ...]:
@@ -255,8 +266,9 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
     source = settings_path(home)
     if (document := _retired_document(source)) is None:
+        creating = not os.path.lexists(source)
         _replace(source.resolve(), text.encode())
-        _keep_last_good(home, text.encode())
+        _keep_last_good(home, text.encode(), preserve_existing=creating)
         return
     backup = _copy_for_backup(home, source, document.original) if owner_file(source, home) else None
     if backup is None:

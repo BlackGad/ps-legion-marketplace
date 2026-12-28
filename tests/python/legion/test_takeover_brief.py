@@ -567,6 +567,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
         git(repo / ".legion", "add", "configuration", "scripts", "state")
     assert reserve(home, "pending", repo=repo)
     monkeypatch.chdir(repo / ".legion/configuration")
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    capsys.readouterr()
     before = snapshot(repo.parent)
 
     brief = read_brief(capsys)

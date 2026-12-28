@@ -231,7 +231,7 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 Home selection for owner commands tries the [home repair](docs/design/self-repair.md#repairs) before command work. Settings readers leave out retired paths before validation, including in hooks and the MCP server. The settings writer uses its existing lock to keep a private copy under `~/.legion/backup` before removing a retired setting. It discards that copy if the replacement fails. An ordinary save keeps the setting if it cannot make the copy. Dry runs and member sessions skip home repair.
 
-Settings saves keep the newest valid file in a single last-good slot when possible. An owner command can seed that slot from a valid file. Install plans to remove only unknown fields when the result is valid. For other damage it offers the good copy or defaults. Applying the plan keeps the damaged file under the settings lock before replacing it.
+Settings saves keep the newest valid file in a single last-good slot when possible. An owner command can seed that slot from a valid file. Creating a missing settings file preserves an existing copy. Install removes only unknown fields when the result has a valid shape, and only records the result as last good if its account and worker references are valid. Install offers the good copy for a missing file or other damage. Applying the plan keeps any damaged file under the settings lock before replacing it.
 
 The lifecycle reads plugin state from JSON using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
 
