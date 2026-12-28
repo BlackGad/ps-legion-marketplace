@@ -47,8 +47,6 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
-    if not issue.fix.needs_person and issue.fix.command.endswith(" install"):
-        return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
         IssueCode.WORKER_NEEDS_DEPLOY: "Update",

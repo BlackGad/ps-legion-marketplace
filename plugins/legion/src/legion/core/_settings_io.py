@@ -249,14 +249,13 @@ def repair_home(home: Path) -> tuple[str, ...]:
                 return ()
             text = json.dumps(document.data, indent=2) + "\n"
             settings, problems = _validate.check_text(PersonalisationSettings, text)
-            if _validate.newer_settings(problems) or not owner_file(path, home):
+            if _validate.newer_settings(problems):
                 return ()
-            if (backup := _copy_for_backup(home, path, document.original)) is None:
-                return ()
-            _replace(path, text.encode(), lambda: owner_path_safe(path, home) and path.read_bytes() == document.original, backup=backup, keep_mode=True)
-            if settings is not None and not problems:
-                _keep_last_good(home, text.encode())
-            return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
+            data = text.encode()
+            notices = _replace_retired(home, path, document, data)
+            if notices and settings is not None and not problems:
+                _keep_last_good(home, data)
+            return notices
     except (SettingsError, OSError, RuntimeError, ValueError):
         return ()
 
@@ -277,22 +276,26 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     if issues:
         raise SettingsError("; ".join(issues))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
+    data = text.encode()
     source = settings_path(home)
-    if (document := _retired_document(source)) is None:
-        creating = not os.path.lexists(source)
-        _replace(source.resolve(), text.encode())
-        _keep_last_good(home, text.encode(), preserve_existing=creating)
-        return
-    backup = _copy_for_backup(home, source, document.original) if owner_file(source, home) else None
-    if backup is None:
-        text = json.dumps(json.loads(text) | document.retired, indent=2) + "\n"
-        _replace(source.resolve(), text.encode(), lambda: source.read_bytes() == document.original)
-        _keep_last_good(home, text.encode())
-        return
-    _replace(source, text.encode(), lambda: owner_path_safe(source, home) and source.read_bytes() == document.original, backup=backup, keep_mode=True)
-    _keep_last_good(home, text.encode())
-    for name in document.retired:
-        print(_validate.RETIRED_SETTINGS[name], file=sys.stderr)
+    document = _retired_document(source)
+    creating = document is None and not os.path.lexists(source)
+    notices: tuple[str, ...] = ()
+    if document is None:
+        _replace(source.resolve(), data)
+    elif not (notices := _replace_retired(home, source, document, data)):
+        data = (json.dumps(json.loads(text) | document.retired, indent=2) + "\n").encode()
+        _replace(source.resolve(), data, lambda: source.read_bytes() == document.original)
+    _keep_last_good(home, data, preserve_existing=creating)
+    for message in notices:
+        print(message, file=sys.stderr)
+
+
+def _replace_retired(home: Path, path: Path, document: _validate.PersonalisationDocument, data: bytes) -> tuple[str, ...]:
+    if not owner_file(path, home) or (backup := _copy_for_backup(home, path, document.original)) is None:
+        return ()
+    _replace(path, data, lambda: owner_path_safe(path, home) and path.read_bytes() == document.original, backup=backup, keep_mode=True)
+    return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
 
 
 def _replace(path: Path, data: bytes, verify: Callable[[], bool] | None = None, *, backup: Path | None = None, keep_mode: bool = False) -> None:

@@ -142,13 +142,13 @@ Status can read a healthy knowledge hub through a link. Install requires a regul
 - A copy contains the whole file and is private to the owner.
 - If the settings path is a link, Legion repairs nothing.
 
-**Letter store and run history.** Moving one aside is a step of `legion install`, for a store that is confirmed damaged or has another format. A busy store is neither.
+**Letter store and run history. Not built.** The planned `legion install` step moves a store aside when its damage or different format is confirmed. A busy store stays in place.
 
 - The question says what is given up, for example "12 open letters", if Legion can count it.
 - Install stops the service, checks again and moves the whole store. If a member still runs or the state is unclear, it moves nothing and says so.
 - A store of another format without waiting letters needs no repair. **Built.** Post [starts fresh](post.md#saving-a-letter) by itself and keeps no copy.
 
-**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. It offers to delete it with the other repairs that need a yes.
+**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. **Not built.** Offering to delete the folder with the other repairs that need a yes.
 
 ## Proofs that use a function
 
@@ -201,7 +201,7 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 4. Give the problem an action. If its text names a file to edit, look for a repair or a page instead.
 5. Put the repair [where its class lives](#repairs). Keep a copy first, and make a second run do nothing.
 6. If the feature belongs to a tool or channel, put its words and steps in that skill.
-7. If files can look right while the function fails, add a proof. Install and update run it only if it is local, sends nothing and uses no quota.
+7. If files can look right while the function fails, add a local proof to `legion status --test` that sends nothing and uses no quota.
 8. If you remove a setting, add its full path to the retired list with its sentence.
 9. Test the broken state, the repair, the second run and a repair that fails. Assert what the owner sees.
 
