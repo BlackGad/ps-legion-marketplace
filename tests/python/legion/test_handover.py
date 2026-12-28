@@ -255,8 +255,9 @@ sys.stdin.read()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("state", ["failed", "install", "broken", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
+@pytest.mark.parametrize("state", ["failed", "install", "broken", "new version does not start", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
 def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_path: Path, state: str) -> None:
+    launcher_fails = state == "new version does not start"
     tool = tmp_path / "tools/legion"
     tool.mkdir(parents=True)
     version = tool / "version"
@@ -281,10 +282,10 @@ def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_
     new_launcher.parent.mkdir()
     if WINDOWS:
         replacement_script = tmp_path / "replacement.py"
-        replacement_script.write_text("print('0.55.1')\n", encoding="utf-8")
+        replacement_script.write_text("raise SystemExit(1)\n" if launcher_fails else "print('0.55.1')\n", encoding="utf-8")
         windows_executable(new_launcher, [sys.executable, str(replacement_script)])
     else:
-        new_launcher.write_text("#!/bin/sh\nprintf '%s\\n' 0.55.1\n", encoding="utf-8")
+        new_launcher.write_text("#!/bin/sh\nexit 1\n" if launcher_fails else "#!/bin/sh\nprintf '%s\\n' 0.55.1\n", encoding="utf-8")
         new_launcher.chmod(0o755)
 
     replace = [
@@ -299,7 +300,7 @@ tool.mkdir()
 (tool / 'version').write_text('partial install', encoding='ascii')
 copy2(new_launcher, launcher)
 installer.touch()
-raise SystemExit(2)
+raise SystemExit({0 if launcher_fails else 2})
 """,
     ]
     register = [
@@ -321,14 +322,23 @@ Path({str(service)!r}).touch()
     with version.open("rb") if state == "held" else open(os.devnull, "rb"):
         result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
 
-    assert result.returncode == (1 if state == "held" else 2), result.stderr
     assert not stop.exists()
     assert installer.exists() is (state != "held")
+    output = log.read_text(encoding="utf-8")
+    if launcher_fails:
+        assert result.returncode == 1, result.stderr
+        assert f"{_handover.FAILURE_PREFIX} The new Legion version does not start" in output
+        assert recovery in output
+        assert "Legion updated." not in output
+        assert not service.exists()
+        assert (tool.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion/version").read_text(encoding="ascii") == "0.55.0"
+        assert (launcher.parent / _handover.SAVED_TOOL_FOLDER / "saved" / launcher.name).read_bytes() == old_launcher
+        return
+    assert result.returncode == (1 if state == "held" else 2), result.stderr
     assert launcher.read_bytes() == old_launcher
     assert service.exists() is (state != "broken")
     assert version.read_text(encoding="ascii") == "0.55.0"
     assert not list(tmp_path.rglob(_handover.SAVED_TOOL_FOLDER))
-    output = log.read_text(encoding="utf-8")
     if state == "held":
         assert "The installed files were left in place" in output
     assert (recovery in output) is (state == "broken")
@@ -374,7 +384,7 @@ def test_rollback_retries_a_held_file_in_the_new_tool(tmp_path: Path, monkeypatc
     assert pauses == [1]
 
 
-def test_success_keeps_the_saved_copy_without_a_usable_new_launcher(tmp_path: Path) -> None:
+def test_failed_replacement_leaves_newer_files_when_its_saved_copy_is_gone(tmp_path: Path) -> None:
     tool = tmp_path / "tools/legion"
     tool.mkdir(parents=True)
     (tool / "old-version").touch()
@@ -383,12 +393,17 @@ def test_success_keeps_the_saved_copy_without_a_usable_new_launcher(tmp_path: Pa
     launcher.write_bytes(b"old launcher")
 
     def install() -> int:
+        # Another update finished and cleared the saved copies while this one was still in uv.
+        for parent in (tool.parent, launcher.parent):
+            shutil.rmtree(parent / _handover.SAVED_TOOL_FOLDER)
         tool.mkdir()
-        return 0
+        (tool / "new-version").touch()
+        launcher.write_bytes(b"new launcher")
+        return 2
 
-    assert _handover.replace_tool(tool, launcher, install, updating=True) == 0
-    assert (tool.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion/old-version").is_file()
-    assert (launcher.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion").read_bytes() == b"old launcher"
+    assert _handover.replace_tool(tool, launcher, install, updating=True) == 2
+    assert (tool / "new-version").is_file()
+    assert launcher.read_bytes() == b"new launcher"
 
 
 @pytest.mark.integration

@@ -507,6 +507,8 @@ def _install_replacement(command: list[str], paths: tuple[Path, Path], plan: Com
         exit_code = _handover.replace_tool(*paths, install_command, updating=plan.updating, progress=progress, flags=flags)
         if exit_code:
             raise UvToolError(f"uv tool install exited {exit_code}")
+    except _handover.LauncherStartError as error:
+        raise UvToolError(str(error), recovery=bootstrap_recovery(updating=True)) from None
     except (OSError, CommandTimeoutError, UvToolError) as error:
         if (plan.updating or had_tool) and paths[0].is_dir() and _handover.command_works(paths[1], flags):
             raise

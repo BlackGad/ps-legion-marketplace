@@ -83,6 +83,14 @@ class InstalledTool:
                         self.seed(version="1.2.3")
                         self.broken = False
                         self.ready = False
+                        if self.fail != "launcher":
+                            script = self.root / "installed_version.py"
+                            script.write_text("print('legion 1.2.3')\n", encoding="utf-8")
+                            self.launcher.parent.mkdir(exist_ok=True)
+                            if sys.platform == "win32":
+                                windows_executable(self.launcher, [sys.executable, str(script)])
+                            else:
+                                write_shim(self.launcher.parent, "legion", script)
                 case ["tool", "uninstall", "legion"]:
                     self.events.append("uninstall")
                 case _:
@@ -347,6 +355,24 @@ def test_update_repairs_a_host_that_cannot_import_a_dependency(tool: InstalledTo
     tool.broken = True
     _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
     assert tool.events == ["install", "register"]
+
+
+def test_update_keeps_the_saved_copy_when_the_new_version_does_not_start(tool: InstalledTool) -> None:
+    tool.seed()
+    tool.launcher.parent.mkdir()
+    tool.launcher.write_bytes(b"old launcher")
+    previous = tool.python.parent.parent / "previous-version"
+    previous.touch()
+    tool.fail = "launcher"
+
+    with pytest.raises(_uv_tool.UvToolError, match="The new Legion version does not start") as failed:
+        _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+
+    assert _uv_tool.bootstrap_recovery(updating=True) in str(failed.value)
+    assert tool.events == ["stop", "install"]
+    saved = _uv_tool._handover.SAVED_TOOL_FOLDER
+    assert (tool.tools / saved / "saved/legion" / previous.name).is_file()
+    assert (tool.launcher.parent / saved / "saved" / tool.launcher.name).read_bytes() == b"old launcher"
 
 
 def test_uv_can_list_tools_while_legion_is_saved(tool: InstalledTool) -> None:

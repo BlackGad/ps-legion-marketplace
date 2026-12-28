@@ -8,7 +8,7 @@ from legion.core._home import resolve_directory, same_path
 from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult, run_command
 from legion.core import _service_contract
-from legion.host._service_folder import ServiceFolder
+from legion.core._service_directory import ServiceDirectory
 from legion.services.installation._handover import ServiceRegistration
 
 START_SERVICE = "Start the Legion service now and at every login"
@@ -103,7 +103,7 @@ class InstalledHost:
         return (verb == "stop" or self._host_absent()) and self._service_is_stopped()
 
     def _service_is_stopped(self) -> bool:
-        folder = ServiceFolder(self.home)
+        folder = ServiceDirectory(self.home)
         try:
             folder.check()
             return not folder.held()

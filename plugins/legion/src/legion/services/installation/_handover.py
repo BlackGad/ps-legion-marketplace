@@ -34,6 +34,10 @@ UPDATE_INSTALL_SECONDS = 180
 SAVED_TOOL_FOLDER = "legion-previous"
 
 
+class LauncherStartError(Exception):
+    pass
+
+
 class ServiceRegistration(TypedDict):
     command: list[str]
     unavailable_code: int
@@ -188,13 +192,21 @@ def replace_tool(tool: Path, launcher: Path, install: Callable[[], int], *, upda
         result = install()
         if result == 0:
             rollback.pop_all()
-            clean_saved_files(tool, launcher, flags, progress)
+            if updating:
+                if not command_works(launcher, flags):
+                    raise LauncherStartError("The new Legion version does not start")
+                _remove_saved_files(tool, launcher, progress)
+            else:
+                clean_saved_files(tool, launcher, flags, progress)
         return result
 
 
 def clean_saved_files(tool: Path, launcher: Path, flags: int, progress: Callable[[str], None] | None) -> None:
-    if not has_saved_files(tool, launcher) or not command_works(launcher, flags):
-        return
+    if has_saved_files(tool, launcher) and command_works(launcher, flags):
+        _remove_saved_files(tool, launcher, progress)
+
+
+def _remove_saved_files(tool: Path, launcher: Path, progress: Callable[[str], None] | None) -> None:
     for folder in dict.fromkeys(_saved_folder(path) for path in (tool, launcher)):
         try:
             if folder.parent.is_symlink() or folder.parent.is_junction():
@@ -207,6 +219,8 @@ def clean_saved_files(tool: Path, launcher: Path, flags: int, progress: Callable
 
 
 def _restore(saved: Path, path: Path) -> None:
+    if not os.path.lexists(saved):
+        return
     purge_folder(path)
     saved.rename(path)
     _remove_empty_save_folders(saved.parent)
@@ -278,6 +292,18 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
         return 1
 
 
+def _record_source(path: str, content: str | None, stream: TextIO) -> int:
+    try:
+        if content is None:
+            Path(path).unlink(missing_ok=True)
+        else:
+            Path(path).write_text(content, encoding="utf-8")
+    except OSError as error:
+        print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream)
+        return 1
+    return 0
+
+
 def main() -> int:
     pids, timeout, cleanup, purge, command, log, receipt, flags, update_version, register, paths, recovery = json.loads(sys.argv[1])
     replacement = (Path(paths[0]), Path(paths[1])) if paths else None
@@ -288,17 +314,17 @@ def main() -> int:
             stream = files.enter_context(open(log or os.devnull, "a", encoding="utf-8"))
         except OSError:
             stream = files.enter_context(open(os.devnull, "a", encoding="utf-8"))
-        result = _run(pids, timeout, command, stream, flags, update_version, failure_prefix, replacement)
+        try:
+            result = _run(pids, timeout, command, stream, flags, update_version, failure_prefix, replacement)
+        except LauncherStartError as error:
+            print(f"{FAILURE_PREFIX} {error}.", file=stream, flush=True)
+            if recovery:
+                print(recovery, file=stream, flush=True)
+            result = 1
+            replacement = register = None
         if not result and receipt:
             path, content = receipt
-            try:
-                if content is None:
-                    Path(path).unlink(missing_ok=True)
-                else:
-                    Path(path).write_text(content, encoding="utf-8")
-            except OSError as error:
-                print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream)
-                result = 1
+            result = _record_source(path, content, stream)
         for path in map(Path, cleanup):
             try:
                 _remove(path)

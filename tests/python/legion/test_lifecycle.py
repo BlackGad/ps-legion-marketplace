@@ -4339,7 +4339,7 @@ def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> N
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_repeat_install_repairs_a_missing_launcher_on_path(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    launcher = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
+    launcher = lifecycle.bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")
     launcher.unlink()
     args = ("install", "--source", str(lifecycle.source))
     ordered(lifecycle.invoke(*args, "--dry-run").output, "Install plan:", "tool install", "--reinstall")
