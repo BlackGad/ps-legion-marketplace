@@ -157,8 +157,8 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
                    │ │ We finished the newsletter, and it is on your site │  │ 8 Receipts                  planned │
                    │ │ now.                                               │  │ 9 Bank transfer             planned │
                    │ │ Before it we worked on paying by card, because     │  │ 1 more                              │
-                   │ │ customers cannot pay without it. We stopped there. │  ╰─────────────────────────────────────╯
-                   │ │ The next step would be refunds.                    │
+                   │ │ customers cannot pay without it. We stopped there. │  │ Closing steps       after the tasks │
+                   │ │ The next step would be refunds.                    │  ╰─────────────────────────────────────╯
                    │ │ Now I need to know what you want next.             │
                    │ │ ────────────────────────────────────────────────── │
                    │ │ • Spring shop · River                     Stand by │
@@ -186,11 +186,13 @@ The row of a window opens its details with its own whole story: what was done, w
 
 Every goal stands here, with where a paused one stopped. **On its own** holds milestones without a goal and small requests.
 
+A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While tasks are open they are one line, *after the tasks*. Then each step has its own row: done, now or to come. Legion already stores the current step of a milestone, so nothing new is recorded. A milestone that goes without them says so in one line. The box Current milestone shows them the same way.
+
 ```text
  Legion            │ shop › Goals                                                           5 goals · 3 on their own
                    │
   All work       3 │ ╭─ Goals ───────────────────────────────────── 5 ─╮  ╭─ On its own ─────────────────────── 3 ─╮
-                   │ │ Open the spring shop          paused 2 days ago │  │ milestone Gift cards     closing steps │
+                   │ │ Open the spring shop          paused 2 days ago │  │ milestone Gift car… closing · Simplify │
   Projects         │ │ Customers order and pay online from March.      │  │ Customers give the shop as a present.  │
   shop           2 │ │ ━━━━━━━━━━━━━━━━━━━━                            │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
 ❯   Goals        5 │ │ Stopped at Payment. Next step: refunds.         │  │                                        │
