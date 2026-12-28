@@ -38,6 +38,10 @@ def close_tool_schemas(server: FastMCP, *names: str) -> None:
         registered.parameters["additionalProperties"] = False
 
 
+def has_tool(server: FastMCP, name: str) -> bool:
+    return server._tool_manager.get_tool(name) is not None
+
+
 def set_tool_schema(server: FastMCP, name: str, schema: JsonObject) -> None:
     registered = server._tool_manager.get_tool(name)
     assert registered is not None

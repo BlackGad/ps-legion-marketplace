@@ -6,6 +6,7 @@ from pathlib import Path
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
+from legion.core._settings_io import guardian_story
 from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
 from legion.services.dashboard._models import (
@@ -29,7 +30,7 @@ from legion.services.repository._repository import MISSING_REPOSITORY_SETUP
 from legion.services.sessions._open_conversations import open_conversations
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session import RECENT
-from legion.services.sessions._session_handoff import activity_line, needs_you_lines
+from legion.services.sessions._session_handoff import needs_you_lines
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
     backlog_list,
@@ -53,11 +54,13 @@ class DashboardReader:
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
 
     def read(self, selected: Path | None = None, *, project_id: str | None = None) -> Dashboard:
+        self.launched: dict[str, str] = {}  # The launch ID of each run; it stays private.
         runs = self._runs()
         conversations = self._conversations()
         # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
         known = not self.problems
         self._find_projects(runs or [], [item for items in conversations.values() for item in items])
+        self._members(conversations, runs or [])
         needs = self._handoffs(conversations)
         guardians = self._guardians(conversations, runs or [], needs)
         inbox = self._letters()
@@ -114,6 +117,7 @@ class DashboardReader:
         main_checkout = cache(lambda repo: find_place(repo, self.stores.home).main if (repo / ".git").is_file() else resolve_directory(repo))
         runs = []
         for run in dispatches:
+            self.launched[run.id] = run.launch_id
             try:
                 if run.closed_at is not None or (run.repo is not None and not run.repo.is_absolute()):
                     raise ValueError("a run that is open and closed, or a project without its full path")
@@ -157,6 +161,8 @@ class DashboardReader:
 
     def _conversations(self) -> dict[str, list[DashboardConversation]]:
         found: dict[str, list[DashboardConversation]] = {}
+        # A story saved while the option was on stays hidden once it is off.
+        stories = guardian_story(self.stores.home)
         for item in open_conversations(self.stores.sessions, self.now, partial(self._error, "sessions")):
             projects: list[Path] = []
             damaged: list[str] = []
@@ -175,11 +181,20 @@ class DashboardReader:
                     tool=item.conversation.tool,
                     last_activity=item.conversation.last_activity,
                     projects=projects,
+                    launch=item.launch.launch_id,
+                    window=not item.launch.open_chat,
+                    working=item.launch.working,
+                    story=item.launch.story or None if stories else None,
+                    story_at=datetime.fromtimestamp(item.launch.story_at, UTC) if stories and item.launch.story else None,
                 )
             )
         return found
 
-    # Reads what each session saved, and gives its open conversations their activity.
+    def _members(self, conversations: dict[str, list[DashboardConversation]], runs: list[DashboardRun]) -> None:
+        for chat in (chat for items in conversations.values() for chat in items if chat.window):
+            chat.members = [run.id for run in runs if run.state in UNDER_WORK and self.launched[run.id] == chat.launch]
+
+    # Reads what each session saved.
     def _handoffs(self, conversations: dict[str, list[DashboardConversation]]) -> list[DashboardNeed]:
         open_chats: dict[str, list[DashboardConversation]] = defaultdict(list)
         owners: dict[str, str] = {}
@@ -205,10 +220,6 @@ class DashboardReader:
         if handoff.text is None or not handoff.whole:
             self._error("sessions", handoff.message)
             return []
-        if chats:
-            activity = activity_line(handoff.text)
-            for chat in chats:
-                chat.activity = activity
         lines = needs_you_lines(handoff.text)
         if not lines:
             return []

@@ -1,5 +1,5 @@
 ## Now
-Activity: none
+none
 
 ## Needs you
 none

@@ -39,20 +39,35 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         event = json.loads(text)
         if not isinstance(event, dict) or is_member(environment):
             return "{}"
-        # A missing or non-boolean guard allows, so only an explicit first stop can block.
-        if event.get("stop_hook_active") is not False or event.get("agent_id"):
+        if event.get("agent_id"):
             return "{}"
         launch_id = environment.get(LAUNCH_ID, "")
         launch = read_guardian_launch(home, launch_id) if launch_id else None
         if launch is None:
             return "{}"
-        from legion.core._stop_event import stop_raised
-
-        if stop_raised(home):
-            return "{}"
         rule = hook_rule(launch.tool, "turnEnd")
         if not rule or event.get(rule[0]) != rule[1]:
             return "{}"
+        answer = _reminder(home, event, environment, launch)
+        if not answer:
+            from legion.core._launch_writer import mark_turn
+
+            # The turn really ends. A reminder keeps it working.
+            mark_turn(home, launch, event, working=False)
+    except Exception:
+        answer = {}
+    return json.dumps(answer, separators=(",", ":"))
+
+
+def _reminder(home: Path, event: Mapping[str, object], environment: Mapping[str, str], launch: GuardianLaunch) -> dict[str, str]:
+    # A missing or non-boolean guard allows, so only an explicit first stop can block.
+    if event.get("stop_hook_active") is not False:
+        return {}
+    try:
+        from legion.core._stop_event import stop_raised
+
+        if stop_raised(home):
+            return {}
 
         import psutil
 
@@ -60,10 +75,9 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
 
         # The budget starts when the process started, so startup and reading the input spend it too.
         deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
-        answer = _decide(Stores(home), environment, deadline, launch)
+        return _decide(Stores(home), environment, deadline, launch)
     except Exception:
-        answer = {}
-    return json.dumps(answer, separators=(",", ":"))
+        return {}
 
 
 def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, launch: GuardianLaunch) -> dict[str, str]:

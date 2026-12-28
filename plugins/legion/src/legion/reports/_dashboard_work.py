@@ -61,8 +61,8 @@ def age_text(at: datetime, now: datetime) -> str:
 
 
 def listed(item: Work) -> bool:
-    # A conversation that says nothing about itself stands only on its Guardian's page.
-    return isinstance(item, DashboardRun) or item.activity is not None
+    # An open chat has no window of its own, so it stands only on its Guardian's page.
+    return isinstance(item, DashboardRun) or item.window
 
 
 def _clock(at: datetime, now: datetime) -> str:
@@ -86,6 +86,12 @@ def state(run: DashboardRun, now: datetime) -> Cell:
         return label
     planned = f", planned {run.expected_minutes}" if run.state == "overdue" else ""
     return replace(label, text=f"{label.text} {duration(run, now)} min{planned}")
+
+
+def chat_state(chat: DashboardConversation, now: datetime) -> Cell:
+    if chat.working is None:
+        return activity_cell(chat.last_activity, now)
+    return Cell("Working", role="running") if chat.working else Cell("Stand by", role="muted")
 
 
 def _short_state(item: Work, status: Cell) -> Cell:
@@ -123,14 +129,23 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
         display[f"run:{run.id}"] = labels
     for need in data.needs:
         display[f"need:{need.id}"] = {"age": age_text(need.confirmed, data.read_at)}
+    cells = WorkCells(data)
     for guardian in data.guardians:
         for chat in guardian.conversations:
-            value = activity_cell(chat.last_activity, data.read_at)
-            display[f"chat:{chat.session}:{chat.id}"] = {
+            value = chat_state(chat, data.read_at)
+            note = cells.note(chat)
+            fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
                 "kind": OPEN_CHAT,
+                "note": plain_label(note) if note else "",
+                "noteColor": note.role if note else None,
+                "age": cells.chat_age(chat),
+                "story": [*chat.story.split("\n")] if chat.story else [],
+                "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
+                "reasons": [{"title": title.text, "color": title.role, "items": [*items]} for title, items in cells.reasons(chat)],
             }
+            display[f"chat:{chat.session}:{chat.id}"] = fields
     return display
 
 
@@ -192,10 +207,48 @@ class WorkCells:
             return item.project == (project.path if project else None)
         return project.path in item.projects if project else not item.projects
 
+    # What waits, as far as Legion knows: the owner's open decisions in this session and the members of this window.
+    def waits(self, chat: DashboardConversation) -> tuple[list[str], list[DashboardRun]]:
+        needs = [need.text for need in self.data.needs if need.session == chat.session and not need.older]
+        return needs, [run for run in self.data.runs or [] if run.id in chat.members]
+
+    def nothing_waits(self) -> Cell:
+        complete = self.data.known and self.data.runs is not None and not any(problem.about == "sessions" for problem in self.data.problems)
+        return Cell("Free" if complete else "Not known", role="muted")
+
+    # The line below the title: the story's first line, or what a window that stands by waits for.
+    def note(self, chat: DashboardConversation) -> Cell | None:
+        if chat.story:
+            return Cell(chat.story.split("\n")[0])
+        if not chat.window or chat.working is not False:
+            return None
+        needs, members = self.waits(chat)
+        if needs:
+            more = len(needs) - 1 + len(members)
+            return Cell("Your decision", role="owner", parts=[Cell(f" · +{more}", role="muted")] if more else [])
+        return Cell(count(len(members), "member"), role="running") if members else self.nothing_waits()
+
+    # The story's age where a story stands, so it never shows without one.
+    def chat_age(self, chat: DashboardConversation) -> str:
+        if not chat.window:
+            return ""
+        return age_text(chat.story_at or chat.last_activity, self.data.read_at)
+
+    def reasons(self, chat: DashboardConversation) -> list[tuple[Cell, list[str]]]:
+        needs, members = self.waits(chat)
+        found = []
+        if needs:
+            found.append((Cell("Your decision · session", role="owner"), needs))
+        if members:
+            found.append((Cell(count(len(members), "member"), role="running"), [f"{'⬡' if run.review else '■'} {run.title}" for run in members]))
+        if not found and chat.window and chat.working is False:
+            found.append((self.nothing_waits(), []))
+        return found
+
     def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
         run = isinstance(item, DashboardRun)
-        title = (item.title or item.id) if run else (item.activity or item.title or "Untitled conversation")
-        status = state(item, self.data.read_at) if run else activity_cell(item.last_activity, self.data.read_at)
+        title = (item.title or item.id) if run else (item.title or "Untitled conversation")
+        status = state(item, self.data.read_at) if run else chat_state(item, self.data.read_at)
         short = _short_state(item, status)
         mark = "review" if run and item.review else "running" if run else "bullet"
         mark_role = status.role if not run or item.ended else "review" if item.review else "running"
@@ -203,14 +256,18 @@ class WorkCells:
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
         meta = [] if hide_guardian else [guardian]
-        # A conversation that says what it does reads as work. Without that, or without its Guardian, the row says what it is.
-        if not run and (hide_guardian or item.activity is None):
-            meta.insert(0, Cell(OPEN_CHAT if hide_guardian else f"{OPEN_CHAT} with ", role="muted"))
+        # Without its Guardian the row says what it is.
+        if not run and hide_guardian:
+            meta.insert(0, Cell(OPEN_CHAT, role="muted"))
         if item.account:
             if meta:
                 meta.append(Cell(" · ", role="muted"))
             meta.append(account)
+        if not run and (age := self.chat_age(item)):
+            meta.append(Cell(f" · {age}", role="muted"))
         notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
+        if not run and (note := self.note(item)):
+            notes.append(Cell("  ", parts=[note]))
         if meta:
             notes.append(Cell("  ", parts=meta))
         project = self.projects.get(item.project) if run and item.project else None
@@ -230,8 +287,11 @@ class WorkCells:
         now = self.data.read_at
         run = isinstance(item, DashboardRun)
         lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="strong"), status]
-        if not run and item.activity:
-            lines[1:2] = [Cell(item.title or "Untitled conversation", role="strong"), item.activity]
+        if not run:
+            if item.story and item.story_at:
+                lines.extend(["", Cell(f"Story · {age_text(item.story_at, now)}", role="muted"), *item.story.split("\n")])
+            for heading_cell, waiting in self.reasons(item):
+                lines.extend(["", heading_cell, *waiting])
         facts = {"Guardian": guardian, "Account": account if item.account else Cell("Not known", role="muted")}
         if not run:
             facts["Last activity"] = Cell(activity_text(item.last_activity, now, clock=True))

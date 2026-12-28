@@ -79,6 +79,7 @@ class Dispatch:
     started_at: float | None = None
     ended_at: float | None = None
     closed_at: float | None = None
+    launch_id: str = ""  # The Guardian window that started the run.
 
     @property
     def ended(self) -> str | None:
@@ -201,6 +202,7 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
         started_at=row["started_at"],
         ended_at=row["ended_at"],
         closed_at=row["closed_at"],
+        launch_id=json.loads(row["launch"]).get("launch_id", ""),
     )
 
 

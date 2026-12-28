@@ -104,9 +104,9 @@ function roadmapStatus(id) {
   return data.problems.some(p => p.about === "project" && p.id === id) ? "Roadmap not available" : "Loading…";
 }
 
-// A conversation that says nothing about itself stands only on its Guardian's page.
-const listed = item => !item.session || item.activity != null;
-const itemTitle = item => item.activity || item.title || (item.session ? "Untitled conversation" : item.id);
+// An open chat has no window of its own, so it stands only on its Guardian's page.
+const listed = item => !item.session || item.window;
+const itemTitle = item => item.title || (item.session ? "Untitled conversation" : item.id);
 
 function inProject(item, p) {
   return p ? item.projects.includes(p.path) : !item.projects.length;
@@ -254,13 +254,15 @@ function widget(parent, id, text, render) {
 }
 
 function workCard(parent, item, hideGuardian = false, overview = false) {
-  const {label, color, endLabel, endColor, kind} = display[item.uid];
+  const {label, color, endLabel, endColor, kind, note, noteColor, age} = display[item.uid];
   split(parent, itemTitle(item), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
   if (item.intent) element("span", parent, item.intent, "reason");
+  if (note) element("div", parent, note, noteColor || "reason");
   const meta = element("span", parent, null, "meta");
-  if (item.session && (hideGuardian || item.activity == null)) meta.append(hideGuardian ? kind : kind + " with ");
+  if (item.session && hideGuardian) meta.append(kind);
   if (!hideGuardian) element("i", meta, guardian(item.guardian), "guardian");
   if (item.account) meta.append((meta.childNodes.length ? " · " : "") + item.account);
+  if (age) meta.append(" · " + age);
 }
 
 function workRows(card, items, prefix, hideGuardian = false, overview = false) {
@@ -284,7 +286,17 @@ function timeline(parent, label, value, stage, color = stage === "past" ? "done"
 
 function workPanel(item) {
   title(item.session ? "Conversation" : "Work", item.title || (item.session ? "Untitled conversation" : item.id));
-  if (item.intent || item.activity) element("div", details, item.intent || item.activity, "reason");
+  if (item.intent) element("div", details, item.intent, "reason");
+  if (item.session) {
+    const {label, color, story, storyAge, reasons} = display[item.uid];
+    element("div", details, label, color);
+    if (story.length) element("div", details, "Story · " + storyAge, "label");
+    for (const line of story) element("div", details, line, "reason");
+    for (const reason of reasons) {
+      element("div", details, reason.title, reason.color);
+      for (const text of reason.items) element("div", details, text, "reason");
+    }
+  }
   if (!item.session) {
     const began = item.started || item.requested;
     const timed = active(item) || item.ended;

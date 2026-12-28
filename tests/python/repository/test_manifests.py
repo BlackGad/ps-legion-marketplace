@@ -60,12 +60,16 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     neutral = read_json(PLUGIN / "hooks/copilot-hooks.json")["hooks"]["sessionStart"][0]
     codex = read_json(PLUGIN / "hooks/codex-hooks.json")["hooks"]
     claude = read_json(PLUGIN / "hooks/hooks.json")["hooks"]
-    assert set(codex) == {"SessionStart", "Stop"}
-    assert set(claude) == {"SessionStart", "Stop", "FileChanged", "SessionEnd"}
+    assert set(codex) == {"SessionStart", "UserPromptSubmit", "Interrupt", "Stop"}
+    assert set(claude) == {"SessionStart", "UserPromptSubmit", "StopFailure", "Interrupt", "Stop", "FileChanged", "SessionEnd"}
     for event in codex:
         assert len(codex[event]) == 1
         [original] = claude[event][0]["hooks"]
-        assert codex[event][0]["hooks"] == [{key: value.replace("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT") if isinstance(value, str) else value for key, value in original.items()}]
+        shared = {key: value.replace("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT") if isinstance(value, str) else value for key, value in original.items()}
+        # Codex gives an Interrupt hook at most 3 seconds.
+        if event in ("UserPromptSubmit", "Interrupt"):
+            shared["timeout"] = 3
+        assert codex[event][0]["hooks"] == [shared]
     assert len(claude["SessionStart"]) == 2
     assert len(claude["Stop"]) == 1
     [wake] = claude["SessionStart"][1]["hooks"]
@@ -76,6 +80,11 @@ def test_hook_commands_use_the_required_root_and_format() -> None:
     assert claude["FileChanged"] == [{"hooks": [wake | {"asyncRewake": True}]}]
     assert (PLUGIN / "hooks/claude-wake.py").read_bytes() == (SKILLS / "legion-claude/hooks/claude-wake.py").read_bytes()
     [start] = codex["SessionStart"][0]["hooks"]
+    for event, state in (("UserPromptSubmit", "turn-start"), ("Interrupt", "turn-end")):
+        [turn] = codex[event][0]["hooks"]
+        script = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" "${PLUGIN_ROOT}/hooks/session_start.py" --format '
+        assert turn["command"] == script + state + " || exit 0"
+        assert turn["commandWindows"].endswith(rf'"$env:PLUGIN_ROOT\hooks\session_start.py" --format {state}; exit 0')
     assert codex["Stop"][0]["hooks"] == [{"type": "command", "command": "legion _turn-end || echo '{}'", "commandWindows": "legion _turn-end; if (-not $?) { '{}' }", "timeout": 5}]
     uv = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" '
     fallback = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."

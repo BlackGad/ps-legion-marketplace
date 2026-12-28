@@ -34,6 +34,7 @@ _CUSTOM = "Custom"
 _ACCESS_HELP = {**MODE_HELP, _CUSTOM: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
 _PORT_TIMING = "Counts from the next service start."
+_STORY_HELP = "Guardians tell their story on the dashboard, which uses some tokens, in sessions opened afterwards."
 
 
 def _parse_port(value: str) -> int | None:
@@ -120,7 +121,26 @@ class OptionsPage:
         if warning := self.host.port_warning():
             cells.append(Cell(warning, role="low"))
         port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change", help=_PORT_TIMING)
-        return [*groups, ActionGroup([row], "Letters"), ActionGroup([port_row], "Service")]
+        story = settings.guardian_story
+        story_row = Action(
+            "guardian-story",
+            Cell("Guardian story".ljust(width), role="hint"),
+            partial(self.run_row, "guardian-story", self.change_story),
+            [Cell(("on" if story else "off") if readable else "unknown", role="side")],
+            enter="Change",
+            help=f"    {_STORY_HELP}",
+        )
+
+        return [*groups, ActionGroup([row], "Letters"), ActionGroup([story_row, port_row], "Service")]
+
+    def change_story(self) -> str:
+        try:
+            with _settings_io.writer(self.home, require_existing=False):
+                settings = _settings_io.load_or_empty(self.home)
+                _settings_io.save_locked(self.home, settings.model_copy(update={"guardian_story": not settings.guardian_story}))
+        except _settings_io.SettingsError as error:
+            return str(error)
+        return "Counts for sessions opened afterwards."
 
     def change_port(self) -> str:
         try:

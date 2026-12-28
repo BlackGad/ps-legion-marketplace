@@ -33,6 +33,11 @@ FAILURE = "Legion could not read the launch. Tell the owner and do not act as a 
 
 
 def main(argv: list[str]) -> int:
+    if argv[-2:] in (["--format", "turn-start"], ["--format", "turn-end"]):
+        # Silent, and it never holds back a prompt.
+        with suppress(Exception):
+            mark_turn_event(os.environ, session_input(sys.stdin), working=argv[-1] == "turn-start")
+        return 0
     as_json = argv[-2:] == ["--format", "context-json"]
     try:
         text = mode_text(os.environ, session_input(sys.stdin))
@@ -49,18 +54,28 @@ def write_line(text: str) -> None:
     sys.stdout.buffer.write((text + "\n").encode("utf-8", errors="replace"))
 
 
-def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None = None) -> str:
-    if is_member(environment):
-        return MEMBER
-    if not (launch_id := environment.get(LAUNCH_ID)):
-        return ""
+def guardian_launch(environment: Mapping[str, str]) -> tuple[Path, GuardianLaunch] | None:
+    if is_member(environment) or not (launch_id := environment.get(LAUNCH_ID)):
+        return None
     configured_home = environment.get("LEGION_HOME")
     home = Path(configured_home) if configured_home else Path.home()
     launch = read_guardian_launch(home, launch_id)
-    if launch is None:
+    return (home, launch) if launch is not None and launch.call_id else None
+
+
+def mark_turn_event(environment: Mapping[str, str], event: Mapping[str, object], *, working: bool) -> None:
+    if found := guardian_launch(environment):
+        from legion.core._launch_writer import mark_turn
+
+        mark_turn(*found, event, working=working)
+
+
+def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None = None) -> str:
+    if is_member(environment):
+        return MEMBER
+    if not (found := guardian_launch(environment)):
         return ""
-    if not launch.call_id:
-        return ""
+    home, launch = found
     if event:
         from legion.services.sessions._reads import Reads
         from legion.services.sessions._session_store import SessionStore
@@ -95,7 +110,8 @@ def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping
             sessions.save_conversation_thread(launch.session_id, launch.conversation_id, thread)
         from legion.core._launch_writer import publish_launch
 
-        publish_launch(sessions.home, replace(launch, thread=thread, hook_reported=True))
+        # A new window stands by. A start in the middle of a turn keeps it working.
+        publish_launch(sessions.home, replace(launch, thread=thread, hook_reported=True, working=launch.working is True))
     return True
 
 

@@ -54,6 +54,13 @@ _OVERSEER_DEFAULT = (
     "Dispatch tasks through Legion where the folder has .legion and review the results before delivery. "
     "Before the first change in a repository with no .legion, offer setup once per session for that repository and, if the owner declines, continue without project memory."
 )
+# Only when the owner turned the option on, together with the story tool.
+_STORY = (
+    "When you start a piece of work, when something important changes, and before a wait whose reason changed, call `story` with your call ID as session and the new text. "
+    "Skip quick replies, and do not call it every turn. "
+    "Write simple English for a reader who is not technical: where the work is going, what is done, what you do now and why, and what you wait for. "
+    "The first line must make sense alone. No ids, counts, file names or tool names, and no secrets or private details. At most about 120 words."
+)
 _MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer."
 KNOWLEDGE_CANDIDATES = Path(".legion/knowledge-candidates.md")
 _LIMIT_BYTES = 48 * 1024
@@ -242,7 +249,7 @@ def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack
     return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
 
 
-def build_base_pack(guardians: GuardianStore, guardian: str, *, tool: str | None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "") -> ContextPack:
+def build_base_pack(guardians: GuardianStore, guardian: str, *, tool: str | None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "", story: bool = False) -> ContextPack:
     home = guardians.home
     if tool is not None:
         _require_packaged_tool(tool)
@@ -269,6 +276,7 @@ def build_base_pack(guardians: GuardianStore, guardian: str, *, tool: str | None
         _section("Guardian profile", identity, problem, profile.display(profile.text)),
         "\n\n".join(part for part in (state, knowledge) if part),
         *([handoff] if handoff else []),
+        *([_section("Dashboard story", _STORY)] if story else []),
         skills,
     ]
     base = "\n\n".join(sections) + "\n"
