@@ -56,6 +56,8 @@ Sessions of one Guardian can work at the same time. Two windows can open separat
 | Letter, outgoing entry | Post's database, with the pack on disk | The service |
 | Key of a provider | The [system's safe](post.md#keys) | The service |
 
+Session lists report unreadable records and continue with the remaining sessions and conversations. An unreadable context receipt counts as unread until the session reads that context again. Legion refuses linked receipt paths.
+
 **Personal notes for a repository** are the owner's own notes about one repository. Only the owner's Guardians see them. They matter when the repository is shared with other people.
 
 For a Guardian with a profile and no identity record, Status and Guardians ask the owner for one duty. Legion saves it with the name from the first valid profile heading or uses the Guardian ID if none is valid. The character and notes stay as written, and Escape returns without saving. [Checks and repairs](self-repair.md#repairs)

@@ -205,7 +205,7 @@ _LETTER_COLUMNS = """*, (SELECT json_extract(data, '$.binding.kind') FROM channe
 
 
 class MailIndex:
-    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, has_packs: bool) -> None:
+    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, packs: set[str]) -> None:
         self.session_exists = session_exists
         self.finished_days = finished_days
         self.receipts = receipts
@@ -221,7 +221,7 @@ class MailIndex:
                             return
                         if version:
                             try:
-                                summary = StoreSummary.read(db, version, has_packs=has_packs)
+                                summary = StoreSummary.read(db, version, packs=packs)
                             except (ValueError, sqlite3.Error):
                                 raise store_recovery(path.parent, version=version) from None
                             if summary is not None and summary.has_pending:
@@ -231,7 +231,7 @@ class MailIndex:
             except PostError:
                 if self.available:
                     raise
-            if has_packs:
+            if packs:
                 raise store_recovery(path.parent)
             for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
                 file.unlink(missing_ok=True)

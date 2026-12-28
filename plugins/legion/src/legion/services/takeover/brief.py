@@ -174,6 +174,7 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
         recent = sorted(recent, key=lambda run: run.ended, reverse=True)[:20]
     mode = repository_mode(repo)
     repository_warnings = [f"{problem['problem']}. {problem['fix']}." for problem in project_file_problems(repo)]
+    strategy = _strategy(repo, full=full)
     tag = repository_tag(repo, repository_warnings) if mode != "none" else None
     return TakeoverBrief(
         repository=BriefRepository(root=str(repo), mode=mode, newest_tag=tag),
@@ -183,7 +184,7 @@ def takeover_brief(folder: Path, sessions: SessionStore, caller: GuardianLaunch 
         limits=limits,
         files=files,
         tags=tags,
-        strategy=_strategy(repo, full=full),
+        strategy=strategy,
         dispatches=_collection(dispatches, FULL_TAKEOVER, full=full, read_failed=dispatch_read_failed),
         recent_dispatches=recent,
         warnings=dispatch_warnings + handoff_warning + repository_warnings,
