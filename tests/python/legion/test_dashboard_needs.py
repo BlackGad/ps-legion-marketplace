@@ -226,12 +226,20 @@ def test_the_browser_gets_the_lines_and_their_ages(place: DashboardHome) -> None
     assert reading["display"]["work"][f"need:{merge['id']}"] == {"age": "yesterday"}
 
 
-@pytest.mark.parametrize("opens", [True, False])
-def test_enter_shows_the_question_and_then_opens_its_link(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, opens: bool) -> None:
+@pytest.mark.parametrize(
+    ("bullet", "link", "opens"),
+    [
+        (CARD, LINK, True),
+        (CARD, LINK, False),
+        ("- shop: Read https://one.example/[go](https://two.example)", "https://one.example/[go](https://two.example)", True),
+        ("- shop: [https://one.example](https://two.example)", "https://two.example", True),
+    ],
+)
+def test_enter_shows_the_question_and_then_opens_its_link(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, bullet: str, link: str, opens: bool) -> None:
     place.guardian("River")
     shop = place.project("shop")
     session = place.chat("river", "Payment page", shop)
-    place.handoff(session.id, CARD, "  Tests are green.")
+    place.handoff(session.id, bullet, "  Tests are green.")
     opened: list[str] = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or opens)
     page = DashboardPage(report(place), color=True)
@@ -250,7 +258,7 @@ def test_enter_shows_the_question_and_then_opens_its_link(place: DashboardHome, 
                 see("[Enter] Open link")
                 assert not opened
                 pipe.send_text("\r")
-                eventually(lambda: opened == [LINK], "the link opened", timeout=5)
+                eventually(lambda: opened == [link], "the link opened", timeout=5)
                 if not opens:
                     see("Could not open the link.")
                 pipe.send_text("\x1b")

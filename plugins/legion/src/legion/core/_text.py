@@ -90,5 +90,5 @@ def markdown_headings(visible: dict[int, str]) -> dict[int, tuple[int, str]]:
     for index, line in visible.items():
         if match := re.match(r"^ {0,3}(#{1,6})[ \t]+(.*)$", line):
             marks, title = match.groups()
-            headings[index] = len(marks), re.sub(r"[ \t]+#+$", "", title.rstrip())
+            headings[index] = len(marks), re.sub(r"(?<![ \t])[ \t]+#+$", "", title.rstrip())
     return headings

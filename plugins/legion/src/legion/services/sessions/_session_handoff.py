@@ -17,8 +17,10 @@ HANDOFF_FILE = "handoff.md"
 _RESTORE = "Restore a regular UTF-8 file beginning with `## Now`."
 _LINE_END = re.compile(r"\r\n|\r|\n")
 _BULLET = re.compile(r"^[-*+](?:[ \t]+|$)(.*)$")
-# Neither part may hold "[", so a search ends at the next one and the work grows with the length of the line.
-_MARKDOWN_LINK = re.compile(r"\[([^\[\]]*)\]\(<?([^ <>\[\]]*?)>?\)(?!\))")
+# It stands at the start or after a space. Neither part may hold "[", so the work grows with the length of the line.
+_MARKDOWN_LINK = re.compile(r"(?<![^ ])\[([^\[\]]*)\]\(<?([^ <>\[\]]*?)>?\)(?!\))")
+# A plain ASCII name or an address in brackets, and a port. No other letters that look alike, no "%" and no user name.
+_HOST = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?")
 
 
 # One thing that a Guardian needs from the owner.
@@ -35,9 +37,8 @@ def _safe_link(url: str) -> bool:
         _ = parts.port  # An invalid port raises.
     except ValueError:
         return False
-    # No host name is longer. A user name, password or query part can carry a key. A browser reads a backslash as a slash.
-    host = parts.hostname
-    return parts.scheme in ("http", "https") and bool(host) and len(host or "") <= 253 and "@" not in parts.netloc and "?" not in url.partition("#")[0] and "\\" not in url
+    # A query part can carry a key. A browser reads a backslash as a slash.
+    return parts.scheme in ("http", "https") and bool(_HOST.fullmatch(parts.netloc)) and "?" not in url.partition("#")[0] and "\\" not in url
 
 
 # The link of one word: the word without the punctuation that closes its sentence and without its brackets.
@@ -53,9 +54,17 @@ def _checked(word: str) -> str | None:
     return url if _safe_link(url) else None
 
 
+# `[words](url)` as words and address. Words that look like an address give way, so only the real one stands.
+def _spelled(found: re.Match[str]) -> str:
+    words, url = found[1], found[2]
+    if "://" not in url:
+        return found[0]
+    return f"<{url}>" if "://" in words else f"{words} <{url}>"
+
+
 # Handoff text as the dashboard may show it: control characters as codes, and every word with `://` is a checked link or removed.
 def _shown(line: str) -> str:
-    text = _MARKDOWN_LINK.sub(lambda found: f"{found[1]} <{found[2]}>" if "://" in found[2] else found[0], safe_text(line))
+    text = _MARKDOWN_LINK.sub(_spelled, safe_text(line))
     return " ".join("[link removed]" if "://" in word and _checked(word) is None else word for word in text.split(" ")).rstrip()
 
 
@@ -78,14 +87,6 @@ def activity_line(text: str) -> str | None:
     return None
 
 
-# A name with other letters can look like a well-known one. Its ASCII form tells them apart.
-def _ascii_host(link: str) -> str | None:
-    host = urlsplit(link).hostname or ""
-    if host.isascii():
-        return None
-    return ".".join(part if part.isascii() else "xn--" + part.encode("punycode").decode() for part in host.split("."))
-
-
 def _need(block: list[str]) -> HandoffLine | None:
     title = _shown(block[0]).strip()
     if title.rstrip(".").casefold() in ("", "none"):
@@ -93,12 +94,9 @@ def _need(block: list[str]) -> HandoffLine | None:
     details = "\n".join(_shown(line) for line in dedent("\n".join(block[1:]).expandtabs()).split("\n")).strip("\n")
     head, _, last = title.rstrip(" .").rpartition(" ")
     link = _checked(last) if "://" in last else None
-    if link:
-        # The title loses a link that stands by itself.
-        if last in (link, f"<{link}>", f"({link})"):
-            title = head.rstrip(" :,-") or link
-        if host := _ascii_host(link):
-            details = f"{details}\n\nLink host in ASCII: {host}".lstrip("\n")
+    # The title loses a link that stands by itself.
+    if link and last in (link, f"<{link}>", f"({link})"):
+        title = head.rstrip(" :,-") or link
     return HandoffLine(title, details, link)
 
 

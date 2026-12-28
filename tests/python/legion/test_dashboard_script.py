@@ -168,6 +168,22 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
 
 
 @pytest.mark.integration
+def test_the_browser_link_of_a_markdown_like_line_is_the_checked_address(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    session = place.chat("river", "Payment page")
+    place.handoff(session.id, "- Read https://one.example/[go](https://two.example)", "- [https://one.example](https://two.example)")
+    reading = browser_read(place)
+
+    result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, click=("needs",))
+
+    assert result["links"] == ["https://one.example/[go](https://two.example)", "https://two.example"]
+    assert "https://one.example/go" not in " ".join(result["texts"])
+    assert "https://one.example" not in result["texts"]
+
+
+@pytest.mark.integration
 def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)

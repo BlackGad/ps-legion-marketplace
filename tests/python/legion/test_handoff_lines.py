@@ -56,6 +56,9 @@ def test_text_without_a_bullet_makes_no_line(body: str) -> None:
         "file:///secret",
         "https://example.com\\@secret.example",
         "https://[secret",
+        "https://ex%D0%B0mple.org/secret",
+        "https://ex\u0430mple.org/secret",
+        "https://\uff45xample.org/secret",
         "_https://example.com/a?sig=secret",
         "1https://example.com/a?sig=secret",
         "**https://example.com/secret**",
@@ -83,6 +86,10 @@ def test_a_word_that_fails_the_link_check_is_removed_whole(word: str) -> None:
         ("Run <javascript:alert(1)>", "Run <javascript:alert(1)>", None),
         ("Open https:/example.org/?q=1", "Open https:/example.org/?q=1", None),
         ("https://example.com/pull/1", "https://example.com/pull/1", "https://example.com/pull/1"),
+        ("Merge https://xn--exmple-4nf.org/pull/1", "Merge", "https://xn--exmple-4nf.org/pull/1"),
+        ("Merge http://[::1]:8080/pull/1", "Merge", "http://[::1]:8080/pull/1"),
+        ("Read https://one.example/[go](https://two.example)", "Read", "https://one.example/[go](https://two.example)"),
+        ("[https://one.example](https://two.example)", "https://two.example", "https://two.example"),
     ],
 )
 def test_the_checked_link_at_the_end_of_a_bullet_opens(bullet: str, text: str, link: str | None) -> None:
@@ -97,10 +104,11 @@ def test_a_long_word_is_read_at_once(word: str) -> None:
     assert time.perf_counter() - started < 5
 
 
-def test_a_host_that_is_not_plain_ascii_is_shown_in_ascii_in_the_details() -> None:
-    (line,) = needs_you_lines("## Now\n## Needs you\n- Merge it https://ex\u0430mple.org/pull/1\n  Tests are green.\n")
-    assert line.link == "https://ex\u0430mple.org/pull/1"
-    assert line.details == "Tests are green.\n\nLink host in ASCII: xn--exmple-4nf.org"
+def test_a_heading_with_many_spaces_is_read_at_once() -> None:
+    started = time.perf_counter()
+    needs_you_lines(f"## Now\n## x{' ' * 200_000}x\n## Needs you\n")
+    # A generous bound: the quadratic replacement took minutes on this.
+    assert time.perf_counter() - started < 5
 
 
 def test_only_a_heading_in_the_first_column_starts_or_ends_a_section() -> None:
