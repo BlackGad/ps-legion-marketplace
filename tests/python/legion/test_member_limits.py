@@ -4,6 +4,7 @@ import runpy
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -410,7 +411,12 @@ def test_limited_commit_stages_the_final_files(tmp_path: Path) -> None:
     private = copy_git(repo)
 
     (repo / "remove.txt").unlink()
-    odd_name = "étrange [name].txt" if os.name == "nt" else os.fsdecode(b"new\tline\n\xff.txt")
+    if os.name == "nt":
+        odd_name = "étrange [name].txt"
+    elif sys.platform == "darwin":
+        odd_name = "new\tline\n[name].txt"
+    else:
+        odd_name = os.fsdecode(b"new\tline\n\xff.txt")
     (repo / "old name.txt").rename(repo / odd_name)
     executable.write_bytes(b"second\r\n")
     (repo / ".gitattributes").write_bytes(b"*.bin filter=fixture\n")
