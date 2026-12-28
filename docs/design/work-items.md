@@ -102,6 +102,7 @@ A pack is a folder with an `index.json`:
 
 ## On the dashboard
 
+- Goals, backlog, artifacts and history are entries below their project in the list on the left.
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - A work item shows its packs. A pack opens as a simple list of its files.
 - All packs stand in one list: pinned by name, then the others by name, with their date.
@@ -118,87 +119,174 @@ An HTML page is shown in a closed box. It cannot reach Legion or the network, be
 
 ## How it looks
 
-The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it in a browser to try search, pins and the kinds of files. The names are examples.
+The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it in a browser to see every page in both views and to try search, pins and the kinds of files. The names are examples.
+
+### The menu
+
+The chosen project unfolds in the list on the left: **Goals**, **Backlog**, **Artifacts** and **History**. The other projects stay one line each, so the list stays short.
 
 ### A project
 
-Two boxes are new: **On its own** holds milestones without a goal and small requests. **Artifacts** shows the pinned packs first. Paused goals stand in the Goal box, so they are not forgotten. The question what comes next, and the question before a forced close, stand in **Needs you**. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. The question what comes next, and the question before a forced close, stand in **Needs you**. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
 
 ```text
-Legion        │ shop                                                                2 need you
-              │ ╭─ Goal ──────────────────────────────────────────── 2 of 5 milestones done ─╮
-  All work  2 │ │ Open the spring shop                                     paused 2 days ago │
-              │ │ [x] ─────── [x] ─────── [>] ─────── [ ] ─────── [ ]                        │
-  Projects    │ │ Catalogue   Cart        Payment     Shipping    Spring look                │
-> shop      2 │ │ Also paused: Release for Poland                                     1 more │
-  blog        │ ╰────────────────────────────────────────────────────────────────────────────╯
-              │ ╭─ Needs you ───────────────────── 2 ─╮ ╭─ Current milestone ────── 5 of 10 ─╮
-  Guardians   │ │ • “Newsletter” is finished.         │ │ Payment                            │
-  River     1 │ │   What comes next?                  │ │ 6 Card form           stopped here │
-  Stone     1 │ │ • Close “Old shop”? 2 tasks open    │ │ 7 Refunds                     next │
-              │ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯
-              │ ╭─ Now ─────────────────────────── 3 ─╮ ╭─ Artifacts ──────────────────── 7 ─╮
-              │ │ • Spring shop · River      Stand by │ │ * Market position        #research │
-              │ │   We finished the newsletter. Now I │ │ * Payment design           #design │
-              │ │   need to know what you want next.  │ │   Three hosts compared   #research │
-              │ │ • Questions · Stone         Working │ │   4 more · 12 documents            │
-              │ │   You asked why the cart is slow. I │ ╰────────────────────────────────────╯
-              │ │   am looking at the pictures first. │ ╭─ Backlog ────────────────────── 7 ─╮
-              │ │ ■ Compare three hosts        12 min │ │ Second language             18 Dec │
-              │ │   River · for the task on its own   │ ╰────────────────────────────────────╯
-              │ ╰─────────────────────────────────────╯
-              │ ╭─ On its own ──────────────────── 3 ─╮
-              │ │ Gift cards                milestone │
-              │ │   closing steps · 4 of 4 tasks      │
-              │ │ Compare three hosts            task │
-              │ │   active · 1 pack                   │
-              │ │ Bigger button on the cart      task │
-              │ │   waits for your merge              │
-              │ ╰─────────────────────────────────────╯
-[Arrows] Move  [Enter] Open  [Esc] Back
+ Legion            │ shop                                                                                 2 need you
+                   │
+  All work       3 │ ╭─ Goal ───────────────────────────────────────────────────────────── 2 of 5 milestones done ─╮
+                   │ │ Open the spring shop                                                                        │
+  Projects         │ │ Customers order and pay online from March.                                                  │
+❯ shop           2 │ │                                                                                             │
+    Goals        5 │ │ ● ━━━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━━━ ○                   │
+    Backlog      7 │ │ Catalogue         Cart              Payment           Shipping          Spring look         │
+    Artifacts    7 │ │ done              done              paused · 5 of 10  next              later               │
+    History     24 │ │ Also paused: Release for Poland · 1 more                                                    │
+  blog             │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+                   │
+  Guardians        │ ╭─ Needs you ──────────────────────────────────── 2 ─╮  ╭─ Current milestone ─────── 5 of 10 ─╮
+  River          2 │ │ • “Newsletter” is done. What next?       2 min ago │  │ Payment                             │
+  Stone          1 │ │   Paused: Open the spring shop, Release for Poland │  │ Customers can pay by card.          │
+                   │ │   River                                            │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │ │ • Close “Old shop”? 2 tasks are open    1 hour ago │  │                                     │
+                   │ │   Drop them, keep them for later, or do not close. │  │ 5 tasks                        done │
+                   │ │   River                                            │  │ 6 Card form            stopped here │
+                   │ ╰────────────────────────────────────────────────────╯  │   Customers enter a card.           │
+                   │                                                         │ 7 Refunds                      next │
+                   │ ╭─ Now ────────────────────────────────────────── 3 ─╮  │ 8 Receipts                  planned │
+                   │ │ • Spring shop                             Stand by │  │ 9 Bank transfer             planned │
+                   │ │   We finished the newsletter. Now I need to know   │  │ 1 more                              │
+                   │ │   what you want next.                              │  ╰─────────────────────────────────────╯
+                   │ │   River · ● claude-a · 2 min ago                   │
+                   │ │                                                    │
+                   │ │ • Questions                                Working │
+                   │ │   You asked why the cart is slow. I am looking at  │
+                   │ │   the pictures first.                              │
+                   │ │   Stone · ● claude-a · just now                    │
+                   │ │                                                    │
+                   │ │ ■ Compare three hosts                       12 min │
+                   │ │   The shop needs a host with backups.              │
+                   │ │   River · ● codex-a                                │
+                   │ ╰────────────────────────────────────────────────────╯
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
 The row of a window opens the whole story: what was done, why, where the work stopped, and what the Guardian waits for. After an interruption the story names the paused work item and its next step, so the owner can follow the way back.
 
+### Goals
+
+Every goal stands here, with where a paused one stopped. **On its own** holds milestones without a goal and small requests.
+
+```text
+ Legion            │ shop › Goals                                                           5 goals · 3 on their own
+                   │
+  All work       3 │ ╭─ Goals ───────────────────────────────────── 5 ─╮  ╭─ On its own ─────────────────────── 3 ─╮
+                   │ │ Open the spring shop          paused 2 days ago │  │ milestone Gift cards     closing steps │
+  Projects         │ │ Customers order and pay online from March.      │  │ Customers give the shop as a present.  │
+  shop           2 │ │ ━━━━━━━━━━━━━━━━━━━━                            │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+❯   Goals        5 │ │ Stopped at Payment. Next step: refunds.         │  │                                        │
+    Backlog      7 │ │                                                 │  │ task Compare three hosts        active │
+    Artifacts    7 │ │ Release for Poland           paused 3 weeks ago │  │ Find a host with backups.              │
+    History     24 │ │ The shop speaks Polish.                         │  │ River · 1 pack                         │
+  blog             │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │  │                                        │
+                   │ │ Stopped at “Translate the mails”.               │  │ task Bigger cart button     your merge │
+  Guardians        │ │                                                 │  │ Customers miss the button.             │
+  River          2 │ │ Old shop                          your decision │  │ Stone                                  │
+  Stone          1 │ │ Take the old shop offline.                      │  ╰────────────────────────────────────────╯
+                   │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │ │ 2 tasks are still open.                         │
+                   │ │                                                 │
+                   │ │ Sell on the phone                       planned │
+                   │ │ An app for customers who come back.             │
+                   │ │                                                 │
+                   │ │ Second warehouse                        planned │
+                   │ │ Send orders from two places.                    │
+                   │ ╰─────────────────────────────────────────────────╯
+                   │
+                   │
+                   │
+                   │
+                   │
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[↑↓←→] Move  [Enter] Open  [Esc] Back
+```
+
+A work item's details show the state, the owner's words, where it stopped and what comes next, and its packs. This is the same for a goal, a milestone and a task.
+
+### Backlog
+
+The full list in the owner's order, with the reason for each idea.
+
 ### Artifacts
 
-One page for each project: the packs on the left, the chosen pack on the right. `[/]` starts the search. The documents of `docs/` stand behind `[Tab]`.
+The packs stand on the left. The files of the chosen pack stand on the right, above the project's documents. `[/]` starts the search and `[P]` pins. The console reads Markdown, text, JSON and YAML itself and opens the rest in the browser. In the web view the tags can also be clicked, and the file opens beside the list.
 
 ```text
-shop > Artifacts                                                         Find: #research_
+ Legion            │ shop › Artifacts                                                            Find: words or #tag
+                   │
+  All work       3 │ ╭─ Packs ──────────────────────────────────── 7 ─╮  ╭─ Three hosts compared ──────── 4 files ─╮
+                   │ │ ◆ Market position                       20 Dec │  │ Which host costs less and makes         │
+  Projects         │ │   Who else sells this and what we do better.   │  │ backups.                                │
+  shop           2 │ │   #research                                    │  │ For the task Compare three hosts        │
+    Goals        5 │ │ ◆ Payment design                        11 Dec │  │                                         │
+    Backlog      7 │ │   How paying by card works.                    │  │ Answer and recommendation.md  read here │
+    Artifacts    7 │ │   #design                                      │  │ Prices.json                   read here │
+    History     24 │ │   Cart review                            9 Dec │  │ How the backup works.mp4        browser │
+  blog             │ │   What the review found in the cart.           │  │ Speed test.html                 browser │
+                   │ │   #review                                      │  ╰─────────────────────────────────────────╯
+  Guardians        │ │   Gift card texts                       26 Dec │
+  River          2 │ │   Mails and texts for gift cards.              │  ╭─ Project documents ──────────────── 12 ─╮
+  Stone          1 │ │   #design                                      │  │ From the folder docs, as kept in Git.   │
+                   │ │   Test with real cards                  15 Dec │  │                                         │
+                   │ │   What to try before the shop opens.           │  │ design                                9 │
+                   │ │   #review                                      │  │ guides                                3 │
+                   │ │❯  Three hosts compared                  28 Dec │  ╰─────────────────────────────────────────╯
+                   │ │   Which host costs less and makes backups.     │
+                   │ │   #research                                    │
+                   │ │   Voice on the phone                    24 Dec │
+                   │ │   Can customers order by voice?                │
+                   │ │   #research #voice                             │
+                   │ ╰────────────────────────────────────────────────╯
+                   │
 
-╭─ Packs ─────────────────────── 3 of 7 ─╮ ╭─ Three hosts compared ─────────── 4 files ─╮
-│ * Market position            #research │ │ For the task “Compare three hosts”         │
-│ ────────────────────────────────────── │ │                                            │
-│ > Three hosts compared       #research │ │ > Answer and recommendation.md             │
-│     28 Dec                             │ │   How the backup works.mp4         browser │
-│   Voice on the phone         #research │ │   Prices.json                              │
-│     24 Dec                             │ │   Speed test.html                  browser │
-╰────────────────────────────────────────╯ ╰────────────────────────────────────────────╯
-[Arrows] Move  [Enter] Open  [/] Find  [P] Pin  [Tab] Documents  [Esc] Back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[↑↓←→] Move  [Enter] Open  [/] Find  [P] Pin  [Esc] Back
 ```
 
-In the web view the tags can also be clicked, a star pins a pack, and the file opens beside the list.
+### History
 
-### Reading a file in the console
+What is finished or dropped, the newest first. An entry opens the whole file of that work item.
 
 ```text
-Three hosts compared > Answer and recommendation.md              1 of 4
+ Legion            │ shop › History                                   ┃ Milestone
+                   │                                                  ┃ Newsletter
+  All work       3 │ ╭─ December ─────────────────────────────────────┃ done · 28 December
+                   │ │ 28 Dec  milestone Newsletter                   ┃
+  Projects         │ │                   5 tasks                      ┃ Your words
+  shop           2 │ │ 27 Dec  task      Smaller mail pictures        ┃ “I want a mail for customers every month.”
+    Goals        5 │ │ 24 Dec  task      Voice on the phone           ┃
+    Backlog      7 │ │ 21 Dec  goal      First version of the shop    ┃ What came out
+    Artifacts    7 │ │                   6 milestones · 41 tasks      ┃ Customers can sign up on every page. The
+    History     24 │ │ 19 Dec  task      Faster pictures              ┃ first mail went out.
+  blog             │ │ 17 Dec  milestone Loyalty points               ┃
+                   │ │                   5 tasks                      ┃ Tasks
+  Guardians        │ │ 12 Dec  task      New logo on the start page   ┃ 1 Sign-up field      done
+  River          2 │ │ 17 more                                        ┃ 2 First mail         done
+  Stone          1 │ ╰────────────────────────────────────────────────┃ 3 Sign-off link      done
+                   │                                                  ┃ 4 Smaller texts      done
+                   │                                                  ┃ 5 Old mail list      dropped
+                   │                                                  ┃
+                   │                                                  ┃ Artifacts
+                   │                                                  ┃ Newsletter texts
+                   │                                                  ┃
+                   │                                                  ┃
+                   │                                                  ┃
+                   │                                                  ┃
 
-  Take the second host.
-
-  It costs a third less than today and makes a backup every night.
-  The first one has no backups. The third one is good, but twice the price.
-
-  What I could not check
-  • How fast the support answers at the weekend.
-
-[Up Down] Scroll  [Left Right] Other file  [B] Browser  [Esc] Back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[↑↓] Move  [Esc] Close
 ```
-
-### A work item
-
-Its details show the state, the owner's words, where it stopped and what comes next, and its packs. This is the same for a goal, a milestone and a task.
 
 ## What it costs
 
@@ -211,7 +299,7 @@ Its details show the state, the owner's words, where it stopped and what comes n
 1. Work items without a parent, and `done` in one step with `force`.
 2. The history with one file for each closed work item.
 3. What comes next, and several started goals.
-4. The dashboard shows small requests and milestones without a goal.
+4. The dashboard gets the menu below a project, with the pages for goals, backlog and history.
 5. Packs and their tool.
 6. Packs, search, pins and previews on the dashboard.
 
