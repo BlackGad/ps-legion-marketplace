@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.55.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.0...v0.55.1) (2026-12-28)
+
+
+### Fixes
+
+* **dashboard:** show the current work and a readable side panel ([#605](https://github.com/BlackGad/ps-legion-marketplace/issues/605)) ([aa954bb](https://github.com/BlackGad/ps-legion-marketplace/commit/aa954bb13a5722505609edab7acfd370c7607621))
+* finish an update without manual repairs ([#606](https://github.com/BlackGad/ps-legion-marketplace/issues/606)) ([dc64a5b](https://github.com/BlackGad/ps-legion-marketplace/commit/dc64a5bf8b6a1515972edb8f1e24edce68eea220))
+* go on when one of Legion's own records is damaged ([#604](https://github.com/BlackGad/ps-legion-marketplace/issues/604)) ([5dba784](https://github.com/BlackGad/ps-legion-marketplace/commit/5dba784338de7162a659560f4dfb19bd64d34c5f))
+* **post:** start fresh when an older store has only finished letters ([#610](https://github.com/BlackGad/ps-legion-marketplace/issues/610)) ([f7c2a91](https://github.com/BlackGad/ps-legion-marketplace/commit/f7c2a910d84080aa242b1f8fdc48233383e48014))
+
+
+### Documentation
+
+* describe how Legion checks and repairs itself ([#603](https://github.com/BlackGad/ps-legion-marketplace/issues/603)) ([f31e97c](https://github.com/BlackGad/ps-legion-marketplace/commit/f31e97c7f58443071dfaaeff3ee6b995a0b84c80))
+
 ## [0.55.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.54.0...v0.55.0) (2026-12-27)
 
 
