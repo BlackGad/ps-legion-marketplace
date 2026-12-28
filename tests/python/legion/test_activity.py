@@ -462,17 +462,29 @@ def test_repair_explains_which_evidence_to_restore_or_remove(local: Path) -> Non
     assert (local / LOG).read_bytes() == b"{"
 
 
-def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("dirty", [False, True])
+def test_unreadable_head_rebuilds_only_with_clean_state(local: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool) -> None:
     head = local / HEAD
     head.parent.mkdir()
     head.write_bytes(b"bad")
     date = 1797499800000000000
     os.utime(head, ns=(date, date))
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
-        write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
-    activity.repair(local, Stores(local.parent), fixture_caller(local.parent))
-    assert int(store(local, HEAD)["last"], 36) > 1797499801000000
+    if dirty:
+        run_command = _repository.run_command
+
+        def git_boundary(command: str, arguments: list[str], **options: Any) -> RunResult:
+            if "status" in arguments:
+                return RunResult(exit_code=0, output="?? owner.md\0", error="", timed_out=False)
+            return run_command(command, arguments, **options)
+
+        monkeypatch.setattr(_repository, "run_command", git_boundary)
+        with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
+            write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
+        assert head.read_bytes() == b"bad"
+    else:
+        scan(local)
+        assert int(store(local, HEAD)["last"], 36) > 1797499801000000
 
 
 def test_repair_refuses_member_and_caller_without_a_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:

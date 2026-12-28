@@ -188,7 +188,7 @@ When knowledge is enabled, uninstall also removes the llm-wiki plugin and market
 
 Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX). The bootstrap can repeat removal after the command is gone.
 
-- After uv uninstall succeeds or the command is already absent, purge removes recorded portable-tool PATH entries and deletes `<home>/.legion`, including settings, notes, account folders, Legion-made logins and the footprint index. Windows schedules deletion. Purge omits the link to the deleted log.
+- After uv uninstall succeeds or the command is already absent, purge removes recorded portable-tool PATH entries and deletes `<home>/.legion`, including settings, notes, backups, account folders, Legion-made logins and the footprint index. Windows schedules deletion. Purge omits the link to the deleted log.
 - If `<home>/.legion/knowledge` exists, answer the separate hub deletion question. Declining or closing input keeps it. `--yes` and `-Yes` approve only the plan.
 - Outlander folders and repositories stay. Stock CLIs manage their own plugin caches, which can remain after purge.
 
@@ -461,9 +461,11 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 
 1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check for letters between waits.
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. A Guardian session with current base context and, for a named project, current repository context can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
-3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing preserves the journal and evidence and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
-If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
+Closing tries to remove the private attachment snapshot. If cleanup fails, Legion closes the dispatch and says it will retry on the next collection or new dispatch.
+
+If a leftover local run folder has no open dispatch or signs of work to recover, Legion moves it to `<home>/.legion/backup/` under a timestamped name and continues the new dispatch.
 
 #### Account limits
 
@@ -536,7 +538,7 @@ Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 ch
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion. Omit the ID, status and revision from `item` and put parent IDs in `target`.
 
-If Legion reports an interrupted write, commit or restore the listed files in the state Git repository, then run `legion repair`. A clean state checkout rebuilds a missing tag record automatically. If repair is still needed, follow the message. Read the affected items again before retrying a write.
+If Legion reports an interrupted write, commit or restore the listed files in the state Git repository, then run `legion repair`. With a clean state checkout and an intact or missing activity log, the next strategy call can rebuild a missing or unreadable tag record. If repair is still needed, follow the message. Read the affected items again before retrying a write.
 
 **Descriptions.** Adding a goal, milestone or task requires `item.description`. Picking up a parked request requires `target.description`. Give one nonblank line of 1 to 200 characters about what the work brings. Goal reads show it when present, and `goals_write set` can add or update it. Backlog items use `item.reason`. The `intent` field supplies the owner's words for the Markdown companion.
 
