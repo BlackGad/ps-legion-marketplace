@@ -309,10 +309,10 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 1. Each finished work item keeps its result and date, and the history gets one file for each closed work item. This comes first, so that nothing is lost when `close` goes away.
 2. `done` in one step, with `force`.
 3. Work items without a parent.
-   What comes next, and several started goals, follow in the same milestone.
-4. The dashboard gets the menu below a project, with the pages for goals, backlog and history.
-5. Packs and their tool.
-6. Packs, search, pins and previews on the dashboard.
+4. What comes next, and several started goals.
+5. The dashboard gets the menu below a project, with the pages for goals, backlog and history.
+6. Packs and their tool.
+7. Packs, search, pins and previews on the dashboard.
 
 ## Still open
 
