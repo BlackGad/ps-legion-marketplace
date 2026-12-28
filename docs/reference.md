@@ -369,7 +369,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Dashboard, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
+| `legion` | Open the start page with New session selected, Continue on another account when sessions exist, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Dashboard, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
 | `legion --session <short id> [--account <id>]` | Continue a session without opening the start page. Set `--account` to choose the account. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and the most recent session activity. If a Guardian needs a repair, the list shows its ID and the fix. |
@@ -395,7 +395,7 @@ From Start, open **Guardians** to create, rename or delete a Guardian. **+ New G
 
 The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 
-Select a session and press `A` to continue on another account. Legion reopens its latest conversation on that account, or starts one in the same session. The title and handoff are shared. When the latest conversation has no usable account, Enter opens the account picker. If the new conversation cannot start, the session stays selected. Start shows recent sessions with pinned sessions first. Show all lists every session.
+Choose **Continue on another account** on the start page, then pick a session and an account. The session list is newest first. Esc from the account picker returns to the session list, and Esc again returns to the selected menu entry. You can also press `A` on a session row to open the account picker directly. Legion reopens its latest conversation on that account, or starts one in the same session. The title and handoff are shared. When the latest conversation has no usable account, Enter opens the account picker. If the new conversation cannot start, the session stays selected. Start shows recent sessions with pinned sessions first. Show all lists every session.
 
 #### Set up or dismiss a repository
 

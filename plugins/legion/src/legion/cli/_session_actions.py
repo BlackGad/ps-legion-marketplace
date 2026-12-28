@@ -43,22 +43,34 @@ class SessionActions:
         apply: Callable[[str, Callable[[], str | None]], None],
         switch_account: Callable[[str, Agent], None],
         show_empty: bool = False,
+        account_only: bool = False,
     ) -> ActionGroup[str | None]:
         now = datetime.now(UTC)
         tools = account_tools(session.tool for session in sessions)
         actions = []
         for index, session in enumerate(sessions):
             short_id, *details = session_cells(session, now, tools.get(session.tool))
-            next_id = sessions[min(index + 1, len(sessions) - 1)].id
-            if next_id == session.id:
-                next_id = sessions[index - 1].id if index else ""
-            shortcuts = [
-                Action("account", Cell(ACCOUNT, role="hint"), partial(apply, session.id, partial(self.switch, session.id, switch_account)), key="a"),
-                Action("rename", Cell("Rename", role="hint"), partial(apply, session.id, partial(self.rename, session.id)), key="r"),
-                Action("pin", Cell("Unpin" if session.pinned else "Pin", role="hint"), partial(apply, session.id, partial(self.stores.sessions.pin_session, session.id, not session.pinned)), key="p"),
-                Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session, next_id)), key="x"),
-            ]
-            actions.append(Action(session.id, short_id, partial(open_session, session.id), details, enter="Continue", shortcuts=shortcuts, detail_rows=earlier_account_cells(session, now)))
+            choose_account = partial(apply, session.id, partial(self.switch, session.id, switch_account))
+            shortcuts = [Action("account", Cell(ACCOUNT, role="hint"), choose_account, key="a")]
+            if not account_only:
+                next_id = sessions[min(index + 1, len(sessions) - 1)].id
+                if next_id == session.id:
+                    next_id = sessions[index - 1].id if index else ""
+                shortcuts.extend(
+                    [
+                        Action("rename", Cell("Rename", role="hint"), partial(apply, session.id, partial(self.rename, session.id)), key="r"),
+                        Action(
+                            "pin",
+                            Cell("Unpin" if session.pinned else "Pin", role="hint"),
+                            partial(apply, session.id, partial(self.stores.sessions.pin_session, session.id, not session.pinned)),
+                            key="p",
+                        ),
+                        Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session, next_id)), key="x"),
+                    ]
+                )
+            run = choose_account if account_only else partial(open_session, session.id)
+            enter = "Choose account" if account_only else "Continue"
+            actions.append(Action(session.id, short_id, run, details, enter=enter, shortcuts=shortcuts, detail_rows=earlier_account_cells(session, now)))
         return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
     def rename(self, session_id: str) -> None:
