@@ -13,6 +13,7 @@ from legion.core._member_mode import (
     FULL_ACCESS,
     MEMBER_MODES,
     MODE_HELP,
+    MODE_OPTION,
     MemberMode,
 )
 from legion.core._plugin import PLUGIN_ROOT
@@ -20,9 +21,42 @@ from legion.core._plugin import PLUGIN_ROOT
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
 
 
-def add_home_steps(changes: Plan, home: Path, *, yes: bool) -> None:
+def add_home_steps(changes: Plan, home: Path, *, yes: bool, repair: _settings_io.SettingsRepair | None) -> None:
     file = settings_path(home)
-    if not file.is_file():
+    if repair:
+        settings = repair.settings
+        if repair.kind == "copy":
+            accounts = [account.id for account in settings.agents]
+            account_list = f"{len(accounts)} {'accounts' if len(accounts) != 1 else 'account'}: {', '.join(accounts)}" if accounts else "no accounts"
+            offer = f"Restore the last good settings from {repair.copy_date} ({account_list})"
+        elif repair.kind == "unknown":
+            offer = f"Remove {repair.reason} and keep the rest of the settings"
+        else:
+            offer = "Start with new default settings"
+        if repair.kind == "copy" or settings.member_mode is None:
+            mode = settings.member_mode
+            access = mode or f"{FULL_ACCESS} by default"
+            if mode is None:
+                tool_modes = (settings.tool_options or {}).get("member", {})
+                overrides = [f"{tool} has {options[MODE_OPTION]}" for tool, options in tool_modes.items() if MODE_OPTION in options]
+                if overrides:
+                    access += f" ({', '.join(overrides)})"
+            offer += f". Local member access is {access}"
+        if repair.original is None:
+            line = f"Settings are missing. {offer}."
+        else:
+            reason = "" if repair.kind == "unknown" else f" ({repair.reason})"
+            line = f"Settings are damaged{reason}. {offer}. Keep the damaged file in ~/.legion/backup."
+        changes.steps.append(
+            Step(
+                line,
+                "settings",
+                file.parent,
+                lambda _say: _settings_io.restore(home, repair, member_mode=_ask_member_mode(yes) if repair.kind == "defaults" else None),
+                stop_on_failure=True,
+            )
+        )
+    elif not file.is_file():
         changes.steps.append(Step(f"Create settings in {file}", "settings", file.parent, partial(_initialize_settings, home, yes), stop_on_failure=True))
     else:
         changes.notices.append("skip: settings (already done)")

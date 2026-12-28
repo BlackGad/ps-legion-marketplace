@@ -69,7 +69,7 @@ def _knowledge(home: Path, settings: PersonalisationSettings | None, tools: list
             message = "The knowledge hub is missing." if hub == "missing" else "The knowledge hub is incomplete or damaged."
             checks.repair(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", message, "install")
         else:
-            checks.manual(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "Legion cannot safely read the knowledge hub", "Restore access to the knowledge hub and check again")
+            checks.manual(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "Legion cannot safely repair the knowledge hub", "Check that the hub and its files are accessible without links")
     descriptors = {tool.id: tool for tool in tools}
     missing = []
     if settings and tools:

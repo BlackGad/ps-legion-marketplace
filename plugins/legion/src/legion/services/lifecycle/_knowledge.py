@@ -162,7 +162,7 @@ class KnowledgePlanner:
 
     def _with_knowledge(self, run: Callable[[Say], str], say: Say) -> str:
         with _settings_io.writer(self._home, require_existing=False):
-            if not _settings_io.load_or_empty(self._home).knowledge_enabled:
+            if not _settings_io.load_or_empty(self._home, references=self._changes.name == "update").knowledge_enabled:
                 say("skip: knowledge (off)")
                 return "off"
             return run(say)

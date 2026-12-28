@@ -46,7 +46,7 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
-    if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.KNOWLEDGE_UNAVAILABLE):
+    if not issue.fix.needs_person and issue.fix.command.endswith(" install"):
         return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
@@ -80,7 +80,11 @@ def _problem_state(issue: Issue) -> Cell:
         IssueCode.KNOWLEDGE_UNAVAILABLE: "Unavailable",
         IssueCode.CHECK_FAILED: "Check failed",
     }[issue.code]
-    detail = [Cell(issue.message, role="hint")] if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE) else []
+    detail = (
+        [Cell(issue.message, role="hint")]
+        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
+        else []
+    )
     return Cell(state, role="danger", below=detail)
 
 
