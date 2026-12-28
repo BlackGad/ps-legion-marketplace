@@ -6,7 +6,7 @@ How Legion keeps what the owner asks for, from a short question to a goal that i
 
 ## Why
 
-Most work follows one goal and one milestone in it. But random ideas come all the time: a small change, research, or something as big as a milestone. They interrupt the goal or run beside it. Today they land in whatever is open, so nobody finds them later, and finished ones stay in a list that nobody cleans.
+Most work follows one goal and one milestone in it. But random ideas come all the time: a small change, research, or something as big as a milestone. They interrupt the goal or run beside it. Today a small request goes to a standing milestone that somebody has to know about, and it leaves the list only when a Guardian remembers to close it. So people do not find it where they expect it, and finished ones pile up.
 
 ## Words
 
@@ -18,7 +18,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 ## What happens with a request
 
 1. **Question**: the Guardian answers. Nothing is recorded.
-2. **Quick action**: the Guardian does it. Only the result stays. A decision goes into the notes.
+2. **Quick action**: the Guardian does it. Only the result stays. A decision goes into the notes. A quick action can be undone and changes no code: anything that needs a review or a merge is at least a small change.
 3. **Thought for later**: a backlog item. This works today and does not change.
 4. **Small change**: a task without a milestone.
 5. **Research**: a task without a milestone, plus a pack with the report and evidence.
@@ -36,7 +36,8 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - Only a goal given for a task: refused, because the tool cannot know which milestone is meant.
 - The two fixed ones cannot be renamed, closed or deleted. No list shows them, but what is in them is shown openly.
 - The answer of the tool says it plainly: "added as a small request, without a milestone".
-- Numbers of small requests are not used twice.
+- Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
+- The two are ordinary files like every other goal and milestone, made when the first small request needs them. So runs, links and Git work with them as they do today.
 
 The standing Side work milestones are then not needed.
 
@@ -55,7 +56,7 @@ There is one step, `done` or `dropped`, and no separate `close`. Only the direct
 2. The Guardian asks the owner: drop them, keep them for later, or do not close.
 3. Drop: it calls again with `force`. Keep for later: it moves them to the backlog first and needs no force.
 
-`force` covers only what the owner saw. If something new was added in between, Legion refuses again and shows the new list. `dropped` works the same way. Open work inside is saved as dropped, finished work as done. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
+The refusal names every open work item inside, at every depth. `force` covers exactly that list. If anything in it changed in between, Legion refuses again and shows the new list. Work that a member still runs is settled first. `dropped` works the same way. Open work inside is saved as dropped, finished work as done. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
 
 ## History
 
@@ -63,7 +64,9 @@ One flat folder, one file for each closed work item that had no parent:
 
     history/20260314-1553-task-compare-three-hosts.md
 
-The name is date and time, kind and title. Legion collects the content by itself: the owner's words, everything inside with its own date and result, the reason and the links. So one file tells the whole story. The yearly history tables go away.
+The name is date and time, kind and a short form of the title that is safe as a file name. Two items closed in the same minute get different names. Legion collects what it knows: the owner's words, everything inside with its own date and outcome, the reason and the links. It cannot know what came out of the work or how it was checked, so the Guardian gives that in one or two sentences with `done`. So one file tells the whole story.
+
+No new lines go into the yearly history tables. The old tables and files stay as they are, and Legion reads both.
 
 ## What comes next
 
@@ -80,7 +83,7 @@ Each paused work item holds one line: where it stopped and what comes next. Any 
 
 There are two places, and every project has the same ones:
 
-- **`docs/`** belongs to the project. Legion only shows what is there and kept in git. It changes when the owner merges. Legion's tool cannot delete there.
+- **`docs/`** belongs to the project, if the project has one. Legion only shows what is there and kept in git. It changes when the owner merges. Legion's tool cannot delete there.
 - **`.legion/docs/`** belongs to the work. It holds the packs. It is on this computer only.
 
 A pack is a folder with an `index.json`:
@@ -298,17 +301,20 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 
 - The new tool adds some text to every Guardian's session. It has to stay short.
 - Tools, history, dashboard and the Guardians' instructions change together.
+- An older Legion cannot read the new fields. All computers that share a project's state update together.
 - The owner sorts open side work once, before the update. Finished requests go to the history.
 
 ## Order of building
 
-1. Work items without a parent, and `done` in one step with `force`.
-2. The history with one file for each closed work item.
-3. What comes next, and several started goals.
+1. Each finished work item keeps its result and date, and the history gets one file for each closed work item. This comes first, so that nothing is lost when `close` goes away.
+2. `done` in one step, with `force`.
+3. Work items without a parent.
+   What comes next, and several started goals, follow in the same milestone.
 4. The dashboard gets the menu below a project, with the pages for goals, backlog and history.
 5. Packs and their tool.
 6. Packs, search, pins and previews on the dashboard.
 
 ## Still open
 
-- Whether closed work from before the change keeps its files as they are or gets the new names. The proposal is to leave it and use the new form from then on.
+- **Backlog items in the history.** The proposal: an item that is dropped gets its own file too. An item that becomes work gets none, because the work tells its story.
+- **Closing steps of a milestone without a goal.** The proposal: the same steps as every milestone, unless the owner says at its start that it goes without them.
