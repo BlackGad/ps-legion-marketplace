@@ -141,7 +141,7 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)
     shop = tmp_path / "shop"
-    place.launch("river", "Old conversation", shop, minutes=14 * 60)
+    place.says(place.launch("river", "Old conversation", shop, minutes=14 * 60).session_id, "Waiting for tests")
     place.run("untitled-run", "river", shop, None, state="lost")
     place.run("failed-run", "river", None, "Check the server", state="failed")
     place.letter(shop, "An unassigned project")
@@ -149,12 +149,13 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter", "Open chat with River", "Open chat with Stone"):
+    for word in ("active 14 hours ago", "untitled-run", "No project", "needs you", "Letter", "Waiting for tests", "Writing release notes"):
         assert word in text
     # The Guardian page leaves out its own name.
     guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
     assert "Open chat · " in guardian_page
     assert "Open chat with" not in guardian_page
+    assert "Open chat with" not in text
 
 
 def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,9 +199,9 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-c002", "20260501-100200-c001"])
     text = drawn(source, 72)
 
-    for title in ("Now", "Payment", "Inbox", "Backlog", "Failed, not closed", "active just now", "Card form", "Receipts"):
+    for title in ("Needs you", "Now", "Payment", "Backlog", "Failed, not closed", "Card form", "Receipts"):
         assert title in text
-    assert text.index("Now") < text.index("Inbox") < text.index("Backlog")
+    assert text.index("Needs you") < text.index("Now") < text.index("Backlog")
     assert text.index("Goal") < text.index("Now")
     assert "Current milestone" in text
     assert "Next milestones" not in text
@@ -229,8 +230,8 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
                         output = StringIO()
                         Renderer(width=46).write(box.detail, output)
                         panels[box.title.text] = output.getvalue()
-    assert "Which card brands do we accept?" in panels["Inbox"]
-    assert "Waiting 2 days" in panels["Inbox"]
+    assert "Which card brands do we accept?" in panels["Needs you"]
+    assert "Waiting 2 days" in panels["Needs you"]
     assert "7 open items" in panels["Backlog"]
     assert panels["Backlog"].index("Coupons") < panels["Backlog"].index("Gift cards")
     assert re.search(r"^Goal +0 of 1 milestones done$", panels["Goal"], re.MULTILINE)
@@ -322,7 +323,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("┃ Shipping")
                 pipe.send_text("\x1b\x1b[D\x1b[D")
                 see("❯ Goal")
-                pipe.send_text("\x1b[B\r")
+                pipe.send_text("\x1b[B\x1b[B\r")
                 see("adds the form.")
                 pipe.send_text("\x1b")
                 see("❯ Now")
@@ -350,7 +351,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯2 Card form")
                 pipe.send_text("\x1b[A")
-                pipe.send_text("\x1b[D")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")
@@ -572,7 +573,7 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
                 see("❯ All work")
                 pipe.send_text("\x1b[6~" * 4)
                 see("❯ River")
-                pipe.send_text("\x1b[A\r\x1b[B")
+                pipe.send_text("\x1b[A\r\x1b[B\x1b[B")
                 see("╭─ ❯ Now")
                 see("  shop-39")
                 pipe.send_text("\x1b[C\r")
@@ -596,7 +597,8 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
     place.guardian("River")
     shop = place.project("shop")
     first = place.chat("river", "Payment page", shop)
-    place.chat("river", "Review notes", shop, minutes=2)
+    place.says(first.id, "Waiting for hosted tests")
+    place.says(place.chat("river", "Payment page", shop, minutes=2).id, "Review notes")
     place.letter(shop, "A question for you")
     calls = []
     unavailable = Event()
@@ -631,7 +633,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
             def visit() -> None:
                 try:
                     eventually(lambda: "╭─ shop" in current(), "All work with shop", timeout=5)
-                    pipe.send_text("\x1b[B\r\x1b[B")
+                    pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
                     eventually(lambda: "╭─ ❯ Now" in current() and "No open items" in current(), "project loaded", timeout=5)
                     pipe.send_text("\x1b[C\r")
                     eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
@@ -646,10 +648,10 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     pipe.send_text("x")
                     eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
                     unavailable.set()
-                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 letter needs you" not in current(), "partial failure", timeout=5)
+                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 needs you" not in current(), "partial failure", timeout=5)
                     assert "Read failed." not in current()
                     unavailable.clear()
-                    eventually(lambda: "1 letter needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
+                    eventually(lambda: "1 needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
                     failed.set()
                     eventually(lambda: "Read failed." in current(), "whole read failed", timeout=5)
                     assert "Review notes" in current()
@@ -704,10 +706,10 @@ def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place
 
         def visit() -> None:
             try:
-                see("open chats")
-                labels = next(line for line in current() if "open chats" in line)
+                see("to close")
+                labels = next(line for line in current() if "to close" in line)
                 assert all(label in labels for label in ("needs you", "running", "to close"))
-                pipe.send_text("\x1b[B\r\x1b[B")
+                pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
                 see("❯ Now")
                 pipe.send_text("\x1b[C" + "\x1b[B" * 9)
                 see("❯■ Long board entry 04")
@@ -834,7 +836,7 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
                 see("╭─ shop")
                 pipe.send_text("\x1b[B\r")
                 see("No open items")
-                pipe.send_text("\x1b[B\x1b[C\r")
+                pipe.send_text("\x1b[B\x1b[B\x1b[C\r")
                 see("Given to codex-a")
                 with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
                     connection.execute("BEGIN EXCLUSIVE")
@@ -863,7 +865,7 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
         write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", {})
     text = drawn(report(place, project=shop))
     assert "No work" in text
-    assert "No letters need you" in text
+    assert "Nothing needs you" in text
     assert re.search(r"Backlog[^\n]*\n[^\n]*" + backlog, text)
     assert "Goal" in text
     assert "Current milestone" in text
@@ -930,7 +932,7 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
     place.project("garden")
-    place.launch("river", "Payment page", shop, blog)
+    place.says(place.launch("river", "Payment page", shop, blog).session_id, "Fitting the form")
 
     data = read(place)
 
@@ -938,7 +940,7 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     text = drawn(report(place))
     assert "╭─ blog" in text
     assert "╭─ shop" in text
-    assert text.count("Payment page") == 2
+    assert text.count("Fitting the form") == 2
 
 
 def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: DashboardHome) -> None:
@@ -958,7 +960,7 @@ def test_a_conversation_is_open_while_its_launcher_runs(place: DashboardHome) ->
     place.guardian("River")
     place.guardian("Stone")
     shop = place.project("shop")
-    place.launch("river", "Payment page", shop, minutes=130)
+    place.says(place.launch("river", "Payment page", shop, minutes=130).session_id, "Fitting the form")
     place.launch("stone", "Gone", shop, pid=2**30)
 
     data = read(place)
@@ -1107,7 +1109,7 @@ def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, wor
     assert words in drawn(DashboardReport(place.stores, stopped, by="project"))
     page = DashboardReport(place.stores, stopped, project=shop)
     text = drawn(page)
-    assert "╭─ Inbox" in text
+    assert "╭─ Needs you" in text
     assert "Not known" in text
     assert words in text
     data = page.read().data
@@ -1121,7 +1123,7 @@ def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None
     place.guardian("Stone")
     shop = place.project("shop")
     place.project("blog")
-    place.chat("river", "Payment page", shop)
+    place.says(place.chat("river", "Payment page", shop).id, "Fitting the form")
     dispatch_journal(place.home).write_text("not a journal", encoding="utf-8")
 
     data = read(place)
@@ -1130,7 +1132,7 @@ def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None
     for by in VIEWS:
         # A long path wraps the line.
         text = " ".join(drawn(report(place, by=by), 200).split())
-        assert text.index("is not a readable journal") < text.index("Payment page")
+        assert text.index("is not a readable journal") < text.index("Fitting the form")
         assert "Fix: Move it aside" in text
         assert "Quiet" not in text
 
@@ -1247,7 +1249,7 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
     place.guardian("Stone")
     place.guardian("Fern")
     place.project("blog")
-    place.chat("river", "Payment page")
+    place.says(place.chat("river", "Payment page").id, "Fitting the form")
     damaged = place.chat("stone", "Release notes")
     unknown = place.chat("stone", "Lost")
     folder = place.stores.sessions.sessions_folder()
@@ -1264,7 +1266,7 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
     assert f"Stone · Session {damaged.id} conversation record is unreadable" in text
     assert "Fix: Check or restore" in text
     assert "No project" in text
-    assert "Payment page" in text
+    assert "Fitting the form" in text
 
 
 def test_a_damaged_conversation_of_a_deleted_guardian_is_shown(place: DashboardHome) -> None:

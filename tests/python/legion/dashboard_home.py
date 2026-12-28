@@ -94,6 +94,18 @@ class DashboardHome:
         at = time.time() - 60 * minutes
         os.utime(self.stores.sessions.sessions_folder() / session / "conversations" / f"{conversation}.json", (at, at))
 
+    def says(self, session: str, activity: str) -> None:
+        # A conversation stands among the work only when its session says what it does.
+        self.handoff(session, activity=activity)
+
+    def handoff(self, session: str, *bullets: str, activity: str = "none", days: float = 0, rest: str = "") -> Path:
+        # What a session saved, and how long ago.
+        path = self.stores.sessions.sessions_folder() / session / "handoff.md"
+        path.write_text("\n".join([f"## Now\nActivity: {activity}\n\n## Needs you", *bullets, rest]) + "\n", encoding="utf-8")
+        at = time.time() - 86400 * days
+        os.utime(path, (at, at))
+        return path
+
     def run(
         self,
         id: str,
@@ -175,8 +187,10 @@ def drawn_home(root: Path) -> DashboardHome:
     shop = place.project("shop", "Open the spring shop", "Payment")
     blog = place.project("blog", "Release 2", "Notes")
     place.project("garden", "Water plan", "Sensors")
-    place.launch("river", "Payment page", shop)
-    place.chat("stone", "Write the release notes", blog, minutes=9)
+    payment = place.launch("river", "Payment page", shop)
+    notes = place.chat("stone", "Write the release notes", blog, minutes=9)
+    place.handoff(payment.session_id, "- shop: Merge pull request 612 <https://example.com/shop/pull/612>", "  Tests are green.", activity="Waiting for hosted tests")
+    place.handoff(notes.id, activity="Writing release notes")
     place.run("card-form-1", "river", shop, "Build the card form", "Customers cannot pay by card. This adds the form.", minutes=12, expected=30)
     place.run("login-1", "river", shop, "Check the login fix", "Confirms that the login fix can be merged.", account="claude-a", tool="claude", mode="review", minutes=4)
     place.run("hosts-1", "river", None, "Compare three hosts", "The owner chooses a host this week. This finds the facts.", state="done", minutes=2)

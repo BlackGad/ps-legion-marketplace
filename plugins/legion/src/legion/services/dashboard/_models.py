@@ -25,6 +25,7 @@ class DashboardConversation(BaseModel):
     tool: str = Field(exclude=True)
     last_activity: datetime
     projects: list[Path]
+    activity: str | None = None  # What the session's handoff says it does or waits for.
 
 
 class DashboardGuardian(BaseModel):
@@ -76,6 +77,19 @@ class DashboardLetter(BaseModel):
     reason: str
 
 
+class DashboardNeed(BaseModel):
+    id: str
+    session: str
+    guardian: str
+    project: str | None
+    text: str
+    details: str
+    link: str | None
+    confirmed: datetime  # When the session last saved its handoff.
+    chat_closed: bool
+    older: bool  # Not confirmed for so long that it leaves the count.
+
+
 class DashboardBacklogItem(BaseModel):
     status: BacklogStatus
     id: str
@@ -102,6 +116,7 @@ class Dashboard(BaseModel):
     guardians: list[DashboardGuardian]
     projects: list[DashboardProject]
     letters: list[DashboardLetter] | None
+    needs: list[DashboardNeed]
     runs: list[DashboardRun] | None
     problems: list[DashboardProblem]
     known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.

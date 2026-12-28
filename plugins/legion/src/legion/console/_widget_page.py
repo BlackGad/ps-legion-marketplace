@@ -1,3 +1,4 @@
+import webbrowser
 from collections.abc import Callable
 from functools import partial
 from typing import Literal
@@ -93,7 +94,7 @@ class WidgetPage:
             if not self.reading.attempted:
                 text = "[Esc] Back"
             elif self.opened:
-                text = "[↑↓] Move  [Esc] Close"
+                text = "[Enter] Open link  [↑↓] Move  [Esc] Close" if self._link() else "[↑↓] Move  [Esc] Close"
             else:
                 text = "[↑↓←→] Move  [Enter] Open  [Esc] Back"
             return [Cell(text, role="hint"), Cell()]
@@ -127,6 +128,18 @@ class WidgetPage:
     def _details(self) -> View | None:
         box, row = self._box(), self._row()
         return (row.detail if row else None) or (box.detail if box else None)
+
+    def _link(self) -> str:
+        row = self._row()
+        return row.link if row else ""
+
+    def _open_link(self) -> None:
+        try:
+            opened = webbrowser.open(self._link())
+        except (OSError, webbrowser.Error):
+            opened = False
+        if not opened:
+            self.notice = "Could not open the link."
 
     def _context(self) -> str:
         entry = next((entry for entry in self.book.entries if entry.id == self.entry), None)
@@ -265,6 +278,8 @@ class WidgetPage:
 
     def _open(self, _event: KeyPressEvent) -> None:
         if self.opened:
+            if self._link():
+                self._open_link()
             return
         if self.focus == "list":
             self._choose(self.nav)

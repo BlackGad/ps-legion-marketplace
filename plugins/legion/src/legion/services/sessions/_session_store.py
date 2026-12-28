@@ -194,6 +194,15 @@ class SessionStore:
         except (ValueError, OSError, OverflowError, KeyError, RecursionError):
             raise ValueError(f"session {session_id} is missing or unreadable") from None
 
+    def session_ids(self) -> list[str]:
+        root = self.sessions_folder()
+        if not owner_path_safe(root, self.home):
+            return []
+        try:
+            return sorted(path.name for path in root.iterdir() if SHORT_ID.fullmatch(path.name))
+        except OSError:
+            return []
+
     # `warn` gets the records that name no session. A session carries its own problems.
     def list_sessions(self, warn: Callable[[str], None], *, include: Callable[[Path], bool] | None = None) -> list[Session]:
         root = self.sessions_folder()

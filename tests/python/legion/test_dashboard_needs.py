@@ -1,0 +1,230 @@
+# What waits for the owner: the lines of saved handoffs, beside letters, in every form of the dashboard.
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from pathlib import Path
+from typing import cast
+
+import pytest
+from cli_runner import run, terminal
+from dashboard_home import DashboardHome, answer
+from legion.cli._dashboard_page import DashboardPage
+from legion.console._box import Box
+from legion.console._box_grid import BoxGrid
+from legion.console._widget_book import WidgetBook
+from legion.core._home import repo_key
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
+from test_dashboard import (
+    browser_read,
+    drawn,
+    drawn_view,
+    read,
+    report,
+)
+from vt_screen import shown
+from waiting import eventually
+
+LINK = "https://example.com/shop/pull/612"
+CARD = f"- shop: Merge pull request 612, the card form <{LINK}>"
+
+
+@pytest.fixture
+def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DashboardHome:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    return DashboardHome(tmp_path)
+
+
+def book(place: DashboardHome, project_id: str = "") -> WidgetBook:
+    return DashboardPage(report(place), color=True).read(project_id)
+
+
+def boxes(place: DashboardHome, entry: str, project_id: str = "") -> dict[str, Box]:
+    found = {}
+    for piece in book(place, project_id).view(entry).pieces:
+        if isinstance(piece, BoxGrid):
+            for column in piece.columns:
+                found.update({box.id: box for box in column})
+    return found
+
+
+def rows(box: Box) -> list[str]:
+    return [row.label.text for row in box.rows]
+
+
+def shop_with_two_sessions(place: DashboardHome) -> Path:
+    place.guardian("River")
+    place.guardian("Fern")
+    shop = place.project("shop", "Open the spring shop", "Payment")
+    merge = place.chat("river", "Payment page", shop, minutes=90)
+    place.handoff(merge.id, CARD, "  Tests are green.", activity="Settled long ago", days=1)
+    hosts = place.launch("river", "Hosts", shop, minutes=4)
+    place.handoff(hosts.session_id, "- Which of the three hosts do we rent?", activity="Waiting for hosted tests")
+    place.letter(shop, "Which card brands do we accept?")
+    return shop
+
+
+def test_lines_and_letters_wait_for_the_owner_newest_first(place: DashboardHome) -> None:
+    shop = shop_with_two_sessions(place)
+
+    data = read(place)
+    hosts, merge = data.needs
+    assert (hosts.text, hosts.project, hosts.chat_closed, hosts.older) == ("Which of the three hosts do we rent?", None, False, False)
+    assert (merge.text, merge.project, merge.guardian, merge.chat_closed, merge.link) == ("Merge pull request 612, the card form", repo_key(shop), "river", True, LINK)
+    assert merge.details == "Tests are green."
+    # Only an open conversation says what it does.
+    assert [chat.activity for chat in data.guardians[0].conversations] == ["Waiting for hosted tests"]
+
+    everything = boxes(place, "all")
+    assert rows(everything["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form", "Letter in shop"]
+    assert everything["needs-you"].badge.text == "3"
+    assert everything["needs"].rows[0].label.text == "3"
+    assert "open chats" not in everything
+    page = boxes(place, f"project:{repo_key(shop)}", repo_key(shop))
+    assert rows(page["needs-you"]) == ["Merge pull request 612, the card form", "Letter in shop"]
+    assert [row.label.parts[-1].text for row in page["now"].rows] == ["Waiting for hosted tests"]
+    guardian = boxes(place, "guardian:river")
+    assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
+    assert "Open chat · " in drawn_view(book(place).view("guardian:river"))
+    text = drawn_view(book(place).view(f"project:{repo_key(shop)}"))
+    assert "2 need you" in text
+    assert "1 needs you" not in text
+    assert "Inbox" not in text
+    assert LINK not in text
+
+
+@pytest.mark.parametrize(("days", "older"), [(6.9, False), (7.1, True)])
+def test_a_line_that_nobody_confirmed_for_7_days_leaves_the_count(place: DashboardHome, days: float, older: bool) -> None:
+    place.guardian("River")
+    session = place.chat("river", "Payment page", minutes=14 * 24 * 60)
+    place.handoff(session.id, CARD, days=days)
+
+    assert [need.older for need in read(place).needs] == [older]
+    box = boxes(place, "all").get("needs-you")
+    count = boxes(place, "all")["needs"].rows[0].label.text
+    assert count == ("0" if older else "1")
+    assert box is not None
+    assert (box.footer.label.text if box.footer else "") == ("1 older line" if older else "")
+    if older:
+        assert box.footer
+        assert box.footer.detail
+        assert LINK in drawn_view(box.footer.detail)
+
+
+def test_an_open_chat_without_an_activity_makes_no_row_outside_its_guardian(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.chat("river", "Untitled work", shop)
+
+    text = drawn(report(place))
+    assert "Untitled work" not in text
+    assert "Quiet" not in text
+    assert "Untitled work" in drawn_view(book(place).view("guardian:river"))
+    assert read(place).projects[0].under_work
+
+
+def test_a_name_that_matches_no_project_stays_in_the_text(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.project("shop")
+    session = place.chat("river", "Payment page")
+    place.handoff(session.id, "- blog: Publish it", "- Shop: Merge it", "- shop:nothing")
+
+    assert [(need.text, need.project is None) for need in read(place).needs] == [("blog: Publish it", True), ("Merge it", False), ("shop:nothing", True)]
+
+
+@pytest.mark.parametrize("damage", ["binary", "long", "folder"])
+def test_one_bad_handoff_leaves_the_others_on_the_dashboard(place: DashboardHome, damage: str) -> None:
+    place.guardian("River")
+    good = place.chat("river", "Good")
+    bad = place.chat("river", "Bad")
+    place.handoff(good.id, "- Merge it")
+    path = place.handoff(bad.id, "- Still read", rest="x" * 3000)
+    if damage == "binary":
+        path.write_bytes(b"\xff\xfe## Needs you\n")
+    elif damage == "long":
+        path.write_text("## Now\n" + "x" * 2000 + "\n## Needs you\n- Still read\n", encoding="utf-8")
+    else:
+        path.unlink()
+        path.mkdir()
+
+    data = read(place)
+
+    assert sorted(need.text for need in data.needs) == (["Merge it", "Still read"] if damage == "long" else ["Merge it"])
+    assert bool(data.problems) == (damage == "folder")
+    assert data.known
+
+
+def test_every_printed_form_lists_the_lines_with_their_links(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:
+    shop_with_two_sessions(place)
+    command = ["--home", str(place.home), "dashboard"]
+
+    assert run([*command, "--json"]) == 0
+    data = answer(capsys.readouterr().out)
+    assert [need["link"] for need in data["needs"]] == [None, LINK]
+    assert data["guardians"][0]["conversations"][0]["activity"] == "Waiting for hosted tests"
+    for form in (["--text"], ["--html"], ["--text", "--width", "50"]):
+        assert run([*command, *form]) == 0
+        text = capsys.readouterr().out
+        assert LINK in text
+        assert "Settled long ago" not in text
+        assert "Tests are green." not in text
+
+
+def test_the_drawing_follows_the_width(place: DashboardHome) -> None:
+    shop_with_two_sessions(place)
+    source = book(place)
+
+    wide = drawn_view(source.view("all"), 104)
+    narrow = drawn_view(source.view("all"), 50)
+
+    assert "chat closed · yesterday" in wide
+    assert "chat closed · yesterday" not in narrow
+    assert "shop · River · chat closed" in narrow
+
+
+def test_the_browser_gets_the_lines_and_their_ages(place: DashboardHome) -> None:
+    shop_with_two_sessions(place)
+
+    reading = browser_read(place)
+
+    merge = reading["data"]["needs"][1]
+    assert merge["details"] == "Tests are green."
+    assert reading["display"]["work"][f"need:{merge['id']}"] == {"age": "yesterday"}
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_enter_shows_the_question_and_then_opens_its_link(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, opens: bool) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    session = place.chat("river", "Payment page", shop)
+    place.handoff(session.id, CARD, "  Tests are green.")
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or opens)
+    page = DashboardPage(report(place), color=True)
+
+    with terminal(monkeypatch, None, columns=110, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 110, 30)), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Needs you")
+                pipe.send_text("\x1b[C\x1b[B\x1b[B\x1b[B\x1b[C\r")
+                see("Last confirmed")
+                see("[Enter] Open link")
+                assert not opened
+                pipe.send_text("\r")
+                eventually(lambda: opened == [LINK], "the link opened", timeout=5)
+                if not opens:
+                    see("Could not open the link.")
+                pipe.send_text("\x1b")
+                see("[Enter] Open  ")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()

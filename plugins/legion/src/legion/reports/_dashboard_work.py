@@ -56,6 +56,15 @@ def duration(run: DashboardRun, now: datetime) -> int:
     return max(minutes, run.expected_minutes + 1) if run.state == "overdue" and run.expected_minutes else minutes
 
 
+def age_text(at: datetime, now: datetime) -> str:
+    return activity_text(at, now).removeprefix("active ")
+
+
+def listed(item: Work) -> bool:
+    # A conversation that says nothing about itself stands only on its Guardian's page.
+    return isinstance(item, DashboardRun) or item.activity is not None
+
+
 def _clock(at: datetime, now: datetime) -> str:
     return activity_text(at, now, clock=True).removeprefix("today ")
 
@@ -112,6 +121,8 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             label, milestone = _task_detail(data, run.task_key, projects.get(run.project) if run.project else None)
             labels.update(taskLabel=label.text, taskMilestone=milestone.model_dump(mode="json", by_alias=True) if milestone else None)
         display[f"run:{run.id}"] = labels
+    for need in data.needs:
+        display[f"need:{need.id}"] = {"age": age_text(need.confirmed, data.read_at)}
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = activity_cell(chat.last_activity, data.read_at)
@@ -183,7 +194,7 @@ class WorkCells:
 
     def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
         run = isinstance(item, DashboardRun)
-        title = (item.title or item.id) if run else (item.title or "Untitled conversation")
+        title = (item.title or item.id) if run else (item.activity or item.title or "Untitled conversation")
         status = state(item, self.data.read_at) if run else activity_cell(item.last_activity, self.data.read_at)
         short = _short_state(item, status)
         mark = "review" if run and item.review else "running" if run else "bullet"
@@ -192,7 +203,8 @@ class WorkCells:
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
         meta = [] if hide_guardian else [guardian]
-        if not run:
+        # A conversation that says what it does reads as work. Without that, or without its Guardian, the row says what it is.
+        if not run and (hide_guardian or item.activity is None):
             meta.insert(0, Cell(OPEN_CHAT if hide_guardian else f"{OPEN_CHAT} with ", role="muted"))
         if item.account:
             if meta:
@@ -218,6 +230,8 @@ class WorkCells:
         now = self.data.read_at
         run = isinstance(item, DashboardRun)
         lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="strong"), status]
+        if not run and item.activity:
+            lines[1:2] = [Cell(item.title or "Untitled conversation", role="strong"), item.activity]
         facts = {"Guardian": guardian, "Account": account if item.account else Cell("Not known", role="muted")}
         if not run:
             facts["Last activity"] = Cell(activity_text(item.last_activity, now, clock=True))

@@ -48,7 +48,7 @@ Stop if the email is missing or blank, the base is unknown, or a command fails. 
 
 ## Ready
 
-Mark ready only when the branch is ready to merge: gates green and the required review complete. The owner merges.
+Mark ready only when the branch is ready to merge: gates green and the required review complete. The owner merges. When you mark it ready, add the merge and its link under `## Needs you` and save the handoff.
 
 | Forge | Mark ready |
 | --- | --- |
