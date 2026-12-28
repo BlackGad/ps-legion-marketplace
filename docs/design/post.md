@@ -226,7 +226,7 @@ Post gives each letter one of three levels:
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
 - **Ordinary work** includes delegating, replying to a letter, adding a duty or creating `.legion`.
-- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes the owner's word or an order. Information cannot start it.
+- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes the owner's words in the session or an order. Information cannot start it.
 - **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
@@ -349,7 +349,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one. Inbox offers the same. A letter alone cannot ask for this. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
+- It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, on [the owner's words in its session or an order](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
 
