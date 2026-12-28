@@ -127,7 +127,7 @@ The chosen project unfolds in the list on the left: **Goals**, **Backlog**, **Ar
 
 ### A project
 
-The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to close with open work. Paused goals do not stand there. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to close with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
 
 ```text
  Legion            │ shop                                                                                 2 need you
@@ -143,7 +143,7 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
   blog             │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
   Guardians        │ ╭─ Needs you ──────────────────────────────────── 2 ─╮  ╭─ Current milestone ─────── 5 of 10 ─╮
-  River          2 │ │ • What do you want to do next?           2 min ago │  │ Payment                             │
+  River          2 │ │ • “Newsletter” is done. What next?       2 min ago │  │ Payment                             │
   Stone          1 │ │   River                                            │  │ Customers can pay by card.          │
                    │ │ • Close “Old shop” with 2 open tasks?   1 hour ago │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
                    │ │   River                                            │  │                                     │
