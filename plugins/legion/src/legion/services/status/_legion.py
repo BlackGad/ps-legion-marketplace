@@ -27,7 +27,7 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     post = "Unknown"
     if reading and service.state == "running":
         if installed_service_outdated(service.version, installed):
-            message = f"Legion {installed} is installed, but the service is still running {service.version}."
+            message = f"{outdated_service(installed, service.version)}."
             if reading.login_start_available:
                 checks.repair(IssueCode.SERVICE_OUTDATED, "Service", message, "service register", needs_person=True)
             else:
@@ -48,6 +48,10 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
         knowledge=knowledge or KnowledgeStatus(state="unknown"),
         folder=str(home / ".legion"),
     )
+
+
+def outdated_service(installed: str | None, running: str | None) -> str:
+    return f"Legion {installed} is installed, but the service is still running {running}"
 
 
 def _version(home: Path, checks: Checks) -> str:

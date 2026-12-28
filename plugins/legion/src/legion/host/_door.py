@@ -150,7 +150,7 @@ def open_app(
 
             @app.post("/post/proof", status_code=204, response_class=Response)
             async def proof() -> Response:
-                await work(partial(post_letters.prove_letters, services.letters, services.inbox, stores.home))
+                await work(services.letters.prove)
                 return Response(status_code=204)
 
             InboxDoor(letter_door.verify, work, notices, stores.guardians, services.inbox, services.queue).mount(app)

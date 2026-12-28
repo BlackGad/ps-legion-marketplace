@@ -256,11 +256,13 @@ On the Start page, open Status and press F5 or choose Refresh to read it again. 
 
 `legion status --test` uses three parts of Legion and shows one line for each: it works, or what is wrong and what to do.
 
-- **Post.** The running service sends a letter to a mailbox that no session reads, reads it and removes it.
-- **Start hook.** Legion runs its packaged session-start hook with `uv`, as a member, and compares the answer.
-- **Legion's tools.** Legion starts `legion mcp`, lists its tools and calls `status`.
+- **Post.** The running service writes a letter, reads it back and takes the write back. Nobody sees it. A service that is starting gets up to ten seconds. An older running service needs a restart, and the line says how.
+- **Start hook.** Legion runs its packaged session-start hook with `uv` for a Guardian session in a temporary empty home, and expects that session's call ID.
+- **Legion's tools.** Legion starts the installed `legion mcp` on a temporary empty home, lists its tools and calls `status`. If new terminals cannot find `legion`, the line says so and the tools are not tested.
 
-The tests stay on this computer, use no quota, send nothing to anyone and touch no session. Each has a time limit. `legion install` and `legion update` run them as their last step. A failed test leaves the installation or update in place. When the command replaces itself after it ends, as it can on Windows, run `legion status --test` once the replacement is done.
+The tests stay on this computer, use no quota, send nothing to anyone, start no container engine and touch no session. Each has a time limit. They do not show that a letter reaches a session, that each account's plugin starts, or that the tools work with your settings.
+
+`legion install` and `legion update` run the tests as their last step. A failed test leaves the installation or update in place. When the command replaces itself after it ends, as it can on Windows, run `legion status --test` once the replacement is done.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 

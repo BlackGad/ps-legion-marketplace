@@ -1,19 +1,27 @@
-# Proofs use what files and states cannot show. They stay on this computer, use no quota and touch no real session.
+# Proofs use what files and states cannot show. They stay on this computer, use no quota and leave nothing that anyone can see.
 import os
 import shutil
-import sys
+import tempfile
+import time
 from collections.abc import Callable
+from importlib.metadata import version
 from pathlib import Path
+from uuid import uuid4
 
 import anyio
 
 import legion
-from legion.core._launch_record import LAUNCH_ID
+from legion.core._launch_record import LAUNCH_ID, GuardianLaunch
+from legion.core._launch_writer import publish_launch
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import CommandTimeoutError, run_command
-from legion.hook._hook import MEMBER
+from legion.core._run import CommandTimeoutError, launch_environment, run_command
+from legion.core._service_contract import MANUAL_RESTART
 from legion.host._host_client import read_service
 from legion.host._post_client import PostClient, post_http
+from legion.services.installation._update import older_version
+from legion.services.installation._uv_tool import command_path, command_path_missing, install_line
+from legion.services.post.letters import PostError
+from legion.services.status._legion import outdated_service
 from legion.services.status._models import Proof
 
 PROGRESS = "Testing Post, the start hook and Legion's tools..."
@@ -22,64 +30,110 @@ HOOK_SECONDS = 30
 TOOLS_SECONDS = 60
 
 
+# A known failure: a fixed sentence and the step that helps.
 class _ProofError(Exception):
-    pass
+    def __init__(self, problem: str, fix: str) -> None:
+        super().__init__(problem)
+        self.fix = fix
 
 
 def run_proofs(home: Path, command: str) -> list[Proof]:
-    fix = f"Run `{command} install`"
-    return [
-        _proof("Post", lambda: _post(home), fix),
-        _proof("Start hook", _hook, fix),
-        _proof("Legion's tools", lambda: _tools(home), fix),
-    ]
+    return [post_proof(home, command), hook_proof(command), tools_proof(command)]
 
 
 def proof_line(proof: Proof) -> str:
     return f"{proof.name}: works" if proof.works else f"{proof.name}: {proof.problem}. {proof.fix}."
 
 
-def _proof(name: str, check: Callable[[], None], fix: str) -> Proof:
+def post_proof(home: Path, command: str) -> Proof:
+    return _proof("Post", lambda: _post(home, command), command)
+
+
+def hook_proof(command: str) -> Proof:
+    return _proof("Start hook", lambda: _hook(command), command)
+
+
+def tools_proof(command: str) -> Proof:
+    return _proof("Legion's tools", lambda: _tools(command), command)
+
+
+def _again(command: str) -> str:
+    return f"Try again with `{command} status --test`"
+
+
+# No error's own text reaches the line: it can hold paths.
+def _proof(name: str, check: Callable[[], None], command: str) -> Proof:
     try:
         check()
+    except _ProofError as failure:
+        return Proof(name=name, works=False, problem=str(failure), fix=failure.fix)
     except (TimeoutError, CommandTimeoutError):
-        problem = "It did not answer in time"
-    except Exception as error:  # A proof reports every failure and never stops the command.
-        problem = " ".join(str(error).split()).rstrip(".") or type(error).__name__
-    else:
-        return Proof(name=name, works=True)
-    return Proof(name=name, works=False, problem=problem, fix=fix)
+        return Proof(name=name, works=False, problem="It did not answer in time", fix=_again(command))
+    except Exception:  # A proof reports every failure and never stops the command.
+        return Proof(name=name, works=False, problem="The test could not run", fix=_again(command))
+    return Proof(name=name, works=True)
 
 
-def _post(home: Path) -> None:
-    if read_service(home).service.state != "running":
-        raise _ProofError("The Legion service is not running")
-    with post_http(POST_SECONDS) as http, PostClient(http, home).request("POST", "/post/proof"):
-        pass
+def _post(home: Path, command: str) -> None:
+    deadline = time.monotonic() + POST_SECONDS
+    # A service that was just started needs a moment until it answers.
+    while (reading := read_service(home)).service.state != "running" and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if reading.service.state == "unknown":
+        raise _ProofError("The Legion service does not answer", _again(command))
+    if reading.service.state == "unavailable":
+        # `legion install` cannot start a service where login start is unavailable.
+        raise _ProofError("The Legion service is not running and cannot start at login here", "Start it in a terminal with the installed command")
+    if reading.service.state != "running":
+        raise _ProofError("The Legion service is not running", f"Run `{command} install`")
+    try:
+        with post_http(max(1.0, deadline - time.monotonic())) as http, PostClient(http, home).request("POST", "/post/proof"):
+            pass
+    except PostError:
+        installed, running = version("legion"), reading.service.version
+        if older_version(running, installed):
+            fix = f"Run `{command} service register`" if reading.login_start_available else MANUAL_RESTART.rstrip(".")
+            raise _ProofError(outdated_service(installed, running), fix) from None
+        if not reading.post_available:
+            raise _ProofError("The service reports that Post is unavailable", f"Run `{command} status` to see why") from None
+        raise _ProofError("The service could not write and read a test letter", _again(command)) from None
 
 
-def _hook() -> None:
+# A Guardian session in an empty home: the hook must answer with that session's call ID.
+def _hook(command: str) -> None:
     if (uv := shutil.which("uv")) is None:
-        raise _ProofError("uv was not found")
-    # The hook runs under a bare Python, as the coding tools start it. It finds this release's code on PYTHONPATH.
-    code = str(Path(legion.__file__).parents[1])
-    env = {name: value for name, value in os.environ.items() if name != LAUNCH_ID}
-    env |= {"LEGION_ROLE": "member", "PYTHONPATH": os.pathsep.join(filter(None, [env.get("PYTHONPATH"), code]))}
-    arguments = ["run", "--no-project", "--no-python-downloads", "--offline", "--quiet", "--python", ">=3.12", str(PLUGIN_ROOT / "hooks" / "session_start.py"), "--format", "text"]
-    # A uv that is a .cmd file would read `>=3.12` as a redirect unless the runner quotes it.
-    result = run_command(uv, arguments, timeout=HOOK_SECONDS, env=env)
+        raise _ProofError("uv was not found", f"Run the install line `{install_line()}`")
+    with tempfile.TemporaryDirectory(prefix="legion-proof-", ignore_cleanup_errors=True) as folder:
+        home = Path(folder)
+        launch = GuardianLaunch("claude", "proof", uuid4().hex, "proof", home, session_id=uuid4().hex[:4])
+        publish_launch(home, launch)
+        env = {name: value for name, value in os.environ.items() if name not in ("LEGION_ROLE", "LEGION_TASK")}
+        # The hook runs under a bare Python, as the coding tools start it, and finds only this release's code.
+        env |= {LAUNCH_ID: launch.launch_id, "LEGION_HOME": folder, "PYTHONPATH": str(Path(legion.__file__).parents[1])}
+        arguments = ["run", "--no-project", "--no-python-downloads", "--offline", "--quiet", "--python", ">=3.12", str(PLUGIN_ROOT / "hooks" / "session_start.py"), "--format", "text"]
+        # A uv that is a .cmd file would read `>=3.12` as a redirect unless the runner quotes it.
+        result = run_command(uv, arguments, timeout=HOOK_SECONDS, env=env, cwd=home)
     if result.timed_out:
         raise TimeoutError
-    # Only the first sentence: during an update this code can be older than the hook.
-    if result.exit_code or not result.output.startswith(MEMBER.partition(".")[0]):
-        raise _ProofError("The start hook did not give the expected answer")
+    if result.exit_code or f"session {launch.call_id}." not in result.output:
+        raise _ProofError("The start hook did not give the expected answer", f"Run `{command} install`")
 
 
-def _tools(home: Path) -> None:
+# The installed command serves an empty home, so no setting, account or container engine of the owner is touched.
+def _tools(command: str) -> None:
     from legion.mcp.proof import status_answers
 
-    # A member session gets no tools, and a launch ID would tie the server to a real session.
-    env = {name: value for name, value in os.environ.items() if name not in (LAUNCH_ID, "LEGION_ROLE", "LEGION_TASK")}
-    with open(os.devnull, "w", encoding="utf-8") as quiet:
-        if not anyio.run(status_answers, [sys.executable, "-m", "legion.cli", "--home", str(home), "mcp"], env, TOOLS_SECONDS, quiet):
-            raise _ProofError("The tools server did not answer `status`")
+    install = f"Run `{command} install`"
+    if (installed := command_path()) is None or command_path_missing():
+        raise _ProofError("New terminals cannot find the Legion command, so its tools were not tested", install)
+    env = {name: value for name, value in launch_environment().items() if name not in (LAUNCH_ID, "LEGION_ROLE", "LEGION_TASK", "PYTHONPATH")}
+    with tempfile.TemporaryDirectory(prefix="legion-proof-", ignore_cleanup_errors=True) as folder, open(os.devnull, "w", encoding="utf-8") as quiet:
+        env["LEGION_HOME"] = folder
+        try:
+            answered = anyio.run(status_answers, [installed, "--home", folder, "mcp"], env, folder, TOOLS_SECONDS, quiet)
+        except TimeoutError:
+            raise
+        except Exception:
+            answered = False
+    if not answered:
+        raise _ProofError("The tools server did not start and answer", install)

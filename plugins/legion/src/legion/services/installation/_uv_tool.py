@@ -294,19 +294,27 @@ def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
 
 
 def descriptor_recovery() -> str:
+    return f"Legion could not read its tool descriptions and needs the install line `{install_line()}`."
+
+
+def install_line() -> str:
     source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
-    line = f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
-    return f"Legion could not read its tool descriptions and needs the install line `{line}`."
+    return f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
 
 
 def _has_bootstrap_path() -> bool:
     return sys.platform != "win32" and "LEGION_BOOTSTRAP_PATH" in os.environ
 
 
-def reachable() -> bool:
+# The installed `legion` command that a terminal finds, not the one of this Python environment.
+def command_path() -> str | None:
     if _has_bootstrap_path():
-        return shutil.which(TOOL, path=_saved_path()) is not None
-    return shutil.which(TOOL, path=launch_environment().get("PATH", "")) is not None or (sys.platform == "win32" and shutil.which(TOOL, path=_saved_path()) is not None)
+        return shutil.which(TOOL, path=_saved_path())
+    return shutil.which(TOOL, path=launch_environment().get("PATH", "")) or (shutil.which(TOOL, path=_saved_path()) if sys.platform == "win32" else None)
+
+
+def reachable() -> bool:
+    return command_path() is not None
 
 
 def command_path_missing() -> bool:

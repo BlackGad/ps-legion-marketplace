@@ -1,6 +1,5 @@
 # A person walks from an older home to a working one, without opening a file.
 import json
-import os
 import re
 from pathlib import Path
 
@@ -12,10 +11,13 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status._models import Proof, ServiceReading, ServiceStatus
 from older_home import GUARDIAN, make_older_home
 from test_lifecycle import Lifecycle, lifecycle, recorded_tool_commands
-from test_proofs_process import status_test
+from test_proofs_process import WORKING, proof_env, status_test
 from test_service_host_process import running_host, service_env
 
 __all__ = ["lifecycle", "recorded_tool_commands", "service_env"]
+
+# Both tests start processes.
+pytestmark = pytest.mark.integration
 
 # What a screen says when it sends the person to a file. An install plan may name the files that it changes itself.
 SENDS_TO_A_FILE = re.compile(r"File: |\b(edit|restore|replace|move|fix|check|remove|delete)\b[^\n]*\.(json|md|toml|sqlite3)\b", re.IGNORECASE)
@@ -51,10 +53,8 @@ def test_install_start_new_session_and_status_on_an_older_home(lifecycle: Lifecy
     assert [line for screen in (installed, started, status) for line in screen.splitlines() if SENDS_TO_A_FILE.search(line)] == []
 
 
-@pytest.mark.integration
 def test_the_proofs_work_on_an_older_home(service_env: dict[str, str], tmp_path: Path) -> None:
     make_older_home(tmp_path)
-    env = service_env | {name: os.environ[name] for name in ("PATH", "UV_CACHE_DIR")}
+    env = proof_env(service_env, tmp_path)
     with running_host(env):
-        proofs = status_test(env)
-    assert proofs == [Proof(name=name, works=True) for name in ("Post", "Start hook", "Legion's tools")]
+        assert status_test(env, tmp_path) == WORKING
