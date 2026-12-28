@@ -28,6 +28,7 @@ from legion.services.post.letters import (
     PostError,
     PostServices,
     Reader,
+    check_store_format,
 )
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import open_test_post, set_test_channel
@@ -412,7 +413,6 @@ def test_empty_index_initializes_when_opened(tmp_path: Path) -> None:
     assert not storage(tmp_path).exists()
     storage(tmp_path).mkdir(parents=True, mode=0o700)
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
-        db.execute("CREATE TABLE older (id INTEGER)")
         db.execute("PRAGMA user_version = 2")
     with opening as post:
         assert send(post)
@@ -453,24 +453,101 @@ def make_format_two_index(home: Path) -> Path:
     return index
 
 
-@pytest.mark.parametrize("empty", [True, False])
-def test_post_opens_only_an_empty_format_two_store(tmp_path: Path, empty: bool) -> None:
+def add_format_two_letter(index: Path, letter_id: str, state: str) -> None:
+    accepted = state != "incoming"
+    taken = 2.0 if state in ("delivered", "handled") else None
+    handled = 3.0 if state == "handled" else None
+    with closing(sqlite3.connect(index)) as db, db:
+        # A state that 0.54.0 never wrote has to pass its CHECK.
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        db.execute(
+            """INSERT INTO letters(letter_id, source, destination, message_id, state, saved_at, manifest_digest, size, part_count,
+                                   delivered_at, delivered_by, handled_at, handled_by)
+               VALUES (?, 'sender@repo', 'keeper@repo', ?, ?, ?, 'fixture', 0, 0, ?, ?, ?, ?)""",
+            [letter_id, letter_id, state, 1.0 if accepted else None, taken, taken and "1000", handled, handled and "1000"],
+        )
+
+
+def add_format_two_pack(home: Path, letter_id: str) -> Path:
+    pack = storage(home) / f"pack-{letter_id}"
+    pack.mkdir()
+    (pack / "manifest.json").write_text("{}", encoding="utf-8")
+    (pack / "part-00").write_bytes(b"data")
+    return pack
+
+
+@pytest.mark.parametrize(
+    ("states", "packs"),
+    [
+        pytest.param([], 0, id="empty"),
+        pytest.param(["handled"], 0, id="finished"),
+        pytest.param(["handled", "handled"], 2, id="finished-with-packs"),
+    ],
+)
+def test_post_starts_fresh_from_a_format_two_store_with_nothing_open(tmp_path: Path, states: list[str], packs: int) -> None:
     index = make_format_two_index(tmp_path)
-    if not empty:
-        with closing(sqlite3.connect(index)) as db, db:
-            db.execute(
-                """INSERT INTO letters(letter_id, source, destination, message_id, state, manifest_digest, size, part_count)
-                   VALUES (?, 'sender', 'keeper', 'one', 'incoming', 'fixture', 0, 0)""",
-                ["a" * 32],
-            )
-        with pytest.raises(PostError, match="This version of Legion cannot open the letter store"), open_test_post(tmp_path, session_exists=lambda _: True):
-            pass
-        with closing(sqlite3.connect(index)) as db:
-            assert db.execute("SELECT count(*) FROM letters").fetchone()[0] == 1
-        return
+    for number, state in enumerate(states):
+        add_format_two_letter(index, f"{number:032x}", state)
+    folders = [add_format_two_pack(tmp_path, f"{number:032x}") for number in range(packs)]
+    notice = check_store_format(tmp_path, {STORE_FORMAT})
+    if states:
+        assert notice == "This update stores letters in a new way. When Post starts, it will remove finished letters and receipts."
+    else:
+        assert notice is None
     with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        assert not post.inbox.envelopes(finished=True)
+        assert not any(folder.exists() for folder in folders)
         letter = send(post)
         assert [item.letter_id for item in post.letters.waiting(_FIRST)] == [letter]
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        pytest.param("pending", "This version of Legion cannot open the letter store", id="new"),
+        pytest.param("delivered", "This version of Legion cannot open the letter store", id="taken"),
+        pytest.param("incoming", "This version of Legion cannot open the letter store", id="unfinished-upload"),
+        pytest.param("archived", "Legion could not read the letter store", id="unknown"),
+    ],
+)
+def test_post_keeps_a_format_two_store_with_an_open_letter(tmp_path: Path, state: str, message: str) -> None:
+    index = make_format_two_index(tmp_path)
+    add_format_two_letter(index, "a" * 32, "handled")
+    add_format_two_letter(index, "b" * 32, state)
+    folders = [add_format_two_pack(tmp_path, letter * 32) for letter in "ab"]
+    before = index.read_bytes()
+    with pytest.raises(PostError, match="Legion could not read the letter store"):
+        check_store_format(tmp_path, {STORE_FORMAT})
+    with pytest.raises(PostError, match=message), open_test_post(tmp_path, session_exists=lambda _: True):
+        pass
+    assert index.read_bytes() == before
+    assert all(folder.is_dir() for folder in folders)
+
+
+@pytest.mark.parametrize(
+    ("states", "packs", "extra_table"),
+    [
+        pytest.param([], 1, False, id="pack-beside-an-empty-table"),
+        pytest.param(["handled"], 2, False, id="pack-without-a-letter"),
+        pytest.param(["handled"], 1, True, id="another-table"),
+        pytest.param([], 0, True, id="another-table-beside-an-empty-one"),
+    ],
+)
+def test_post_keeps_a_format_two_store_that_is_not_surely_finished(tmp_path: Path, states: list[str], packs: int, extra_table: bool) -> None:
+    index = make_format_two_index(tmp_path)
+    for number, state in enumerate(states):
+        add_format_two_letter(index, f"{number:032x}", state)
+    if extra_table:
+        with closing(sqlite3.connect(index)) as db, db:
+            db.execute("CREATE TABLE letters_copy AS SELECT * FROM letters")
+    folders = [add_format_two_pack(tmp_path, f"{number:032x}") for number in range(packs)]
+    before = index.read_bytes()
+    with pytest.raises(PostError, match="Legion could not read the letter store"):
+        check_store_format(tmp_path, {STORE_FORMAT})
+    with pytest.raises(PostError, match="This version of Legion cannot open the letter store"), open_test_post(tmp_path, session_exists=lambda _: True):
+        pass
+    assert index.read_bytes() == before
+    assert all(folder.is_dir() for folder in folders)
 
 
 @pytest.mark.parametrize(
