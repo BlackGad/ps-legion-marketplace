@@ -10,6 +10,7 @@
 import json
 import os
 import re
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,13 +51,6 @@ class StrategySummary(BaseModel):
     tasks: list[str] = []
     waiting: list[str] = []
     backlog: int = 0
-
-
-@dataclass(frozen=True)
-class StrategyHeadings:
-    goal: str | None
-    milestone: str | None
-    problems: list[str]
 
 
 def state_folder(repo: Path) -> Path:
@@ -234,10 +228,12 @@ class _Reader:
         found = {key: item for key, item in self._folders(folder, "milestone.json", Milestone).items() if self._owned(item.goal_id == goal.id, folder / key / "milestone.json", "goalId")}
         return self._arrange(found, folder / "order.json", str)
 
-    def with_children(self, goal: Goal) -> Goal:
+    def with_children(self, goal: Goal, *, tasks: bool = True) -> Goal:
         folder = self._milestone_folder(goal)
         milestones, order = self.milestones(goal)
-        return goal.model_copy(update={"milestones": [self._with_tasks(milestone, folder / milestone.id) for milestone in milestones], "milestone_order": order})
+        if tasks:
+            milestones = [self._with_tasks(milestone, folder / milestone.id) for milestone in milestones]
+        return goal.model_copy(update={"milestones": milestones, "milestone_order": order})
 
     def _owned(self, matches: bool, path: Path, field: str) -> bool:
         if not matches:
@@ -302,24 +298,31 @@ class _Reader:
         return rows
 
 
-def open_goals(roadmap: GoalList) -> list[Goal]:
+@dataclass(frozen=True)
+class MilestoneHistory:
+    done: list[str]
+    problems: list[str]
+
+
+def milestone_history(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
     goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
-    goal = in_work(goals)
-    return sorted(goals, key=lambda item: item is not goal)
-
-
-def done_milestones(repo: Path, roadmap: GoalList, problems: list[str]) -> list[str]:
-    goal = next(iter(open_goals(roadmap)), None)
-    if not goal:
-        return []
+    if not goals:
+        return {}
     # History keeps the parent title, without its ID.
     reader = _Reader(repo)
     closed = reader.closed("goals")
-    if sum(other.title == goal.title for other in roadmap.goals) > 1 or any(row.kind == "goal" and row.title == goal.title for row in closed):
-        problems.append("More than one goal has this title. Earlier milestones are not known.")
-        return []
-    problems.extend(reader.problems)
-    return [row.title for row in closed if row.kind == "milestone" and row.parent == goal.title and row.outcome == "done"]
+    titles = Counter(goal.title for goal in roadmap.goals)
+    titles.update(row.title for row in closed if row.kind == "goal")
+    done: dict[str, list[str]] = defaultdict(list)
+    for row in closed:
+        if row.kind == "milestone" and row.outcome == "done":
+            done[row.parent].append(row.title)
+    return {
+        goal.id: MilestoneHistory(done[goal.title], reader.problems)
+        if titles[goal.title] == 1
+        else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *reader.problems])
+        for goal in goals
+    }
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
@@ -396,30 +399,39 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False, state: St
 
 
 def summarize(goals: list[Goal], backlog: int) -> StrategySummary:
-    # `goals` holds the milestones and tasks of at least the current goal.
-    head = current(goals)
+    head, milestone = current_roadmap(goals)
     if head is None:
         return StrategySummary(backlog=backlog)
-    milestone = current(head.milestones or [])
     tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting")] if milestone else []
     waiting = [item.waiting_on for item in [head, milestone, *tasks] if item is not None and item.waiting_on]
     return StrategySummary(goal=head.title, milestone=milestone.title if milestone else None, tasks=[task.id for task in tasks], waiting=list(dict.fromkeys(waiting)), backlog=backlog)
 
 
 def summary(repo: Path) -> StrategySummary:
-    reader = _Reader(repo)
-    heads, _ = reader.goals()
-    head = current(heads)
-    return summarize([reader.with_children(head)] if head else [], len(reader.backlog()[0]))
+    return summarize(goals_list(repo).goals, len(backlog_list(repo).items))
 
 
 def in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:
     return next((item for status in ("active", "waiting") for item in items if item.status == status), None)
 
 
+def current_roadmap(goals: list[Goal]) -> tuple[Goal | None, Milestone | None]:
+    for goal in goals:
+        if goal.status == "active":
+            for milestone in goal.milestones or []:
+                if milestone.status == "active":
+                    return goal, milestone
+    goal = in_work(goals) or next((item for item in goals if item.status not in ("done", "dropped")), None)
+    milestones = goal.milestones or [] if goal else []
+    return goal, in_work(milestones) or next((item for item in milestones if item.status == "paused"), None)
+
+
+@dataclass(frozen=True)
+class StrategyHeadings:
+    goals: list[Goal]
+    problems: list[str]
+
+
 def headings(repo: Path) -> StrategyHeadings:
-    # The goal and milestone in work, without tasks and backlog. The first active one counts, or else the first waiting one.
     reader = _Reader(repo)
-    goal = in_work(reader.goals()[0])
-    milestone = in_work(reader.milestones(goal)[0]) if goal else None
-    return StrategyHeadings(goal.title if goal else None, milestone.title if milestone else None, reader.problems)
+    return StrategyHeadings([reader.with_children(goal, tasks=False) for goal in reader.goals()[0]], reader.problems)

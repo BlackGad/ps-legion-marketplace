@@ -371,13 +371,19 @@ anything else changes nothing and prints `Nothing changed. Run again with
 without asking and `--dry-run` shows the plan only. Running a command
 again is safe: finished steps print `skip:` and change nothing.
 
+**Not built.** A repair of Legion's own files that loses
+nothing the owner needs runs [without a question](self-repair.md#who-repairs-what)
+before the command and says so in one line.
+
 Other questions exist only where a person must choose: the account picker
 of `legion` and `pick`, and whether `uninstall --purge` also deletes the
 knowledge hub. A member gets no question; Legion refuses it first.
 
 ### Install finishes setup
 
-`install` is the one way to set Legion up and to repair it. Its plan covers
+`install` is the one command that sets Legion up and repairs it.
+[Checks and repairs](self-repair.md) says which repairs need it, which run by
+themselves and which need a person. Its plan covers
 the plugin for each eligible CLI and each registered local account, local
 account profile repairs, the first settings and notes when missing, the knowledge choice
 (`--knowledge` or `--no-knowledge`), the `legion` command and its PATH

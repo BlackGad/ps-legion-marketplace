@@ -9,3 +9,4 @@ class PageEntry:
     label: Cell
     badge: Cell = field(default_factory=Cell)
     context: str = ""
+    compact_label: Cell | None = None

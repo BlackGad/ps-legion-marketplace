@@ -4,9 +4,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from legion.core._strategy_models import BacklogStatus, GoalList
+from legion.core._strategy_models import (
+    BacklogStatus,
+    Goal,
+    GoalList,
+    Milestone,
+)
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
+from legion.services.strategy._read import MilestoneHistory
 
 type ProblemPlace = Literal["runs", "sessions", "guardians", "projects", "letters", "guardian", "project"]
 
@@ -80,11 +86,14 @@ class DashboardBacklogItem(BaseModel):
 class ProjectDetails(BaseModel):
     id: str
     roadmap: GoalList
+    goal: Goal | None = Field(exclude=True)
+    milestone: Milestone | None = Field(exclude=True)
     letters: list[InboxRow] | None
     backlog: int
     backlog_items: list[DashboardBacklogItem]
     done_milestones: list[str]
     history_problems: list[str]
+    milestone_history: dict[str, MilestoneHistory]
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
 
 
@@ -99,3 +108,7 @@ class Dashboard(BaseModel):
     letter_previews: dict[str, str] = Field(default_factory=dict, exclude=True)
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def work_problems(self) -> list[DashboardProblem]:
+        return [problem for problem in self.problems if problem.about != "guardian"]
