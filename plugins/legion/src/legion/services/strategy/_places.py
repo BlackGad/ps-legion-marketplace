@@ -176,20 +176,17 @@ class Places:
             raise StrategyError(f"{name} is not UTF-8 text; save it as UTF-8, commit, then retry") from None
         return data
 
-    def history_link(self, name: Optional[str]) -> str:
-        folder = self.state / "history"
-        path = Path(os.path.normpath(folder / (name or "")))
-        if not name or not path.is_relative_to(folder) or path.is_symlink() or folder.is_symlink() or not path.is_file():
-            raise StrategyError("historyFile must name an existing history file")
-        return path.relative_to(folder).as_posix()
-
-    def check_parents(self, kind: str, goal: Optional[str], milestone: Optional[str]) -> None:
+    def check_parents(self, kind: str, goal: Optional[str], milestone: Optional[str], *, require_open: bool = False) -> None:
         if kind in ("milestone", "task"):
-            self.stored(self.place("goal", goal), missing=f"item {goal} not found")
+            found = self.stored(self.place("goal", goal), missing=f"item {goal} not found")
+            if require_open and found.status in ("done", "dropped"):
+                raise StrategyError(f"goal {found.title} is finished; choose an open one")
         if kind == "task":
             found = self.stored(self.place("milestone", milestone, goal), missing=f"item {milestone} not found")
             if found.goal_id != goal:
                 raise StrategyError("milestoneId: the milestone belongs to another goal")
+            if require_open and found.status in ("done", "dropped"):
+                raise StrategyError(f"milestone {found.title} is finished; choose an open one")
 
     # The existing item a request names: its parents come from the item, the target or a search for the one match.
     def find(self, kind: str | None, raw: dict[str, object], target: Target, action: str) -> Place:

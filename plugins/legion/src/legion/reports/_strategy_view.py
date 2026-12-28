@@ -84,6 +84,9 @@ def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str
         lines.append(_label(goal, goal.title, state="planned" if goal.status == "planned" else ""))
         for milestone in goal.milestones or []:
             lines.append(_label(milestone, milestone.title, indent=2, state="planned" if milestone.status == "planned" else ""))
+            if milestone.task_counts is not None and milestone.tasks is None:
+                counts = milestone.task_counts
+                lines.append(f"    Tasks: {counts['done']} done, {counts['dropped']} dropped")
             tasks = milestone.tasks or []
             next_task = next((task for task in tasks if task.status == "planned"), None) if milestone.status == "active" else None
             for task in tasks:

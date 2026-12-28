@@ -80,9 +80,9 @@ Legion checks the item's `revision` as well as file tags. If the revision is sta
 | Add task | The milestone's `tasks/order.json` (or `none`) |
 | Set, or move to another status | The item file |
 | Reorder | The order file (or `none`) |
-| Drop or close a goal or milestone | Every file under its folder, and the parent's order file if it lists the item |
-| Close a task | The task file, its companion if one exists, and the milestone's `tasks/order.json` if it lists the task |
-| Close a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
+| Finish a goal | Every file under its folder, and `goals/order.json` if it lists the goal |
+| Finish a task or milestone | The item file |
+| Finish a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
 | Move a milestone to another goal | Every file under its folder, and the old goal's `milestones/order.json` if it lists the milestone. The new goal's order file is not rewritten |
 | Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the milestone's `tasks/order.json` (or `none`) |
 
@@ -92,13 +92,13 @@ Pickup copies the source Markdown into the new item's companion and adds the bac
 
 ## History files
 
-`move` to `done` needs `item.result`, what came out and how it was checked. A dropped task keeps `why` there, and what it was waiting on until it is closed. Both set `finishedAt`, and `set` changes neither. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
+`move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store both the outcome and `finishedAt` and clear waiting and stage fields. `set` cannot change the result or time. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
 
-Every `close`, and every drop of a goal or milestone, creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. A history file is never rewritten. The yearly tables of earlier releases are read and left as they are.
+Finishing a goal or backlog item creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
 
 - The header holds `legion-history: 1` and then one JSON value per line. Readers take only marked files, read only the header and report a marked file they cannot read. Other notes in `history/` are ignored. A repeated header name takes its last value, and a companion line that already starts with `>` is not quoted again.
-- The body holds the owner's words, a closing note when `why` differs from the stored result or reason, the linked evidence note, and everything inside with its facts and words. An open item inside shows its real status.
-- One walk through the item's folder serves this text and the check that work going straight to `done` has no open item inside. A removal, pick-up included, refuses a file the walk did not read and a companion that is not UTF-8.
+- The body holds the owner's words and everything inside with its facts and words. A goal may carry evidence links from its companions.
+- One walk through the item's folder serves this text and the check that work moving to `done` or `dropped` has no open item inside. A removal, pick-up included, refuses a file the walk did not read and a companion that is not UTF-8.
 
 Order of a write, all inside the guard:
 

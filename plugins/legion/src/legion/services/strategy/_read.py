@@ -44,6 +44,10 @@ class StrategyError(Exception):
     pass
 
 
+class FinishRefusalError(StrategyError):
+    pass
+
+
 class StrategySummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -218,7 +222,7 @@ class _Reader:
         return self._arrange(self._folders(folder, "goal.json", Goal), folder / "order.json", str)
 
     def has_milestone(self, goal: Goal, reference: str) -> bool:
-        path = self.root / "goals" / goal.id / "milestones" / reference / "milestone.json"
+        path = self._milestone_folder(goal) / reference / "milestone.json"
         if not self._is_file(path):
             return False
         milestone = self._load(path, Milestone)
@@ -358,8 +362,8 @@ def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
     waiting_turn = 0
     after_current = now is None
     for milestone in milestones:
-        if milestone.status == "done":
-            queues[milestone.id] = "done"
+        if milestone.status in ("done", "dropped"):
+            queues[milestone.id] = milestone.status
         elif milestone is now:
             queues[milestone.id] = "current"
             after_current = True
@@ -375,21 +379,39 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     reader = _Reader(repo, state)
     heads, _ = reader.goals()
     wanted = [goal for goal in heads if goal.id == reference]
+    exact_milestone = False
     if not wanted:
-        if re.fullmatch(TIMESTAMP_ID_PATTERN, reference) and any(reader.has_milestone(goal, reference) for goal in heads):
-            raise StrategyError(f"{reference} is a milestone ID. Use a goal ID or title.")
-        wanted = [goal for goal in heads if reference.lower() in goal.title.lower()]
+        if re.fullmatch(TIMESTAMP_ID_PATTERN, reference):
+            wanted = [goal for goal in heads if reader.has_milestone(goal, reference)]
+            exact_milestone = bool(wanted)
+        if not wanted:
+            wanted = [goal for goal in heads if reference.lower() in goal.title.lower()]
     if len(wanted) > 1:
-        raise StrategyError("title matches several goals; use an id")
+        raise StrategyError("milestone ID matches several goals" if exact_milestone else "title matches several goals; use an id")
     if not wanted:
         return GoalShow(tags={}, interrupted=None, goal=None, closed=_closed_match(reader, "goals", reference, all_items), counts={}, problems=reader.problems)
     goal = reader.with_children(wanted[0])
     milestones = goal.milestones or []
     now = current(milestones)
     queues = _queues(milestones, goal.milestone_order or [])
-    shown = [milestone.model_copy(update={"queue": queues[milestone.id], **({} if milestone is now else {"tasks": None, "task_order": None})}) for milestone in milestones]
+    if exact_milestone:
+        milestones = [milestone for milestone in milestones if milestone.id == reference]
+        goal = goal.model_copy(update={"milestone_order": [mid for mid in goal.milestone_order or [] if mid == reference]})
+    shown = [
+        (milestone if exact_milestone or milestone is now else count_finished_tasks(milestone).model_copy(update={"tasks": None, "task_order": None})).model_copy(
+            update={"queue": queues[milestone.id]}
+        )
+        for milestone in milestones
+    ]
     counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
     return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
+
+
+def count_finished_tasks(milestone: Milestone) -> Milestone:
+    if milestone.status not in ("done", "dropped"):
+        return milestone
+    counts = Counter(task.status for task in milestone.tasks or [])
+    return milestone.model_copy(update={"tasks": None, "task_order": None, "task_counts": {"done": counts["done"], "dropped": counts["dropped"]}})
 
 
 def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool) -> ClosedItem:

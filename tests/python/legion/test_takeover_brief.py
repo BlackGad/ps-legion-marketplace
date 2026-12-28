@@ -33,7 +33,14 @@ from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.repository import project_file_problems, repository_tag
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
-from strategy_fixtures import seed
+from strategy_fixtures import (
+    DOCS,
+    GOAL,
+    item,
+    seed,
+    write_json,
+    write_tasks,
+)
 
 pytest_plugins = ["status_parity"]
 
@@ -730,7 +737,10 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
 @pytest.mark.integration
 def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
-    seed(repo)
+    state = seed(repo)
+    folder = state / f"goals/{GOAL}/milestones/{DOCS}"
+    write_json(folder / "milestone.json", item(DOCS, "Publish guide", "done", goalId=GOAL))
+    write_tasks(folder, GOAL, DOCS, [("1", "Intro", "done", None), ("2", "Links", "dropped", None), ("2.1", "More links", "done", None), ("3", "Ship", "done", None)])
     git(repo, "add", "--", ".legion/state")
     commit(repo)
     capsys.readouterr()
@@ -739,6 +749,9 @@ def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], cap
     assert strategy["goal"] == "Build docs"
     assert strategy["backlog"] == 2
     assert strategy["interrupted"] is None
+    [finished] = strategy["finished_milestones"]
+    assert finished["tasks"] is None
+    assert finished["taskCounts"] == {"done": 3, "dropped": 1}
     assert strategy["tags"] == {**goals_list(repo).tags, **backlog_list(repo).tags}
     assert len({tag for tag in strategy["tags"].values() if tag != "none"}) == 1
 

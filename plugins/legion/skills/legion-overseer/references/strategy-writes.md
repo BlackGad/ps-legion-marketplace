@@ -17,11 +17,15 @@ For example, to create task 2.2, save the following as `.legion/temp/task.json`.
 }
 ```
 
-Use `set` to add or change a description. For move, reparent or close, omit it or echo the value from the read.
+Use `set` to add or change a description. For a move or a change of parent, omit it or echo the value from the read.
 
 ## Finish
 
-A move to `done` needs `item.result`: one or two sentences on what came out and how it was checked, up to 1000 characters. Dropping a task stores `why` as its reason, with the same limit, and keeps what it was waiting on. Legion records the time. `set` cannot change either.
+Use `goals_write` or `backlog_write` with `action: move`, the item's ID and read revision, and `item.status` set to `done` or `dropped`. For a task, include its source `item.goalId` and `item.milestoneId`. For a milestone include its source `item.goalId`. For `done`, send `item.result` with what came out and how it was checked. For `dropped`, send top-level `why`. Each takes up to 1000 characters. After the owner's yes, a built backlog item takes `done` with where it was built. Dropping an obsolete backlog item records why it leaves now, alongside its original parking reason.
+
+Use fresh [read tags](read-tools.md#strategy). For a task or milestone, read its milestone by exact ID. For a goal, merge its full show tags with the list tags. For a backlog item, merge its show and list tags. If the answer lists open work, settle or drop each item from the bottom up, reread and retry.
+
+A task or milestone keeps its place and number with its outcome, result or reason, and finish time. Check the returned item. A goal or backlog item goes into one history file, named in the returned tags. Open it to check the words and result. A goal already marked done can be filed with the same action. Send a result if it has none. Move unexpected files out of a goal folder or put their text into the named companion, commit, then retry. Follow the [stopped write rule](read-tools.md#stopped-write) if the write stops.
 
 ## Reorder
 
@@ -30,11 +34,3 @@ Send the collection scope in `target` (`kind` and parent IDs) and the full repla
 ## Pick up
 
 Follow the [pickup decision and receipt checks](roadmap.md#pick-up-and-extract-scope). Use `backlog_write` with the source item's ID and read revision, `target` for kind and parents, and a short `target.description` for the new work. Send the `backlog show` tags for the source item and companion, the `backlog list` tag for `backlog/order.json`, and for a task destination the `tasks/order.json` tag from `goals list`. The new companion holds the parked text, then the item's title, origin, reason, tracker and your `why`.
-
-## Close
-
-Send the item's ID and read revision with `why`. Goals, milestones and tasks must be `done` or `dropped`. For a goal or milestone, set `target.historyFile` to the path, relative to `state/history/`, of an existing file there. A goal or milestone dropped with `move` is already gone: there is nothing to close. Use source parent IDs in `item` to disambiguate repeated task numbers.
-
-Every close, and every drop of a goal or milestone, writes one history file with everything inside and writes no yearly row. The stored result or drop reason stands in it; `why` fills a missing one, or else stands as a closing note. Open the file and check it; the returned tags name it.
-
-For a backlog item, `why` says why it leaves now. The file keeps the reason it was parked apart, so do not repeat that one. A removal refuses a file Legion did not put there: move it out, or put its text into the named companion, commit and retry. A [stopped write](read-tools.md#stopped-write) has one rule.

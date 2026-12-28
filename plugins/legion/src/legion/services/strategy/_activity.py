@@ -26,6 +26,7 @@ from legion.core._strategy_models import (
     BacklogList,
     GoalList,
     GoalShow,
+    Milestone,
     Tag,
 )
 from legion.services.repository import _guard, _repository
@@ -517,7 +518,9 @@ def goals_list_files(report: GoalList) -> list[str]:
         files += [f"{base}/goal.json", f"{base}/milestones/order.json"]
         for milestone in goal.milestones or []:
             folder = f"{base}/milestones/{milestone.id}"
-            files += [f"{folder}/milestone.json", f"{folder}/tasks/order.json"]
+            files.append(f"{folder}/milestone.json")
+            if milestone.task_counts is None:
+                files.append(f"{folder}/tasks/order.json")
             files += [f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or []]
     return files
 
@@ -526,27 +529,38 @@ def backlog_list_files(report: BacklogList) -> list[str]:
     return ["backlog/order.json", *(f"backlog/{item.id}.json" for item in report.items)]
 
 
-def goal_show_files(current: StrategySession, report: GoalShow) -> list[str]:
+def goal_show_files(current: StrategySession, report: GoalShow, reference: str) -> list[str]:
     # Every scanned file under the goal, including tasks the output hides, plus the order files a write would need.
     if report.goal is None or current.state_files is None:
         return []
     base = f"goals/{report.goal.id}"
-    files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(base + "/")))
+    milestones = report.goal.milestones or []
+    exact = len(milestones) == 1 and milestones[0].id == reference and report.goal.id != reference
+    folder = f"{base}/milestones/{reference}" if exact else base
+    files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
+    if exact:
+        files.append(f"{base}/goal.json")
     files.append(f"{base}/milestones/order.json")
     files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
     return files
 
 
+def _compact_goals(report: GoalList) -> GoalList:
+    goals = [goal.model_copy(update={"milestones": [_read.count_finished_tasks(milestone) for milestone in goal.milestones or []]}) for goal in report.goals]
+    return report.model_copy(update={"goals": goals})
+
+
 def goals_list(repo: Path, all_items: bool = False) -> GoalList:
     with _read_session(repo) as current:
         report = _read.goals_list(_repo_of(repo, current), all_items, _state_of(current))
+        report = _compact_goals(report)
         return _tagged(report, current, goals_list_files(report))
 
 
 def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
     with _read_session(repo) as current:
         report = _read.goals_show(_repo_of(repo, current), reference, all_items, _state_of(current))
-        return _tagged(report, current, goal_show_files(current, report) if current else [])
+        return _tagged(report, current, goal_show_files(current, report, reference) if current else [])
 
 
 def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
@@ -563,7 +577,7 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> Backlo
         return _tagged(report, current, [f"backlog/{item.id}.json" for item in report.items] + ([companion] if has_companion and report.items else []))
 
 
-def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | None]:
+def strategy_brief(root: Path) -> tuple[StrategySummary, list[Milestone], dict[str, str], str | None]:
     # The brief's summary and the union of the list tags, from one snapshot. A strategy error never fails the brief:
     # it reads without tags and carries the message.
     try:
@@ -571,14 +585,16 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | N
             state = _state_of(current)
             goals, backlog = _read.goals_list(root, state=state), _read.backlog_list(root, state=state)
             summary = _read.summarize(goals.goals, len(backlog.items))
+            compact = _compact_goals(goals)
+            finished = [milestone for goal in compact.goals for milestone in goal.milestones or [] if milestone.task_counts is not None]
             if current is None:
-                return summary, {}, None
-            return summary, current.tags_for([*goals_list_files(goals), *backlog_list_files(backlog)]), current.interrupted or None
+                return summary, finished, {}, None
+            return summary, finished, current.tags_for([*goals_list_files(compact), *backlog_list_files(backlog)]), current.interrupted or None
     except (OSError, StrategyError) as error:
         try:
-            return _read.summary(root), {}, str(error)
+            return _read.summary(root), [], {}, str(error)
         except OSError:
-            return StrategySummary(), {}, str(error)
+            return StrategySummary(), [], {}, str(error)
 
 
 def activity(repo: Path, since: str) -> ActivityLog:

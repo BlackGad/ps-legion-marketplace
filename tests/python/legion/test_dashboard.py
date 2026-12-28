@@ -282,6 +282,18 @@ def test_dashboard_html_keeps_work_titles_bright_inside_borders(tmp_path: Path, 
     assert "font-weight: bold" in style[1]
 
 
+def test_dashboard_still_shows_tasks_of_a_finished_milestone(place: DashboardHome) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "done", goalId=GOAL))
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Prices", "done", None), ("2", "Old form", "dropped", None)])
+    details = report(place, project=shop).read().data.project
+    assert details is not None
+    [goal] = details.roadmap.goals
+    [milestone] = goal.milestones or []
+    assert [(task.title, task.status) for task in milestone.tasks or []] == [("Prices", "done"), ("Old form", "dropped")]
+
+
 def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)

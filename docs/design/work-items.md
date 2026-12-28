@@ -2,11 +2,11 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Built:** step 1 of [Order of building](#order-of-building): results and dates are kept and every closed work item gets a history file. The rest is not built. The owner approved this design. [Coordination](coordination.md) describes how goals, milestones, tasks and the backlog work today, and [Dashboard](dashboard.md) what the page shows today.
+**Built:** steps 1 and 2 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Tasks and milestones keep their place. Goals and backlog items go to history. Open descendants block the finish. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
 
 ## Why
 
-Most work follows one goal and one milestone in it. But random ideas come all the time: a small change, research, or something as big as a milestone. They interrupt the goal or run beside it. Today a small request goes to a standing milestone that somebody has to know about, and it leaves the list only when a Guardian remembers to close it. So people do not find it where they expect it, and finished ones pile up.
+Most work follows one goal and one milestone in it. But random ideas come all the time: a small change, research, or something as big as a milestone. They interrupt the goal or run beside it. Today a small request goes to a standing milestone that somebody has to know about, and it leaves the list only when a Guardian remembers to remove it. So people do not find it where they expect it, and finished ones pile up.
 
 ## Words
 
@@ -34,7 +34,7 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - No goal given for a milestone: it goes to the fixed goal.
 - No goal and no milestone given for a task: it goes to the fixed milestone.
 - Only a goal given for a task: refused, because the tool cannot know which milestone is meant.
-- The two fixed ones cannot be renamed, closed or deleted. No list shows them, but what is in them is shown openly.
+- The two fixed ones cannot be renamed, finished or deleted. No list shows them, but what is in them is shown openly.
 - The answer of the tool says it plainly: "added as a small request, without a milestone".
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
 - The two are ordinary files like every other goal and milestone, made when the first small request needs them. So runs, links and Git work with them as they do today.
@@ -53,7 +53,7 @@ There is one step, `done` or `dropped`, and no separate `close`. Only the direct
 **When something inside is still open:**
 
 1. The Guardian calls `done`. Legion refuses and names what is open.
-2. The Guardian asks the owner: drop them, keep them for later, or do not close.
+2. The Guardian asks the owner: drop them, keep them for later, or leave the parent open.
 3. Drop: it calls again with `force`. Keep for later: it moves them to the backlog first and needs no force.
 
 The refusal names every open work item inside, at every depth. `force` covers exactly that list. If anything in it changed in between, Legion refuses again and shows the new list. Work that a member still runs is settled first. `dropped` works the same way. Open work inside is saved as dropped, finished work as done. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
@@ -132,7 +132,7 @@ The chosen project unfolds in the list on the left: **Goals**, **Backlog**, **Ar
 
 ### A project
 
-The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to close with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
 
 ```text
  Legion            │ shop                                                                                 2 need you
@@ -310,8 +310,8 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 
 ## Order of building
 
-1. Each finished work item keeps its result and date, and the history gets one file for each closed work item. This comes first, so that nothing is lost when `close` goes away.
-2. `done` in one step, with `force`.
+1. Keep results and dates, and write a history file for each removal.
+2. Finish in one step. Add confirmed drops of open descendants in the next part of this step.
 3. Work items without a parent.
 4. What comes next, and several started goals.
 5. The dashboard gets the menu below a project, with the pages for goals, backlog and history.
