@@ -6,6 +6,7 @@ from pathlib import Path
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
+from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardBacklogItem,
@@ -29,9 +30,10 @@ from legion.services.sessions._session import RECENT
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
     backlog_list,
-    done_milestones,
+    current_roadmap,
     goals_list,
     headings,
+    milestone_history,
 )
 
 
@@ -71,9 +73,10 @@ class DashboardReader:
                 if row.attention and row.attention.kind == "taken" and row.taken_guardian:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
-        projects = self._projects(guardians, runs or [], letters, known=known)
         key = self._selected_id(selected) if selected is not None else project_id
-        details = self._details(key, letters) if key is not None and key in self.paths and (selected is not None or self._sealed(self.paths[key])) else None
+        if selected is None and key is not None and key in self.paths and not self._sealed(self.paths[key]):
+            key = None
+        projects, details = self._projects(guardians, runs or [], letters, key, known=known)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews)
 
@@ -194,31 +197,58 @@ class DashboardReader:
             self._problem("letters", f"Not available, {'the Legion service is stopped' if stopped else error}", fix=str(error) if stopped else None)
             return None
 
-    def _projects(self, guardians: list[DashboardGuardian], runs: list[DashboardRun], letters: dict[str, list[InboxRow]] | None, *, known: bool) -> list[DashboardProject]:
+    def _projects(
+        self, guardians: list[DashboardGuardian], runs: list[DashboardRun], letters: dict[str, list[InboxRow]] | None, selected: str | None, *, known: bool
+    ) -> tuple[list[DashboardProject], ProjectDetails | None]:
         # The projects under work and their newest activity.
         busy: dict[Path, datetime] = {}
         active = [(path, item.last_activity) for guardian in guardians for item in guardian.conversations if self.now - item.last_activity < RECENT for path in item.projects]
         active += [(run.project, run.started or run.requested) for run in runs if run.project and run.state in UNDER_WORK]
+        task_runs: dict[Path, list[DashboardRun]] = defaultdict(list)
+        for run in runs:
+            if run.project is not None and run.task_key and run.state in UNDER_WORK:
+                task_runs[run.project].append(run)
         for path, at in active:
             busy[path] = max(busy.get(path, at), at)
         same_name = Counter(path.name.casefold() for path in self.paths.values())
         projects = []
+        details = None
         for key, path in self.paths.items():
-            heading = headings(path)
-            for problem in heading.problems:
+            linked = task_runs.get(path, [])
+            roadmap = goals_list(path) if key == selected or linked else None
+            reading = roadmap or headings(path)
+            goal, milestone = self._current_work(reading.goals, linked)
+            for problem in reading.problems:
                 self._problem("project", problem, key)
+            if key == selected and roadmap is not None:
+                details = self._details(key, roadmap, goal, milestone, letters)
             projects.append(
                 DashboardProject(
                     id=key,
                     path=path,
                     name=f"{path.parent.name}/{path.name}" if same_name[path.name.casefold()] > 1 else path.name,
                     under_work=True if path in busy else False if known else None,
-                    goal=heading.goal,
-                    milestone=heading.milestone,
+                    goal=goal.title if goal else None,
+                    milestone=milestone.title if milestone else None,
                     letters=len(letters[key]) if letters is not None else None,
                 )
             )
-        return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold()))
+        return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold())), details
+
+    def _current_work(self, goals: list[Goal], runs: list[DashboardRun]) -> tuple[Goal | None, Milestone | None]:
+        if runs:
+            linked = {
+                f"{milestone.id}/{task.id}": (goal, milestone)
+                for goal in goals
+                if goal.status not in ("done", "dropped")
+                for milestone in goal.milestones or []
+                if milestone.status not in ("done", "dropped")
+                for task in milestone.tasks or []
+            }
+            for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True):
+                if run.task_key is not None and run.task_key in linked:
+                    return linked[run.task_key]
+        return current_roadmap(goals)
 
     def _selected_id(self, folder: Path) -> str:
         path = find_place(folder, self.stores.home).main
@@ -229,20 +259,23 @@ class DashboardReader:
             raise ValueError("No Guardian has read this project yet.")
         return key
 
-    def _details(self, key: str, letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+    def _details(self, key: str, roadmap: GoalList, goal: Goal | None, milestone: Milestone | None, letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
         path = self.paths[key]
-        roadmap, backlog = goals_list(path), backlog_list(path)
-        for problem in [*roadmap.problems, *backlog.problems]:
+        backlog = backlog_list(path)
+        for problem in backlog.problems:
             self._problem("project", problem, key)
-        problems: list[str] = []
-        done = done_milestones(path, roadmap, problems)
+        history = milestone_history(path, roadmap)
+        current = history.get(goal.id) if goal else None
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
+            goal=goal,
+            milestone=milestone,
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
-            done_milestones=done,
-            history_problems=problems,
+            done_milestones=current.done if current else [],
+            history_problems=current.problems if current else [],
+            milestone_history=history,
             backlog_problems=backlog.problems,
         )

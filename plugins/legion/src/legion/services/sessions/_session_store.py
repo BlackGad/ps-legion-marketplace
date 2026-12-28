@@ -230,7 +230,16 @@ class SessionStore:
     def _conversations(self, session_id: str, problems: list[str]) -> list[Conversation]:
         folder = self._record_path(session_id, "conversations")
         conversations = []
-        for path in folder.glob("*.json"):
+        try:
+            paths = list(folder.iterdir())
+        except FileNotFoundError:
+            return []
+        except OSError:
+            problems.append(f"session {session_id} conversation folder is unreadable at {folder}")
+            return []
+        for path in paths:
+            if not path.match("*.json"):
+                continue
             try:
                 conversations.append(Conversation.read(self._conversation_path(session_id, path.stem)))
             except FileNotFoundError:

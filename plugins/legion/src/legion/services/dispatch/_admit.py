@@ -43,6 +43,7 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._backup import move_to_backup
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
@@ -90,6 +91,12 @@ from legion.services.dispatch._tool_version import require_local_member_version,
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _guard, _repository
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
+from legion.services.runs._named_run import (
+    KEEP_CHECKOUT,
+    RESULT,
+    STARTED,
+    SUPERVISOR,
+)
 from legion.services.stores import Stores
 from legion.services.strategy import _activity
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
@@ -653,6 +660,23 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
     return fields
 
 
+def _prepare_run_folder(home: Path, directory: Path) -> None:
+    if not _home.owner_path_safe(directory, home):
+        raise _RefusalError(_home.link_refusal(directory))
+    if not directory.exists():
+        return
+    refusal = f"{directory} is left from an earlier run; remove it before dispatching again"
+    try:
+        # A missing journal cannot prove that work left by a member was collected.
+        recovery = {KEEP_CHECKOUT, RESULT, STARTED, SUPERVISOR}
+        if any(os.path.normcase(entry.name) in recovery for entry in directory.iterdir()) or _journal.has_run_owner(home, directory.name):
+            raise _RefusalError(refusal)
+        backup = move_to_backup(home, directory)
+    except OSError:
+        raise _RefusalError(refusal) from None
+    print(f"Moved an earlier run folder to {backup}.", file=sys.stderr, flush=True)
+
+
 def _reserve_and_spawn(
     home: Path,
     request: Request,
@@ -678,11 +702,7 @@ def _reserve_and_spawn(
     commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit, generated=generated)
     destination = worker.kind
     if destination == "local":
-        directory = Path(layout.directory)
-        if not _home.owner_path_safe(directory, home):
-            raise _RefusalError(_home.link_refusal(directory))
-        if directory.exists():
-            raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
+        _prepare_run_folder(home, Path(layout.directory))
     report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root, generated)
     if generated is not None and not _home.owner_path_safe(generated / ".git", root or Path(generated.anchor)):
         raise _RefusalError(_home.link_refusal(generated / ".git"))
@@ -1030,6 +1050,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                     return request, _repeat(home, request, row)
                 assert layout is not None
                 with _admission_guard(stores, request, guardian), ExitStack() as preparing:
+                    _journal.retry_attachment_cleanup(home)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
                     prepared, commit, git_dir = preparing.enter_context(_prepare_review(request, review_tree))

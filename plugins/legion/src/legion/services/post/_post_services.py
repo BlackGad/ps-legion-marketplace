@@ -63,7 +63,7 @@ def open_post(
 ) -> Iterator[PostServices]:
     try:
         files = PackFiles(home)
-        index = MailIndex(files.index(), Receipts(clock), session_exists, partial(finished_letter_days, home), has_packs=PackFiles.has_packs(files.root))
+        index = MailIndex(files.index(), Receipts(clock), session_exists, partial(finished_letter_days, home), packs=PackFiles.packs(files.root))
         files.recover(index.letter_ids())
         entries = Entries(entries_ready)
         topics = Topics(index, clock, guardian_exists, repository_root, entries)
