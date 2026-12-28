@@ -8,7 +8,7 @@ from legion.core._home import resolve_directory
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._history import History, ReceiptCounts
-from legion.services.post._mail_index import MailIndex, held_letter
+from legion.services.post._mail_index import MailIndex, answerable_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._queue import carries
@@ -119,7 +119,7 @@ class TopicPost:
                     and item.usable(addresses, reader.guardian, repository)
                 ]
             else:
-                original = held_letter(db, reader, message.reply_to)
+                original = answerable_letter(db, reader, message.reply_to, self.index.finished_cutoff())
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)

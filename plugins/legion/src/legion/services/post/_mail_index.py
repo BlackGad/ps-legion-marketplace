@@ -161,13 +161,21 @@ def drop_orders(db: sqlite3.Connection, channel: str) -> None:
     db.execute("UPDATE letters SET authority = 'information', order_right = NULL WHERE source_channel = ? AND order_right IS NOT NULL AND state <> 'done'", [channel])
 
 
-def held_letter(db: sqlite3.Connection, reader: Reader, letter_id: str) -> sqlite3.Row:
-    row = db.execute(
-        "SELECT * FROM letters WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ?",
-        [letter_id, reader.guardian, reader.session],
-    ).fetchone()
-    if row is None:
-        raise PostError("The session no longer holds the letter it is answering", code="conflict")
+def missing_letter() -> PostError:
+    return PostError("Letter not found in this mailbox. It may have been deleted or its kept time has ended.", code="missing")
+
+
+def may_answer(row: sqlite3.Row, reader: Reader) -> bool:
+    # A session answers the letter it has taken. A done letter is answered by any session of the Guardian that finished it.
+    return row["taken_guardian"] == reader.guardian and (row["state"] == "done" or row["taken_session"] == reader.session)
+
+
+def answerable_letter(db: sqlite3.Connection, reader: Reader, letter_id: str, cutoff: float) -> sqlite3.Row:
+    row = db.execute("SELECT * FROM letters WHERE letter_id = ? AND (done_at IS NULL OR done_at > ?)", [letter_id, cutoff]).fetchone()
+    if row is None or (row["taken_guardian"] != reader.guardian and row["destination_key"] not in reader.mailboxes):
+        raise missing_letter()
+    if not may_answer(row, reader):
+        raise PostError("This session has not taken the letter and its Guardian has not finished it", code="conflict")
     return row
 
 
@@ -269,7 +277,7 @@ class MailIndex:
                 return self.receipts.check("letter", receipt, content)
             reply_session = None
             if reply_to is not None:
-                original = held_letter(db, reader, reply_to)
+                original = answerable_letter(db, reader, reply_to, self.finished_cutoff())
                 if original["source_channel"] is not None or original["source"] != destination.guardian:
                     raise PostError("A reply goes to the original sender", code="conflict")
                 reply_session = original["source_session"]
