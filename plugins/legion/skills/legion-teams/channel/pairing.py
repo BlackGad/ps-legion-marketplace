@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
 from uuid import UUID
@@ -8,10 +9,10 @@ from .message import NEW_POST, OWN_POST, attachments, new_post, reason, without_
 Call = Callable[[str, dict], Awaitable[str]]
 
 
-async def credentials(call: Call, data: dict | None) -> dict:
+def credentials(secrets: dict) -> dict:
     keys = {}
-    for field, label in (("client_id", "Client ID"), ("tenant_id", "Tenant ID"), ("client_secret", "Client secret")):
-        value = data["secrets"].get(field) if data is not None else await call("ask", {"label": label, "help_text": f"Enter the bot's {label.lower()}.", "secret_name": field})
+    for field in ("client_id", "tenant_id", "client_secret"):
+        value = secrets.get(field)
         if not isinstance(value, str) or not value.strip() or not value.strip().isprintable():
             raise KeyRefusedError
         try:
@@ -21,7 +22,15 @@ async def credentials(call: Call, data: dict | None) -> dict:
     return keys
 
 
-async def pair(client: Client, call: Call) -> dict:
+async def pair(client: Client, call: Call, *, expected_account: str | None = None) -> dict:
+    # Post refuses an account containing any named secret, including the client ID.
+    account = hashlib.sha256(client.keys["client_id"].encode()).hexdigest()
+    if expected_account is not None:
+        # The running channel is still reading this bot.
+        await client.bot_token()
+        return {"account": account}
+    async with asyncio.timeout(50):
+        await client.connect()
     await call("show", {"text": "Microsoft Teams bot"})
     expected = await call("code", {"instructions": "Write this code as a new post in General in your private team."})
     client.mode = "pair"
@@ -53,7 +62,5 @@ async def pair(client: Client, call: Call) -> dict:
         except (KeyError, AttributeError, ValueError, TypeError, ChannelError) as error:
             await call("wait", {"text": str(error) if isinstance(error, ChannelError) else NEW_POST})
             continue
-        # Post refuses an account containing any named secret, including the client ID.
-        account = hashlib.sha256(client.keys["client_id"].encode()).hexdigest()
         return {"account": account, "address": address, "writer": writer, "person": author.get("name", ""), "place": team, "code": expected}
     raise client.error

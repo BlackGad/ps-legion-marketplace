@@ -7,10 +7,10 @@ The program calls Microsoft Graph for channels and history. [Setup and permissio
 ## Pairing and membership
 
 - The account is the bot, identified by a hash of its client ID. The place is the team. The writer is the owner's Entra object ID.
-- [Pairing](post.md#pairing) asks for `client_id`, `tenant_id` and `client_secret`. Post keeps all three in the system safe.
+- The [Connect page](post.md#pairing) sends `client_id`, `tenant_id` and `client_secret` together in `secrets`. Post keeps all three in the system safe.
 - The program accepts a fresh code in a plain new post in the tenant's team. It checks the channel against the team's primary channel ID. A second channel named General cannot stand in for it.
 - For the [one-person rule](../../plugins/legion/skills/legion-teams/references/connect.md#before-you-start), the bot reads the member list for the primary channel. It refuses any result other than one complete page containing just the writer. The owner sets the team's privacy in Teams.
-- The owner confirms the sender and team in Legion. A refused key needs a new pairing with the same bot. A missing permission is a channel problem.
+- The owner confirms the sender and team in Legion. To replace a refused key, use [Options](post.md#changing-a-skill-channels-options). The program signs in for a bot token without opening Socket Mode. Legion checks that the bot is the same. A missing permission is a channel problem.
 
 ## Topics and commands
 

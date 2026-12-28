@@ -50,10 +50,10 @@ class Client:
         self.http = httpx.AsyncClient(timeout=20, verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
         self.tokens: dict[str, tuple[float, Any]] = {}
         self.graph = Graph(self.http, partial(self.token, cloud.graph_scope), self.call)
-        bot_token = partial(self.token, cloud.bot_scope)
-        options = import_module("microsoft_teams.common").ClientOptions(timeout=20, token=bot_token)
+        self.bot_token = partial(self.token, cloud.bot_scope)
+        options = import_module("microsoft_teams.common").ClientOptions(timeout=20, token=self.bot_token)
         self.api = self.models.ApiClient("https://smba.trafficmanager.net/teams", options)
-        self.socket = apps.SocketModeAdapter(process_activity=self.receive, get_app_token=bot_token, client_id=keys["client_id"])
+        self.socket = apps.SocketModeAdapter(process_activity=self.receive, get_app_token=self.bot_token, client_id=keys["client_id"])
         self.socket.events.on("ready", self.connected)
         self.socket.events.on("disconnected", self.disconnected)
         self.ready = asyncio.Event()

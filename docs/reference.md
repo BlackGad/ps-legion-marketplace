@@ -556,7 +556,7 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 
 ### Pairing Microsoft Teams
 
-Follow the [setup guide](../plugins/legion/skills/legion-teams/references/connect.md) to add a bot to a private team of your own. In `legion`, open **Channels** → **Connect a channel** → **Microsoft Teams**. Enter the bot details at the hidden prompts. Post the six digits as a new message in General and confirm your name and team in Legion.
+Follow the [setup guide](../plugins/legion/skills/legion-teams/references/connect.md) to add a bot to a private team of your own. In `legion`, open **Channels** → **Connect a channel** → **Microsoft Teams**. Enter a name and the bot's client ID, tenant ID and client secret, then select **Connect**. Post the six digits as a new message in General and confirm your name and team in Legion.
 
 General covers **outside topics**. Each topic you add in Legion gets a Teams channel. Start a post for new work and reply in its thread to continue. [Writing and reactions](../plugins/legion/skills/legion-teams/references/formats.md)
 

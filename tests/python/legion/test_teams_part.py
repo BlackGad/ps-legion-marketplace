@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import importlib.util
 import json
 import logging
@@ -19,7 +20,12 @@ import pytest
 import truststore
 from conftest import REPO
 from legion.host._skill_inbox import SkillInbox
-from legion.services.post.channels import Capabilities, Channel, Topic
+from legion.services.post.channels import (
+    Capabilities,
+    Channel,
+    SkillLibrary,
+    Topic,
+)
 from post_fixtures import (
     TEST_BINDING,
     open_test_post,
@@ -66,7 +72,7 @@ class Network:
         self.stopped = False
         self.events = SimpleNamespace(on=self.on)
         self.handlers: dict = {}
-        self.status = "connecting"
+        self.status = "idle"
 
     def on(self, name: str, handler: Any) -> None:
         self.handlers[name] = handler
@@ -85,6 +91,7 @@ class Network:
                 self.cancelled.set()
 
     async def start(self) -> None:
+        self.status = "connecting"
         await self.pause("connect")
         await self.login()
         self.status = "ready"
@@ -200,7 +207,7 @@ class Pipe:
         await asyncio.wait_for(self.task, 4)
 
     def connect(self) -> None:
-        self.feed(id=1, call="open", data={"secrets": self.keys, "writer": OWNER, "place": TEAM, "folder": str(self.folder)})
+        self.feed(id=1, call="open", data={"options": {}, "secrets": self.keys, "writer": OWNER, "place": TEAM, "folder": str(self.folder)})
 
     async def open(self) -> None:
         self.connect()
@@ -221,15 +228,8 @@ class Pipe:
         self.feed(id=2, call="entry", data=data)
         return (await self.next())["result"]
 
-    async def pair(self, bad: str = "") -> None:
-        self.feed(id=1, call="pair", data=None)
-        for field, value in self.keys.items():
-            frame = await self.next()
-            assert frame["call"] == "ask"
-            assert frame["data"]["secret_name"] == field
-            self.feed(id=frame["id"], result=" " if bad == field else value)
-            if bad == field:
-                return
+    async def pair(self) -> None:
+        self.feed(id=1, call="pair", data={"options": {}, "secrets": self.keys})
         for name in ("show", "code", "wait"):
             frame = await self.next()
             assert frame["call"] == name
@@ -259,10 +259,27 @@ async def pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
             await session.close()
 
 
-@pytest.mark.parametrize("field", ["client_id", "tenant_id", "client_secret"])
-async def test_invalid_secret_stops_before_next_question(pipe: Pipe, field: str) -> None:
-    await pipe.pair(field)
+async def test_pair_with_hidden_fields_from_connect_page(pipe: Pipe) -> None:
+    fields = SkillLibrary().kinds()["teams"].fields
+    assert list(fields) == ["client_id", "tenant_id", "client_secret"]
+    assert all(field.required and field.write_only for field in fields.values())
+    await pipe.pair()
+    await pipe.network.post()
+    assert (await pipe.next())["result"]["account"] == hashlib.sha256(CLIENT.encode()).hexdigest()
+
+
+async def test_options_sign_in_without_socket_or_prompts(pipe: Pipe) -> None:
+    pipe.feed(id=1, call="pair", data={"options": {}, "secrets": pipe.keys, "expected_account": "another-bot"})
+    assert await pipe.next() == {"id": 1, "result": {"account": hashlib.sha256(CLIENT.encode()).hexdigest()}}
+    assert pipe.network.logins == 1
+    assert pipe.network.status == "idle"
+
+
+@pytest.mark.parametrize(("field", "value"), [("client_id", "invalid"), ("tenant_id", "invalid"), ("client_secret", " "), ("client_secret", "a\nb")])
+async def test_invalid_value_stops_before_sign_in(pipe: Pipe, field: str, value: str) -> None:
+    pipe.feed(id=1, call="pair", data={"options": {}, "secrets": pipe.keys | {field: value}})
     assert (await pipe.next())["error"]["code"] == "key"
+    assert pipe.network.logins == 0
 
 
 async def test_pair_only_a_plain_new_post_in_general(pipe: Pipe) -> None:
@@ -339,11 +356,10 @@ async def test_open_requires_exactly_the_writer(pipe: Pipe, members: list[str], 
     assert (await pipe.next())["error"]["code"] == "channel"
 
 
-async def test_pair_refused_secret_never_shows_code(pipe: Pipe) -> None:
+@pytest.mark.parametrize("extra", [{}, {"expected_account": "paired-bot"}])
+async def test_pair_refused_secret_never_shows_code(pipe: Pipe, extra: dict) -> None:
     pipe.network.denied = True
-    pipe.feed(id=1, call="pair", data=None)
-    for value in pipe.keys.values():
-        pipe.feed(id=(await pipe.next())["id"], result=value)
+    pipe.feed(id=1, call="pair", data={"options": {}, "secrets": pipe.keys} | extra)
     assert (await pipe.next())["error"]["code"] == "key"
 
 

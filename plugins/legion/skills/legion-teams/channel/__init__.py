@@ -65,18 +65,16 @@ class TeamsProgram:
             if name == "entry":
                 reply["result"] = await self.sender.send(data)
             else:
-                keys = await credentials(self.call, data)
-                self.client = Client(keys)
-                async with asyncio.timeout(50):
-                    if name == "open":
+                self.client = Client(credentials(data["secrets"]))
+                if name == "pair":
+                    reply["result"] = await pair(self.client, self.call, expected_account=data.get("expected_account"))
+                else:
+                    async with asyncio.timeout(50):
                         storage = Storage(Path(data["folder"]), data["place"])
                         general = await self.client.check_team(data["place"], data["writer"])
                         self.sender = Sender(self.client, storage, general)
                         self.client.mode = "open"
-                    await self.client.connect()
-                if name == "pair":
-                    reply["result"] = await pair(self.client, self.call)
-                else:
+                        await self.client.connect()
                     reply["result"] = None
                     self.start(self.watch(self.client, Reader(self.sender, data["writer"], self.call)))
         except Exception as error:

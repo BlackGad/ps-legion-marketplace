@@ -15,7 +15,7 @@ Only the owner signs in, enters the bot details and approves permissions and pai
 
 1. Read [Before you start](references/connect.md#before-you-start) with the owner. Explain who can read the team's messages and when Legion checks the team.
 2. Walk through the [setup guide](references/connect.md) one step at a time. The owner makes a bot, packages the app and adds it to a private team where they are the only person.
-3. Help the owner find **Channels** → **Connect a channel** → **Microsoft Teams**. They post the code in General and check their name and team in Legion before confirming.
+3. Help the owner find **Channels** → **Connect a channel** → **Microsoft Teams**. They enter a name and the three bot details, then select **Connect**. They post the code in General and check their name and team in Legion before confirming.
 4. Ask what they want to use General for. Help them add a topic for each other purpose. Check **Send a test message** and a reply in a talk topic. If either fails, follow the [connection checks](references/connect.md#if-something-goes-wrong).
 
 ## Write for Teams

@@ -18,7 +18,7 @@ The bot connects from your computer. You do not need a public web address for it
 2. Choose **+ New Bot**, give it a name and select **Add**. Socket Mode needs a new bot.
 3. Open the bot. In **Configure** → **Delivery method**, select **Socket mode** and **Save**. Look for **Socket Mode is on**.
 4. Find the **Bot ID** in **Bot management**. In the [Microsoft Entra admin center](https://entra.microsoft.com/), open **Entra ID** → **App registrations**. Find the bot by that ID.
-5. Leave its **Overview** open. You need **Application (client) ID** and **Directory (tenant) ID** later. Wait until Legion asks before creating the secret.
+5. Leave its **Overview** open. You need **Application (client) ID** and **Directory (tenant) ID** later. Wait until the Connect page is open before creating the secret.
 
 Microsoft pages · [Manage apps with Developer Portal](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/manage-your-apps-in-developer-portal) · [Configure the delivery method for an agent](https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/configure-delivery-methods-for-agents) · [Register a Microsoft Entra app and create a service principal](https://learn.microsoft.com/en-us/entra/identity-platform/howto-create-service-principal-portal)
 
@@ -62,9 +62,9 @@ Microsoft page · [Upload your custom app](https://learn.microsoft.com/en-us/mic
 
 ## 5. Pair in Legion
 
-1. Open **Channels** → **Connect a channel** → **Microsoft Teams**. Choose a local **ID** such as `my-team` and select **Continue**. Review any packages and choose **Yes** if you agree to install them.
-2. At the hidden prompts, enter the bot's **Client ID**, then the **Tenant ID** from the Entra overview.
-3. At **Client secret**, return to the bot in Developer Portal. Open **Client secrets** and choose **Add a client secret for your bot**. The value appears once. Paste it straight into Legion. Keep it out of files and chat.
+1. Open **Channels** → **Connect a channel** → **Microsoft Teams**. Enter the **Name** you want to see in Legion. Legion hides the values you enter in the other three fields.
+2. Enter the bot's **Client ID** and **Tenant ID** from the Entra overview.
+3. At **Client secret**, return to the bot in Developer Portal. Open **Client secrets** and choose **Add a client secret for your bot**. The value appears once. Paste it straight into Legion. Keep it out of files and chat. Select **Connect**. Review any packages and choose **Yes** if you agree to install them.
 4. In Teams, open **General**. Send only the six digits shown in Legion as a new post within ten minutes. Leave the subject blank. Do not reply to a post or mention the bot.
    - In the **Posts** layout, choose **Start a post** or **Start a new post**, type the code and select **Post**.
    - In the **Threads** layout, type the code in the main channel box and select **Send**.
@@ -79,7 +79,7 @@ Microsoft pages · [Developer Portal client secrets (Microsoft Q&A)](https://lea
 - **Upload is missing or blocked.** Ask your Teams administrator to check [custom app policies and settings](https://learn.microsoft.com/en-us/microsoftteams/teams-custom-app-policies-and-settings) for your account and team.
 - **A permission is missing.** Check the two bot ID fields and the three permissions in the ZIP. Remove the app from the team, correct the package and add it again. If consent is blocked, ask your administrator about [resource-specific consent](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/declare-resource-specific-consent-requirements).
 - **Someone else is listed.** Stop pairing or [disconnect](#disconnect-and-remove-the-bot) right away. Remove the app from the shared team. Use a fresh private team and check **Members** before pairing again.
-- **The secret is unavailable or refused.** On the bot's Entra registration, open **Certificates & secrets** → **Client secrets** → **New client secret**. Enter a description and expiry, select **Add** and use the **Value**. For a paired bot, choose **Change the key** in Legion and pair again.
+- **The secret is unavailable or refused.** On the bot's Entra registration, open **Certificates & secrets** → **Client secrets** → **New client secret**. Enter a description and expiry, select **Add** and use the **Value**. For a paired bot, open **Options** → **Client secret** on the channel page in Legion and enter the new value.
 - **Legion keeps waiting.** Check that Socket Mode is on and the app is in this team. Try a fresh code in the team's first channel.
 
 ## Disconnect and remove the bot
