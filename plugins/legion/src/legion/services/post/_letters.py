@@ -9,7 +9,13 @@ from legion.core._home import resolve_directory
 from legion.services.post._emoji_notice import EmojiNotice
 from legion.services.post._envelope import Envelope, Letter, MailView
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, envelope, previous_version
+from legion.services.post._mail_index import (
+    MailIndex,
+    envelope,
+    may_answer,
+    missing_letter,
+    previous_version,
+)
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._pack_files import PackFiles
@@ -21,15 +27,11 @@ from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._upload import Upload
 
 
-def missing_letter() -> PostError:
-    return PostError("Letter not found in this mailbox", code="missing")
-
-
 def _conflict(row: sqlite3.Row) -> PostError:
     if row["state"] == "taken":
         holder = f"{row['taken_guardian']}, session {row['taken_session']}"
         return PostError(f"Letter is taken by {holder}", code="conflict")
-    message = "Take this letter first." if row["state"] == "new" else "This letter is done. Send a new letter instead."
+    message = "Take this letter first." if row["state"] == "new" else "This letter is done. Only the Guardian that finished it can still answer it."
     return PostError(message, code="conflict")
 
 
@@ -59,7 +61,7 @@ class Letters:
         reply_session = None
         if reply_to is not None:
             original = self._addressed(reader, reply_to, self._index.finished_cutoff())
-            if original["state"] != "taken" or original["taken_session"] != reader.session:
+            if not may_answer(original, reader):
                 raise _conflict(original)
             if original["source_channel"] is not None or destination.guardian != original["source"]:
                 raise PostError("A reply goes to the original sender")
@@ -74,7 +76,7 @@ class Letters:
                 upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), content)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
-                if error.code == "conflict":
+                if error.code in {"conflict", "missing"}:
                     self._files.release([pack.id])
                 raise
             upload.accepted = upload.letter_id == pack.id
@@ -103,7 +105,9 @@ class Letters:
 
     @staticmethod
     def _visible(reader: Reader, row: sqlite3.Row, *, release: bool = False) -> bool:
-        return row["taken_session"] == reader.session or row["destination_key"] in reader.mailboxes or (release and row["taken_guardian"] == reader.guardian)
+        # Every session of a Guardian sees what it finished, to answer it after the finishing session is gone.
+        own = row["taken_guardian"] == reader.guardian and (release or row["state"] == "done")
+        return own or row["taken_session"] == reader.session or row["destination_key"] in reader.mailboxes
 
     def _addressed(self, reader: Reader, letter_id: str, cutoff: float, *, release: bool = False) -> sqlite3.Row:
         row = self._index.lookup(letter_id, cutoff)

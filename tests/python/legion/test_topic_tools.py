@@ -315,6 +315,10 @@ def test_a_reply_needs_no_list_version(post: PostServices, session: Session, mon
     assert sent["status"] == "accepted"
     assert names(sent) == ["talk"]
     assert session.data("inbox_write", **reply) == sent
+    session.data("inbox_write", action="done", letter_id=letter)
+    news = session.data("inbox_write", action="answer", letter_id=letter, text="It is ready", message_id="reply-2")
+    assert news["status"] == "accepted"
+    assert names(news) == ["talk"]
 
 
 def test_a_list_known_to_be_empty_says_nothing(session: Session) -> None:
