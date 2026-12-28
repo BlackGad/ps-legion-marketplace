@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.55.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.1...v0.55.2) (2026-12-28)
+
+
+### Fixes
+
+* **dashboard:** keep the page after a refresh and name chats ([#620](https://github.com/BlackGad/ps-legion-marketplace/issues/620)) ([fd66064](https://github.com/BlackGad/ps-legion-marketplace/commit/fd66064720e6cc13177c5543a1f93ea52253f4d1))
+* **dispatch:** let a finished run make way for the next ([#611](https://github.com/BlackGad/ps-legion-marketplace/issues/611)) ([86eb826](https://github.com/BlackGad/ps-legion-marketplace/commit/86eb8265bf1f854c28c475d8281fcaf3c5f8f610))
+* **install:** put damaged settings back after one yes ([#608](https://github.com/BlackGad/ps-legion-marketplace/issues/608)) ([abbca58](https://github.com/BlackGad/ps-legion-marketplace/commit/abbca5811d8aaadcc12f200fcaef7319f31ef877))
+* **post:** let a Guardian answer a letter it has finished ([#614](https://github.com/BlackGad/ps-legion-marketplace/issues/614)) ([e4436f3](https://github.com/BlackGad/ps-legion-marketplace/commit/e4436f3a23bd0bff283a36c939389c2c4790c4ce))
+* **service:** let the owner choose the port ([#619](https://github.com/BlackGad/ps-legion-marketplace/issues/619)) ([1cbbf52](https://github.com/BlackGad/ps-legion-marketplace/commit/1cbbf52798cfc4cd8ade7b87b82d15b0377701f2))
+* **status:** give every problem a way on ([#607](https://github.com/BlackGad/ps-legion-marketplace/issues/607)) ([8cab32b](https://github.com/BlackGad/ps-legion-marketplace/commit/8cab32beeb5d00854a58bb01e1eebd600f4ffda0))
+* **status:** let Legion test itself on request ([#609](https://github.com/BlackGad/ps-legion-marketplace/issues/609)) ([c9167a5](https://github.com/BlackGad/ps-legion-marketplace/commit/c9167a57a535038be9efb9b607fc3058448a6fec))
+* **status:** name each problem for what it is ([#612](https://github.com/BlackGad/ps-legion-marketplace/issues/612)) ([9083e28](https://github.com/BlackGad/ps-legion-marketplace/commit/9083e2809cd1fa749a7257ed29111ae400564064))
+* steady four tests that depended on timing ([#617](https://github.com/BlackGad/ps-legion-marketplace/issues/617)) ([c0cf851](https://github.com/BlackGad/ps-legion-marketplace/commit/c0cf851fa9d204a722bc6caf95f680c3ce3c36e7))
+* **telegram:** show warnings as a quote ([#615](https://github.com/BlackGad/ps-legion-marketplace/issues/615)) ([2f28927](https://github.com/BlackGad/ps-legion-marketplace/commit/2f28927c5a976d268337187e18cd35a4e4b7f47e))
+* **update:** keep Legion working when an update fails ([#618](https://github.com/BlackGad/ps-legion-marketplace/issues/618)) ([bfe7b9d](https://github.com/BlackGad/ps-legion-marketplace/commit/bfe7b9d18da6e041694e46d9e1ee192151d70f52))
+* **update:** say why an update could not finish ([#621](https://github.com/BlackGad/ps-legion-marketplace/issues/621)) ([b68f301](https://github.com/BlackGad/ps-legion-marketplace/commit/b68f301ef0f49ac3b2741b658967c554cecf994e))
+
 ## [0.55.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.0...v0.55.1) (2026-12-28)
 
 
