@@ -5,10 +5,9 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run, terminal
-from legion.reports import _proofs
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status._models import Proof, ServiceReading, ServiceStatus
+from legion.services.status._models import ServiceReading, ServiceStatus
 from older_home import GUARDIAN, make_older_home
 from test_lifecycle import Lifecycle, lifecycle, recorded_tool_commands
 from test_proofs_process import WORKING, proof_env, status_test
@@ -30,8 +29,6 @@ def test_install_start_new_session_and_status_on_an_older_home(lifecycle: Lifecy
     lifecycle.enable("claude")
     running = ServiceReading(service=ServiceStatus(state="running"), post_available=True, channels=[])
     monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: running)
-    # The proofs start processes. The test below runs them on the same older home.
-    monkeypatch.setattr(_proofs, "run_proofs", lambda *_: [Proof(name="Post", works=True)])
 
     installed = lifecycle.install().output
 

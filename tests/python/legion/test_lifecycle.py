@@ -111,7 +111,6 @@ from legion.services.post.letters import (
     Reader,
 )
 from legion.services.sessions._session_store import SessionStore
-from legion.services.status._models import Proof
 from legion.services.workers import _container
 from post_fixtures import open_test_post, set_test_channel, set_test_topic
 from settings_fakes import save_settings, settings_for
@@ -247,36 +246,18 @@ def lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lifecycle:
     return Lifecycle(home, bin_dir, source, uv, version)
 
 
-POST_FAILED = Proof(name="Post", works=False, problem="The Legion service is not running", fix="Run `legion install`")
-POST_LINE = "Post: The Legion service is not running. Run `legion install`."
-
-
-# The proofs start real processes. Each run here is recorded and answers with one failure.
-@pytest.fixture(autouse=True)
-def proof_runs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
-    runs: list[Path] = []
-
-    def record(home: Path, _command: str) -> list[Proof]:
-        runs.append(home)
-        return [POST_FAILED]
-
-    monkeypatch.setattr(_proofs, "run_proofs", record)
-    return runs
-
-
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_install_and_update_end_with_the_proofs(lifecycle: Lifecycle, proof_runs: list[Path]) -> None:
+def test_install_and_update_name_the_self_test_and_run_none(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_proofs, "run_proofs", lambda *_: pytest.fail("a proof ran"))
+    hint = f"Run `{lifecycle.legion} status --test` to test that Legion works."
     lifecycle.enable("claude")
     for args in (("install", "--dry-run"), ("install",)):
-        lifecycle.invoke(*args, "--source", str(lifecycle.source), answer="n\n")
-    assert proof_runs == []
-    ordered(lifecycle.install().output, POST_LINE, INSTALL_DONE)
-    ordered(lifecycle.install().output, POST_LINE, INSTALL_CURRENT)
+        assert hint not in lifecycle.invoke(*args, "--source", str(lifecycle.source), answer="n\n").output
+    ordered(lifecycle.install().output, hint, INSTALL_DONE)
+    ordered(lifecycle.install().output, hint, INSTALL_CURRENT)
     lifecycle.publish_update()
-    lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run")
-    assert len(proof_runs) == 2
-    ordered(lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes").output, POST_LINE, "Legion updated.")
-    assert proof_runs == [lifecycle.home] * 3
+    assert hint not in lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
+    ordered(lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes").output, hint, "Legion updated.")
 
 
 @pytest.mark.integration
@@ -1234,12 +1215,11 @@ def test_declined_install_without_a_cli_omits_guardian_hint(lifecycle: Lifecycle
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_scheduled_replacement_omits_guardian_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, proof_runs: list[Path]) -> None:
+def test_scheduled_replacement_omits_guardian_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_uv_tool, "_replace", Mock(return_value="Replacement pending."))
     output = lifecycle.install().output
     ordered(output, "replacement scheduled", f"Run `{lifecycle.legion} status --test` to check the new release once it is in place.", "Replacement pending.")
     assert FIRST_ACCOUNT not in output
-    assert proof_runs == []
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

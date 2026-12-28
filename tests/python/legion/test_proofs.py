@@ -8,9 +8,11 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from cli_runner import run
 from legion.core._run import RunResult
+from legion.host._post_client import PostClient
 from legion.reports import _proofs
 from legion.services.post.letters import (
     InboxRequest,
@@ -40,20 +42,50 @@ NOTHING: list[object] = [0, 0, 0, [], [], []]
 
 def test_nobody_sees_the_test_letter_while_it_is_being_proved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with open_test_post(tmp_path, session_exists=lambda _: True) as post:
-        files = type(post.letters._files)
-        read = files.manifest
+        module = sys.modules[type(post.letters).__module__]
+        insert = module.insert_letter
         seen: list[object] = []
 
-        # The proof reads its pack inside its write. Another reader looks at the store at that moment.
-        def look_then_read(self: Any, letter_id: str, digest: str) -> object:
-            with post.index.connection() as db:
-                seen.append(db.execute("SELECT count(*) FROM letters").fetchone()[0])
+        # Another reader looks at the store while the proof's row is written.
+        def insert_then_look(db: Any, **values: Any) -> None:
+            insert(db, **values)
+            with post.index.connection() as other:
+                seen.append(other.execute("SELECT count(*) FROM letters").fetchone()[0])
             seen.append(post.inbox.list(InboxRequest(action="all")).letters)
-            return read(self, letter_id, digest)
 
-        monkeypatch.setattr(files, "manifest", look_then_read)
+        monkeypatch.setattr(module, "insert_letter", insert_then_look)
         post.letters.prove()
         assert seen == [0, []]
+        assert left_behind(post, tmp_path) == NOTHING
+
+
+def test_the_pack_is_read_while_other_writes_are_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        files = type(post.letters._files)
+        read = files.manifest
+        written: list[str] = []
+
+        def write_then_read(self: Any, letter_id: str, digest: str) -> object:
+            written.append(send(post, destination=Mailbox(guardian="keeper")))
+            return read(self, letter_id, digest)
+
+        monkeypatch.setattr(files, "manifest", write_then_read)
+        post.letters.prove()
+        assert [row.letter_id for row in post.inbox.list(InboxRequest(action="all")).letters] == written
+
+
+def test_a_proof_that_fails_during_publication_leaves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        files = type(post.letters._files)
+        publish = files.publish
+
+        def publish_then_fail(self: Any, stage: Path, letter_id: str) -> None:
+            publish(self, stage, letter_id)
+            raise OSError("sync")
+
+        monkeypatch.setattr(files, "publish", publish_then_fail)
+        with pytest.raises(PostError):
+            post.letters.prove()
         assert left_behind(post, tmp_path) == NOTHING
 
 
@@ -89,9 +121,9 @@ def test_the_next_start_removes_the_pack_of_a_killed_proof(tmp_path: Path, monke
 
 
 class Service:
-    def __init__(self, *readings: ServiceReading, refuses: bool = False) -> None:
+    def __init__(self, *readings: ServiceReading, refuses: bool = False, fails: Exception | None = None) -> None:
         self.readings = list(readings)
-        self.refuses = refuses
+        self.fails = PostError(f"Post is unavailable in {Path.home()}") if refuses else fails
         self.sent = 0
 
     def read(self, _home: Path) -> ServiceReading:
@@ -103,9 +135,12 @@ class Service:
     @contextmanager
     def request(self, _method: str, _path: str) -> Iterator[None]:
         self.sent += 1
-        if self.refuses:
-            raise PostError(f"Post is unavailable in {Path.home()}")
-        yield
+        try:
+            if self.fails:
+                raise self.fails
+            yield
+        except httpx.TimeoutException:
+            raise PostError("Post did not answer.") from None
 
 
 def reading(state: str, *, running: str | None = None, post: bool = True) -> ServiceReading:
@@ -133,17 +168,36 @@ def test_the_post_proof_waits_for_a_starting_service_and_sends_once(tmp_path: Pa
         (Service(reading("unknown")), "The Legion service does not answer", "Try again with `legion status --test`"),
         (Service(reading("running", post=False), refuses=True), "The service reports that Post is unavailable", "Run `legion status` to see why"),
         (Service(reading("running"), refuses=True), "The service could not write and read a test letter", "Try again with `legion status --test`"),
+        (Service(reading("running"), fails=httpx.ReadTimeout("slow")), "It did not answer in time", "Try again with `legion status --test`"),
         (
-            Service(reading("running", running="0.1.0"), refuses=True),
+            Service(reading("running", running=version("legion")), fails=PostError("Post is unavailable", code="missing")),
+            "The running Legion service must be restarted for this test",
+            "Run `legion service register`",
+        ),
+        (
+            Service(reading("running", running="0.1.0"), fails=PostError("Post is unavailable", code="missing")),
             f"Legion {version('legion')} is installed, but the service is still running 0.1.0",
             "Run `legion service register`",
         ),
     ],
-    ids=["stopped", "no-login-start", "silent", "unavailable", "refused", "older"],
+    ids=["stopped", "no-login-start", "silent", "unavailable", "refused", "timeout", "no-route", "older"],
 )
 def test_the_post_proof_names_the_step_that_helps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, service: Service, problem: str, fix: str) -> None:
     assert post_proof(monkeypatch, service, tmp_path) == Proof(name="Post", works=False, problem=problem, fix=fix)
     assert service.sent <= 1
+
+
+def test_a_service_without_the_route_answers_as_missing() -> None:
+    client = PostClient(httpx.Client(), Path.home())
+    with pytest.raises(PostError) as refused:
+        client.checked_response(httpx.Response(404, json={"detail": "Not Found"}))
+    assert refused.value.code == "missing"
+
+
+def test_a_missing_python_is_said_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = "error: No interpreter found for Python >=3.12 in search path"
+    monkeypatch.setattr(_proofs, "run_command", lambda *_args, **_options: RunResult(exit_code=2, output="", error=error, timed_out=False))
+    assert _proofs.hook_proof("legion") == Proof(name="Start hook", works=False, problem="uv found no Python 3.12 or newer", fix="Install Python 3.12 or newer")
 
 
 def test_a_missing_uv_gives_the_install_line(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,9 +223,12 @@ def test_an_unexpected_error_shows_no_text_of_its_own(tmp_path: Path, monkeypatc
     assert _proofs.hook_proof("legion") == Proof(name="Start hook", works=False, problem="The test could not run", fix="Try again with `legion status --test`")
 
 
-def test_a_command_that_new_terminals_cannot_find_is_said_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_proofs, "command_path", lambda: None)
-    assert _proofs.tools_proof("legion") == Proof(name="Legion's tools", works=False, problem="New terminals cannot find the Legion command, so its tools were not tested", fix="Run `legion install`")
+def test_no_installed_command_in_uvs_folder_is_said_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_proofs, "bin_directory", lambda _uv: tmp_path)
+    proof = _proofs.tools_proof("legion")
+    assert (proof.works, proof.problem) == (False, "No installed Legion command was found in uv's tool folder, so its tools were not tested")
+    assert proof.fix is not None
+    assert proof.fix.startswith("Run the install line `")
 
 
 def test_status_shows_one_line_for_each_proof(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,6 +1,5 @@
 from contextlib import nullcontext
 from functools import partial
-from types import ModuleType
 from typing import TYPE_CHECKING, Literal
 
 import click
@@ -66,9 +65,6 @@ def _run_lifecycle(
     from legion.core._apply import apply
     from legion.core._run import bound_commands
 
-    # Loaded before a replacement, so the last step does not mix modules of two releases.
-    from legion.reports import _proofs
-
     from legion.core._settings_io import load_or_empty
     from legion.services.installation import _tool_install, _uv_tool
     from legion.services.lifecycle import _install_plan, _plugins, _uninstall
@@ -98,10 +94,10 @@ def _run_lifecycle(
                 knowledge=knowledge,
                 yes=yes,
             )
-            results = apply(changes, yes=yes, errors=errors, check_update=partial(_prove, context, _proofs))
+            results = apply(changes, yes=yes, errors=errors, check_update=partial(_name_self_test, context))
             code = results.exit_code
             if intent == "install" and code == 0 and not (dry_run or results.declined):
-                _prove(context, _proofs, results)
+                _name_self_test(context, results)
             if intent == "install" and code == 0 and COMMAND_TARGET in results.ready_targets:
                 if any(step.target == COMMAND_TARGET for step in changes.steps):
                     VersionStamp(home).record_installed()
@@ -125,14 +121,9 @@ def _run_lifecycle(
     context.exit(code)
 
 
-def _prove(context: click.Context, proofs: ModuleType, results: "Results") -> None:
-    command = owner_hint(context)
-    if results.replacement_scheduled:
-        click.echo(f"Run `{command} status --test` to check the new release once it is in place.")
-        return
-    click.echo(proofs.PROGRESS, err=True)
-    for proof in proofs.run_proofs(context.meta["session_home"], command):
-        click.echo(proofs.proof_line(proof))
+def _name_self_test(context: click.Context, results: "Results") -> None:
+    purpose = "check the new release once it is in place" if results.replacement_scheduled else "test that Legion works"
+    click.echo(f"Run `{owner_hint(context)} status --test` to {purpose}.")
 
 
 @click.command("install", help="Install or repair Legion and its local accounts")

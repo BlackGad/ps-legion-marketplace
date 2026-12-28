@@ -256,13 +256,13 @@ Start and Status show one **Repair** row when Status finds issues that need inst
 
 `legion status --test` uses three parts of Legion and shows one line for each: it works, or what is wrong and what to do.
 
-- **Post.** The running service writes a letter, reads it back and takes the write back. Nobody sees it. A service that is starting gets up to ten seconds. An older running service needs a restart, and the line says how.
-- **Start hook.** Legion runs its packaged session-start hook with `uv` for a Guardian session in a temporary empty home, and expects that session's call ID.
-- **Legion's tools.** Legion starts the installed `legion mcp` on a temporary empty home, lists its tools and calls `status`. If new terminals cannot find `legion`, the line says so and the tools are not tested.
+- **Post.** The running service writes a letter, reads it back and takes the write back. Nobody sees it. A service that is starting gets up to ten seconds. A running service from an earlier build needs a restart, and the line says how.
+- **Start hook.** Legion runs its packaged session-start hook with `uv` for a Guardian session in a temporary empty home, and expects that session's call ID. `uv` must find Python 3.12 or newer without downloading it.
+- **Legion's tools.** Legion starts `legion mcp` from uv's tool folder on a temporary empty home, lists its tools and calls `status`. If another `legion` comes first on PATH, the line says so.
 
 The tests stay on this computer, use no quota, send nothing to anyone, start no container engine and touch no session. Each has a time limit. They do not show that a letter reaches a session, that each account's plugin starts, or that the tools work with your settings.
 
-`legion install` and `legion update` run the tests as their last step. A failed test leaves the installation or update in place. When the command replaces itself after it ends, as it can on Windows, run `legion status --test` once the replacement is done.
+The tests run only when you ask. `legion install` and `legion update` end with a line that names the command. When the command replaces itself after it ends, as it can on Windows, run it once the replacement is done.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 

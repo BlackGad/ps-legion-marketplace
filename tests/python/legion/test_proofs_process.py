@@ -18,7 +18,7 @@ __all__ = ["service_env"]
 WORKING = [Proof(name=name, works=True) for name in ("Post", "Start hook", "Legion's tools")]
 
 
-# The installed command as a new terminal finds it: a `legion` on PATH that runs this checkout.
+# The installed command: a `legion` in uv's tool folder and on PATH that runs this checkout.
 def install_command(folder: Path) -> Path:
     folder.mkdir()
     if WINDOWS:
@@ -32,7 +32,7 @@ def install_command(folder: Path) -> Path:
 
 def proof_env(env: dict[str, str], home: Path) -> dict[str, str]:
     command = install_command(home / "command")
-    return env | {"UV_CACHE_DIR": os.environ["UV_CACHE_DIR"], "PATH": os.pathsep.join([str(command), os.environ["PATH"]])}
+    return env | {"UV_CACHE_DIR": os.environ["UV_CACHE_DIR"], "UV_TOOL_BIN_DIR": str(command), "PATH": os.pathsep.join([str(command), os.environ["PATH"]])}
 
 
 def status_test(env: dict[str, str], cwd: Path) -> list[Proof]:
@@ -56,6 +56,7 @@ def test_the_hook_and_tools_proofs_run_no_code_from_the_callers_folder(tmp_path:
     monkeypatch.chdir(project)
     monkeypatch.setenv("PATH", os.pathsep.join([str(command), os.environ["PATH"]]))
     monkeypatch.setenv("PYTHONPATH", str(project))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(command))
     assert [_proofs.hook_proof("legion"), _proofs.tools_proof("legion")] == WORKING[1:]
     assert not (tmp_path / "ran").exists()
 
@@ -63,5 +64,20 @@ def test_the_hook_and_tools_proofs_run_no_code_from_the_callers_folder(tmp_path:
 def test_the_tools_proof_ends_at_its_time_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     command = install_command(tmp_path / "command")
     monkeypatch.setenv("PATH", os.pathsep.join([str(command), os.environ["PATH"]]))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(command))
     monkeypatch.setattr(_proofs, "TOOLS_SECONDS", 0.01)
     assert _proofs.tools_proof("legion") == Proof(name="Legion's tools", works=False, problem="It did not answer in time", fix="Try again with `legion status --test`")
+
+
+def test_the_tools_proof_runs_the_installed_launcher_and_names_another_first_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    installed = install_command(tmp_path / "installed")
+    other = tmp_path / "other"
+    other.mkdir()
+    # A launcher that would fail the proof if it ran.
+    shadow = other / ("legion.cmd" if WINDOWS else "legion")
+    shadow.write_text("@exit /b 1\n" if WINDOWS else "#!/bin/sh\nexit 1\n", encoding="utf-8")
+    shadow.chmod(0o755)
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(installed))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(other), str(installed), os.environ["PATH"]]))
+    proof = _proofs.tools_proof("legion")
+    assert _proofs.proof_line(proof) == "Legion's tools: works. Another `legion` comes first on PATH, so a terminal may run that one."

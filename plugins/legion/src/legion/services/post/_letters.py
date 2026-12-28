@@ -95,26 +95,26 @@ class Letters:
         # A pack without a row, left by a process that was killed, is removed at the next start.
         prepared = PackManifest.prepare(Manifest(text=_PROOF_TEXT))
         with stage_pack(self._files, prepared) as pack:
-            self._files.publish(pack.folder, pack.id)
-        try:
-            with self._index.transaction() as db:
-                insert_letter(
-                    db,
-                    letter_id=pack.id,
-                    source=_PROOF,
-                    source_session=_PROOF,
-                    destination=Mailbox(guardian=_PROOF),
-                    message_id=pack.id,
-                    first_line=_PROOF_TEXT,
-                    digest=pack.digest,
-                    size=prepared.manifest.size,
-                    at=self._clock(),
-                )
-                row = db.execute("SELECT manifest_digest FROM letters WHERE letter_id = ?", [pack.id]).fetchone()
+            try:
+                self._files.publish(pack.folder, pack.id)
+                with self._index.transaction() as db:
+                    insert_letter(
+                        db,
+                        letter_id=pack.id,
+                        source=_PROOF,
+                        source_session=_PROOF,
+                        destination=Mailbox(guardian=_PROOF),
+                        message_id=pack.id,
+                        first_line=prepared.manifest.first_line,
+                        digest=pack.digest,
+                        size=prepared.manifest.size,
+                        at=self._clock(),
+                    )
+                    row = db.execute("SELECT manifest_digest FROM letters WHERE letter_id = ?", [pack.id]).fetchone()
+                    db.rollback()
                 self._files.manifest(pack.id, row["manifest_digest"])
-                db.rollback()
-        finally:
-            self._files.release([pack.id])
+            finally:
+                self._files.release([pack.id])
 
     def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
