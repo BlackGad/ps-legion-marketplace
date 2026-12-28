@@ -30,7 +30,8 @@ def main(args: list[str]) -> int:
     if verb in ("install", "uninstall") and (module := os.environ.get("FAKE_UV_REMOVE_MODULE")):
         Path(module).unlink()
     if os.environ.get("FAKE_UV_FAIL") == verb:
-        print(f"fake uv: {verb} failed", file=sys.stderr)
+        print("Preparing uv tool command...", flush=True)
+        print(os.environ.get("FAKE_UV_DIAGNOSTIC", f"fake uv: {verb} failed"), file=sys.stderr)
         return 1
 
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}

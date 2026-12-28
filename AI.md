@@ -46,6 +46,8 @@ In a terminal, bare `legion` opens the start page in any folder with **New sessi
 
 Each command in the first table writes one answer to stdout in JSON mode. Progress and diagnostics go to stderr. For a text command, read its result from stdout and look for `Error: <what>` on stderr when it exits with an expected failure. Approval plans and prompts are part of stdout. Automatic first-run checks use stderr.
 
+Foreground `legion install` streams uv progress to stderr with private details hidden. Legion provides its own PATH guidance.
+
 ```json
 {"ok":true,"data":[],"warnings":[],"error":null}
 ```
@@ -139,7 +141,7 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `descriptors.invalid` | Legion could not load its bundled tool descriptions. The message gives the install line that can replace a damaged copy on the same release. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
 | `guardian.needs_duty` | A Guardian with a profile is missing its identity record. `item` is the Guardian ID and `fix` has `command: null` and `needs_person: true`. Enter prompts for a duty in Status. |
-| `version.handover_failed` | For a failed detached Windows update, the issue message matches the final handover log line. It gives the command's state, the reason with private details hidden, what to close if files were in use, and the next command. Run `legion update` if the command works or the bootstrap update line if it cannot start. The helper keeps the saved copies if the new launcher fails its version check. A failed install replacement offers `legion install` in Status. |
+| `version.handover_failed` | Status shows the replacement failure from the handover log and offers `legion install` as Repair. The failure line gives the launcher's state after rollback, the reason with private details hidden, and the next command. Retry the failed verb if the previous command works, or use its bootstrap line if the command cannot start. If the new command works but its source receipt could not be recorded, make the source record accessible and run `legion install`. A successful repair clears the issue. |
 | `version.removal_failed` | Legion could not finish uninstalling. The message gives the outcome of the uninstall. |
 | `command.not_on_path` | On Windows, the installed Legion command folder is missing from saved PATH for new terminals. The fix is `legion install`. |
 | `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
