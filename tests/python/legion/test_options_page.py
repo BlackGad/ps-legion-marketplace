@@ -173,28 +173,42 @@ def test_options_sets_and_clears_the_service_port(monkeypatch: pytest.MonkeyPatc
     path = settings_path(tmp_path)
     assert json.loads(path.read_bytes())["service_port"] == 49152
 
-    with terminal(monkeypatch, "\r" + BACKSPACE * 5 + "1023\r" + ESC + ESC, rows=40) as screen:
-        page.show()
-    assert "Enter a port from 1024 to 65535, or leave it empty for automatic." in screen.getvalue()
-    assert json.loads(path.read_bytes())["service_port"] == 49152
-
     with terminal(monkeypatch, "\r" + BACKSPACE * 5 + "\r" + ESC, rows=40):
         page.show()
     assert "service_port" not in json.loads(path.read_bytes())
 
 
-def test_options_shows_the_fallback_port(monkeypatch: pytest.MonkeyPatch, owner: PostClient) -> None:
+@pytest.mark.parametrize(
+    ("typed", "message"),
+    [
+        ("1023", "Enter a port from 1024 to 65535, or leave it empty for automatic."),
+        ("6000", "Choose a different port because browsers block this one."),
+        ("6666", "Choose a different port because browsers block this one."),
+        ("10080", "Choose a different port because browsers block this one."),
+    ],
+)
+def test_options_refuses_an_invalid_service_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, typed: str, message: str) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "service-port"
+    with terminal(monkeypatch, f"\r{typed}\r" + ESC + ESC, rows=40) as screen:
+        page.show()
+    assert message in screen.getvalue()
+    assert not settings_path(tmp_path).exists()
+
+
+def test_options_shows_the_previous_fallback_beside_the_new_choice(monkeypatch: pytest.MonkeyPatch, owner: PostClient) -> None:
     path = settings_path(owner.home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+    path.write_text('{"schemaVersion":1,"agents":[],"service_port":50000}', encoding="utf-8")
     folder = ServiceFolder(owner.home)
     published = folder.read()
-    warning = f"Port 49152 was taken or blocked. Using port {published.port}."
+    warning = f"At the last start port 49152 was taken or blocked. Using port {published.port}."
     folder.publish(published.model_copy(update={"health": published.health.model_copy(update={"port_warning": warning})}))
     page = options(owner)
     page.selected = "service-port"
-    with terminal(monkeypatch, ESC, rows=40) as screen:
+    with terminal(monkeypatch, ESC, columns=120, rows=40) as screen:
         page.show()
+    assert "50000" in screen.getvalue()
     assert warning in screen.getvalue()
 
 

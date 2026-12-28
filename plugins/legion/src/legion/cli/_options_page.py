@@ -22,7 +22,7 @@ from legion.core._member_mode import (
     MODE_HELP,
     MODE_OPTION,
 )
-from legion.core._service_contract import MAX_SERVICE_PORT, MIN_SERVICE_PORT
+from legion.core._service_contract import BROWSER_BLOCKED_PORTS, MAX_SERVICE_PORT, MIN_SERVICE_PORT
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._tool_options import read_tool_options
 from legion.host._host_client import HostClient
@@ -44,6 +44,8 @@ def _parse_port(value: str) -> int | None:
     if digits.isascii() and digits.isdigit() and len(digits) <= len(str(MAX_SERVICE_PORT)):
         port = int(digits)
         if MIN_SERVICE_PORT <= port <= MAX_SERVICE_PORT:
+            if port in BROWSER_BLOCKED_PORTS:
+                raise ValueError("Choose a different port because browsers block this one.")
             return port
     raise ValueError(_PORT_INPUT)
 

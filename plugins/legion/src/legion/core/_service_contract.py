@@ -11,6 +11,8 @@ SERVICE_STATE_FILE = "state.json"
 LOOPBACK = "127.0.0.1"
 MIN_SERVICE_PORT = 1024
 MAX_SERVICE_PORT = 65535
+# HTTP ports within the allowed range from https://fetch.spec.whatwg.org/#port-blocking.
+BROWSER_BLOCKED_PORTS = frozenset({1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080})
 CHECK = "check"
 CHECK_CURRENT = 0
 COMMAND_FAILED = 2

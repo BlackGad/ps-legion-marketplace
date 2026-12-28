@@ -1,5 +1,6 @@
 import logging
 import os
+import socket
 import stat
 import sys
 from collections.abc import Callable, Iterator
@@ -7,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
@@ -21,6 +22,7 @@ from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._runner import Ready
+from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_caller import GuardianCaller
@@ -67,6 +69,31 @@ def runner() -> FakeRunner:
 @pytest.fixture
 def host(tmp_path: Path, runner: FakeRunner) -> Host:
     return Host(ServiceFolder(tmp_path), runner)
+
+
+@pytest.mark.parametrize(("preferred", "answers"), [(None, False), (49152, False), (49152, True)])
+def test_service_checks_if_a_listener_answers_before_binding(monkeypatch: pytest.MonkeyPatch, preferred: int | None, answers: bool) -> None:
+    # Model Windows allowing a loopback bind even when an ordinary wildcard listener answers.
+    listener = MagicMock(spec=socket.socket)
+    listener.__enter__.return_value = listener
+    listener.getsockname.side_effect = lambda: ("127.0.0.1", listener.bind.call_args.args[0][1] or 49153)
+    monkeypatch.setattr(socket, "socket", Mock(return_value=listener))
+    connect = Mock(return_value=nullcontext(), side_effect=None if answers else ConnectionRefusedError)
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr("legion.host._server.Server.run", Mock())
+    open_app = Mock(return_value=nullcontext(Mock()))
+    runner = ServerRunner(open_app)
+    health = Health(pid=42, started_at=datetime.now(UTC), version="1.2.3")
+    runner.serve(lambda port: ServiceState(port=port, health=health, key=SecretStr("a" * 64)), Mock(), preferred)
+
+    if preferred is None:
+        connect.assert_not_called()
+    else:
+        connect.assert_called_once_with(("127.0.0.1", preferred), timeout=0.5)
+    listener.bind.assert_called_once_with(("127.0.0.1", 0 if answers else preferred or 0))
+    state = open_app.call_args.args[0]
+    assert state.port == (49153 if answers or preferred is None else preferred)
+    assert state.health.port_warning == ("At the last start port 49152 was taken or blocked. Using port 49153." if answers else None)
 
 
 def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -959,7 +959,7 @@ Service ────────────────────────
 - The help line stands below the current row. After a change of a tool's option the page says "Counts from the next start."
 - A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
-- Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If the running service fell back to another port, the row shows both ports.
+- Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. If the last service start fell back to another port, the row shows both ports.
 
 ## Where the look lives
 

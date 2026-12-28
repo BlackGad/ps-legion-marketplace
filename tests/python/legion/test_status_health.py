@@ -821,7 +821,7 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
 
 
 def test_status_reports_a_port_fallback_while_service_is_running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    warning = "Port 49152 was taken or blocked. Using port 49153."
+    warning = "At the last start port 49152 was taken or blocked. Using port 49153."
     monkeypatch.setattr(HostClient, "health", lambda host: running(host).model_copy(update={"port_warning": warning}))
     report = StatusReport(Stores(tmp_path)).read().data
     [issue] = report.issues

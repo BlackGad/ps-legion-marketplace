@@ -19,8 +19,19 @@ from legion.host._service_state import ServiceState
 from legion.host._uvicorn_server import Server
 
 
+def _port_answers(port: int) -> bool:
+    try:
+        with socket.create_connection((LOOPBACK, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
 @contextmanager
 def _listen(port: int) -> Iterator[socket.socket]:
+    # A specific-address bind can succeed even if a wildcard listener already answers.
+    if port and _port_answers(port):
+        raise OSError("Service port already answers")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if os.name == "nt":
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -67,7 +78,7 @@ class ServerRunner:
             port = int(listener.getsockname()[1])
             state = make_state(port)
             if preferred_port is not None and preferred_port != port:
-                state.health.port_warning = f"Port {preferred_port} was taken or blocked. Using port {port}."
+                state.health.port_warning = f"At the last start port {preferred_port} was taken or blocked. Using port {port}."
             events = ProgramEvents()
             app = resources.enter_context(self.open_app(state, self._stop, events))
             config = uvicorn.Config(
