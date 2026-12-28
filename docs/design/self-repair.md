@@ -133,22 +133,22 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Built** for settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
+**Built** for settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay. Update points a damaged wiki list to Status and still prepares missing hub files, the pointer or Git history.
 
-**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Creating a missing file preserves an existing copy. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings have a valid shape. Unknown tools or workers keep their own issues and prevent the result from becoming the last good copy. The plan names the resulting local member access when there is no saved choice. For other damage or a missing file, it offers the last good copy with its date, accounts and access. If the file is damaged and there is no usable copy, the plan offers defaults with first setup's access choice. Install keeps damaged files under a time-stamped name before replacing them. A file using a newer settings format needs a newer Legion release.
+**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Creating a missing file preserves an existing copy. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings have a valid shape. Unknown tools or workers keep their own issues and prevent the result from becoming the last good copy. The plan names the resulting local member access when there is no saved choice. For other damage or a missing file, it offers the last good copy with its date, accounts and access. With a missing file and a usable copy, Start and Status offer Repair in place of first-account guidance. If the file is damaged and there is no usable copy, the plan offers defaults with first setup's access choice. After a successful reset, Legion refreshes the rolling copy if it still matches the damaged copy found when planning. Install keeps damaged files under a time-stamped name before replacing them. A file using a newer settings format needs a newer Legion release.
 
 Status can read a healthy knowledge hub through a link. Install requires a regular hub path for repairs that write.
 
 - A copy contains the whole file and is private to the owner.
 - If the settings path is a link, Legion repairs nothing.
 
-**Letter store and run history.** Moving one aside is a step of `legion install`, for a store that is confirmed damaged or has another format. A busy store is neither.
+**Letter store and run history. Not built.** The planned `legion install` step moves a store aside when its damage or different format is confirmed. A busy store stays in place.
 
 - The question says what is given up, for example "12 open letters", if Legion can count it.
 - Install stops the service, checks again and moves the whole store. If a member still runs or the state is unclear, it moves nothing and says so.
 - A store of another format without waiting letters needs no repair. **Built.** Post [starts fresh](post.md#saving-a-letter) by itself and keeps no copy.
 
-**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. It offers to delete it with the other repairs that need a yes.
+**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. **Not built.** Offering to delete the folder with the other repairs that need a yes.
 
 ## Proofs that use a function
 
@@ -201,7 +201,7 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 4. Give the problem an action. If its text names a file to edit, look for a repair or a page instead.
 5. Put the repair [where its class lives](#repairs). Keep a copy first, and make a second run do nothing.
 6. If the feature belongs to a tool or channel, put its words and steps in that skill.
-7. If files can look right while the function fails, add a proof. Install and update run it only if it is local, sends nothing and uses no quota.
+7. If files can look right while the function fails, add a local proof to `legion status --test` that sends nothing and uses no quota.
 8. If you remove a setting, add its full path to the retired list with its sentence.
 9. Test the broken state, the repair, the second run and a repair that fails. Assert what the owner sees.
 

@@ -47,8 +47,6 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
-    if not issue.fix.needs_person and issue.fix.command.endswith(" install"):
-        return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
         IssueCode.WORKER_NEEDS_DEPLOY: "Update",
@@ -69,7 +67,7 @@ def _problem_state(issue: Issue) -> Cell:
     if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.SERVICE_PORT_UNAVAILABLE):
         return Cell(issue.message, role="low")
     state = {
-        IssueCode.SETTINGS_INVALID: "Damaged",
+        IssueCode.SETTINGS_INVALID: "Needs attention",
         IssueCode.DESCRIPTORS_INVALID: "Damaged",
         IssueCode.GUARDIAN_INVALID: "Damaged",
         IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
@@ -83,7 +81,7 @@ def _problem_state(issue: Issue) -> Cell:
     }[issue.code]
     detail = (
         [Cell(issue.message, role="hint")]
-        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
+        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.SETTINGS_INVALID, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
         else []
     )
     return Cell(state, role="danger", below=detail)

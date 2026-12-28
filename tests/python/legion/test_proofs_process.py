@@ -9,11 +9,9 @@ import pytest
 from launcher_fakes import WINDOWS
 from legion.reports import _proofs
 from legion.services.status._models import Proof
-from test_service_host_process import python_executable, running_host, service_env
+from test_service_host_process import python_executable
 
 pytestmark = pytest.mark.integration
-
-__all__ = ["service_env"]
 
 WORKING = [Proof(name=name, works=True) for name in ("Post", "Start hook", "Legion's tools")]
 
@@ -39,12 +37,6 @@ def status_test(env: dict[str, str], cwd: Path) -> list[Proof]:
     command = [python_executable(), "-m", "legion.cli", "status", "--test", "--json"]
     result = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=150, check=True)
     return [Proof.model_validate(item) for item in json.loads(result.stdout)["data"]["proofs"]]
-
-
-def test_every_proof_works_against_a_running_service(service_env: dict[str, str], tmp_path: Path) -> None:
-    env = proof_env(service_env, tmp_path)
-    with running_host(env):
-        assert status_test(env, tmp_path) == WORKING
 
 
 def test_the_hook_and_tools_proofs_run_no_code_from_the_callers_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

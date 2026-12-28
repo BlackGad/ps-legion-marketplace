@@ -38,6 +38,7 @@ class SettingsRepair:
     reason: str
     kind: Literal["unknown", "copy", "defaults"]
     copy_date: date | None = None
+    damaged_copy: bytes | None = None
 
 
 def missing_settings_message(path: Path | str) -> str:
@@ -124,14 +125,20 @@ def repairable(home: Path, problems: list[_validate.Problem]) -> bool:
     return not _validate.newer_settings(problems) and owner_file(settings_path(home), home)
 
 
-def _keep_last_good(home: Path, data: bytes, *, preserve_existing: bool = False) -> None:
+def _keep_last_good(home: Path, data: bytes, *, preserve_existing: bool = False, damaged_copy: bytes | None = None) -> None:
     with suppress(OSError):
         if owner_file(settings_path(home), home):
             destination = backup_folder(home) / LAST_GOOD
-            if preserve_existing and os.path.lexists(destination):
+
+            def unchanged() -> bool:
+                if damaged_copy is None:
+                    return not os.path.lexists(destination)
+                return owner_file(destination, home) and destination.read_bytes() == damaged_copy
+
+            if preserve_existing and not unchanged():
                 return
             if owner_path_safe(destination, home) and (not destination.is_file() or destination.read_bytes() != data):
-                atomic_write_bytes(destination, data, keep_mode=False)
+                atomic_write_bytes(destination, data, keep_mode=False, verify=unchanged if preserve_existing else None)
 
 
 def _remove_unknown(data: object, unknown: list[list[str | int]]) -> bytes | None:
@@ -179,18 +186,24 @@ def read_repair(home: Path) -> SettingsRepair | None:
                     names = [_validate.unknown_name(path[-1]) or "a setting that Legion does not know" for path in unknown]
                     return SettingsRepair(original, replacement, settings, ", ".join(names), "unknown")
     copy = home / ".legion" / "backup" / LAST_GOOD
+    damaged_copy = None
     with suppress(OSError, ValueError):
         if owner_file(copy, home):
             with copy.open("rb") as stream:
                 data = stream.read()
                 copied = datetime.fromtimestamp(os.fstat(stream.fileno()).st_mtime, UTC).astimezone().date()
-            text = decode_text(data)[0]
+            try:
+                text = decode_text(data)[0]
+            except UnicodeError:
+                text = ""  # An unreadable encoding cannot be a usable settings copy.
             settings, problems = _validate.check_text(PersonalisationSettings, text)
             if settings is not None and not problems:
                 return SettingsRepair(original, data, settings, reason, "copy", copied)
+            if settings is None and not _validate.newer_settings(problems):
+                damaged_copy = data
     if original is None:
         return None
-    return SettingsRepair(original, (EMPTY + "\n").encode(), PersonalisationSettings.model_validate_json(EMPTY), reason, "defaults")
+    return SettingsRepair(original, (EMPTY + "\n").encode(), PersonalisationSettings.model_validate_json(EMPTY), reason, "defaults", damaged_copy=damaged_copy)
 
 
 def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | None = None) -> str:
@@ -210,7 +223,7 @@ def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | Non
             raise SettingsError("Could not keep a copy of the damaged settings in ~/.legion/backup.")
         _replace(path, data, unchanged, backup=backup)
         if repair.kind != "unknown" or not _validate.settings_issues(repair.settings):
-            _keep_last_good(home, data, preserve_existing=repair.kind == "defaults")
+            _keep_last_good(home, data, preserve_existing=repair.kind == "defaults", damaged_copy=repair.damaged_copy)
     result = {"unknown": "removed unknown settings", "copy": "restored the last good settings", "defaults": "started with new default settings"}[repair.kind]
     return result if repair.original is None else f"{result} and kept the damaged file"
 
@@ -236,14 +249,13 @@ def repair_home(home: Path) -> tuple[str, ...]:
                 return ()
             text = json.dumps(document.data, indent=2) + "\n"
             settings, problems = _validate.check_text(PersonalisationSettings, text)
-            if _validate.newer_settings(problems) or not owner_file(path, home):
+            if _validate.newer_settings(problems):
                 return ()
-            if (backup := _copy_for_backup(home, path, document.original)) is None:
-                return ()
-            _replace(path, text.encode(), lambda: owner_path_safe(path, home) and path.read_bytes() == document.original, backup=backup, keep_mode=True)
-            if settings is not None and not problems:
-                _keep_last_good(home, text.encode())
-            return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
+            data = text.encode()
+            notices = _replace_retired(home, path, document, data)
+            if notices and settings is not None and not problems:
+                _keep_last_good(home, data)
+            return notices
     except (SettingsError, OSError, RuntimeError, ValueError):
         return ()
 
@@ -271,22 +283,26 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     if issues:
         raise SettingsError("; ".join(issues))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
+    data = text.encode()
     source = settings_path(home)
-    if (document := _retired_document(source)) is None:
-        creating = not os.path.lexists(source)
-        _replace(source.resolve(), text.encode())
-        _keep_last_good(home, text.encode(), preserve_existing=creating)
-        return
-    backup = _copy_for_backup(home, source, document.original) if owner_file(source, home) else None
-    if backup is None:
-        text = json.dumps(json.loads(text) | document.retired, indent=2) + "\n"
-        _replace(source.resolve(), text.encode(), lambda: source.read_bytes() == document.original)
-        _keep_last_good(home, text.encode())
-        return
-    _replace(source, text.encode(), lambda: owner_path_safe(source, home) and source.read_bytes() == document.original, backup=backup, keep_mode=True)
-    _keep_last_good(home, text.encode())
-    for name in document.retired:
-        print(_validate.RETIRED_SETTINGS[name], file=sys.stderr)
+    document = _retired_document(source)
+    creating = document is None and not os.path.lexists(source)
+    notices: tuple[str, ...] = ()
+    if document is None:
+        _replace(source.resolve(), data)
+    elif not (notices := _replace_retired(home, source, document, data)):
+        data = (json.dumps(json.loads(text) | document.retired, indent=2) + "\n").encode()
+        _replace(source.resolve(), data, lambda: source.read_bytes() == document.original)
+    _keep_last_good(home, data, preserve_existing=creating)
+    for message in notices:
+        print(message, file=sys.stderr)
+
+
+def _replace_retired(home: Path, path: Path, document: _validate.PersonalisationDocument, data: bytes) -> tuple[str, ...]:
+    if not owner_file(path, home) or (backup := _copy_for_backup(home, path, document.original)) is None:
+        return ()
+    _replace(path, data, lambda: owner_path_safe(path, home) and path.read_bytes() == document.original, backup=backup, keep_mode=True)
+    return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
 
 
 def _replace(path: Path, data: bytes, verify: Callable[[], bool] | None = None, *, backup: Path | None = None, keep_mode: bool = False) -> None:
