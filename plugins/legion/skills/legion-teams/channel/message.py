@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 NEW_POST = "Write the code as a new post in General."
 OWN_POST = "Write the code yourself without quotes, forwards or attachments."
 
+VOID = ("br", "hr", "img")
 BLOCKS = ("p", "div", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "codeblock")
 
 
@@ -13,20 +14,22 @@ class VisibleText(HTMLParser):
     image = False
     emoji_images = 0
     text = ""
-    without_emoji = ""
     uncertain = False
 
-    def __init__(self, markup: str, bot_mentions: set[str] | None = None, *, live_mentions: list[str] | None = None) -> None:
+    def __init__(self, markup: str, bots: set[str], *, live: bool = False) -> None:
         super().__init__()
-        self.bot_mentions = bot_mentions
-        self.live_mentions = live_mentions or []
-        self.spans: list[tuple[int, int] | None] = []
-        self.skip = False
+        self.bots = bots
+        self.live = live
+        self.tags: list[tuple[str, int, str | None]] = []
         self.feed(markup)
+        # close() can discard a trailing partial tag without reporting an error.
+        self.uncertain |= bool(self.tags) or "<" in self.rawdata or "<!" in markup or "<?" in markup
         self.close()
+        self.text = self.text.strip()
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         attributes = dict(attrs)
+        mention = None
         if tag in BLOCKS or tag == "br":
             if self.text and (tag == "br" or not self.text.endswith("\n")):
                 self.text += "\n"
@@ -36,43 +39,42 @@ class VisibleText(HTMLParser):
             if tag == "img":
                 self.emoji_images += 1
             alt = attributes.get("alt") or ""
-            self.text += alt
-            # A missing emoji must never explain extra words in the copy.
             if alt.isascii() or any(char.isalpha() for char in alt):
-                self.without_emoji += alt
-        elif tag == "span" and self.live_mentions:
-            mention = attributes.get("itemtype") == "http://schema.skype.com/Mention"
-            self.spans.append((len(self.text), len(self.without_emoji)) if mention else None)
-        elif tag == "at":
-            if self.bot_mentions is None:
-                self.handle_data("<at>")
-            self.skip = self.bot_mentions is not None and attributes.get("id") in self.bot_mentions
-            if self.bot_mentions is not None and not self.skip:
                 self.uncertain = True
+            else:
+                self.text += alt
+        elif tag == "at":
+            mention = attributes.get("id") or ""
+        elif tag == "span" and attributes.get("itemtype") == "http://schema.skype.com/Mention":
+            mention = attributes.get("itemid") or ""
         elif tag not in ("span", "b", "strong", "i", "em", "u", "s", "a", "code", "pre", "sub", "sup"):
             self.uncertain = True
+        if tag not in VOID:
+            self.tags.append((tag, len(self.text), mention))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "span" and self.spans:
-            span = self.spans.pop()
-            if span is not None:
-                start, plain = span
-                mention = f"<at>{self.text[start:]}</at>"
-                if mention in self.live_mentions:
-                    self.text = self.text[:start] + mention + " "
-                    self.without_emoji = self.without_emoji[:plain] + mention
+        if tag in VOID:
+            return
+        if not self.tags or self.tags[-1][0] != tag:
+            self.uncertain = True
+            return
+        _, start, mention = self.tags.pop()
+        if mention is not None:
+            # Live entities identify mentions by label, Graph identifies them by ID.
+            label = f"<at>{self.text[start:]}</at>"
+            key = label if self.live else mention
+            if key in self.bots:
+                self.text = self.text[:start]
+            else:
+                self.uncertain = True
+                if self.live:
+                    self.text = self.text[:start] + label
+            self.text += " "
         if tag in BLOCKS and self.text and not self.text.endswith("\n"):
             self.text += "\n"
-        if tag == "at":
-            self.skip = False
-            if self.bot_mentions is None:
-                self.handle_data("</at>")
-            self.text += " "
 
     def handle_data(self, data: str) -> None:
-        if not self.skip:
-            self.text += data
-            self.without_emoji += data
+        self.text += data
 
 
 def new_post(data: dict) -> bool:
@@ -89,35 +91,53 @@ def edited(data: dict) -> bool:
     return bool(data["type"] == "messageUpdate" or data["channelData"].get("eventType") == "editMessage" or data.get("edited") or data.get("editedTimestamp"))
 
 
-def attachments(data: dict, *, live_post: bool = False) -> tuple[bool, bool, str | None]:
-    """Return attachment and uncertainty flags, plus a matching live copy."""
+def mentions(post: dict, *, pairing: bool = False) -> set[str]:
+    bot = (post.get("recipient") or {}).get("id")
+    labels = set()
+    for entity in post.get("entities") or []:
+        if not pairing and (not bot or (entity.get("mentioned") or {}).get("id") != bot):
+            continue
+        if entity.get("type") == "mention" and re.fullmatch(r"<at>[^<]*</at>", entity.get("text") or ""):
+            labels.add(entity["text"])
+    return labels
+
+
+def without_mentions(post: dict, *, pairing: bool = False) -> str:
+    text = post.get("text") or ""
+    for label in mentions(post, pairing=pairing):
+        text = text.replace(label, "")
+    return text.strip()
+
+
+def attachments(post: dict, *, live: bool = False) -> tuple[bool, bool, str]:
+    """Return attachment and uncertainty flags and the visible text."""
+    copies = []
+    images = 0
     uncertain = False
-    images = copies = emojis = 0
-    matched = None
-    text = "".join((data.get("text") or "").split())
-    mentions = [entity.get("text") or "" for entity in data.get("entities") or [] if entity.get("type") == "mention"] if live_post else []
-    for item in data.get("attachments") or []:
-        if item.get("contentType") in ("messageReference", "forwardedMessageReference"):
+    for item in post.get("attachments") or []:
+        kind = item.get("contentType")
+        if kind in ("messageReference", "forwardedMessageReference"):
             uncertain = True
-            continue
-        if live_post and item.get("contentType") == "image/*":
+        elif live and kind == "image/*":
             images += 1
-            continue
-        if item.get("contentType") != "text/html" or not isinstance(item.get("content"), str) or any(item.get(key) for key in ("contentUrl", "thumbnailUrl", "url", "name")):
-            return True, True, None
-        copy = VisibleText(item["content"], live_mentions=mentions)
-        if copy.image:
-            return True, True, None
-        copies += 1
-        emojis = copy.emoji_images
-        uncertain |= copy.uncertain
-        if text == "".join(copy.text.split()) or (live_post and text == "".join(copy.without_emoji.split())):
-            matched = copy.text
+        elif kind == "text/html" and not any(item.get(key) for key in ("contentUrl", "thumbnailUrl", "url", "name")):
+            markup = item.get("content")
+            if isinstance(markup, str) and markup.strip():
+                copies.append(VisibleText(markup, mentions(post), live=True))
+            elif live:
+                uncertain = True
+            else:
+                return True, True, ""
         else:
-            uncertain = True
-    if images and (copies != 1 or images > emojis):
-        return True, True, None
-    return False, uncertain, matched if copies == 1 else None
+            return True, True, ""
+
+    if not copies:
+        return bool(images), True, without_mentions(post) if live else ""
+    body = copies[0]
+    # A standard emoji can have its own image attachment. Extra images are pictures.
+    extra_images = images > body.emoji_images or (images > 0 and len(copies) != 1)
+    attached = extra_images or any(copy.image for copy in copies)
+    return attached, uncertain or len(copies) != 1 or body.uncertain, body.text
 
 
 def quoted(text: str, *sources: dict) -> bool:
@@ -126,7 +146,7 @@ def quoted(text: str, *sources: dict) -> bool:
     )
 
 
-def reason(data: dict, tenant: str) -> str | None:
+def reason(data: dict, tenant: str, text: str) -> str | None:
     author, chat, source = data["from"], data["conversation"], data["channelData"]
     recipient = data.get("recipient") or {}
     tenants = [chat.get("tenantId"), (source.get("tenant") or {}).get("id")]
@@ -134,7 +154,7 @@ def reason(data: dict, tenant: str) -> str | None:
         return "Use the same organisation as the bot."
     if author.get("type", "person") != "person" or author.get("role", "user") != "user" or not re.fullmatch(r"29:\S+", author.get("id") or ""):
         return OWN_POST
-    if not recipient.get("id") or edited(data) or quoted(without_mentions(data), source, data):
+    if not recipient.get("id") or edited(data) or quoted(text, source, data):
         return OWN_POST
     for entity in data.get("entities") or []:
         if entity.get("type") == "clientInfo":
@@ -142,17 +162,6 @@ def reason(data: dict, tenant: str) -> str | None:
         if entity.get("type") != "mention" or (entity.get("mentioned") or {}).get("id") != recipient["id"]:
             return OWN_POST
     return None
-
-
-def without_mentions(post: dict, *, pairing: bool = False) -> str:
-    text = post.get("text") or ""
-    bot = (post.get("recipient") or {}).get("id")
-    for entity in post.get("entities") or []:
-        if not pairing and (not bot or (entity.get("mentioned") or {}).get("id") != bot):
-            continue
-        if entity.get("type") == "mention" and re.fullmatch(r"<at>[^<]*</at>", entity.get("text") or ""):
-            text = text.replace(entity["text"], "")
-    return text.strip()
 
 
 @dataclass
@@ -191,9 +200,11 @@ def live(data: dict, keys: dict, team: str, general: str) -> Message | None:
     stamp = datetime.fromisoformat(data["timestamp"])
     if stamp.utcoffset() is None:
         return None
-    attached, uncertain, copy = attachments(data, live_post=True)
-    text = without_mentions(data if copy is None else data | {"text": copy})
-    return Message(channel, data["id"], root, writer.lower(), stamp.timestamp(), text, uncertain or bool(reason(data, keys["tenant_id"])) or quoted(text), edited(data), attached)
+    attached, uncertain, text = attachments(data, live=True)
+    if subject := data.get("subject"):
+        text = (subject + "\n" + text).strip()
+    forwarded = uncertain or bool(reason(data, keys["tenant_id"], text))
+    return Message(channel, data["id"], root, writer.lower(), stamp.timestamp(), text, forwarded, edited(data), attached)
 
 
 def historical(channel: str, item: dict, keys: dict) -> Message | None:
@@ -209,9 +220,10 @@ def historical(channel: str, item: dict, keys: dict) -> Message | None:
     bots = {str(m["id"]) for m in mentions if m.get("id") is not None and ((m.get("mentioned") or {}).get("application") or {}).get("id") == keys["client_id"]}
     uncertain = len(bots) != len(mentions) or user.get("tenantId", keys["tenant_id"]) != keys["tenant_id"] or user.get("userIdentityType", "aadUser") != "aadUser"
     attached, _, _ = attachments(item)
+    uncertain |= bool(item.get("attachments"))
     if body.get("contentType") == "html":
         copy = VisibleText(text, bots)
-        text = copy.text.strip()
+        text = copy.text
         uncertain |= copy.uncertain
         attached |= copy.image
     elif body.get("contentType") != "text":
@@ -226,7 +238,7 @@ def historical(channel: str, item: dict, keys: dict) -> Message | None:
         user["id"].lower(),
         written,
         text,
-        uncertain or quoted(text, item) or bool(item.get("attachments")),
+        uncertain or quoted(text, item),
         bool(item.get("lastEditedDateTime")),
         attached,
     )

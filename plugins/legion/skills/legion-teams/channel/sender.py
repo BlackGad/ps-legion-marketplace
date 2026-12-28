@@ -2,7 +2,6 @@ import asyncio
 import html.entities
 import re
 import time
-from bisect import bisect_right
 from collections.abc import Iterator
 from contextlib import suppress
 from importlib import import_module
@@ -14,7 +13,7 @@ from .state import Storage
 
 REACTIONS = {"👍": "like", "❤": "heart", "👀": "1f440_eyes", "✅": "2705_whiteheavycheckmark", "🚀": "launch", "📌": "1f4cc_pushpin"}
 PIECE = 15_000
-FENCE = r"^([ \t]*(`{3,}|~{3,})[^\n]*\n)(.*?)^[ \t]*\2[ \t]*\r?$"
+FENCE = r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*\r?$"
 INLINE = r"(?P<ticks>`+)[^\n]*?(?P=ticks)|&(?:#[0-9]+|#[xX][\da-fA-F]+|[a-zA-Z]\w*);"
 PROTECTED = re.compile(FENCE + "|" + INLINE, re.MULTILINE | re.DOTALL)
 MESSAGE_ID = re.compile(r"(?!0$)[0-9]{1,256}")
@@ -52,27 +51,12 @@ def markdown(text: str) -> str:
 
 
 def pieces(text: str) -> Iterator[str]:
-    # Only a fence can be closed and reopened if it exceeds the limit.
-    blocks = (m for m in PROTECTED.finditer(text) if m[1] or len(m[0]) <= PIECE)
+    text = markdown(text)
+    blocks = (m for m in PROTECTED.finditer(text) if len(m[0]) <= PIECE)
     block = next(blocks, None)
     start = 0
     while start < len(text):
-        if block and start == block.start() and len(block[0]) > PIECE:
-            opening, marker, code = block.group(1, 2, 3)
-            size = PIECE - len(opening) - len(marker) - 1
-            if size <= 0:
-                raise ValueError
-            code = code.removesuffix("\n")
-            for offset in range(0, len(code), size):
-                yield opening + code[offset : offset + size] + "\n" + marker
-            start = block.end()
-            block = next(blocks, None)
-            continue
-
         end = min(start + PIECE, len(text))
-        if len(markdown(text[start:end])) > PIECE:
-            # Find a raw cut that still fits after escaping and adding blank lines.
-            end = start + bisect_right(range(start + 1, end), PIECE, key=lambda stop: len(markdown(text[start:stop])))
         if end < len(text):
             for separator in ("\n\n", "\n", " "):
                 if (cut := text.rfind(separator, start, end)) >= 0:
@@ -140,7 +124,7 @@ class Sender:
 
     async def message(self, channel: str, root: str | None, text: str, ids: list[str], *, remember: bool = True) -> None:
         for piece in pieces(text):
-            payload = self.client.models.MessageActivityInput(text=markdown(piece), text_format="markdown")
+            payload = self.client.models.MessageActivityInput(text=piece, text_format="markdown")
             sent = await self.client.call(self.client.api.conversations.create_activity, thread(channel, root) if root else channel, payload, wait=30 if ids else None)
             if not MESSAGE_ID.fullmatch(sent.id):
                 raise ValueError
