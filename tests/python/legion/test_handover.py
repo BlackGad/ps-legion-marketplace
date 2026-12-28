@@ -157,7 +157,8 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     command = ["fake-uv", "tool", "install", "legion"]
     tool, launcher = tmp_path / "tool", tmp_path / "legion.exe"
     paths = list(map(str, (tool, launcher)))
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", None, paths, None])])
+    register = {"command": ["fake-register"], "unavailable_code": 11, "skip": "service login start is unavailable", "warning": "warning", "timeout": 10}
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", register, paths, None])])
 
     def wait(pid: int, _deadline: float) -> None:
         assert pid == 42
@@ -169,6 +170,8 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
             assert stderr == subprocess.STDOUT
             assert log.read_text(encoding="utf-8").splitlines()[-1] == "Installing Legion 1.2.3..."
             stdout.write(b"uv progress\n")
+        elif arguments == register["command"]:
+            return subprocess.CompletedProcess(arguments, 11)
         else:
             assert arguments == [str(launcher), "--version"]
         return subprocess.CompletedProcess(arguments, 0)
@@ -178,6 +181,7 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     assert _handover.main() == int(receipt_fails)
     output = log.read_text(encoding="utf-8")
     assert "uv progress" not in output
+    assert "service login start is unavailable" in output
     last_line = output.splitlines()[-1]
     if receipt_fails:
         assert last_line.startswith("Legion could not finish updating. The new version works. Could not record the installed source:")
@@ -296,7 +300,10 @@ def test_update_failure_preserves_the_reason_in_status(tmp_path: Path, monkeypat
     assert _handover.main() == (2 if fault == "exit" else 1)
     assert registered is (fault != "rollback")
     assert _handover.has_saved_files(tool, launcher) is (fault == "rollback")
-    assert_update_failure(tmp_path, f"The previous version still works. {reason} Run `legion update` again.")
+    state = "The previous version still works."
+    if fault == "rollback":
+        state, reason = "Legion's command starts, but the previous version could not be restored.", f"{reason} {CLOSE_FILES}"
+    assert_update_failure(tmp_path, f"{state} {reason} Run `legion update` again.")
     log_text = log.read_text(encoding="utf-8")
     for private in ("Client Files", "Jane Doe", "fileserver", "O'Brien", "fixture.invalid", "fixture-token", str(tool)):
         assert private not in log_text

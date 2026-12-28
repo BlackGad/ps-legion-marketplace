@@ -290,7 +290,7 @@ def _uv_reason(output: bytes) -> str:
         line = raw.strip()
         if line.startswith(("error:", "×")):
             lines = [line.removeprefix("error:").removeprefix("×"), *lines[index + 1 :]]
-            return "uv reported: " + _hide(" ".join(part.strip(" ╰─▶├│") for part in lines))
+            return "uv reported: " + _hide(" ".join(part.strip(" ╰─▶├│") for part in lines)[:4000])
     return ""
 
 
@@ -338,8 +338,7 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
         return InstallOutcome(1, str(error), launcher_works=False)
     except OSError as error:
         if update_version:
-            refused = isinstance(error, MoveRefusedError) or isinstance(error.__context__, MoveRefusedError)
-            reason = MOVE_REFUSED if refused else outcome.reason or _hide(error.strerror or str(error))
+            reason = MOVE_REFUSED if isinstance(error, MoveRefusedError) else outcome.reason or _hide(error.strerror or str(error))
             return InstallOutcome(1, reason, rollback_failed=isinstance(error, RollbackError))
         say(f"{failure_prefix} {error}")
         return InstallOutcome(1)
@@ -357,7 +356,7 @@ def _finish_install(outcome: InstallOutcome, receipt: tuple[str, str | None] | N
             reason = f"Could not record the installed source: {error.strerror or type(error).__name__}"
             outcome = replace(outcome, code=1, reason=_hide(reason))
             if not updating:
-                print(f"{FAILURE_PREFIX} {reason}", file=stream, flush=True)
+                print(f"{FAILURE_PREFIX} could not record the installed source: {error}", file=stream, flush=True)
     for path in map(Path, cleanup):
         try:
             _remove(path)
@@ -389,7 +388,7 @@ def main() -> int:
             if not update_version:
                 print("Run `legion install` again." if works else recovery, file=stream, flush=True)
         if register and works is not False and not outcome.rollback_failed:
-            _register_service(register, stream, flags, report=not update_version or not result)
+            _register_service(register, stream, flags, report=not update_version or not result or outcome.launcher_works is True)
         if update_version:
             print(_update_failure_line(outcome, works, recovery) if result else UPDATE_COMPLETE, file=stream, flush=True)
         elif not result and command[1:3] == ["tool", "install"]:
@@ -409,10 +408,13 @@ def main() -> int:
 
 
 def _update_failure_line(outcome: InstallOutcome, works: bool | None, recovery: str | None) -> str:
-    working_state = "The new version works." if outcome.launcher_works else "The previous version still works."
+    if outcome.rollback_failed:
+        working_state = "Legion's command starts, but the previous version could not be restored."
+    else:
+        working_state = "The new version works." if outcome.launcher_works else "The previous version still works."
     state = working_state if works else "Legion's command does not work now."
     reason = outcome.reason
-    close = CLOSE_FILES if reason == MOVE_REFUSED or re.search(r"\(os error (?:5|32)\)", reason, re.IGNORECASE) else ""
+    close = CLOSE_FILES if outcome.rollback_failed or reason == MOVE_REFUSED or re.search(r"\(os error (?:5|32)\)", reason, re.IGNORECASE) else ""
     next_step = "Run `legion update` again." if works else recovery
     detail = f"{reason[:500].rstrip('. ')}."
     return " ".join(part for part in (UPDATE_FAILURE_PREFIX, state, detail, close, next_step) if part)
