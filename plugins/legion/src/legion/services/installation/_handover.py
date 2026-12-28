@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
@@ -32,6 +31,7 @@ REMOVAL_FAILURE_PREFIX = "legion removal failed:"
 UPDATE_COMPLETE = "Legion updated."
 INSTALL_COMPLETE = "Legion installed."
 UPDATE_INSTALL_SECONDS = 180
+SAVED_TOOL_FOLDER = "legion-previous"
 
 
 class ServiceRegistration(TypedDict):
@@ -140,39 +140,76 @@ def _remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def replace_tool(tool: Path, launcher: Path, install: Callable[[], int]) -> int:
-    if not os.path.lexists(tool):
-        return install()
-    had_launcher = os.path.lexists(launcher)
+def _saved_folder(path: Path) -> Path:
+    # uv parses the outer directory as a package name. Keep its receipt below that directory.
+    return path.parent / SAVED_TOOL_FOLDER / "saved"
+
+
+def has_saved_files(tool: Path, launcher: Path) -> bool:
+    return any(_saved_folder(path).is_dir() for path in (tool, launcher))
+
+
+def _save(path: Path) -> Path:
+    folder = _saved_folder(path)
+    message = "Could not move Legion's files. Close programs using Legion. The installed files were left in place."
+    if any(part.is_symlink() or part.is_junction() for part in (folder.parent, folder)):
+        raise OSError(message)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        saved = folder / path.name
+        if os.path.lexists(saved):
+            # An interrupted attempt can still hold the working copy. Save each later attempt alongside it.
+            suffixes = (item.suffix.removeprefix(".") for item in folder.glob(f"{path.name}.*"))
+            number = max((int(suffix) for suffix in suffixes if suffix.isascii() and suffix.isdecimal()), default=0) + 1
+            saved = folder / f"{path.name}.{number}"
+        return path.rename(saved)
+    except OSError:
+        _remove_empty_save_folders(folder)
+        raise OSError(message) from None
+
+
+def _remove_empty_save_folders(folder: Path) -> None:
+    for directory in (folder, folder.parent):
+        with suppress(OSError):
+            directory.rmdir()
+
+
+def replace_tool(tool: Path, launcher: Path, install: Callable[[], int], *, updating: bool = False, progress: Callable[[str], None] | None = None, flags: int = 0) -> int:
+    paths = (launcher, tool) if updating or os.path.lexists(tool) else ()
     with ExitStack() as rollback:
-        saved_paths: list[Path] = []
-        for path in (launcher, tool):
-            if not os.path.lexists(path):
-                continue
-            # A sibling keeps the rename on the same volume. uv must not see a receipt at its top level.
-            saved = Path(tempfile.mkdtemp(prefix=".legion-update-", dir=path.parent)) / path.name
-            try:
-                path.rename(saved)
-            except OSError:
-                saved.parent.rmdir()
-                raise OSError("Could not move Legion's files. Close programs using Legion. The installed files were left in place.") from None
-            rollback.callback(_restore, saved, path)
-            saved_paths.append(saved)
-        if not had_launcher:
-            rollback.callback(launcher.unlink, missing_ok=True)
+        missing: list[Path] = []
+        for path in paths:
+            if os.path.lexists(path):
+                rollback.callback(_restore, _save(path), path)
+            else:
+                missing.append(path)
+        for path in missing:
+            rollback.callback(purge_folder, path)
         result = install()
         if result == 0:
             rollback.pop_all()
-            for saved in reversed(saved_paths):
-                _remove(saved)
-                saved.parent.rmdir()
+            clean_saved_files(tool, launcher, flags, progress)
         return result
 
 
+def clean_saved_files(tool: Path, launcher: Path, flags: int, progress: Callable[[str], None] | None) -> None:
+    if not has_saved_files(tool, launcher) or not command_works(launcher, flags):
+        return
+    for folder in dict.fromkeys(_saved_folder(path) for path in (tool, launcher)):
+        try:
+            if folder.parent.is_symlink() or folder.parent.is_junction():
+                continue
+            _remove(folder)
+            _remove_empty_save_folders(folder)
+        except OSError:
+            if progress:
+                progress("The previous Legion files are still saved. The next update will try to remove them.")
+
+
 def _restore(saved: Path, path: Path) -> None:
-    _remove(path)
+    purge_folder(path)
     saved.rename(path)
-    saved.parent.rmdir()
+    _remove_empty_save_folders(saved.parent)
 
 
 def command_works(launcher: Path, flags: int) -> bool:
@@ -208,13 +245,17 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
         for pid in pids:
             _wait_for_exit(pid, deadline)
         if command:
+
+            def say(message: str) -> None:
+                print(message, file=stream, flush=True)
+
             if update_version:
                 print(f"Installing Legion {update_version}...", file=stream, flush=True)
 
                 def install() -> int:
                     return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=UPDATE_INSTALL_SECONDS).returncode
 
-                code = replace_tool(*replacement, install) if replacement else install()
+                code = replace_tool(*replacement, install, updating=True, progress=say, flags=flags) if replacement else install()
                 if code:
                     print(f"{FAILURE_PREFIX} uv tool install exited {code}.", file=stream, flush=True)
             else:
@@ -222,7 +263,7 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
                 def run() -> int:
                     return subprocess.run(command, stdout=stream, stderr=stream, check=False, creationflags=flags).returncode
 
-                code = replace_tool(*replacement, run) if replacement else run()
+                code = replace_tool(*replacement, run, progress=say, flags=flags) if replacement else run()
                 outcome = f"uv tool command exited {code}"
                 print(f"\n{failure_prefix} {outcome}" if code else f"\n{outcome}", file=stream, flush=True)
             return code
@@ -268,7 +309,7 @@ def main() -> int:
                         result = 1
                 else:
                     print(f"legion handover could not remove {path}: {error}", file=stream)
-        _finish_replacement(result, replacement, recovery, register, stream, flags)
+        _finish_replacement(result, replacement, recovery, register, stream, flags, updating=bool(update_version))
         if update_version and not result:
             print(UPDATE_COMPLETE, file=stream, flush=True)
         elif not result and command[1:3] == ["tool", "install"]:
@@ -287,12 +328,13 @@ def main() -> int:
     return result
 
 
-def _finish_replacement(result: int, replacement: tuple[Path, Path] | None, recovery: str | None, register: ServiceRegistration | None, stream: TextIO, flags: int) -> None:
+def _finish_replacement(result: int, replacement: tuple[Path, Path] | None, recovery: str | None, register: ServiceRegistration | None, stream: TextIO, flags: int, *, updating: bool) -> None:
     if result and replacement is not None:
         if not command_works(replacement[1], flags):
             print(recovery, file=stream, flush=True)
             return
-        print("Run `legion update` again.", file=stream, flush=True)
+        verb = "update" if updating else "install"
+        print(f"Run `legion {verb}` again.", file=stream, flush=True)
     if register:
         _register_service(register, stream, flags)
 

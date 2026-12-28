@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,10 @@ class InstalledTool:
         self.plugin = root / "plugin"
         self.plugin.mkdir()
         (self.plugin / "plugin.json").write_text('{"name": "legion", "version": "1.2.3"}', encoding="utf-8")
-        self.python = root / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        self.tools = root / "tools"
+        self.tools.mkdir()
+        self.launcher = root / "bin" / ("legion.exe" if sys.platform == "win32" else "legion")
+        self.python = self.tools / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         self.events: list[str] = []
         self.version = ""
         self.has_host = False
@@ -60,9 +64,12 @@ class InstalledTool:
             assert command == "uv"
             match list(args):
                 case ["tool", "list"]:
-                    output = f"legion v{self.version}" if self.version else ""
+                    if any(path.is_dir() and not re.fullmatch(r"[a-zA-Z0-9]+(?:[._-]+[a-zA-Z0-9]+)*", path.name) for path in self.tools.iterdir()):
+                        code = 2
+                    elif self.version:
+                        output = f"legion v{self.version}"
                 case ["tool", "dir"]:
-                    output = str(self.root)
+                    output = str(self.tools)
                 case ["tool", "dir", "--bin"]:
                     output = str(self.root / "bin")
                 case ["export", *_]:
@@ -70,10 +77,11 @@ class InstalledTool:
                 case ["tool", "install", spec, *_]:
                     assert spec.endswith("[mcp,host]")
                     self.events.append("install")
-                    if self.fail == "install":
+                    if self.fail == "install" or self.launcher.exists():
                         code = 2
                     else:
                         self.seed(version="1.2.3")
+                        self.broken = False
                         self.ready = False
                 case ["tool", "uninstall", "legion"]:
                     self.events.append("uninstall")
@@ -154,7 +162,7 @@ def test_update_protects_a_running_service_when_its_package_is_missing(tool: Ins
     tool.seed(host=False)
     service = ServiceFolder(tool.home)
     service.prepare()
-    with service.acquire(), pytest.raises(_uv_tool.UvToolError, match="could not confirm that the service stopped"):
+    with service.acquire(), pytest.raises(_uv_tool.UvToolError, match="Sign out or restart the computer"):
         _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
     assert tool.events == []
 
@@ -322,9 +330,57 @@ def test_repeat_service_setup(tool: InstalledTool, monkeypatch: pytest.MonkeyPat
         assert lines == [_service_contract.SKIP_LOGIN_START, _service_contract.SKIP_LOGIN_START]
 
 
-def test_bootstrap_update_replaces_a_missing_launcher_at_the_current_version(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("truncated", [False, True])
+def test_bootstrap_update_replaces_an_unusable_launcher_at_the_current_version(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, truncated: bool) -> None:
     tool.seed(version="1.2.3")
+    if truncated:
+        tool.launcher.parent.mkdir()
+        tool.launcher.write_bytes(b"truncated launcher")
     monkeypatch.setenv("LEGION_BOOTSTRAP_POWERSHELL" if sys.platform == "win32" else "LEGION_BOOTSTRAP_PATH", "1")
     result = _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
     assert result.state in ("installed", "not on PATH")
     assert tool.events == ["stop", "install", "register"]
+
+
+def test_update_repairs_a_host_that_cannot_import_a_dependency(tool: InstalledTool) -> None:
+    tool.seed()
+    tool.broken = True
+    _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+    assert tool.events == ["install", "register"]
+
+
+def test_uv_can_list_tools_while_legion_is_saved(tool: InstalledTool) -> None:
+    tool.seed()
+
+    def install() -> int:
+        assert not tool.python.exists()
+        assert tool.run("uv", ["tool", "list"]).exit_code == 0
+        return 2
+
+    assert _uv_tool._handover.replace_tool(tool.tools / "legion", tool.launcher, install) == 2
+    assert tool.python.exists()
+
+
+@pytest.mark.parametrize("updating", [False, True])
+def test_only_an_update_can_replace_a_launcher_without_its_tool(tool: InstalledTool, updating: bool) -> None:
+    tool.launcher.parent.mkdir()
+    if updating:
+        tool.launcher.write_bytes(b"original launcher")
+        _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+        assert tool.events == ["install", "register"]
+    else:
+        called = tool.root / "foreign-launcher-ran"
+        script = tool.root / "foreign.py"
+        script.write_text(f"from pathlib import Path\nPath({str(called)!r}).touch()\n", encoding="utf-8")
+        if sys.platform == "win32":
+            windows_executable(tool.launcher, [sys.executable, str(script)])
+        else:
+            write_shim(tool.launcher.parent, "legion", script)
+        original = tool.launcher.read_bytes()
+        with pytest.raises(_uv_tool.UvToolError, match="uv tool install exited") as failed:
+            _uv_tool.install(tool.plugin, tool.home, progress=lambda _line: None)
+        assert tool.launcher.read_bytes() == original
+        assert not called.exists()
+        assert failed.value.recovery
+        assert "-Update" not in failed.value.recovery
+        assert "--update" not in failed.value.recovery

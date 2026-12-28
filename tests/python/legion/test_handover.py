@@ -255,7 +255,7 @@ sys.stdin.read()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("state", ["failed", "broken", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
+@pytest.mark.parametrize("state", ["failed", "install", "broken", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
 def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_path: Path, state: str) -> None:
     tool = tmp_path / "tools/legion"
     tool.mkdir(parents=True)
@@ -276,17 +276,28 @@ def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_
     else:
         launcher.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(script)])} "$@"\n', encoding="utf-8")
         launcher.chmod(0o755)
+    old_launcher = launcher.read_bytes()
+    new_launcher = tmp_path / "new" / launcher.name
+    new_launcher.parent.mkdir()
+    if WINDOWS:
+        replacement_script = tmp_path / "replacement.py"
+        replacement_script.write_text("print('0.55.1')\n", encoding="utf-8")
+        windows_executable(new_launcher, [sys.executable, str(replacement_script)])
+    else:
+        new_launcher.write_text("#!/bin/sh\nprintf '%s\\n' 0.55.1\n", encoding="utf-8")
+        new_launcher.chmod(0o755)
 
     replace = [
         sys.executable,
         "-c",
         f"""
 from pathlib import Path
-tool, launcher, installer = map(Path, {list(map(str, (tool, launcher, installer)))!r})
+from shutil import copy2
+tool, launcher, installer, new_launcher = map(Path, {list(map(str, (tool, launcher, installer, new_launcher)))!r})
 assert not tool.exists() and not launcher.exists()
 tool.mkdir()
 (tool / 'version').write_text('partial install', encoding='ascii')
-launcher.write_bytes(b'partial launcher')
+copy2(new_launcher, launcher)
 installer.touch()
 raise SystemExit(2)
 """,
@@ -302,9 +313,9 @@ assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).stri
 Path({str(service)!r}).touch()
 """,
     ]
-    recovery = _uv_tool.bootstrap_recovery()
+    recovery = _uv_tool.bootstrap_recovery(updating=state != "install")
     registration = {"command": register, "unavailable_code": 11, "skip": "unavailable", "warning": "Try legion service register later.", "timeout": 10}
-    payload = [[], 10, [str(stop)], [], replace, str(log), None, 0, "0.55.1", registration, [str(tool), str(launcher)], recovery]
+    payload = [[], 10, [str(stop)], [], replace, str(log), None, 0, None if state == "install" else "0.55.1", registration, [str(tool), str(launcher)], recovery]
     script_path = Path(_handover.__file__)
     command = [sys.executable, "-I", str(script_path), json.dumps(payload)]
     with version.open("rb") if state == "held" else open(os.devnull, "rb"):
@@ -313,12 +324,109 @@ Path({str(service)!r}).touch()
     assert result.returncode == (1 if state == "held" else 2), result.stderr
     assert not stop.exists()
     assert installer.exists() is (state != "held")
+    assert launcher.read_bytes() == old_launcher
     assert service.exists() is (state != "broken")
     assert version.read_text(encoding="ascii") == "0.55.0"
-    assert not list(tmp_path.rglob(".legion-update-*"))
+    assert not list(tmp_path.rglob(_handover.SAVED_TOOL_FOLDER))
     output = log.read_text(encoding="utf-8")
     if state == "held":
         assert "The installed files were left in place" in output
     assert (recovery in output) is (state == "broken")
-    assert ("Run `legion update` again." in output) is (state != "broken")
+    assert ("Run `legion update` again." in output) is (state in ("failed", "held"))
+    assert ("Run `legion install` again." in output) is (state == "install")
     assert "service register" not in output
+
+
+def test_recovery_update_keeps_the_selected_release_track() -> None:
+    recovery = _uv_tool.bootstrap_recovery()
+    assert "-Update" in recovery or "--update" in recovery
+    assert "-Ref" not in recovery
+    assert " --main" not in recovery
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows held files")
+def test_rollback_retries_a_held_file_in_the_new_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = tmp_path / "tools/legion"
+    tool.mkdir(parents=True)
+    old = tool / "old"
+    old.touch()
+    launcher = tmp_path / "legion"
+    launcher.touch()
+    rmtree = shutil.rmtree
+    pauses: list[int] = []
+
+    def temporarily_held(path: Path) -> None:
+        if path == tool and not pauses:
+            raise PermissionError("new tool file is held")
+        rmtree(path)
+
+    def install() -> int:
+        assert not tool.exists()
+        tool.mkdir()
+        (tool / "partial").touch()
+        return 2
+
+    monkeypatch.setattr(shutil, "rmtree", temporarily_held)
+    monkeypatch.setattr(_handover.time, "sleep", pauses.append)
+    assert _handover.replace_tool(tool, launcher, install) == 2
+    assert old.is_file()
+    assert not (tool / "partial").exists()
+    assert pauses == [1]
+
+
+def test_success_keeps_the_saved_copy_without_a_usable_new_launcher(tmp_path: Path) -> None:
+    tool = tmp_path / "tools/legion"
+    tool.mkdir(parents=True)
+    (tool / "old-version").touch()
+    launcher = tmp_path / "bin/legion"
+    launcher.parent.mkdir()
+    launcher.write_bytes(b"old launcher")
+
+    def install() -> int:
+        tool.mkdir()
+        return 0
+
+    assert _handover.replace_tool(tool, launcher, install, updating=True) == 0
+    assert (tool.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion/old-version").is_file()
+    assert (launcher.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion").read_bytes() == b"old launcher"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not WINDOWS, reason="Windows held files")
+def test_success_retries_saved_file_cleanup_on_the_next_replacement(tmp_path: Path) -> None:
+    tool = tmp_path / "tools/legion"
+    tool.mkdir(parents=True)
+    (tool / "version").write_text("old", encoding="ascii")
+    launcher = tmp_path / "bin/legion.exe"
+    launcher.parent.mkdir()
+    script = tmp_path / "version.py"
+    script.write_text(f"from pathlib import Path\nprint((Path({str(tool)!r}) / 'version').read_text(encoding='ascii'))\n", encoding="utf-8")
+    windows_executable(launcher, [sys.executable, str(script)])
+    executable = launcher.read_bytes()
+    notes: list[str] = []
+
+    def install() -> int:
+        assert not tool.exists()
+        tool.mkdir()
+        (tool / "version").write_text("new", encoding="ascii")
+        launcher.write_bytes(executable)
+        return 0
+
+    held = None
+
+    def install_with_old_file_in_use() -> int:
+        nonlocal held
+        held = (tool.parent / _handover.SAVED_TOOL_FOLDER / "saved/legion/version").open("rb")
+        return install()
+
+    try:
+        assert _handover.replace_tool(tool, launcher, install_with_old_file_in_use, updating=True, progress=notes.append) == 0
+        assert _handover.has_saved_files(tool, launcher)
+        assert notes == ["The previous Legion files are still saved. The next update will try to remove them."]
+        assert subprocess.check_output([str(launcher), "--version"], text=True, timeout=10).strip() == "new"
+    finally:
+        if held is not None:
+            held.close()
+
+    assert _handover.replace_tool(tool, launcher, install, updating=True, progress=notes.append) == 0
+    assert not list(tmp_path.rglob(_handover.SAVED_TOOL_FOLDER))

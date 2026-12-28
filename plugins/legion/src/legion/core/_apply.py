@@ -172,7 +172,8 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
 
 def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...]) -> Results:
     results = Results(list(changes.failures))
-    if changes.steps:
+    needs_yes = any(step.needs_yes for step in changes.steps)
+    if needs_yes:
         click.echo("Planned changes")
         for step in changes.steps:
             if step.needs_yes:
@@ -183,7 +184,7 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
         if changes.dry_run or not results.failures:
             click.echo(_DRY_RUN_RESULT if changes.dry_run else "Legion is already up to date.")
         return results
-    if not yes and not approved():
+    if needs_yes and not yes and not approved():
         click.echo("Update declined. Nothing changed.")
         return results
     updated = False

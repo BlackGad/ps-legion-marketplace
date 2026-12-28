@@ -39,6 +39,7 @@ class LegionCommandPlanner:
         self._checkout_root = source.checkout / "plugins/legion" if source.checkout else None
         self._stamp = VersionStamp(home)
         self.replaces_command = False
+        self.saved_tool_cleanup: Step | None = None
 
     def record_found(self, copy: _targets.PluginCopy) -> None:
         self._found.append(copy)
@@ -70,14 +71,16 @@ class LegionCommandPlanner:
             return []
         expected_root = self._checkout_root or (_newest(self._found).root if self._found else PLUGIN_ROOT)
         receipt = f"{self._checkout_root}\n{source.digest}" if self._checkout_root else None
-        if updating and _uv_tool.from_bootstrap():
-            changes.update_retry = _uv_tool.bootstrap_recovery()
         try:
             plan = _uv_tool.plan_command(uv, expected_root, home, receipt, updating=updating, update_shell=not updating)
         except _run.CommandTimeoutError:
             raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
         conditional = plugins_may_change and self._checkout_root is None
         self.replaces_command = plan.replace or conditional
+        if updating and not self.replaces_command and (saved := _uv_tool.saved_tool_paths(uv)) is not None:
+            self.saved_tool_cleanup = Step(
+                "Remove saved Legion files", COMMAND_TARGET, home, partial(_uv_tool.clean_saved_tool, saved), needs_yes=False, progress="Removing saved Legion files...", loads_skills=False
+            )
         if notice := plan.notice:
             changes.notices.append(notice)
         self._add_command_steps(plan, expected_root, fallback=fallback, conditional=conditional)

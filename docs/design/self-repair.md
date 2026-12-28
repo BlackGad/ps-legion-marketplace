@@ -64,7 +64,7 @@ sequenceDiagram
 
 If the installed release cannot read the home at all, its own `legion update` cannot help. The [install line](../reference.md#install) downloads the new release and runs that release's `legion install`, so the repair must work there too.
 
-If the launcher or its Python packages are missing after a failed or interrupted replacement, the bootstrap also accepts `-Update` in PowerShell or `--update` in macOS and Linux shells. It runs from its own environment and can reinstall the uv tool even at the same version. The service probe distinguishes a missing package from an installed service that fails to stop. When the host is missing, the bootstrap checks the service's existing lock before proceeding.
+If the launcher or its Python packages are damaged after a failed or interrupted replacement, the bootstrap also accepts `-Update` in PowerShell or `--update` in macOS and Linux shells. It runs from its own environment and checks that the installed launcher runs even when uv reports the current version. If the installed service command cannot answer, the bootstrap checks the service's existing lock. A running service still protects the installation.
 
 ## Where the code lives
 

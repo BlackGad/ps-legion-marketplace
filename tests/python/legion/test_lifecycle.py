@@ -48,6 +48,7 @@ from fake_cli import (
     write_shim,
 )
 from launch_fakes import seed_guardian
+from ssh_fake import windows_executable
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
 from legion.core import (
@@ -1973,6 +1974,33 @@ def test_unchanged_checkout_update_reports_it_is_current(lifecycle: Lifecycle) -
     assert "Planned changes" not in result.output
 
 
+@pytest.mark.integration
+def test_current_update_removes_saved_files_without_reinstalling(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    tool_dir = Path(os.environ["UV_TOOL_DIR"])
+    bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
+    saved = tool_dir / _uv_tool._handover.SAVED_TOOL_FOLDER / "saved/legion"
+    saved.mkdir(parents=True)
+    (saved / "old-tool").touch()
+    script = lifecycle.home / "version.py"
+    script.write_text(f"print('legion {lifecycle.version}')\n", encoding="utf-8")
+    if sys.platform == "win32":
+        windows_executable(bin_dir / "legion.exe", [sys.executable, str(script)])
+    else:
+        write_shim(bin_dir, "legion", script)
+    uv_log = lifecycle.uv.with_suffix(".log")
+    before = len(calls(uv_log))
+    preview = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run")
+    assert saved.is_dir()
+    assert "Removing saved Legion files" not in preview.output
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source))
+    assert "Removing saved Legion files" in result.output
+    assert result.output.splitlines()[-1] == "Legion is already up to date."
+    assert QUESTION not in result.output
+    assert not saved.exists()
+    assert not any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:])
+
+
 @pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.parametrize("verb", ["install", "update"])
 def test_install_and_update_remove_retired_channels_once(lifecycle: Lifecycle, verb: str) -> None:
@@ -3632,7 +3660,6 @@ main()
     assert not (lifecycle.home / ".legion/run/stop").exists()
     if case == "update":
         assert read_json(lifecycle.uv)["version"] == UPDATED
-        assert not list(tool_dir.glob(".legion-update-*"))
     if case == "failed":
         assert "fake uv: uninstall failed" in child.stdout
         assert "uv tool uninstall exited 1" in child.stdout

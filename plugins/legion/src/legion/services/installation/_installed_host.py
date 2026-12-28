@@ -100,8 +100,7 @@ class InstalledHost:
         result = self._run(self._command(verb))
         if result is not None and result.exit_code in (0, _service_contract.COMMAND_FAILED):
             return result.exit_code == 0
-        incomplete = verb == "stop" and not (python.parent.parent / "uv-receipt.toml").is_file()
-        return (incomplete or self._host_absent()) and self._service_is_stopped()
+        return (verb == "stop" or self._host_absent()) and self._service_is_stopped()
 
     def _service_is_stopped(self) -> bool:
         folder = ServiceFolder(self.home)

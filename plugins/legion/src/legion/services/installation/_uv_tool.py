@@ -277,7 +277,15 @@ def _hand_over(
         # Keeping the hub can leave a new log directory outside the original purge list.
         purge = [*purge, log.parent]
     _handover.start(
-        command, cleanup, purge=purge, log=log, receipt=receipt, update_version=update_version, register=register, replacement=replacement, recovery=bootstrap_recovery() if replacement else None
+        command,
+        cleanup,
+        purge=purge,
+        log=log,
+        receipt=receipt,
+        update_version=update_version,
+        register=register,
+        replacement=replacement,
+        recovery=bootstrap_recovery(updating=bool(update_version)) if replacement else None,
     )
 
 
@@ -311,16 +319,19 @@ def record_install_complete(home: Path) -> None:
 
 
 def descriptor_recovery() -> str:
-    source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
-    line = f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
-    return f"Legion could not read its tool descriptions and needs the install line `{line}`."
+    return f"Legion could not read its tool descriptions and needs the install line `{_install_line()}`."
 
 
-def bootstrap_recovery() -> str:
+def _install_line(*, updating: bool = False) -> str:
     source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
     if sys.platform == "win32":
-        return f"Run `& ([scriptblock]::Create((irm {source}/install.ps1))) -Ref main -Update` in PowerShell."
-    return f"Run `curl -fsSL {source}/install.sh | sh -s -- --main --update` in your shell."
+        return f"& ([scriptblock]::Create((irm {source}/install.ps1)))" + (" -Update" if updating else "")
+    return f"curl -fsSL {source}/install.sh | sh" + (" -s -- --update" if updating else "")
+
+
+def bootstrap_recovery(*, updating: bool = True) -> str:
+    shell = "PowerShell" if sys.platform == "win32" else "your shell"
+    return f"Run `{_install_line(updating=updating)}` in {shell}."
 
 
 def _has_bootstrap_path() -> bool:
@@ -378,11 +389,11 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
         refresh = shutil.which(TOOL, path=str(folder)) is None
     if not refresh and not updating and installed == version:
         refresh = (service or InstalledHost(uv, home)).descriptors_damaged()
+    if not refresh and updating and installed == version and from_bootstrap() and (folder := bin_directory(uv)) is not None:
+        refresh = not _handover.command_works(_launcher_in(folder), hidden_creation_flags())
     if refresh:
         installed = None
     check = service.check() if service is not None and installed == version else None
-    if updating and installed == version and from_bootstrap() and (folder := bin_directory(uv)) is not None and shutil.which(TOOL, path=str(folder)) is None:
-        installed = None
     repair_path = installed == version and update_shell and path_repair_needed(uv)
     return CommandPlan(uv, version, installed, extras, service, check, receipt, updating, update_shell, repair_path)
 
@@ -458,28 +469,49 @@ def _check_replacement_store(plugin_root: Path, home: Path, progress: Callable[[
         raise UvToolError("Could not read how the new plugin stores letters. The old Legion command is still installed. Run legion update again.") from None
 
 
+def _launcher_in(folder: Path) -> Path:
+    return resolve_directory(folder) / ("legion.exe" if sys.platform == "win32" else TOOL)
+
+
+def saved_tool_paths(uv: str) -> tuple[Path, Path] | None:
+    tool, bin_folder = _tool_directory(uv), bin_directory(uv)
+    if tool is not None and bin_folder is not None:
+        launcher = _launcher_in(bin_folder)
+        if _handover.has_saved_files(tool, launcher):
+            return tool, launcher
+    return None
+
+
+def clean_saved_tool(paths: tuple[Path, Path], progress: Callable[[str], None]) -> str:
+    _handover.clean_saved_files(*paths, hidden_creation_flags(), progress)
+    return "already done"
+
+
 def _replacement_paths(uv: str) -> tuple[Path, Path]:
     tool, bin_folder = _tool_directory(uv), bin_directory(uv)
     if tool is None or bin_folder is None:
         raise UvToolError("Could not find uv's tool and command directories. Check uv and retry.")
-    return tool, resolve_directory(bin_folder) / ("legion.exe" if sys.platform == "win32" else TOOL)
+    return tool, _launcher_in(bin_folder)
 
 
 def _install_replacement(command: list[str], paths: tuple[Path, Path], plan: CommandPlan, self_replacement: bool, progress: Callable[[str], None]) -> None:
+    had_tool = paths[0].is_dir()
+    flags = hidden_creation_flags()
+
     def install_command() -> int:
         if self_replacement:
             _self_replacement.tool_environment_retired = True
         return run_command(plan.uv, command[1:]).exit_code if plan.updating else _run_install(plan.uv, command[1:], progress)
 
     try:
-        exit_code = _handover.replace_tool(*paths, install_command)
+        exit_code = _handover.replace_tool(*paths, install_command, updating=plan.updating, progress=progress, flags=flags)
         if exit_code:
             raise UvToolError(f"uv tool install exited {exit_code}")
     except (OSError, CommandTimeoutError, UvToolError) as error:
-        if _handover.command_works(paths[1], hidden_creation_flags()):
+        if (plan.updating or had_tool) and paths[0].is_dir() and _handover.command_works(paths[1], flags):
             raise
         message = f"Timed out installing Legion {plan.version}" if isinstance(error, CommandTimeoutError) else str(error).rstrip(".")
-        raise UvToolError(message, recovery=bootstrap_recovery()) from None
+        raise UvToolError(message, recovery=bootstrap_recovery(updating=plan.updating)) from None
 
 
 def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callable[[str], None]) -> str | None:
@@ -494,7 +526,10 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
     restart_service = None
     try:
         if service is not None and not service.change_existing("stop"):
-            raise UvToolError("Legion could not confirm that the service stopped, so the command was left in place.")
+            raise UvToolError(
+                "Legion could not confirm that the service stopped, so the command was left in place",
+                recovery="Sign out or restart the computer, then run this command again",
+            )
         restart_service = None if plan.service_check == _service_contract.CHECK_UNAVAILABLE else service
         _check_replacement_store(plugin_root, home, progress)
         progress(f"Preparing dependencies for Legion {version}..." if updating else f"Preparing locked dependencies for legion {version}...")
