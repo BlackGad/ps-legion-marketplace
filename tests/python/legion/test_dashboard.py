@@ -53,7 +53,9 @@ from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._report import ReportError
+from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject
+from legion.services.dispatch import read_dispatches
 from legion.services.post.letters import (
     InboxListing,
     InboxReason,
@@ -761,13 +763,21 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
     place.guardian("River")
     shop = place.project("shop")
     place.run("form-1", "river", shop, "Build the card form")
-    seen = Event()
+    watch_read = Event()
+    started = Event()
+    finished = Event()
 
-    def inbox() -> InboxListing:
-        seen.set()
-        return place.inbox()
+    def read_journal(*args, **kwargs):
+        watched = watch_read.is_set()
+        if watched:
+            started.set()
+        result = read_dispatches(*args, **kwargs)
+        if watched:
+            finished.set()
+        return result
 
-    page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
+    monkeypatch.setattr(dashboard_reader, "read_dispatches", read_journal)
+    page = DashboardPage(DashboardReport(place.stores, place.inbox), color=False, interval=0.05)
     with terminal(monkeypatch, None, columns=104, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
@@ -783,10 +793,11 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
                 see("Given to codex-a")
                 with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
                     connection.execute("BEGIN EXCLUSIVE")
-                    seen.clear()
-                    assert not seen.wait(timeout=0.25)  # wait-ok: hold the journal across a scheduled read, within its one-second limit
+                    watch_read.set()
+                    eventually(started.is_set, "a read started while the journal was held", timeout=5)
+                    assert not finished.wait(timeout=0.25)  # wait-ok: hold the journal across a scheduled read, within its one-second limit
                     connection.rollback()
-                eventually(seen.is_set, "read finished after the journal was released", timeout=5)
+                eventually(finished.is_set, "read finished after the journal was released", timeout=5)
                 see("Given to codex-a")
             finally:
                 pipe.send_text("\x03")

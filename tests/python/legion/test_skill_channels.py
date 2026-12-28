@@ -175,6 +175,7 @@ class Lantern:
     fault: str = ""
     person: str = "Alex"
     reads: int = 0
+    open_blocked: Event = field(default_factory=Event)
     closing: Event = field(default_factory=Event)
     resume: Event = field(default_factory=Event)
     folder: Path | None = None
@@ -230,6 +231,7 @@ class Lamp:
         if self.server.fault == "busy":
             raise ChannelError("Another  program reads this bot. " + key)
         if self.server.fault == "hang-open":
+            self.server.open_blocked.set()
             await asyncio.Future()
         if self.server.fault == "refused":
             raise KeyRefusedError(key)
@@ -1122,7 +1124,7 @@ def test_retry_and_final_failure(client: TestClient, lantern: Lantern, app: Fast
 def test_other_channel_runs_during_hung_open(client: TestClient, lantern: Lantern, app: FastAPI) -> None:
     lantern.fault = "hang-open"
     connect(client, lantern)
-    eventually(lambda: lantern.opened, "part started", timeout=5)
+    eventually(lantern.open_blocked.is_set, "original connection blocked in open", timeout=5)
     lantern.fault = ""
     lantern.key = token_hex(16)
     session = confirm(client, lantern, channel="elm")
@@ -1613,6 +1615,7 @@ def test_refuses_unsafe_download_path(client: TestClient, lantern: Lantern, app:
 def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app: FastAPI, tmp_path: Path) -> None:
     lantern.fault = "hang-open"
     connect(client, lantern)
+    eventually(lantern.open_blocked.is_set, "original connection blocked in open", timeout=5)
     mail: PostServices = app.state.mail
     talk(mail)
     reader = Reader("stone", "session", "chat")
@@ -1628,11 +1631,10 @@ def test_damaged_file_before_handover(client: TestClient, lantern: Lantern, app:
     lantern.fault = ""
     assert edit(client, "region", "quill").is_success
     eventually(lambda: any(item.result and item.result.status == "retry" for item in mail.queue.pending("fern")), "damaged file waits", timeout=5)
-    opened = lantern.opened
     mail.queue.send_test("fern", None, "simple")
     eventually(lambda: any(d.manifest and not d.files for d in lantern.sent), "next message sent", timeout=4)
     assert not client.get(BASE).json()[0]["unconfirmed"]
-    assert lantern.opened == opened
+    assert lantern.opened == 2  # The option edit reopened it once.
     file.write_bytes(b"a")
     lantern.now += 6
     mail.maintain()
