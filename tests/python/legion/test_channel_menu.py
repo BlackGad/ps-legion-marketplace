@@ -426,11 +426,12 @@ def test_a_prepared_text_that_is_a_command_stays_text(door: Door, tmp_path: Path
     assert owner.get(_ENTRIES, headers=access).json() == []
 
 
-def test_a_chat_gets_no_paths_commands_or_errors(door: Door, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("settings", ["{broken", '{"schemaVersion":99,"agents":[]}'], ids=["damaged", "newer"])
+def test_a_chat_gets_no_paths_commands_or_errors(door: Door, tmp_path: Path, caplog: pytest.LogCaptureFixture, settings: str) -> None:
     owner, _, _ = door
     access = connect(owner)
     settings_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(tmp_path).write_text("{broken", encoding="utf-8")
+    settings_path(tmp_path).write_text(settings, encoding="utf-8")
 
     with caplog.at_level(logging.INFO, "legion"):
         send(owner, access, "status", menu="status")

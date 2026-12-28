@@ -52,18 +52,7 @@ class KnowledgePlanner:
 
         updating = self._changes.name == "update"
         if include_hub:
-            folder = self._home / ".legion/knowledge"
-            if updating:
-                click.echo("Checking the knowledge hub...", err=True)
-            if _knowledge_hub.needs_initialization(self._home):
-                repair_registry = not updating and _knowledge_hub.registry_status(self._home) == "damaged"
-                action = partial(self._with_knowledge, partial(self._write_hub, updating, repair_registry))
-                line = f"Prepare the knowledge hub in {folder}"
-                if repair_registry:
-                    line += "\n  The wiki list will be given up and backed up. The wiki folders will stay."
-                self._changes.steps.append(Step(line, "knowledge hub", folder, action, needs_yes=updating or repair_registry, progress="Preparing the knowledge hub...", loads_skills=False))
-            elif not updating:
-                self._changes.notices.append("skip: knowledge hub (already done)")
+            self._add_hub(updating)
 
         by_tool = {entry.id: entry for entry in self._catalog.tools}
         seen: set[tuple[str, str]] = set()
@@ -93,6 +82,24 @@ class KnowledgePlanner:
                 action = partial(self._with_knowledge, partial(self._ensure_wiki, agent, entry, folder, pin, update_target, prepared))
                 line = f"Ensure llm-wiki for {agent.id} in {folder}"
                 self._changes.steps.append(Step(line, f"{agent.id} knowledge", folder, action, progress=f"Installing llm-wiki for {agent.id} in {folder}..."))
+
+    def _add_hub(self, updating: bool) -> None:
+        folder = self._home / ".legion/knowledge"
+        if updating:
+            click.echo("Checking the knowledge hub...", err=True)
+        damaged_registry = _knowledge_hub.registry_status(self._home) == "damaged"
+        if updating and damaged_registry:
+            next_step = "Open Status and choose Repair." if _knowledge_hub.can_prepare_hub(self._home) else "Open Status for details."
+            self._changes.notices.append(f"The knowledge wiki list is damaged. {next_step}")
+        if _knowledge_hub.needs_initialization(self._home, repair_registry=not updating):
+            repair_registry = not updating and damaged_registry
+            action = partial(self._with_knowledge, partial(self._write_hub, updating, repair_registry))
+            line = f"Prepare the knowledge hub in {folder}"
+            if repair_registry:
+                line += "\n  The wiki list will be given up and backed up. The wiki folders will stay."
+            self._changes.steps.append(Step(line, "knowledge hub", folder, action, needs_yes=updating or repair_registry, progress="Preparing the knowledge hub...", loads_skills=False))
+        elif not updating:
+            self._changes.notices.append("skip: knowledge hub (already done)")
 
     def _add_removals(self) -> None:
         pin = self._catalog.wiki
