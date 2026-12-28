@@ -126,12 +126,13 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
     def change(screen: Screen) -> None:
         screen.step(_OPEN, "Delete this menu item")
         channels.change("fern", ChannelChange(menu=MenuChange(id="review", text="From the other window.")))
-        screen.step(DOWN + ENTER, "Description")
-        screen.step(" again" + ENTER, "Review again")
+        screen.step(DOWN + ENTER, "Description ─")
+        screen.step(" again" + ENTER, "Delete this menu item")
+        screen.see("Review again")
         [item] = items(channels)
         assert (item.description, item.text) == ("Review again", "From the other window.")
         channels.change("fern", ChannelChange(menu=MenuChange(id="review", remove=True)))
-        screen.step(ENTER, "Description")
+        screen.step(ENTER, "Description ─")
         # The field keeps what was typed, and the way back says it again.
         screen.step(" more" + ENTER, "This menu item was deleted.")
         screen.step(ESC, "Add a menu item")
