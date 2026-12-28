@@ -531,7 +531,7 @@ What a channel can do is one piece of JSON:
 - Post sends a letter to the topics that can carry it and names each skipped topic with its reason. A resting topic with its own text is named only if the news was meant for it. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
-**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text. The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
+**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text and can include [quoted gates](../../plugins/legion/skills/legion-overseer/references/communication.md#gate-format). The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
 
 ### The mode of a channel
 
