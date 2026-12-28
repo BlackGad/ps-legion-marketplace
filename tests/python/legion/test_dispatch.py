@@ -1216,7 +1216,7 @@ def test_dispatch_collects_report_from_staged_brief(dispatch: DispatchBench, too
 
 @pytest.mark.parametrize(("mode", "tool"), [("build", "claude"), ("review", "copilot")])
 def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_path: Path, mode: str, tool: str) -> None:
-    binary = tmp_path / "binary.dat"
+    binary = tmp_path / "_binary.dat"
     spaced = tmp_path / "with spaces.txt"
     original = b"\x00\xff\x01private attachment sentinel"
     binary.write_bytes(original)
@@ -1233,7 +1233,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert record["task"] == str(dispatch.private / "brief.md")
     if mode == "build":
         assert record["stdin"].endswith(BRIEF_TEXT)
-        assert "Attached files are `binary.dat`, `with spaces.txt`." in record["stdin"]
+        assert "Attached files are `_binary.dat`, `with spaces.txt`." in record["stdin"]
     else:
         assert record["stdin"] == ""
     inbox = Path(record["inbox"])
@@ -1241,7 +1241,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert inbox.parent == dispatch.private
     assert not inbox.is_relative_to(dispatch.worktree)
     assert not inbox.is_relative_to(dispatch.repo)
-    assert record["inbox_files"] == {"binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
+    assert record["inbox_files"] == {"_binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
     if os.name != "nt":
         assert record["inbox_mode"] == 0o555
     assert binary.read_bytes() == b"changed"
@@ -1251,7 +1251,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert row is not None
     for output in (receipt.model_dump_json(), row["request"], row["launch"]):
         assert binary.name not in output
-        assert str(tmp_path / "binary.dat") not in output
+        assert str(binary) not in output
         assert "private attachment sentinel" not in output
     assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
@@ -2799,18 +2799,30 @@ def test_local_admission_refuses_a_linked_run_base(dispatch: DispatchBench, tmp_
     assert list(sentinel.iterdir()) == []
 
 
-@pytest.mark.parametrize("prior", ["orphan", "open", "kept"])
-def test_local_admission_backs_up_only_an_unowned_run(dispatch: DispatchBench, prior: str) -> None:
+@pytest.mark.parametrize("prior", ["orphan", "open", "kept", "closed-result", "closed-kept", "closed-abandoned"])
+def test_local_admission_backs_up_only_an_unowned_or_closed_run(dispatch: DispatchBench, prior: str) -> None:
     directory = dispatch.private
+    if prior.startswith("closed"):
+        if prior == "closed-abandoned":
+            admit_without_running(dispatch, "run-1")
+            pid = os.getpid()
+            assert _journal.claim(dispatch.home, "run-1", pid, psutil.Process().create_time())
+            assert _journal.finish(dispatch.home, "run-1", pid, "lost", exit_code=None)
+            assert _journal.abandon_result(dispatch.home, "run-1", "local cleanup not confirmed")
+        else:
+            finish_for_resume(dispatch, cleanup=False)
+        assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
     directory.mkdir(parents=True)
     (directory / "evidence").write_bytes(b"preserve the earlier copy")
     if prior == "open":
         assert reserve(dispatch.home, "earlier", launch={"worker": "local", "run_token": directory.name})
-    elif prior == "kept":
+    elif prior in ("kept", "closed-kept"):
         (directory / "keep-checkout").touch()
+    elif prior in ("closed-result", "closed-abandoned"):
+        (directory / "started").touch()
     backup = dispatch.home / ".legion" / "backup"
 
-    if prior == "orphan":
+    if prior in ("orphan", "closed-result", "closed-kept"):
         dispatch.admit("first")
         assert dispatch.wait("first").returncode == 0
         [moved] = backup.glob(f"*-{directory.name}")

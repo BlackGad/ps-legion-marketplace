@@ -33,7 +33,7 @@ that every new tool would otherwise need.
 | Attachments | Read-only copies of files the overseer names in the dispatch, in the folder that `LEGION_INBOX` points to |
 | Its checkout | The repository at the admitted commit, with the repository's own rules and design files |
 
-Local admission moves an unowned leftover run folder to the Legion home's backup folder if there is no evidence that it holds member work. Open dispatches and run recovery markers keep the folder in place.
+Local admission moves a leftover run folder to the Legion home's backup folder when the journal confirms the local run is settled and closed, or when no journal row or recovery marker protects it. An open dispatch, an abandoned dispatch that may still have writers, or recovery markers without a matching closed local run keep the folder in place.
 
 When a member needs host facts such as the roadmap, the backlog or records
 to check, the overseer writes JSON dumps directly from the shell and

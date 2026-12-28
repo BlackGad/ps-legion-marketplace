@@ -667,9 +667,9 @@ def _prepare_run_folder(home: Path, directory: Path) -> None:
         return
     refusal = f"{directory} is left from an earlier run; remove it before dispatching again"
     try:
-        # A missing journal cannot prove that work left by a member was collected.
         recovery = {KEEP_CHECKOUT, RESULT, STARTED, SUPERVISOR}
-        if any(os.path.normcase(entry.name) in recovery for entry in directory.iterdir()) or _journal.has_run_owner(home, directory.name):
+        marked = any(os.path.normcase(entry.name) in recovery for entry in directory.iterdir())
+        if _journal.run_folder_protected(home, directory.name, marked=marked):
             raise _RefusalError(refusal)
         backup = move_to_backup(home, directory)
     except OSError:
@@ -837,7 +837,7 @@ def close_dispatch(
     request = json.loads(row["request"])
     launch = json.loads(row["launch"])
     repo = _journal.project(row)
-    with _guard.guard(repo) if repo is not None else nullcontext() as guard:
+    with _guard.guard(repo, timeout=15) if repo is not None else nullcontext() as guard:
         guardian = _repository.require_guardian(repo, stores, caller)
         result = _journal.close_dispatch(home, id)
         if result.startswith("closed:") and repo is not None and guard is not None:
