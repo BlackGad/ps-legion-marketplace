@@ -22,7 +22,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 3. **Thought for later**: a backlog item. This works today and does not change.
 4. **Small change**: a task without a milestone.
 5. **Research**: a task without a milestone, plus a pack with the report and evidence.
-6. **Big idea**: a milestone without a goal, with the closing steps if the owner wants them.
+6. **Big idea**: a milestone without a goal. It has the same closing steps as every milestone.
 7. **Big idea that interrupts**: the same, and the work in hand is paused.
 
 Questions and quick actions leave no work item, so only the Guardian's state and story show them. **Now** begins with what the Guardian does and why in simple words when the story option is on, and then shows each window as **Working** or **Stand by**. [Dashboard](dashboard.md) owns the state and the story.
@@ -186,7 +186,7 @@ The row of a window opens its details with its own whole story: what was done, w
 
 Every goal stands here, with where a paused one stopped. **On its own** holds milestones without a goal and small requests.
 
-A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While tasks are open they are one line, *after the tasks*. Then each step has its own row: done, now or to come. Legion already stores the current step of a milestone, so nothing new is recorded. A milestone that goes without them says so in one line. The box Current milestone shows them the same way.
+A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While tasks are open they are one line, *after the tasks*. Then each step has its own row: done, now or to come. Legion already stores the current step of a milestone, so nothing new is recorded. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
 
 ```text
  Legion            │ shop › Goals                                                           5 goals · 3 on their own
@@ -319,4 +319,3 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 ## Still open
 
 - **Backlog items in the history.** The proposal: an item that is dropped gets its own file too. An item that becomes work gets none, because the work tells its story.
-- **Closing steps of a milestone without a goal.** The proposal: the same steps as every milestone, unless the owner says at its start that it goes without them.
