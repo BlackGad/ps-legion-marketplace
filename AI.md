@@ -131,16 +131,19 @@ An issue's `item` names the row or check. `message` is for people and can change
 | --- | --- |
 | `check.failed` | The named check could not determine health. Enter shows the reason, then Status checks again. |
 | `settings.invalid` | The personalisation file could not be read or a field failed validation. |
-| `settings.retired` | The file still contains a setting on Legion's retired list. Readers leave it out and Status gives a null `fix`. |
-| `descriptors.invalid` | Legion could not load its bundled tool descriptors. |
+| `settings.retired` | The file still contains a setting on Legion's retired list. Readers leave it out. The JSON `fix` is null and **Check again** retries the home repair. |
+| `descriptors.invalid` | Legion could not load its bundled tool descriptions. The message gives the install line for a fresh release. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
 | `guardian.needs_duty` | A Guardian with a profile is missing its identity record. `item` is the Guardian ID and `fix` has `command: null` and `needs_person: true`. Enter prompts for a duty in Status. |
-| `version.handover_failed` | The command replacement log records a failure after its last successful update. |
+| `version.handover_failed` | Legion could not finish replacing its command. The fix is `legion install`. |
+| `version.removal_failed` | Legion could not finish uninstalling. The message gives the outcome of the uninstall. |
+| `command.not_on_path` | On Windows, the installed Legion command folder is missing from the saved PATH for new terminals. The fix is `legion install`. |
 | `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
+| `service.outdated` | The installed command found an older running service. If login start is available, `legion service register` restarts it. Otherwise the message explains how to restart it by hand. |
 | `post.unavailable` | The service is running and reports Post unavailable. |
-| `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. |
+| `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. The fix is `legion install` where Legion can safely prepare the hub or install the plugin. |
 | `account.signed_out` | The account is missing its sign-in file and Legion knows the account needs sign-in. |
-| `channel.connection` | The Post channel needs attention. `item` is the channel ID. Open the channel's page in the console. |
+| `channel.connection` | The message gives the channel's reported connection problem. `item` is the channel ID. Open the channel's page in the console. |
 | `container.engine_unavailable` | The local container engine did not pass the startup check. The message gives the reason or repair that applies. |
 | `worker.needs_deploy` | The SSH worker has no recorded operating system, or its recorded release is older than the installed release. |
 

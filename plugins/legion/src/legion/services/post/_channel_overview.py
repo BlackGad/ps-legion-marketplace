@@ -2,22 +2,12 @@ from typing import Literal
 
 from pydantic import BaseModel, computed_field
 
-from legion.services.post._channel_errors import (
-    CONNECTING,
-    FAILED,
-    INSTALLING,
-    LOCKED,
-    NO_SAFE,
-    REFUSED,
-    SKILL_MISSING,
-    UNSUPPORTED_MODE,
-)
+from legion.services.post._channel_errors import CONNECTING, INSTALLING
 from legion.services.post._topic_data import Channel, Entry, TopicStatus
 
 
 CHANNEL_STATES = {"connected": "Connected", "waiting": "Waiting for the program", "expired": "Key expired", "off": "No key"}
 _TRANSIENT = {CONNECTING, INSTALLING}
-_SKILL_STATES = {*_TRANSIENT, LOCKED, NO_SAFE, REFUSED, SKILL_MISSING, UNSUPPORTED_MODE}
 
 
 class ChannelHealth(BaseModel, frozen=True):
@@ -32,7 +22,8 @@ class ChannelHealth(BaseModel, frozen=True):
 
 
 def channel_health(channel: Channel, key_state: str, detail: str) -> ChannelHealth:
-    state = (detail if detail in _SKILL_STATES else FAILED) if detail else CHANNEL_STATES[key_state]
+    # The runner already presents a safe sentence for the channel page.
+    state = detail or CHANNEL_STATES[key_state]
     return ChannelHealth(id=channel.id, name=channel.name, kind=channel.binding.kind if channel.binding else "own-program", state=state)
 
 

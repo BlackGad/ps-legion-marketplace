@@ -18,6 +18,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
+from legion.core._settings_io import repair_home
 from legion.services.status._models import Issue, IssueCode
 
 
@@ -60,6 +61,10 @@ class StatusPage:
         if issue.code == IssueCode.CHANNEL_CONNECTION:
             open_channels(self.report.stores, self.color, channel_id=issue.item)
             return identity
+        if issue.code == IssueCode.SETTINGS_RETIRED:
+            for message in repair_home(self.report.stores.home):
+                click.echo(message)
+            return identity
         if issue.fix is None or issue.fix.command is None:
             details: Future[View] = Future()
             details.set_result(View([Lines([Cell(issue.message, role="danger")])]))
@@ -71,6 +76,8 @@ class StatusPage:
             question = f"Open interactive sign-in for {issue.item}?"
         elif issue.code == IssueCode.SERVICE_STOPPED:
             question = service_register_question(version)
+        elif issue.code == IssueCode.SERVICE_OUTDATED:
+            question = "Restart the Legion service now and start it at login?"
         try:
             if question and not click.confirm(question):
                 return identity

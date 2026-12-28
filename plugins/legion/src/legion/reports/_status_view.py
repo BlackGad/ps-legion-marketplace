@@ -46,11 +46,13 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
+    if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.COMMAND_NOT_ON_PATH, IssueCode.KNOWLEDGE_UNAVAILABLE):
+        return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
         IssueCode.WORKER_NEEDS_DEPLOY: "Update",
         IssueCode.SERVICE_STOPPED: "Start",
-        IssueCode.KNOWLEDGE_UNAVAILABLE: "Install",
+        IssueCode.SERVICE_OUTDATED: "Restart",
     }[issue.code]
 
 
@@ -63,7 +65,7 @@ def _row_issue(issues: list[Issue], item: str, code: IssueCode, failed: str) -> 
 
 
 def _problem_state(issue: Issue) -> Cell:
-    if issue.code == IssueCode.SETTINGS_RETIRED:
+    if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH):
         return Cell(issue.message, role="low")
     state = {
         IssueCode.SETTINGS_INVALID: "Damaged",
@@ -71,12 +73,15 @@ def _problem_state(issue: Issue) -> Cell:
         IssueCode.GUARDIAN_INVALID: "Damaged",
         IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
         IssueCode.HANDOVER_FAILED: "Update failed",
+        IssueCode.REMOVAL_FAILED: "Uninstall failed",
         IssueCode.SERVICE_STOPPED: "Not running",
+        IssueCode.SERVICE_OUTDATED: "Older version",
         IssueCode.POST_UNAVAILABLE: "Unavailable",
         IssueCode.KNOWLEDGE_UNAVAILABLE: "Unavailable",
         IssueCode.CHECK_FAILED: "Check failed",
     }[issue.code]
-    return Cell(state, role="danger")
+    detail = [Cell(issue.message, role="hint")] if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE) else []
+    return Cell(state, role="danger", below=detail)
 
 
 def status_groups(report: StatusReport) -> list[StatusGroup]:

@@ -73,6 +73,17 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+async def test_refused_emoji_has_a_plain_reason() -> None:
+    def respond(raw: bytes) -> None:
+        frame = json.loads(raw)
+        program.pending[frame["id"]].set_result({"error": {"code": "connection"}})
+
+    program = module.TelegramProgram(asyncio.StreamReader().readline, respond)
+    with pytest.raises(module.ChannelError) as error:
+        await program.call("emoji", {})
+    assert module.error_detail(error.value)["detail"] == "Legion could not accept the emoji."
+
+
 class Telegram(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.key = str(42) + ":" + "".join(choice(ascii_letters) for _ in range(32))

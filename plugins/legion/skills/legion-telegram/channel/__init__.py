@@ -69,7 +69,7 @@ class TelegramProgram:
             self.send(frame)
             answer = await future
             if "error" in answer:
-                raise ChannelError(answer["error"]["code"])
+                raise ChannelError("Legion could not accept the emoji." if name == "emoji" else answer["error"]["code"])
             return answer["result"]
         finally:
             self.pending.pop(number, None)

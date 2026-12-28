@@ -38,7 +38,7 @@ flowchart TD
 - The check itself only reads. Owner commands try to repair the home first. Coding-tool hooks and the MCP server leave out retired settings as they read. A dry run repairs nothing.
 - No repair adds a new refusal. If a repair is not possible, the rest of Legion works as far as it can.
 
-**Built.** The repair of retired settings before an owner command, the checks of Status and the plan of `legion install`. **Not built.** The Repair row.
+**Built.** The repair of retired settings before an owner command, the checks of Status and the plan of `legion install`. Individual Status problems can open that plan. **Not built.** One shared Repair row on Start and Status.
 
 ### An update from an older home
 
@@ -74,6 +74,7 @@ If the installed release cannot read the home at all, its own `legion update` ca
 - A check that fails becomes a problem without a `fix`, and Enter checks again. It does not stop the other checks.
 - A check starts no coding CLI and contacts no worker.
 - **Not built.** No problem sends the owner to a file. Today some open a page that only says which file to change.
+- **Not built.** Status does not say when the Legion plugin of an account is missing, off or old.
 
 ### Repairs
 
@@ -96,13 +97,13 @@ Legion's own code names no single tool or channel. A skill brings the facts, and
 | --- | --- | --- |
 | Tool | `tool.json` names the sign-in file, the plugin listing and the words for approving hooks. `account.py` describes the entries that an account profile needs, and install repairs them | **Built** |
 | Channel | The program reports a lost connection with [`problem`](skill-programs.md#the-contract-through-the-pipe). The channel's own page shows its reason | **Built** |
-| Channel | Status shows that reason too. Today it says only "The channel could not connect. Try again." for a reason it does not know | **Not built** |
+| Channel | Status shows the same reason and opens that channel's page | **Built** |
 
 The reason that a skill gives is one plain sentence without keys or raw answers from the provider.
 
 ## What the owner sees
 
-**Built.** The line after removing a retired setting and the Status text if it is still present. **Not built.** The Repair row.
+**Built.** The line after removing a retired setting and **Check again** in Status when it is still present. The action tries the home repair again before reading Status. Individual repair rows open the install plan for an unfinished command replacement, a missing saved PATH entry on Windows and knowledge repairs. A failed uninstall has its own message. If the packaged tool descriptions are unreadable, Status and install give the install line for a fresh release. The installed command reports an older running service and offers **Restart** when login start is available. Otherwise it explains how to restart the service by hand. **Not built.** The shared Repair row.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 
@@ -132,7 +133,7 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Built** for retired settings. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. **Not built.** Moving other files or folders that the owner gives up.
+**Built** for retired settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
 
 **Settings. Not built.** Every write of the settings first keeps the file that it replaces, if that file was valid. When the file is damaged, `legion install` offers the last good copy. Without one it offers new defaults and keeps the damaged file.
 

@@ -17,7 +17,7 @@ To run members in [local containers](#member-placement), the host also needs a w
 
 ## Install
 
-The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it.
+The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it. If Legion cannot read its bundled tool descriptions, it gives the install line for a fresh release.
 
 ### Bootstrap and approve the plan
 
@@ -248,9 +248,9 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 ### Read status before making changes
 
-Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. Press Enter on a channel connection problem to open its page. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. A channel connection problem shows the reason from the channel's page. Press Enter to open it. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
 
-On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. If login start is unavailable, the service shows **Not available here**. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
+On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. **Repair** leaves Status and opens the install plan. On Windows, that plan can fix the saved PATH as its only step. **Restart** asks before restarting an older running service when login start is available. Otherwise Status explains how to restart it by hand. **Check again** retries removal of a retired setting if it is still present. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 

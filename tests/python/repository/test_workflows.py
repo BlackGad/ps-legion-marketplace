@@ -351,6 +351,15 @@ def test_integration_process_matrix_and_gate() -> None:
     assert "exit 1" in gate
 
 
+def test_installed_client_fixture_saves_the_tool_folder_on_path(tmp_path: Path) -> None:
+    uv = tmp_path / "fixture-uv"
+    uv.touch()
+    runner_type = runpy.run_path(str(REPO / "tests/integration/run.py"))["Runner"]
+    runner = runner_type(REPO, tmp_path / "home", tmp_path / "out", False, uv=str(uv), client_path="")
+    saved_path = Path(runner.env["LEGION_TEST_USER_PATH_FILE"])
+    assert saved_path.read_text(encoding="utf-8") == runner.env["UV_TOOL_BIN_DIR"]
+
+
 def test_installed_client_matrix_publishes_only_trusted_timings() -> None:
     integration = (WORKFLOWS / "integration.yml").read_text(encoding="utf-8")
     jobs = job_blocks(integration)
