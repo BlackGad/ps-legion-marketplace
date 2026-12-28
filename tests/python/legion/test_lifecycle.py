@@ -48,6 +48,7 @@ from fake_cli import (
     write_shim,
 )
 from launch_fakes import seed_guardian
+from ssh_fake import windows_executable
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
 from legion.core import (
@@ -1986,6 +1987,33 @@ def test_unchanged_checkout_update_reports_it_is_current(lifecycle: Lifecycle) -
     assert "Planned changes" not in result.output
 
 
+@pytest.mark.integration
+def test_current_update_removes_saved_files_without_reinstalling(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    tool_dir = Path(os.environ["UV_TOOL_DIR"])
+    bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
+    saved = tool_dir / _uv_tool._handover.SAVED_TOOL_FOLDER / "saved/legion"
+    saved.mkdir(parents=True)
+    (saved / "old-tool").touch()
+    script = lifecycle.home / "version.py"
+    script.write_text(f"print('legion {lifecycle.version}')\n", encoding="utf-8")
+    if sys.platform == "win32":
+        windows_executable(bin_dir / "legion.exe", [sys.executable, str(script)])
+    else:
+        write_shim(bin_dir, "legion", script)
+    uv_log = lifecycle.uv.with_suffix(".log")
+    before = len(calls(uv_log))
+    preview = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run")
+    assert saved.is_dir()
+    assert "Removing saved Legion files" not in preview.output
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source))
+    assert "Removing saved Legion files" in result.output
+    assert result.output.splitlines()[-1] == "Legion is already up to date."
+    assert QUESTION not in result.output
+    assert not saved.exists()
+    assert not any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:])
+
+
 @pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.parametrize("verb", ["install", "update"])
 def test_install_and_update_remove_retired_channels_once(lifecycle: Lifecycle, verb: str) -> None:
@@ -3132,7 +3160,8 @@ def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: L
     for name in ("plugin.json", "tools.json", "post-format.txt"):
         shutil.copyfile(plugin / name, resources / name)
     descriptor = resources / "skills/legion-codex/tool.json"
-    good = descriptor.read_bytes()
+    healthy = lifecycle.home / "healthy"
+    shutil.copytree(environment, healthy, symlinks=True)
     descriptor.write_text("{broken", encoding="utf-8")
     words = [str(python), "-I", "-B", "-m", "legion.cli", "--home", str(lifecycle.home), "status", "--json"]
 
@@ -3143,7 +3172,8 @@ def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: L
 
     def replenish(state_file: Path, operands: list[str]) -> None:
         fake_install(state_file, operands)
-        descriptor.write_bytes(good)
+        shutil.rmtree(environment, ignore_errors=True)
+        shutil.copytree(healthy, environment, symlinks=True)
 
     monkeypatch.setattr(fake_uv, "install", replenish)
     assert QUESTION in lifecycle.install().output
@@ -3577,7 +3607,8 @@ def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, mo
     module = installed / "shutdown_dependency.py"
     module.write_text("message = 'shutdown dependency loaded'\n", encoding="utf-8")
     monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir))
-    monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
+    if case != "update":
+        monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
     lifecycle.uv.write_text(json.dumps({"version": lifecycle.version}), encoding="utf-8")
     data = lifecycle.home / ".legion" / "notes.md"
     data.parent.mkdir()
@@ -3602,7 +3633,7 @@ def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, mo
         last = "Legion updated."
 
     # Exercise the synchronous uv path on Windows too. The installed and bootstrap
-    # prefixes differ, and only the fixture module in the installed prefix is deleted.
+    # prefixes differ. Update moves the installed prefix aside before calling uv.
     script = """
 import atexit
 import importlib
@@ -4310,7 +4341,7 @@ def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> N
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_repeat_install_repairs_a_missing_launcher_on_path(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    launcher = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
+    launcher = lifecycle.bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")
     launcher.unlink()
     args = ("install", "--source", str(lifecycle.source))
     ordered(lifecycle.invoke(*args, "--dry-run").output, "Install plan:", "tool install", "--reinstall")

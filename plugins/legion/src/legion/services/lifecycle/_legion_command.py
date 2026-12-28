@@ -39,6 +39,7 @@ class LegionCommandPlanner:
         self._checkout_root = source.checkout / "plugins/legion" if source.checkout else None
         self._stamp = VersionStamp(home)
         self.replaces_command = False
+        self.saved_tool_cleanup: Step | None = None
 
     def record_found(self, copy: _targets.PluginCopy) -> None:
         self._found.append(copy)
@@ -76,6 +77,10 @@ class LegionCommandPlanner:
             raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
         conditional = plugins_may_change and self._checkout_root is None
         self.replaces_command = plan.replace or conditional
+        if updating and not self.replaces_command and (saved := _uv_tool.saved_tool_paths(uv)) is not None:
+            self.saved_tool_cleanup = Step(
+                "Remove saved Legion files", COMMAND_TARGET, home, partial(_uv_tool.clean_saved_tool, saved), needs_yes=False, progress="Removing saved Legion files...", loads_skills=False
+            )
         if notice := plan.notice:
             changes.notices.append(notice)
         self._add_command_steps(plan, expected_root, fallback=fallback, conditional=conditional)
@@ -122,7 +127,12 @@ class LegionCommandPlanner:
             applied = _uv_tool.plan_command(plan.uv, root, home, plan.receipt, updating=plan.updating, update_shell=plan.update_shell)
             if plan.service_check == CHECK_UNAVAILABLE:
                 applied = replace(applied, service_check=CHECK_UNAVAILABLE)
-        outcome = _uv_tool.apply_command(root, home, applied, say)
+        try:
+            outcome = _uv_tool.apply_command(root, home, applied, say)
+        except _uv_tool.UvToolError as error:
+            if error.recovery:
+                self._changes.update_retry = ""
+            raise
         if outcome.state == "scheduled":
             result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
             return StepResult(result, outcome.lines[-1], ready=False, scheduled=True)

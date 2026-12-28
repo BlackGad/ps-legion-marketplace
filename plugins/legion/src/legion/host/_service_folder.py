@@ -3,31 +3,13 @@ import os
 import stat
 import sys
 from contextlib import suppress
-from pathlib import Path
-
-from filelock import FileLock
-from filelock import Timeout as LockTimeout
 
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
-from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._service_contract import SERVICE_FOLDER, SERVICE_STATE_FILE
+from legion.core._service_directory import ServiceDirectory
 from legion.host._service_state import ServiceState
 
 
-class ServiceFolder:
-    def __init__(self, home: Path) -> None:
-        self.home = resolve_directory(home)
-        self.path = self.home / SERVICE_FOLDER
-        self.state = self.path / SERVICE_STATE_FILE
-        self.address = self.path / "address.json"
-        self.lock = self.path / "service.lock"
-        self.log = self.path / "service.log"
-
-    def check(self) -> None:
-        for path in (self.state, self.address, self.lock, self.log, self.log.with_suffix(".log.1")):
-            if not owner_path_safe(path, self.home):
-                raise OSError("service path contains a link")
-
+class ServiceFolder(ServiceDirectory):
     def prepare(self) -> bool:
         self.check()
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -56,15 +38,3 @@ class ServiceFolder:
         retry_busy(lambda: self.state.unlink(missing_ok=True))
         with suppress(OSError):
             self.address.unlink(missing_ok=True)
-
-    def acquire(self, *, timeout: float = 0) -> FileLock:
-        return FileLock(self.lock, timeout=timeout, mode=0o600, fallback_to_soft=False, preserve_lock_file=True)
-
-    def held(self) -> bool:
-        if not self.lock.exists():
-            return False
-        try:
-            with self.acquire():
-                return False
-        except LockTimeout:
-            return True

@@ -46,4 +46,6 @@ Use `legion dismiss [--yes]` inside the repository, from a Guardian session or t
 
 Tell the owner “Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository.”
 
+If Windows schedules the command replacement, have the owner check the named log before reopening Legion. If the update says the new command cannot start, have the owner use the bootstrap update line in the result or log. That line keeps the registered track. After a failed first install, have them repeat the plain install line. [Install reference](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#command-installation-and-path)
+
 If the update asks you to clear stored mail, finish or delete the open letters and waiting messages in Inbox. Review the list of channels and own programs to connect again before approving the update.

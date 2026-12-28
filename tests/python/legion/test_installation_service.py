@@ -1,4 +1,7 @@
+import os
+import re
 import shutil
+import subprocess
 import sys
 import sysconfig
 import venv
@@ -6,10 +9,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from fake_cli import write_shim
+from ssh_fake import windows_executable
 
 from legion.core._run import RunResult, run_command
 from legion.core import _service_contract
 from legion.services.installation import _constraints, _installed_host, _uv_tool
+from legion.host._service_folder import ServiceFolder
 
 
 class InstalledTool:
@@ -20,7 +26,10 @@ class InstalledTool:
         self.plugin = root / "plugin"
         self.plugin.mkdir()
         (self.plugin / "plugin.json").write_text('{"name": "legion", "version": "1.2.3"}', encoding="utf-8")
-        self.python = root / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        self.tools = root / "tools"
+        self.tools.mkdir()
+        self.launcher = root / "bin" / ("legion.exe" if sys.platform == "win32" else "legion")
+        self.python = self.tools / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         self.events: list[str] = []
         self.version = ""
         self.has_host = False
@@ -42,6 +51,7 @@ class InstalledTool:
         self.bare_python = False
         self.python.parent.mkdir(parents=True, exist_ok=True)
         self.python.touch()
+        (self.python.parent.parent / "uv-receipt.toml").touch()
 
     def run(self, command: str, args: Sequence[str], **_options: object) -> RunResult:
         output = ""
@@ -54,9 +64,12 @@ class InstalledTool:
             assert command == "uv"
             match list(args):
                 case ["tool", "list"]:
-                    output = f"legion v{self.version}" if self.version else ""
+                    if any(path.is_dir() and not re.fullmatch(r"[a-zA-Z0-9]+(?:[._-]+[a-zA-Z0-9]+)*", path.name) for path in self.tools.iterdir()):
+                        code = 2
+                    elif self.version:
+                        output = f"legion v{self.version}"
                 case ["tool", "dir"]:
-                    output = str(self.root)
+                    output = str(self.tools)
                 case ["tool", "dir", "--bin"]:
                     output = str(self.root / "bin")
                 case ["export", *_]:
@@ -64,11 +77,20 @@ class InstalledTool:
                 case ["tool", "install", spec, *_]:
                     assert spec.endswith("[mcp,host]")
                     self.events.append("install")
-                    if self.fail == "install":
+                    if self.fail == "install" or self.launcher.exists():
                         code = 2
                     else:
                         self.seed(version="1.2.3")
+                        self.broken = False
                         self.ready = False
+                        if self.fail != "launcher":
+                            script = self.root / "installed_version.py"
+                            script.write_text("print('legion 1.2.3')\n", encoding="utf-8")
+                            self.launcher.parent.mkdir(exist_ok=True)
+                            if sys.platform == "win32":
+                                windows_executable(self.launcher, [sys.executable, str(script)])
+                            else:
+                                write_shim(self.launcher.parent, "legion", script)
                 case ["tool", "uninstall", "legion"]:
                     self.events.append("uninstall")
                 case _:
@@ -117,14 +139,16 @@ def test_install_service(tool: InstalledTool, previous: str) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("action", ["install", "update", "replace", "uninstall"])
+@pytest.mark.parametrize("action", ["install", "update", "replace", "uninstall", "repair missing legion"])
 def test_tool_without_service_libraries(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
     environment = tool.python.parent.parent
     venv.EnvBuilder().create(environment)
+    (environment / "uv-receipt.toml").touch()
     site = Path(sysconfig.get_path("purelib", vars={"base": str(environment)}))
     source = Path(_installed_host.__file__).resolve().parents[3]
-    (site / "legion.pth").write_text(f"{source}\n", encoding="utf-8")
-    if action != "uninstall":
+    if action != "repair missing legion":
+        (site / "legion.pth").write_text(f"{source}\n", encoding="utf-8")
+    if action not in ("uninstall", "repair missing legion"):
         # The base install carries ps.di but lacks ps.service. Removal also covers a missing ps namespace.
         shutil.copytree(Path(sysconfig.get_path("purelib")) / "ps/di", site / "ps/di")
     tool.bare_python = True
@@ -141,10 +165,103 @@ def test_tool_without_service_libraries(tool: InstalledTool, monkeypatch: pytest
         assert tool.events == ["install", "register"]
 
 
+@pytest.mark.integration
+def test_update_protects_a_running_service_when_its_package_is_missing(tool: InstalledTool) -> None:
+    tool.seed(host=False)
+    service = ServiceFolder(tool.home)
+    service.prepare()
+    with service.acquire(), pytest.raises(_uv_tool.UvToolError, match="Sign out or restart the computer"):
+        _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+    assert tool.events == []
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell bootstrap and uv layout")
+def test_bootstrap_update_repairs_a_tool_without_lib(tmp_path: Path, pwsh_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = Path(__file__).resolve().parents[3]
+    home = Path(os.environ["HOME"])
+    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
+    launcher = bin_dir / "legion.exe"
+    python = tool / "Scripts/python.exe"
+    venv.EnvBuilder().create(tool)
+    (tool / "uv-receipt.toml").touch()
+    shutil.rmtree(tool / "Lib")
+
+    version_script = tmp_path / "version.py"
+    version_script.write_text(f"import subprocess\nraise SystemExit(subprocess.call([{str(python)!r}, '-I', '-c', 'from legion import VERSION; print(VERSION)']))\n", encoding="utf-8")
+    windows_executable(launcher, [sys.executable, str(version_script)])
+    saved_launcher = tmp_path / "launcher.exe"
+    shutil.copyfile(launcher, saved_launcher)
+    broken = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=False, timeout=10)
+    assert broken.returncode
+    assert "No module named 'legion'" in broken.stderr
+
+    uv_script = tmp_path / "uv.py"
+    uv_script.write_text(
+        f"""\
+import shutil, sys, venv
+from pathlib import Path
+
+args = sys.argv[1:]
+tool, launcher = Path({str(tool)!r}), Path({str(launcher)!r})
+if args[:1] == ['run']:
+    from legion.cli import main
+    from legion.services.installation import _uv_tool
+    # Check the installed interpreter, with login start still fenced in the child.
+    _uv_tool.login_fenced = lambda: False
+    main(args[args.index('legion') + 1:])
+elif args[:2] == ['tool', 'install']:
+    venv.EnvBuilder().create(tool)
+    package = tool / 'Lib/site-packages/legion'
+    package.mkdir()
+    (package / '__init__.py').write_text('VERSION = "repaired"', encoding='ascii')
+    (package / 'host.py').write_text('raise SystemExit(11)', encoding='ascii')
+    shutil.copyfile({str(saved_launcher)!r}, launcher)
+elif args == ['tool', 'dir']:
+    print(tool.parent)
+elif args == ['tool', 'dir', '--bin']:
+    print(launcher.parent)
+elif args == ['tool', 'list']:
+    print('legion v0.55.0')
+else:
+    assert args == ['--version'] or args[:2] == ['python', 'find'] or args[0] == 'export', args
+""",
+        encoding="utf-8",
+    )
+    windows_executable(bin_dir / "uv.exe", [sys.executable, str(uv_script)])
+    monkeypatch.setenv("PATH", os.pathsep.join((str(bin_dir), str(Path(os.environ["SYSTEMROOT"]) / "System32"))))
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMP", str(tmp_path))
+    bootstrap = tmp_path / "bootstrap.ps1"
+    bootstrap.write_text("param($Installer, $Source, $HomeRoot)\n& $Installer -Update -Yes -Source $Source -HomeRoot $HomeRoot\nexit $LASTEXITCODE\n", encoding="utf-8")
+    result = subprocess.run(
+        [str(pwsh_path), "-NoProfile", "-NonInteractive", "-File", str(bootstrap), str(repo / "install.ps1"), str(repo), str(home)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Legion updated." in result.stdout
+    repaired = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=True, timeout=10)
+    assert repaired.stdout.strip() == "repaired"
+
+
 @pytest.mark.parametrize("failure", ["stop", "install", "register"])
 def test_install_service_failure(tool: InstalledTool, failure: str) -> None:
     tool.seed()
     tool.fail = failure
+    if failure == "install":
+        script = tool.root / "version.py"
+        script.write_text("print('legion 1.0.0')\n", encoding="utf-8")
+        bin_dir = tool.root / "bin"
+        bin_dir.mkdir()
+        if sys.platform == "win32":
+            windows_executable(bin_dir / "legion.exe", [sys.executable, str(script)])
+        else:
+            write_shim(bin_dir, "legion", script)
     lines: list[str] = []
     if failure == "register":
         _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lines.append)
@@ -219,3 +336,77 @@ def test_repeat_service_setup(tool: InstalledTool, monkeypatch: pytest.MonkeyPat
     if not available:
         assert len(lines) == 2
         assert lines == [_service_contract.SKIP_LOGIN_START, _service_contract.SKIP_LOGIN_START]
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_bootstrap_update_replaces_an_unusable_launcher_at_the_current_version(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, truncated: bool) -> None:
+    tool.seed(version="1.2.3")
+    if truncated:
+        tool.launcher.parent.mkdir()
+        tool.launcher.write_bytes(b"truncated launcher")
+    monkeypatch.setenv("LEGION_BOOTSTRAP_POWERSHELL" if sys.platform == "win32" else "LEGION_BOOTSTRAP_PATH", "1")
+    result = _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+    assert result.state in ("installed", "not on PATH")
+    assert tool.events == ["stop", "install", "register"]
+
+
+def test_update_repairs_a_host_that_cannot_import_a_dependency(tool: InstalledTool) -> None:
+    tool.seed()
+    tool.broken = True
+    _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+    assert tool.events == ["install", "register"]
+
+
+def test_update_keeps_the_saved_copy_when_the_new_version_does_not_start(tool: InstalledTool) -> None:
+    tool.seed()
+    tool.launcher.parent.mkdir()
+    tool.launcher.write_bytes(b"old launcher")
+    previous = tool.python.parent.parent / "previous-version"
+    previous.touch()
+    tool.fail = "launcher"
+
+    with pytest.raises(_uv_tool.UvToolError, match="The new Legion version does not start") as failed:
+        _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+
+    assert _uv_tool.bootstrap_recovery(updating=True) in str(failed.value)
+    assert tool.events == ["stop", "install"]
+    saved = _uv_tool._handover.SAVED_TOOL_FOLDER
+    assert (tool.tools / saved / "saved/legion" / previous.name).is_file()
+    assert (tool.launcher.parent / saved / "saved" / tool.launcher.name).read_bytes() == b"old launcher"
+
+
+def test_uv_can_list_tools_while_legion_is_saved(tool: InstalledTool) -> None:
+    tool.seed()
+
+    def install() -> int:
+        assert not tool.python.exists()
+        assert tool.run("uv", ["tool", "list"]).exit_code == 0
+        return 2
+
+    assert _uv_tool._handover.replace_tool(tool.tools / "legion", tool.launcher, install) == 2
+    assert tool.python.exists()
+
+
+@pytest.mark.parametrize("updating", [False, True])
+def test_only_an_update_can_replace_a_launcher_without_its_tool(tool: InstalledTool, updating: bool) -> None:
+    tool.launcher.parent.mkdir()
+    if updating:
+        tool.launcher.write_bytes(b"original launcher")
+        _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lambda _line: None)
+        assert tool.events == ["install", "register"]
+    else:
+        called = tool.root / "foreign-launcher-ran"
+        script = tool.root / "foreign.py"
+        script.write_text(f"from pathlib import Path\nPath({str(called)!r}).touch()\n", encoding="utf-8")
+        if sys.platform == "win32":
+            windows_executable(tool.launcher, [sys.executable, str(script)])
+        else:
+            write_shim(tool.launcher.parent, "legion", script)
+        original = tool.launcher.read_bytes()
+        with pytest.raises(_uv_tool.UvToolError, match="uv tool install exited") as failed:
+            _uv_tool.install(tool.plugin, tool.home, progress=lambda _line: None)
+        assert tool.launcher.read_bytes() == original
+        assert not called.exists()
+        assert failed.value.recovery
+        assert "-Update" not in failed.value.recovery
+        assert "--update" not in failed.value.recovery
