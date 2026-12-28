@@ -11,10 +11,15 @@ from legion.services.post.channels import ChannelHealth
 class IssueCode(StrEnum):
     CHECK_FAILED = "check.failed"
     SETTINGS_INVALID = "settings.invalid"
+    SETTINGS_RETIRED = "settings.retired"
     DESCRIPTORS_INVALID = "descriptors.invalid"
     GUARDIAN_INVALID = "guardian.invalid"
+    GUARDIAN_NEEDS_DUTY = "guardian.needs_duty"
     HANDOVER_FAILED = "version.handover_failed"
+    REMOVAL_FAILED = "version.removal_failed"
+    COMMAND_NOT_ON_PATH = "command.not_on_path"
     SERVICE_STOPPED = "service.stopped"
+    SERVICE_OUTDATED = "service.outdated"
     POST_UNAVAILABLE = "post.unavailable"
     KNOWLEDGE_UNAVAILABLE = "knowledge.unavailable"
     ACCOUNT_SIGNED_OUT = "account.signed_out"
@@ -65,6 +70,7 @@ class ServiceStatus(BaseModel, frozen=True):
 
 class ServiceReading(BaseModel, frozen=True):
     service: ServiceStatus
+    login_start_available: bool = True
     post_available: bool | None = None
     post_error: str | None = None
     message: str = ""
@@ -90,6 +96,13 @@ class ContainerStatus(BaseModel, frozen=True):
     state: Literal["running", "not running", "not available"]
 
 
+class Proof(BaseModel, frozen=True):
+    name: str
+    works: bool
+    problem: str | None = None
+    fix: str | None = None
+
+
 class StatusReport(BaseModel, frozen=True):
     legion: LegionStatus
     accounts: list[AccountStatus]
@@ -97,4 +110,5 @@ class StatusReport(BaseModel, frozen=True):
     containers: ContainerStatus | None = None
     workers: list[WorkerStatus]
     issues: list[Issue]
+    proofs: list[Proof] = Field(default_factory=list)
     show_setup: bool = Field(default=False, exclude=True)

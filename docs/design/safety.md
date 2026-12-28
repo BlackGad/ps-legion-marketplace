@@ -1,6 +1,6 @@
 # Limits for members
 
-**Built** for local Codex members on Windows. Other tools and systems are listed in [Order](#order).
+**Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux. All three have been tried with real members on Windows and Linux. **Not tried:** macOS.
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
@@ -13,14 +13,14 @@ There are two modes. They have the same names for every tool:
 | Full access | Everything the owner's login may do | Everything works |
 | Limited | Write only in its own places and in the package caches, as far as its tool can keep this | A member can meet problems: a build or a program may need more than it gets |
 
-**One mode for all.** The first install asks once and explains both modes as above. It names no tools. An install where nobody can answer uses Full access and says so.
+**Built. One mode for all.** When install creates personalisation in a terminal, it asks once after plan approval and explains both modes as above. It names no tools and preselects Full access. With advance approval or without a terminal it reports Full access and points to Options.
 
 The [Options page](visual-identity.md#options) has the same choice under "Local members":
 
 | Access | Effect |
 | --- | --- |
 | Full access or Limited | Every tool uses it. The modes of the single tools show it and cannot be changed |
-| Per tool | Each tool has its own mode, Full access until the owner changes it |
+| Custom | Each tool has its own mode, Full access until the owner changes it |
 
 - A new choice counts from the next start.
 - The choice is for members on the owner's computer. Windows in which the owner talks to a Guardian keep the settings of their tool. Containers and SSH workers already run apart from the owner's computer.
@@ -35,22 +35,22 @@ The [Options page](visual-identity.md#options) has the same choice under "Local 
 | 1 | Change files outside its own places | Yes, as far as its tool can |
 | 2 | Give itself more rights, or change Legion and its settings | Yes, as part of rule 1 |
 | 3 | Act in the owner's name: push, merge, send messages | Partly. Its copy of the repository has no remote (**Built**). A program that is still signed in can act |
-| 4 | Read passwords, keys and sign-ins | No |
+| 4 | Read passwords, keys and sign-ins | Depends on the tool. Copilot restricts reads to granted places and tool folders |
 
-Codex's own MCP servers run outside the limits. At the top of the checkout Codex closes `.git`, `.agents`, `.codex` and `.aws` to writes.
+Codex's own MCP servers and Claude Code's hooks run outside the limits. At the top of the checkout Codex closes `.git`, `.agents`, `.codex` and `.aws` to writes. Claude Code limits file edits on Windows. Its shell keeps full access there.
 
-The network stays open. This prevents accidents. It does not make unknown code safe. For that, the owner uses a container.
+Network access follows the tool's sandbox. Limited helps prevent accidents. Use a container to isolate unknown code.
 
 ## The places a member writes
 
 | Place | Why |
 | --- | --- |
-| Its copy of the repository, without the Git folder | The work |
+| Its copy of the repository, with Git access set by the tool | The work |
 | The folder of its report | The report |
 | A temporary folder of its run | Tools need one |
-| The package caches of the owner | Installed tools work as usual, and packages are not downloaded again |
+| The package caches | Cached packages can be reused |
 
-Legion finds the caches of NuGet, npm and uv, and tells the member's programs where they are. A missing cache is left out, as is a relative path, a drive root, or a path that equals or contains the user's home, Legion's home, an account folder, the repository or the run folder. An open cache has a price: a member could spoil a package that the owner uses later.
+Legion finds the caches of NuGet, npm and uv and tells the member's programs where they are. A missing folder is left out, as is a relative path, a drive root, or a path that equals or contains the user's home, Legion's home, an account folder, the repository or the run folder. A member can change shared packages. Copilot's grants for reading the brief, attachments and uv-managed Python also allow writes in the run folder and the uv-managed Python folder. Sharing NuGet caches with builds that use a different temp folder can cause restore errors.
 
 ## How it works
 
@@ -64,31 +64,30 @@ sequenceDiagram
     L->>S: start with the mode and the places
     S-->>L: Command line with the tool's own limits
     L->>M: Starts it
-    M-->>L: Changed files, report, commit message
-    L->>L: Makes the commit
-    L-->>G: Commit and report, as today
+    M-->>L: Report and either commits or changed files
+    opt Limited build
+        L->>L: Makes the commit
+    end
+    L-->>G: Build commits and report
 ```
 
 1. **The tool sets the limits.** Legion uses the protection that a tool already ships. Only the script of the tool knows its words. Legion gives it the places to open.
-2. **Legion makes the commit where the tool closes the Git folder.** The member then changes files and writes the commit message beside its report. After the run, whether it ended well or not, Legion commits every change that the repository does not ignore, except in `.legion/`. So no work is lost. Without a usable message it takes the task or run name. When Git fails, the run folder stays, and the reason names it. Reviews need no commit.
+2. **Legion commits Limited builds after the run.** The member changes files and writes the commit message beside its report. Legion commits remaining changes outside `.legion/` that Git does not ignore, even if the run failed. The private checkout uses the host Git ignore files and line-ending setting. Any commits the member already made stay in the build history. Without a usable message Legion uses the task or run name. When Git fails, the run folder stays, and the reason names it. With Full access, members commit their own builds. Reviews need no commit.
 3. **A refused write is a normal error.** The member does not work around it. It names the path in its report and goes on. The Guardian tells the owner.
-4. **Legion does not raise the access by itself.** A tool can name a check. Legion runs it before the member starts. When the limits cannot start, the run fails and says why. The owner can then choose Full access.
+4. **Legion keeps the selected access.** If the limits cannot start, Codex and Claude Code runs fail and say why. A Copilot CLI run starts without executing any shell command. It exits successfully. Only the member's report says that shell commands could not run.
 
 ## In the skill
 
-**The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`. Legion knows these two words and nothing else about a tool's limits. There is no shared class, and no skill imports another. A check fails when a tool's schema lacks the option or spells a value in another way.
+**The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`, defaulting to `Full access`. Legion knows these two words and nothing else about a tool's limits. There is no shared class, and no skill imports another. A repository check verifies the values and default for every member tool.
 
-Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, every member script gets this value as its `mode`. Without it, the script gets the tool's own choice. A value other than the two names is reported like any wrong setting.
+**Built.** Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, a local member script gets this value if it offers `mode`. With Custom, the script gets the tool's own choice. An invalid global mode or saved member mode is a settings error.
 
-The start call gets one more field, `writable`: the list of the places above. In a container and on a worker it is `null`, and the script starts the member as today.
+The local start call gets the resolved run path, a `writable` list of the places above, and a `readable` list with the uv-managed Python folder when present. Both lists are `null` in a container or on a worker.
 
-The answer gets one more field, `commits`: `member` or `legion`. It says who makes the commit. A tool whose limits leave the Git folder open lets the member commit.
+The answer sets `limited: true` when the script applies limits. Legion provides the cache and run temp environment and adds the Limited instructions to the brief.
 
-## Order
+## Trials before release
 
-1. Codex on Windows. [What its limits do](codex.md#limits).
-2. The mode for all, with the question at the first install.
-3. Copilot CLI and Claude Code on Windows.
-4. All tools on macOS and Linux.
+The trials are recorded under [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits).
 
 A tool's limits on a system are tried with real builds there before a release offers them.

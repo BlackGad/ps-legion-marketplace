@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "bot_token": {
+      "description": "Make a bot with @BotFather in Telegram and paste its token here",
+      "pattern": "^[0-9]+:[A-Za-z0-9_-]+$",
+      "title": "Bot token",
+      "type": "string",
+      "writeOnly": true
+    }
+  },
+  "required": [
+    "bot_token"
+  ],
+  "title": "ChannelOptions",
+  "type": "object"
+}

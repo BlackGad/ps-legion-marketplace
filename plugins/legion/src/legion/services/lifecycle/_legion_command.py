@@ -91,7 +91,7 @@ class LegionCommandPlanner:
         service = plan.service_to_start
         replaces_command = plan.replace or conditional
         stamp = not (plan.updating or self._finishing or changes.failures)
-        if replaces_command or (stamp and not self._stamp.records(plan.version)):
+        if replaces_command or plan.repair_path or (stamp and not self._stamp.records(plan.version)):
             lines = [_command_description(plan, conditional=conditional, stamp=stamp)]
             if replaces_command and plan.notice is None:
                 lines.append(f"{START_SERVICE} if needed" if conditional else START_SERVICE)
@@ -125,7 +125,7 @@ class LegionCommandPlanner:
         outcome = _uv_tool.apply_command(root, home, applied, say)
         if outcome.state == "scheduled":
             result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
-            return StepResult(result, outcome.lines[-1], ready=False)
+            return StepResult(result, outcome.lines[-1], ready=False, scheduled=True)
         if outcome.state == "not on PATH" or (outcome.state == "already done" and not plan.updating):
             say(outcome.lines[-1])
         return StepResult(f"installed ({applied.version})" if outcome.state == "installed" else outcome.state, loads_skills=applied.replace)

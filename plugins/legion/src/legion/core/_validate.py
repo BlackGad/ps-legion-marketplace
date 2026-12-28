@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
@@ -46,15 +47,29 @@ DESCRIPTOR_PROBLEM = finding(
     "Legion could not load its tool descriptors",
     "Replace this Legion installation with a clean copy from a trusted release and restart the session",
 )
-RETIRED_CHANNELS = finding("personalisation.json: channels is no longer used", "Delete it from this file")
+RETIRED_SETTINGS = {
+    "channels": "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels.",
+}
+UPDATE_SETTINGS = "Update Legion to a release that supports this settings format"
 
 
-class _DuplicateKeyError(ValueError):
+class DuplicateKeyError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class PersonalisationDocument:
+    original: bytes
+    data: object
+    retired: dict[str, object]
 
 
 def problem_line(problem: Problem) -> str:
     return f"{problem['problem'].rstrip('.')}. Fix: {problem['fix'].rstrip('.')}."
+
+
+def newer_settings(problems: list[Problem]) -> bool:
+    return any(problem["fix"] == UPDATE_SETTINGS for problem in problems)
 
 
 def read_text(path: Path) -> str:
@@ -62,13 +77,29 @@ def read_text(path: Path) -> str:
 
 
 # JSON allows a key twice and keeps the last value; legion settings reject it.
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def _unique_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     data: dict[str, object] = {}
     for key, value in pairs:
         if key in data:
-            raise _DuplicateKeyError
+            raise DuplicateKeyError
         data[key] = value
     return data
+
+
+def personalisation_data(source: str | bytes) -> PersonalisationDocument:
+    original = source.encode("utf-8") if isinstance(source, str) else source
+    text = source if isinstance(source, str) else decode_text(source)[0]
+    data = json.loads(text, object_pairs_hook=_unique_json_keys)
+    # All retired paths currently name root settings.
+    retired = {path: data.pop(path) for path in RETIRED_SETTINGS if path in data} if isinstance(data, dict) else {}
+    return PersonalisationDocument(original, data, retired)
+
+
+def has_retired_settings(text: str) -> bool:
+    try:
+        return bool(personalisation_data(text).retired)
+    except (ValueError, RecursionError):
+        return False
 
 
 def _row_label(data: object, location: tuple[str | int, ...]) -> str:
@@ -89,18 +120,24 @@ def _invalid_json(file: str, location: str = "") -> Problem:
     return finding(f"{file}: invalid JSON{location}", f"Correct the JSON syntax in {file} and follow the bundled schema")
 
 
-def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
+def unknown_name(key: str | int) -> str | None:
+    return key if isinstance(key, str) and re.fullmatch(r"[a-zA-Z_]{1,32}", key) else None
+
+
+def _schema_problem(file: str, error: ErrorDetails, data: object, *, name_unknown: bool = False) -> Problem:
     location = error["loc"]
     kind = error["type"]
     message = error["msg"]
     schema = f"the bundled {file.removesuffix('.json')}.schema.json"
     fix = f"Set this field to a value allowed by {schema}"
     if kind == "extra_forbidden":
-        if file == "personalisation.json" and location == ("channels",):
-            return RETIRED_CHANNELS
-        # The extra key can be a misplaced secret too.
-        location = location[:-1]
-        message = "unexpected setting"
+        # Only show setting-shaped names, and only in the plan that removes them.
+        key = location[-1]
+        if not (name_unknown and unknown_name(key)):
+            location = location[:-1]
+            message = "a setting that Legion does not know" if name_unknown else "unexpected setting"
+        else:
+            message = "unexpected setting"
         fix = f"Remove the key at this location that is absent from {schema}"
     elif kind == "reserved_worker":
         index = error.get("ctx", {}).get("index")
@@ -110,7 +147,7 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
         fix = "Prefix this account's worker alias with ssh:"
     elif location == ("schemaVersion",) and kind == "less_than_equal":
         message = "this file uses a newer settings format"
-        fix = "Update Legion to a release that supports this settings format"
+        fix = UPDATE_SETTINGS
     elif kind == "missing":
         fix = f"Add this required field as defined in {schema}"
     elif kind == "json_invalid":
@@ -296,20 +333,31 @@ def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
     return settings_reference_problems(settings, tools)
 
 
-def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
+def check_text[Settings: SettingsModel](
+    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None
+) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
-        data = json.loads(text, object_pairs_hook=_unique_keys)
+        if file == "personalisation.json":
+            document = personalisation_data(text)
+            data = document.data
+            if document.retired:
+                text = json.dumps(data)
+        else:
+            data = json.loads(text, object_pairs_hook=_unique_json_keys)
     except json.JSONDecodeError as error:
         return None, [_invalid_json(file, f" at line {error.lineno}, column {error.colno}")]
-    except _DuplicateKeyError:
+    except DuplicateKeyError:
         return None, [finding(f"{file}: duplicate key in a JSON object", "Keep just one entry for each key within its object")]
     except (RecursionError, ValueError):
         return None, [_invalid_json(file)]
     try:
         settings = model.model_validate_json(text)
     except ValidationError as error:
-        return None, [_schema_problem(file, issue, data) for issue in error.errors(include_input=False)]
+        issues = error.errors(include_input=False)
+        if unknown is not None and all(issue["type"] == "extra_forbidden" for issue in issues):
+            unknown.extend(list(issue["loc"]) for issue in issues)
+        return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in issues]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
         for problem in _semantic_problems(settings):

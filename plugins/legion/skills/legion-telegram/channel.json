@@ -1,10 +1,11 @@
 {
   "id": "telegram",
   "program": "channel",
+  "options": "options.schema.json",
   "name": "Telegram",
   "description": "A bot of yours. You talk to Legion from your phone",
   "capabilities": {
-    "toLegion": ["text", "files", "menu"],
+    "toLegion": ["text", "files", "menu", "emojis"],
     "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }

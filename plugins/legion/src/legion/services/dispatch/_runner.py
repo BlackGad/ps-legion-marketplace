@@ -29,6 +29,7 @@ from legion.services.dispatch import (
     _journal,
     _local_run,
     _remote_run,
+    _target_git,
 )
 from legion.services.dispatch._admit import (
     account_and_worker,
@@ -198,6 +199,8 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
     try:
         with _exchange.input_archive(home, request, launch, contained=isinstance(placement, _contained_run.ContainedRun)) as archive:
             placement.stage(home, launch["commit"], archive)
+        if isinstance(placement, _local_run.LocalRun) and "environment" in launch:
+            _target_git.configure_limited_checkout(Path(request["worktree"]), _exchange.local_run_base(home) / placement.token / "repo")
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
         if isinstance(placement, _contained_run.ContainedRun):
@@ -449,6 +452,7 @@ def _collect(stores: Stores, id: str, caller: GuardianLaunch | None, *, abandon:
         repo = _journal.project(_row(home, id))
         # An abandoned run can outlive its checkout.
         guardian = _repository.require_guardian(None if abandon and repo is not None and not repo.is_dir() else repo, stores, caller)
+        _journal.retry_attachment_cleanup(home)
         _journal.reconcile(home, recover_contained=False, dispatch_id=id)
         row = _row(home, id)
         launch = json.loads(row["launch"])

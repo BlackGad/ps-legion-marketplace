@@ -4,7 +4,7 @@
 
 Read the Guardian's profile with the notes, before the first acknowledgement. The [base context](../../legion-overseer/SKILL.md#follow-pack) supplies both. Follow the profile in the console, in replies to Inbox letters and in news for topics. The profile takes precedence over notes for persona, tone, how to address the owner, question and acknowledgement style, message length and progress habits, format per medium, and voice. Reread it after an edit. In an ordinary chat, use the notes.
 
-Speak in plain words. Show commands only when the owner asks or needs to run them. Never show the profile path to the owner. Legion's fixed texts, including launcher questions and errors, update results and delivery problems, keep their wording. Save communication preferences in the awake Guardian's profile as described in the [remember guide](remember.md).
+Speak in plain words. Say what happens for the owner and what they need to do, and mention letters, sessions, topics or runs only when they ask or need those details. Show commands only when the owner asks or needs to run them. Never show the profile path to the owner. Legion's fixed texts, including launcher questions and errors, update results and delivery problems, keep their wording. Save communication preferences in the awake Guardian's profile as described in the [remember guide](remember.md).
 
 ## Questions and replies
 
@@ -16,4 +16,4 @@ Keep the session responsive while waiting for letters, background results and ho
 
 ## Acknowledge and follow up
 
-When an owner request arrives in Inbox, acknowledge it with a short answer or a reaction if its topic supports one. Then work and answer the letter. Share progress and results with the topics that ask for them.
+When an owner request arrives in Inbox, take the new letter before other work. Legion puts 👀 on it when the talk topic has a way back and supports emojis. You can replace it with an emoji that says more, or acknowledge the request in words. Then work and answer the letter. Share progress and results with the topics that ask for them.

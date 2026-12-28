@@ -13,18 +13,22 @@ from legion.services.post._channel_errors import (
     problem,
 )
 from legion.services.post._channel_mailbox import ChannelMailbox, SkillSource
+from legion.services.post._channel_option import channel_fields, channel_values
 from legion.services.post._channel_overview import (
     CHANNEL_STATES,
     ChannelHealth,
     ChannelOverview,
     channel_health,
 )
-from legion.services.post._channels import Channels
+from legion.services.post._channel_save import ChannelSave
+from legion.services.post._channel_setup import ChannelSetup
+from legion.services.post._channels import OTHER_ACCOUNT, Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History
 from legion.services.post._mail_index import offline_channels
 from legion.services.post._menu_change import MenuChange
 from legion.services.post._order_rights import OrderRights
+from legion.services.post._owner_emoji import OwnerEmoji
 from legion.services.post._pair_data import PairPage, PairRequest
 from legion.services.post._program_keys import IssuedKey, ProgramGrant, ProgramKeys
 from legion.services.post._queue import Queue
@@ -41,6 +45,7 @@ from legion.services.post._topic_data import (
     Channel,
     ChannelEnds,
     ChannelId,
+    ChannelName,
     Command,
     Ends,
     Entry,
@@ -73,7 +78,9 @@ __all__ = [
     "History",
     "CHANNEL_ID",
     "ChannelId",
+    "ChannelName",
     "OrderRights",
+    "OwnerEmoji",
     "ProgramKeys",
     "Queue",
     "SkillSource",
@@ -88,6 +95,10 @@ __all__ = [
     "ChannelChange",
     "ChannelEnds",
     "ChannelOverview",
+    "ChannelSave",
+    "ChannelSetup",
+    "channel_fields",
+    "channel_values",
     "ChannelHealth",
     "CHANNEL_STATES",
     "channel_health",
@@ -110,6 +121,7 @@ __all__ = [
     "orders_count_note",
     "OutsideMessage",
     "OutsideReceipt",
+    "OTHER_ACCOUNT",
     "PairPage",
     "PairRequest",
     "Pick",

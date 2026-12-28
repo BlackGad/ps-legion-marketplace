@@ -7,10 +7,12 @@ from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
+from legion.core._home import settings_path
 from legion.services.post.channels import (
     Capabilities,
     Channel,
     ChannelChange,
+    Command,
     Message,
     OutsideMessage,
     OutsideReceipt,
@@ -28,12 +30,11 @@ from legion.services.post.letters import (
     Reader,
     Upload,
 )
-from legion.services.post.channels import Command
 from post_fixtures import (
     TEST_BINDING,
+    channel_setup,
     dropped_messages,
     open_test_post,
-    replace_test_pairing,
     set_test_channel,
     set_test_topic,
     skill_source,
@@ -210,14 +211,12 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
 
         submit(post, _RIVER, "message")
         [message] = [entry for entry in post.queue.pending("chat") if entry.kind == "message"]
-        assert message.message is None
         post.delivery.record("chat", message.id, Result(status="retry", retry_at=clock.now + 10))
         retry = post.queue.entry("chat", message.id)
         assert retry is not None
         assert retry.result == Result(status="retry", retry_at=clock.now + 10)
         assert submit(post, _RIVER, "reply", reply_to=receipt.letter_id).status == "accepted"
         [reply] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
-        assert reply.message == incoming.id
         post.delivery.record("chat", reply.id, Result(status="unconfirmed"))
         post.queue.send_test("chat", "main", "topics")
         [test] = [entry for entry in post.queue.ready("chat") if entry.kind == "message"]
@@ -239,8 +238,6 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         assert answer.result is None
         filters = post.topic_post.filters(_RIVER, None)
         assert filters.earlier_failed == filters.earlier_unconfirmed == 1
-        assert filters.failures
-        assert filters.failures[0].preview == f"Emoji 🎉 on letter {receipt.letter_id}"
         with closing(sqlite3.connect(tmp_path / ".legion/service/post/index.sqlite3")) as db:
             saved = {entry: (kind, outcome, superseded) for entry, kind, outcome, superseded in db.execute("SELECT id, kind, outcome, superseded FROM entries")}
         assert saved[command.id] == ("command", "done", None)
@@ -250,29 +247,6 @@ def test_entry_kinds_and_outcomes_round_trip(tmp_path: Path) -> None:
         assert saved[reply.id] == ("reply", "unconfirmed", None)
         assert saved[test.id] == ("test", "arrived", None)
         assert saved[answer.id] == ("answer", "pending", None)
-
-
-def test_resending_a_failed_reply_keeps_the_channel_message(tmp_path: Path) -> None:
-    clock = Clock()
-    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
-        add_channel(post, "chat")
-        set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
-        channel = TestChannel(post, "chat")
-        channel.establish_topics()
-        incoming = OutsideMessage(id="question", topic="main", writer="owner", place="paired", written_at=clock.now)
-        receipt = channel.bring(incoming)
-        assert receipt.letter_id is not None
-        post.letters.take(_RIVER, receipt.letter_id)
-        submit(post, _RIVER, "answer", reply_to=receipt.letter_id)
-        [reply] = post.queue.ready("chat")
-        post.delivery.record("chat", reply.id, Result(status="failed", reason="unavailable"))
-        failures = post.topic_post.filters(_RIVER, None).failures
-        assert failures
-        assert [failure.preview for failure in failures] == ["Work"]
-        post.history.resend("chat", reply.id)
-        [resent] = post.queue.ready("chat")
-        assert resent.id != reply.id
-        assert resent.message == incoming.id
 
 
 def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_path: Path) -> None:
@@ -328,6 +302,31 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         assert letter.envelope.what_comes_in == "code issues"
         assert letter.envelope.destination.repository == shop
         assert submit(post, shop_reader, "no-reply", shop, reply_to=notes.letter_id).status == "no_way_back"
+
+
+def test_a_finished_channel_letter_is_answered_through_its_topic(tmp_path: Path) -> None:
+    clock = Clock()
+    later = Reader(_RIVER.guardian, "later-session", "later-chat")
+    settings_path(tmp_path).parent.mkdir(parents=True)
+    settings_path(tmp_path).write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        add_channel(post, "chat")
+        set_test_topic(post, "chat", Topic(id="main", name="Main", purpose="talk", guardians=frozenset({"river"})))
+        channel = TestChannel(post, "chat")
+        channel.establish_topics()
+        letter = channel.bring(OutsideMessage(id="question", topic="main", writer="owner", place="paired", written_at=clock.now)).letter_id
+        assert letter is not None
+        post.letters.take(_RIVER, letter)
+        post.letters.finish(_RIVER, letter, "I will write when it is ready")
+        with pytest.raises(PostError, match="Letter not found"):
+            submit(post, _STONE, "not-mine", reply_to=letter)
+        sent = submit(post, later, "news", reply_to=letter)
+        assert [topic.id for topic in sent.topics] == ["main"]
+        assert submit(post, _RIVER, "news", reply_to=letter) == sent
+        assert post.letters.fetch(later, letter).envelope.state == "done"
+        clock.now += 3 * _DAY
+        with pytest.raises(PostError, match="deleted or its kept time has ended"):
+            submit(post, later, "too-late", reply_to=letter)
 
 
 def test_queue_retries_independently_and_retains_one_pack_until_last_result(tmp_path: Path) -> None:
@@ -610,9 +609,9 @@ def test_a_slow_guardian_check_leaves_the_letter_transaction_free(tmp_path: Path
         filters.result(timeout=5)
 
 
-def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_path: Path) -> None:
+def test_topic_deleted_during_add_and_another_topic_rests_in_simple_mode(tmp_path: Path) -> None:
     with open_test_post(tmp_path, session_exists=lambda _: True) as post:
-        config = add_channel(post, "example")
+        add_channel(post, "example")
         set_test_topic(post, "example", Topic(id="one", name="One", purpose="follow"))
         add = post.queue.ready("example")[0]
         post.topics.remove_topic("example", "one")
@@ -627,47 +626,77 @@ def test_topic_deleted_during_add_and_new_pairing_rebuilds_the_other_topic(tmp_p
         set_test_topic(post, "example", Topic(id="two", name="Two", purpose="follow"))
         old = post.queue.ready("example")[0]
         post.delivery.record("example", old.id, Result(status="done", topic_id="remote-two"))
-        replace_test_pairing(post, config.model_copy(update={"place": "new-place"}))
-        submit(post, _RIVER, "waits-for-new-place")
-        mode, new = post.queue.ready("example")
-        assert mode.command == Command(kind="mode_update", mode="topics")
-        assert new.command == Command(kind="topic_add", topic="two", name="Two")
-        assert new.provider_topic is None
-        post.delivery.record("example", new.id, Result(status="done", topic_id="new-two"))
-        assert [entry.provider_topic for entry in post.queue.ready("example")] == [None, "new-two"]
-
         set_test_topic(post, "example", Topic(name="Outer", purpose="follow"))
-        post.channels.change_channel("example", ChannelChange(mode="simple", ends=frozenset({"two"})))
-        assert [item.name for item in submit(post, _RIVER, "outer").topics] == ["Outer"]
+        post.channels.change_channel("example", ChannelChange(mode="simple"))
+        receipt = submit(post, _RIVER, "outer")
+        assert [item.name for item in receipt.topics] == ["Outer"]
+        assert [(item.name, item.reason) for item in receipt.skipped] == [("Two", "This topic rests in simple mode.")]
+        assert all(entry.topic is None for entry in post.queue.ready("example"))
+        post.channels.change_channel("example", ChannelChange(mode="topics"))
+        restored = next(entry for entry in post.queue.ready("example") if entry.topic == "two")
+        assert restored.provider_topic == "remote-two"
+        assert [item.name for item in submit(post, _RIVER, "both").topics] == ["Two", "Outer"]
         paired = post.channels.configuration("example")
         post.channels.remove_channel("example", frozenset(topic.id for topic in post.topics.saved_topics("example")))
         assert post.queue.ready("example") == []
         assert submit(post, _RIVER, "nobody").status == "nobody"
-        with pytest.raises(PostError, match="Choose a new channel ID"):
-            post.channels.connect(paired, replace_key=False)
+        assert post.channels.connect(channel_setup(paired)).id == "example-2"
 
 
-def test_old_messages_stay_out_of_a_changed_topic_and_a_new_place(tmp_path: Path) -> None:
+@pytest.mark.parametrize("delete_while_resting", [False, True])
+def test_a_topic_deletion_waits_through_simple_mode(tmp_path: Path, delete_while_resting: bool) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        add_channel(post, "example")
+        set_test_topic(post, "example", Topic(id="shop", name="Shop", purpose="follow"))
+        TestChannel(post, "example").establish_topics()
+        if delete_while_resting:
+            post.channels.change_channel("example", ChannelChange(mode="simple"))
+        command = post.topics.remove_topic("example", "shop")
+        if not delete_while_resting:
+            post.channels.change_channel("example", ChannelChange(mode="simple"))
+
+        assert command is not None
+        assert all(entry.id != command for entry in post.queue.ready("example"))
+        assert any(entry.id == command for entry in post.queue.pending("example"))
+        post.channels.change_channel("example", ChannelChange(mode="topics"))
+        [delete] = [entry for entry in post.queue.ready("example") if entry.topic == "shop"]
+        assert delete.id == command
+        assert delete.command == Command(kind="topic_delete", topic="shop")
+        assert delete.provider_topic == "remote-shop"
+
+
+@pytest.mark.parametrize("stale_choice", [False, True])
+def test_news_leaves_out_a_resting_topic_with_its_own_text(tmp_path: Path, stale_choice: bool) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        add_channel(post, "example")
+        set_test_topic(post, "example", Topic(id="shop", name="Shop", purpose="follow", what_to_send="Only releases"))
+        set_test_topic(post, "example", Topic(name="Outer", purpose="follow"))
+        TestChannel(post, "example").establish_topics()
+        [shop] = post.topic_post.filters(_RIVER, None).texts
+        post.channels.change_channel("example", ChannelChange(mode="simple"))
+
+        filters = post.topic_post.filters(_RIVER, None)
+        news = Message(id="news", version=filters.version, text_ids=frozenset({shop.id} if stale_choice else ()))
+        with post.topic_post.send(_RIVER, news, Manifest(text="Work")) as sent:
+            pass
+
+        assert sent.receipt is not None
+        assert sent.receipt.status == ("current" if stale_choice else "accepted")
+        assert sent.receipt.skipped == []
+
+
+def test_old_messages_stay_out_of_a_changed_topic(tmp_path: Path) -> None:
     clock = Clock()
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
-        config = add_channel(post, "example")
+        add_channel(post, "example")
         talk = Topic(id="talk", name="Talk", purpose="talk", guardians=frozenset({"river"}))
         set_test_topic(post, "example", talk)
         channel = TestChannel(post, "example")
         channel.establish_topics()
-        assert submit(post, _RIVER, "question").message_id == "question"
-        post.delivery.record("example", post.queue.ready("example")[0].id, Result(status="arrived", message_ids=["7"]))
-
         late = OutsideMessage(id="late", topic="talk", writer="owner", place="paired", written_at=clock.now, answers="unknown")
         clock.now += 10
         set_test_topic(post, "example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
         assert channel.bring(late).status == "changed"
-
-        replace_test_pairing(post, config.model_copy(update={"place": "new-place"}))
-        clock.now += 10
-        reply = channel.bring(late.model_copy(update={"id": "new", "place": "new-place", "written_at": clock.now, "answers": "7"}))
-        assert reply.letter_id is not None
-        assert post.letters.fetch(_STONE, reply.letter_id).envelope.answer_missing
 
 
 def test_an_outdated_guardian_check_keeps_the_new_choice(tmp_path: Path) -> None:

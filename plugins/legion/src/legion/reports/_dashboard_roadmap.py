@@ -10,13 +10,22 @@ from legion.console import (
 )
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
+from legion.console._view import Gutter, Piece
 from legion.core._strategy_models import Goal, Milestone, Task
 from legion.reports._dashboard_work import count, progress
 from legion.services.dashboard._models import DashboardProject, ProjectDetails
-from legion.services.strategy._read import in_work, open_goals
 
 ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "owner", "planned": "muted", "dropped": "muted"}
 STAGES: dict[str, tuple[str, CellRole | None]] = {"past": ("●", None), "current": ("◉", "strong"), "": ("○", "muted")}
+NO_MILESTONES = "No milestones yet"
+UNKNOWN_HISTORY = "Earlier milestones · Not known"
+
+
+@dataclass(frozen=True)
+class OtherGoal:
+    goal: Goal
+    done: list[str]
+    notice: str
 
 
 @dataclass(frozen=True)
@@ -36,7 +45,7 @@ class ProjectDisplay:
     backlog: Box
     steps: list[MilestoneStep]
     goal_notes: list[Cell]
-    others: list[Goal]
+    others: list[OtherGoal]
     current_index: int | None = None
 
 
@@ -70,20 +79,28 @@ def _milestone_detail(goal: Goal, step: MilestoneStep) -> View:
     )
 
 
-def _goal_detail(goal: Goal, others: list[Goal], steps: list[MilestoneStep], badge: Cell, notes: list[Cell]) -> View:
+def _goal_detail(goal: Goal, others: list[OtherGoal], steps: list[MilestoneStep], badge: Cell, notes: list[Cell]) -> View:
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
+    pieces: list[Piece] = [heading, Lines([*_description(goal.description), *notes])]
+    for index, step in enumerate(steps):
+        rows = [step, *(_task_row(task) for task in step.goal_tasks)]
+        body = _detail_rows(rows)
+        continues = index < len(steps) - 1
+        if continues:
+            body.append(Lines([""], compact=True))
+        rest = Cell("│  ", role="line") if continues else Cell("   ")
+        pieces.append(Gutter(View(body), step.mark, rest))
     rows: list[BoxRow] = []
-    for step in steps:
-        if rows:
-            rows.append(BoxRow(Cell("│", role="line")))
-        rows.append(replace(step, label=Cell(parts=[step.mark, step.label])))
-        rows.extend(_task_row(task, "│  ") for task in step.goal_tasks)
-    for other in others:
+    for entry in others:
+        other = entry.goal
         rows.extend([BoxRow(Cell()), BoxRow(Cell(other.title, role="id"), Cell(other.status, role="muted"), _description(other.description))])
+        if entry.notice:
+            rows.append(BoxRow(Cell("  " + entry.notice, role="muted")))
+        rows.extend(BoxRow(Cell("  " + name), Cell("done", role="done")) for name in entry.done)
         for milestone in other.milestones or []:
             rows.append(BoxRow(Cell("  " + milestone.title), Cell(milestone.status, role="muted"), _description(milestone.description, indent="    ")))
             rows.extend(_task_row(task, "    ") for task in milestone.tasks or [])
-    return View([heading, Lines([*_description(goal.description), *notes]), *_detail_rows(rows)])
+    return View([*pieces, *_detail_rows(rows)])
 
 
 def _milestone_box(current: Milestone, step: MilestoneStep) -> Box:
@@ -101,25 +118,30 @@ def _milestone_box(current: Milestone, step: MilestoneStep) -> Box:
 
 
 def project_display(project: DashboardProject, details: ProjectDetails, *, terminal: bool = True) -> ProjectDisplay:
-    goals = open_goals(details.roadmap)
-    goal = next(iter(goals), None)
+    goal, current = details.goal, details.milestone
     backlog = _backlog_box(project, details)
     empty = Box("milestone", Cell("Current milestone"), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
     if not goal:
         label = "Roadmap not available" if details.roadmap.problems else "None planned"
         return ProjectDisplay(Box("goal", Cell("Goal"), [BoxRow(Cell(label, role="muted"))]), empty, backlog, [], [], [])
-    milestones = goal.milestones or []
-    current = in_work(milestones) or next((m for m in milestones if m.status == "paused"), None)
+    others: list[OtherGoal] = []
+    for other in details.roadmap.goals:
+        if other is goal or other.id not in details.milestone_history:
+            continue
+        history = details.milestone_history[other.id]
+        milestones = [item for item in other.milestones or [] if item.status != "dropped"]
+        notice = UNKNOWN_HISTORY if history.problems else NO_MILESTONES if not history.done and not milestones else ""
+        others.append(OtherGoal(other.model_copy(update={"milestones": milestones}), history.done, notice))
     steps = [MilestoneStep(Cell(name), Cell("done", role="done"), mark=Cell("●  ", role="done"), stage="past") for name in details.done_milestones]
     next_state = "next"
-    for milestone in milestones:
+    for milestone in goal.milestones or []:
         state: str = milestone.status
         if state == "dropped":
             continue
         tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
         done = sum(task.status == "done" for task in tasks)
         stage = "past" if state == "done" else "current" if milestone is current else ""
-        if milestone is current and state == "active":
+        if milestone is current and state in ("active", "planned"):
             state = "now"
         elif state == "planned":
             state, next_state = next_state, "later"
@@ -143,16 +165,18 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
         steps.append(replace(step, detail=_milestone_detail(goal, step)) if terminal else step)
     steps.sort(key=lambda step: ("past", "current", "").index(step.stage))
     done = sum(step.stage == "past" for step in steps)
-    label = "Earlier milestones · Not known" if details.history_problems else f"{done} of {len(steps)} milestones done" if steps else ""
+    label = UNKNOWN_HISTORY if details.history_problems else f"{done} of {len(steps)} milestones done" if steps else ""
     badge = Cell(label, role="muted")
     intro = [Cell(goal.title, role="strong", line_limit=1), *_description(goal.description, preview=True)]
     notes = [progress(done, len(steps))] if steps and not details.history_problems else []
+    if not steps and not details.history_problems:
+        notes.append(Cell(NO_MILESTONES, role="muted"))
     if details.done_milestones or details.history_problems:
         notes.append(Cell("Earlier milestones are found by the goal’s title.", role="muted"))
     notes.extend(Cell(problem, role="low") for problem in details.history_problems)
-    detail = _goal_detail(goal, goals[1:], steps, badge, notes) if terminal else None
+    detail = _goal_detail(goal, others, steps, badge, notes) if terminal else None
     goal_box = Box("goal", Cell("Goal"), [*steps] if terminal else [], badge, detail, intro=intro, timeline=True)
-    return ProjectDisplay(goal_box, _milestone_box(current, steps[done]) if current else empty, backlog, steps, notes, goals[1:], done if current else None)
+    return ProjectDisplay(goal_box, _milestone_box(current, steps[done]) if current else empty, backlog, steps, notes, others, done if current else None)
 
 
 def _backlog_box(project: DashboardProject, details: ProjectDetails) -> Box:

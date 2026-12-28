@@ -1,9 +1,12 @@
+import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import Field, field_validator
 
 from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT, skill_file
+from legion.services.post._channel_option import ChannelOption, channel_fields
 from legion.services.post._clean_text import short_name
 from legion.services.post._topic_data import Capabilities, PostData
 
@@ -18,7 +21,13 @@ class Kind(PostData):
     description: str
     capabilities: Capabilities
     program: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+    options: str
+    fields: dict[str, ChannelOption] = Field(default_factory=dict)
+    schema_error: str = ""
     dependencies: list[str] = Field(default_factory=list, strict=True)
+
+    def missing_secrets(self, secrets: Mapping[str, str]) -> list[str]:
+        return [name for name, option in self.fields.items() if option.write_only and option.required and name not in secrets]
 
     @field_validator("dependencies")
     @classmethod
@@ -48,7 +57,14 @@ class SkillLibrary:
                 if folder.name != f"legion-{kind.id}" or not caps.modes or not (caps.incoming or caps.outgoing):
                     continue
                 skill_file(folder, "SKILL.md")
-                self.program(kind)
+                program = self.program(kind)
+                try:
+                    schema_path = skill_file(program, kind.options)
+                    schema = json.loads(schema_path.read_bytes())
+                    fields = channel_fields(schema, schema_path)
+                    kind = kind.model_copy(update={"fields": fields})
+                except (ValueError, OSError):
+                    kind = kind.model_copy(update={"schema_error": "Legion could not read this channel's options."})
                 found[kind.id] = kind
             except (ValueError, OSError):
                 continue

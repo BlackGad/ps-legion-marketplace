@@ -21,15 +21,16 @@ from legion.services.post.channels import (
     Entry,
     KeyRefusedError,
     Kind,
+    OwnerEmoji,
     Queue,
     ReportAction,
     Result,
     SkillLibrary,
+    SkillSource,
     SkillStorage,
     problem,
 )
 from legion.services.post.letters import BLOCK_BYTES, PostError, Work
-
 
 STEADY_SECONDS = 60
 
@@ -80,9 +81,9 @@ class SkillRunner:
                 assert channel.binding
                 kinds = await self.work(self.library.kinds)
                 kind = kinds.get(channel.binding.kind)
-                if kind is None:
+                if kind is None or kind.schema_error:
                     self.connection_failed = False
-                    self.state = SKILL_MISSING
+                    self.state = kind.schema_error if kind else SKILL_MISSING
                     await asyncio.sleep(2)
                     continue
                 config = await self.work(partial(self.channels.update_capabilities, self.channel, kind.capabilities))
@@ -91,7 +92,10 @@ class SkillRunner:
                     self.state = UNSUPPORTED_MODE
                     await asyncio.sleep(2)
                     continue
-                secrets = await asyncio.to_thread(self.storage.read, channel.binding.reference)
+                assert config.binding
+                secrets = await asyncio.to_thread(self.storage.read, config.binding.reference)
+                if kind.missing_secrets(secrets):
+                    raise KeyRefusedError
                 await self.connect(kind, secrets, config)
             except Exception as error:
                 state = problem(error, secrets.values())
@@ -114,6 +118,8 @@ class SkillRunner:
             self.state = CONNECTING
         folder = await self.work(partial(self.storage.folder, self.channel))
         inbox = SkillInbox(self.mailbox, config, folder)
+        assert config.binding
+        source = SkillSource(self.channel, config.binding.revision)
         lost: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
 
         async def receive(name: str, data: object, paths: object) -> object:
@@ -123,6 +129,11 @@ class SkillRunner:
                 return None
             if name == "channel":
                 return await self.work(partial(channel_view, self.channels, self.mailbox.topics, self.channel))
+            if name == "emoji":
+                reaction = OwnerEmoji.model_validate(data)
+                if not any(secret in value for secret in secrets.values() for value in (reaction.message, reaction.emoji or "", reaction.topic or "")):
+                    await self.work(partial(self.mailbox.owner_emoji, source, reaction))
+                return None
             if name != "letter":
                 raise PostError("Unknown channel call")
             receipt = await self.file_work(partial(inbox.bring, data, paths, secrets.values()))
@@ -134,7 +145,7 @@ class SkillRunner:
         pipe = await ChannelPipe.start(self.library.program(kind), receive, python=python)
         steady = None
         try:
-            opened = await pipe.call("open", {"secrets": dict(secrets), "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)
+            opened = await pipe.call("open", {"secrets": dict(secrets), "options": config.options, "folder": str(folder), "writer": config.writer, "place": config.place}, seconds=60)
             if opened is not None:
                 raise ConnectionError
             self.state = ""
@@ -149,12 +160,18 @@ class SkillRunner:
 
     async def serve(self, pipe: ChannelPipe, lost: asyncio.Future[Exception], secrets: Mapping[str, str]) -> None:
         sending: dict[str | None, asyncio.Task[None]] = {}
+        mode_change: asyncio.Task[None] | None = None
         try:
             while True:
                 # Subscribe before reading so a write during the scan wakes us too.
                 change = self.change(self.channel)
                 entries = await self.work(partial(self.queue.ready, self.channel))
+                mode = next((entry for entry in entries if entry.command and entry.command.kind == "mode_update"), None)
+                if mode is not None and None not in sending:
+                    mode_change = sending[None] = asyncio.create_task(self.send(pipe, mode, secrets))
                 for entry in entries:
+                    if entry.topic is not None and (mode is not None or mode_change is not None):
+                        continue
                     if entry.topic not in sending:
                         sending[entry.topic] = asyncio.create_task(self.send(pipe, entry, secrets))
                 wake = asyncio.create_task(change.wait())
@@ -170,6 +187,8 @@ class SkillRunner:
                 for task in done - {wake}:
                     task.result()
                 sending = {topic: task for topic, task in sending.items() if task not in done}
+                if mode_change in done:
+                    mode_change = None
         except Exception:
             # Allow deliveries already in flight to report how far they got.
             if sending:

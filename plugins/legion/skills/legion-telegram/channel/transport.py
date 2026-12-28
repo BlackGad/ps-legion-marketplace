@@ -5,6 +5,8 @@ from urllib.request import getproxies, proxy_bypass
 import httpx
 import truststore
 
+from .options import BOT_KEY_FORMAT
+
 
 class KeyRefusedError(Exception):
     pass
@@ -12,7 +14,7 @@ class KeyRefusedError(Exception):
 
 class BotTransport(httpx.AsyncBaseTransport):
     def __init__(self, key: str, transport: httpx.AsyncBaseTransport | None) -> None:
-        if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", key):
+        if not re.fullmatch(BOT_KEY_FORMAT, key):
             raise KeyRefusedError
         self.key = key
         if transport is None:

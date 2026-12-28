@@ -43,9 +43,11 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._backup import move_to_backup
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
+from legion.core._member_mode import MODE_OPTION
 from legion.core._role_script import run_role_script
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._settings_models import (
@@ -89,6 +91,12 @@ from legion.services.dispatch._tool_version import require_local_member_version,
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _guard, _repository
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
+from legion.services.runs._named_run import (
+    KEEP_CHECKOUT,
+    RESULT,
+    STARTED,
+    SUPERVISOR,
+)
 from legion.services.stores import Stores
 from legion.services.strategy import _activity
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
@@ -169,8 +177,13 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     stdin: Literal["brief", "none"]
     fallback: Literal["report", "stdout", "last"]
     session: str | None = None
-    commits: Literal["member", "legion"] = "member"
+    limited: bool = False
+    minimum_version: str | None = None
     check: list[str] | None = None
+
+    def require_local_version(self, tool: ToolDescriptor, program: Path | None) -> None:
+        if program is not None and self.limited and self.minimum_version is not None:
+            require_local_member_version(tool, program, minimum=self.minimum_version)
 
 
 @dataclass(frozen=True)
@@ -253,14 +266,20 @@ def _normalize(request: Request) -> Request:
 
 def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Request, session: str | None, layout: RunLayout, *, placement: Placement, caches: Mapping[str, str | None]) -> _Plan:
     assert tool.member is not None
-    directory = Path(layout.directory)
+    local = placement == "local"
+    directory = _home.resolve_directory(Path(layout.directory)) if local else layout.directory
+    python = caches.get("UV_PYTHON_INSTALL_DIR")
+    options = tool_options(settings, tool, "member")
+    if local and settings.member_mode is not None and MODE_OPTION in options:
+        options[MODE_OPTION] = settings.member_mode
     payload: dict[str, object] = {
         "call": "start",
-        "run": str(layout.directory),
+        "run": str(directory),
         "model": request.model,
         "resume": session,
-        "options": tool_options(settings, tool, "member"),
-        "writable": writable_places(directory, caches) if placement == "local" else None,
+        "options": options,
+        "writable": writable_places(directory, caches) if local else None,
+        "readable": ([python] if python is not None else []) if local else None,
     }
     if placement == "container":
         payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
@@ -287,7 +306,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
 
 
 def _plan_caches(home: Path, settings: PersonalisationSettings, request: Request, layout: RunLayout, *, enabled: bool) -> dict[str, str | None]:
-    if not enabled or sys.platform != "win32":
+    if not enabled:
         return {}
     accounts = [_home.home_path(account.config_dir, home) for account in settings.agents]
     protected = [home, *accounts, request.repo or request._checkout, request._checkout, Path(layout.directory)]
@@ -503,7 +522,7 @@ def matches_launch_account(launch: Mapping[str, object], worker: ResolvedWorker,
 
 def _receipt_warning(launch: Mapping[str, object], worktree: str) -> str | None:
     folder = f"Legion build folder: {worktree}" if "generated" in launch else None
-    return "\n".join(part for part in (folder, launch.get("attachment_warning")) if isinstance(part, str)) or None
+    return "\n".join(part for part in (folder, launch.get("attachment_warning"), launch.get("backup_warning")) if isinstance(part, str)) or None
 
 
 def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
@@ -623,6 +642,43 @@ def _check_brief(request: Request, target: _target_git.Target, *, root: Path) ->
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
 
+def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destination: Placement, caches: Mapping[str, str | None]) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    if plan.limited and destination == "local":
+        temp = str(layout.directory / "tmp")
+        fields["environment"] = {
+            **caches,
+            "TEMP": temp,
+            "TMP": temp,
+            "TMPDIR": temp,
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "commit.gpgsign",
+            "GIT_CONFIG_VALUE_0": "false",
+        }
+        fields["commit_title"] = request.task or request.id
+    return fields
+
+
+def _prepare_run_folder(home: Path, directory: Path) -> str | None:
+    if not _home.owner_path_safe(directory, home):
+        raise _RefusalError(_home.link_refusal(directory))
+    if not directory.exists():
+        return None
+    refusal = f"Cannot reuse {directory}. The folder may hold work or be open in a program."
+    try:
+        recovery = {KEEP_CHECKOUT, RESULT, STARTED, SUPERVISOR}
+        marked = any(os.path.normcase(entry.name) in recovery for entry in directory.iterdir())
+        if _journal.run_folder_protected(home, directory.name, marked=marked):
+            raise _RefusalError(refusal)
+        backup = move_to_backup(home, directory)
+    except OSError:
+        raise _RefusalError(refusal) from None
+    warning = f"Moved the earlier run folder {directory} to {backup}."
+    print(warning, file=sys.stderr, flush=True)
+    return warning
+
+
 def _reserve_and_spawn(
     home: Path,
     request: Request,
@@ -647,12 +703,6 @@ def _reserve_and_spawn(
     key = os.path.normcase(str(worktree))
     commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit, generated=generated)
     destination = worker.kind
-    if destination == "local":
-        directory = Path(layout.directory)
-        if not _home.owner_path_safe(directory, home):
-            raise _RefusalError(_home.link_refusal(directory))
-        if directory.exists():
-            raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
     report, stdout, log, fallback, streams = _outputs(home, request, plan, destination, root, generated)
     if generated is not None and not _home.owner_path_safe(generated / ".git", root or Path(generated.anchor)):
         raise _RefusalError(_home.link_refusal(generated / ".git"))
@@ -675,11 +725,8 @@ def _reserve_and_spawn(
         "remote": "pending",
         "run_token": layout.directory.name,
         **plan.model_dump(include={"session", "check"}, exclude_none=True),
+        **_limited_launch(plan, request, layout, destination, caches),
     }
-    if plan.commits == "legion":
-        temp = str(layout.directory / "tmp")
-        environment = {**caches, "TEMP": temp, "TMP": temp, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"} if destination == "local" else {}
-        launch.update(commits=plan.commits, environment=environment, commit_title=request.task or request.id)
     if container is not None:
         assert folder is not None
         directories = placement_directories(placement_repo, folder)
@@ -710,6 +757,8 @@ def _reserve_and_spawn(
             raise _RefusalError("the account changed during admission; dispatch again")
         if container is not None and (folder is None or not _home.same_path(guest_account(home, agent, placement_repo, worktree), folder)):
             raise _RefusalError("the account folder changed during admission; dispatch again")
+        if destination == "local" and (backup_warning := _prepare_run_folder(home, Path(layout.directory))):
+            launch["backup_warning"] = backup_warning
         _journal.reserve(
             home,
             request.id,
@@ -790,7 +839,9 @@ def close_dispatch(
     request = json.loads(row["request"])
     launch = json.loads(row["launch"])
     repo = _journal.project(row)
-    with _guard.guard(repo) if repo is not None else nullcontext() as guard:
+    report_progress = progress or partial(print, file=sys.stderr, flush=True)
+    waiting = partial(report_progress, "Waiting for the repository...")
+    with _guard.guard(repo, timeout=15, on_wait=waiting) if repo is not None else nullcontext() as guard:
         guardian = _repository.require_guardian(repo, stores, caller)
         result = _journal.close_dispatch(home, id)
         if result.startswith("closed:") and repo is not None and guard is not None:
@@ -813,7 +864,8 @@ def close_dispatch(
             worker = resolve_worker(settings, agent.worker)
             if "fingerprint" not in launch or matches_launch_account(launch, worker, fingerprint(home, agent, worker)):
                 probe = partial(probe_worker_account, worker, agent) if worker.kind == "ssh" else None
-                return f"{result}\n{limit_summary(home, agent, worker, guest_probe=probe, progress=progress)}"
+                limit_progress: Callable[[str], None] | None = (lambda account: report_progress(f"Checking limits for {account}...")) if progress is not None else None
+                return f"{result}\n{limit_summary(home, agent, worker, guest_probe=probe, progress=limit_progress)}"
     return f"{result}\n{account}: unknown (account unavailable)"
 
 
@@ -952,6 +1004,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                 request, session, previous = _resume_record(home, request, worker, bound_account)
                 generated = _build_folder(request, previous)
                 token = _exchange.run_token(os.path.normcase(str(review_tree or generated or request._checkout)))
+                program = None
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
@@ -973,8 +1026,9 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         layout = run_layout(_exchange.local_run_base(home), token)
                 plan_start = partial(_plan, tool, settings, request, session, layout, placement=destination)
                 plan = plan_start(caches={})
-                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.commits == "legion")
+                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
                 plan = plan_start(caches=caches) if any(caches.values()) else plan
+                plan.require_local_version(tool, program)
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector
@@ -1001,6 +1055,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                     return request, _repeat(home, request, row)
                 assert layout is not None
                 with _admission_guard(stores, request, guardian), ExitStack() as preparing:
+                    _journal.retry_attachment_cleanup(home)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
                     prepared, commit, git_dir = preparing.enter_context(_prepare_review(request, review_tree))

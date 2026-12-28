@@ -1,13 +1,16 @@
 import json
 import shutil
+from os.path import lexists
 from pathlib import Path
 from typing import Literal
 
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._backup import move_to_backup
 from legion.core._home import (
     full_path,
     home_path,
     is_reparse,
+    owner_path_safe,
     resolve_directory,
     same_path,
 )
@@ -41,13 +44,36 @@ def hub_status(home: Path) -> Literal["ready", "missing", "invalid"]:
     hub = home_path(HUB_PATH, home)
     if not hub.exists():
         return "missing"
-    try:
-        registry = json.loads(read_text(hub / "wikis.json"))
-        if isinstance(registry, dict) and isinstance(registry.get("wikis"), dict) and (hub / "topics").is_dir() and all((hub / name).is_file() for name in HUB_FILES):
-            return "ready"
-    except (OSError, ValueError):
-        pass
+    if registry_status(home) == "ready" and _hub_files_ready(hub):
+        return "ready"
     return "invalid"
+
+
+def _hub_files_ready(hub: Path) -> bool:
+    return (hub / "topics").is_dir() and all((hub / name).is_file() for name in HUB_FILES)
+
+
+def registry_status(home: Path) -> Literal["ready", "missing", "damaged", "unavailable"]:
+    path = home_path(HUB_PATH, home) / "wikis.json"
+    try:
+        registry = json.loads(read_text(path))
+    except FileNotFoundError:
+        return "missing"
+    except (ValueError, RecursionError):
+        return "damaged"
+    except OSError:
+        return "unavailable"
+    return "ready" if isinstance(registry, dict) and isinstance(registry.get("wikis"), dict) else "damaged"
+
+
+def can_prepare_hub(home: Path) -> bool:
+    hub = home_path(HUB_PATH, home)
+    folders = [hub, hub / "topics"]
+    return (
+        registry_status(home) != "unavailable"
+        and all(owner_path_safe(path, home) and (not lexists(path) or path.is_dir()) for path in folders)
+        and all(owner_path_safe(hub / name, home) and (not lexists(hub / name) or (hub / name).is_file()) for name in HUB_FILES)
+    )
 
 
 def _pointer(path: Path) -> dict[str, object]:
@@ -66,15 +92,18 @@ def _hub_value(data: dict[str, object]) -> object:
     return data.get("hub_path") or data.get("resolved_path")
 
 
-def needs_initialization(home: Path) -> bool:
-    if hub_status(home) != "ready":
+def needs_initialization(home: Path, *, repair_registry: bool) -> bool:
+    hub = home_path(HUB_PATH, home)
+    registry = registry_status(home)
+    if not _hub_files_ready(hub) or registry == "unavailable" or (registry == "damaged" and repair_registry):
         return True
+    if not can_prepare_hub(home):
+        return False
     try:
         if not _hub_value(_pointer(home / ".config/llm-wiki/config.json")):
             return True
         if shutil.which("git") is None:
             return False
-        hub = home_path(HUB_PATH, home)
         return not (_is_own_repository(hub) and _has_head(hub))
     except (OSError, KnowledgeError):
         return True
@@ -136,10 +165,22 @@ def _track(hub: Path, lines: list[str]) -> bool:
     return True
 
 
-def initialize(home: Path, lines: list[str]) -> bool:
+def initialize(home: Path, lines: list[str], *, repair_registry: bool = False) -> bool:
     hub = home_path(HUB_PATH, home)
+    if not can_prepare_hub(home):
+        raise KnowledgeError("Legion cannot safely prepare the knowledge hub.")
     changed = not (hub / "topics").is_dir()
     (hub / "topics").mkdir(parents=True, exist_ok=True)
+    if repair_registry and registry_status(home) == "damaged":
+        registry = hub / "wikis.json"
+        backup = move_to_backup(home, registry)
+        try:
+            atomic_write_bytes(registry, HUB_FILES[registry.name].encode("utf-8"), verify=lambda: not lexists(registry))
+        except OSError:
+            if not lexists(registry):
+                backup.rename(registry)
+            raise
+        changed = True
     for name, content in HUB_FILES.items():
         try:
             with (hub / name).open("x", encoding="utf-8") as stream:

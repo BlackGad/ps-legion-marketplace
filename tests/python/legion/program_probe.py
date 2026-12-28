@@ -52,7 +52,7 @@ def exercise_program(home: Path, call_id: str) -> None:
         "written_at": time(),
         "manifest": {"text": "fixture private question", "parts": [attachment("photo", "photo.png", image, "image/png")]},
     }
-    settings = {"id": "bridge", "name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["topics"]}}
+    settings = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["topics"]}}
     with running_host(env) as first, owner_client(home) as (owner, address):
         created = owner.post(owner_route, json=settings).raise_for_status()
         key = created.json()["key"]

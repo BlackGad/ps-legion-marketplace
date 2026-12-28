@@ -4,7 +4,7 @@ from legion.services.runs._named_run import Launch
 
 def test_exchange_shape_is_pinned_to_protocol_five() -> None:
     assert exchange.EXCHANGE_PROTOCOL == 5
-    local_only = {"check", "commits", "commit_title", "environment"}
+    local_only = {"check", "commit_title", "environment"}
     assert set(Launch.model_fields) == {"args", "stdin", "mode", "author", "session"} | local_only
     assert exchange.VERBS == (
         ("hello", ("protocol",)),

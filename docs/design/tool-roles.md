@@ -113,16 +113,17 @@ The answer holds arguments for the tool's own program. Legion chooses the progra
 ### A member starts
 
 ```json
-{"call": "start", "run": "/abs/run", "model": null, "resume": null, "options": {}, "writable": ["/abs/run/repo", "/abs/run/out", "/abs/run/tmp"]}
+{"call": "start", "run": "/abs/run", "model": null, "resume": null, "options": {}, "writable": ["/abs/run/repo", "/abs/run/out", "/abs/run/tmp"], "readable": []}
 ```
 
 | Field | Means |
 | --- | --- |
-| `run` | The folder of this run |
+| `run` | The folder of this run, resolved for local starts |
 | `model` | The chosen model, or `null` for the tool's own default |
 | `resume` | The tool's own ID of the session to continue, or `null` |
 | `options` | The [owner's choices](#options) for members of this tool |
 | `writable` | The [writable places](safety.md#the-places-a-member-writes) for local limits. A container or worker gets `null` |
+| `readable` | Extra folders available for reads in local limits. A container or worker gets `null` |
 | `member_skills` | Only in a container: the folders with Legion's skills |
 
 Names inside the run folder are fixed:
@@ -146,7 +147,8 @@ Names inside the run folder are fixed:
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
 | `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
-| `commits` | `legion` asks Legion to commit a build after its process tree is confirmed gone. Omission and `member` leave commits to the member |
+| `limited` | `true` tells Legion to provide the cache and run temp environment, add the Limited instructions to the brief and commit build changes after the process tree stops. Defaults to `false` |
+| `minimum_version` | Optional minimum version for a Limited local start. Legion checks the selected executable using the tool's `versionBanner` |
 | `check` | Optional argument list for the tool's own program on a local start. It runs a harmless command with the same limits, checkout and environment, with a 30-second timeout. If it fails, its reason is reported and the member never starts |
 
 ### A window opens
@@ -241,7 +243,7 @@ Options belong to a tool and a role. They are the same for every account of that
 
 ### In the skill
 
-**Built.** Each script has a pydantic class for its options, `MemberOptions` or `OverseerOptions`. The class exists even when it is empty. An empty class changes nothing about how the tool starts. So a new option changes this one file of this one skill:
+**Built.** Each script has a pydantic class for its options, `MemberOptions` or `OverseerOptions`. Every member tool declares `mode`. An overseer class can be empty. A new option changes the script for that role:
 
 ```python
 class MemberOptions(BaseModel):
@@ -249,15 +251,15 @@ class MemberOptions(BaseModel):
 
 
 def start(request: dict, options: MemberOptions) -> dict:
-    rights = LIMITS if options.mode == "Limited" else FULL_ACCESS
+    rights = LIMITS if options.mode == "Limited" and request["writable"] is not None else FULL_ACCESS
     ...
 ```
 
 - An option is a choice from a list or a switch. Other kinds are added when a tool needs one.
 - It has a default, a title and one line that says what it does. The choices are the words that the owner reads.
-- An option about rights gets the most careful choice as its default once the owner has seen it work. The first one is the [mode of a member](safety.md). Its name and values are the same for every tool, and the owner can set it once for all.
-- The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ.
-- An option can set `platforms` in its schema field. Legion offers and sends that option only when the host's `sys.platform` is in the list.
+- The [member mode](safety.md) has the same name, values and Full access default for every tool. The owner sets it for all tools or, with Custom, for each one on the Options page.
+- The generator makes the JSON schema file from the class. The manifest names the file. A check fails when they differ. [Channel options](post.md#add-a-channel-skill) use the same generator.
+- A schema option is offered on every system.
 - On the owner's computer Legion reads the schema file. It does not load the class to draw the page or to check a value. When it cannot read the file, the page shows no options and a start passes none. The script then uses its defaults.
 
 ### On the way to the script
@@ -278,13 +280,13 @@ The owner changes options on the [Options page](visual-identity.md#options). The
 {"tool_options": {"member": {"quill": {"mode": "Limited"}}, "overseer": {"quill": {"compact": true}}}}
 ```
 
-Only choices that differ from the default are saved. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
+Only per-tool choices that differ from the default are saved. The global `member_mode` supplies `mode` for local members whose schema offers it. A save changes one option on the settings as they are then, so two open windows keep each other's changes. A new choice counts from the next start, also for a run that continues an old session. Open windows and running members keep theirs.
 
-After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries.
+After an update a saved choice can lose its meaning. An option that is gone is left out. For a value that is no longer allowed Legion uses the default, and the Options page says so. The next save of an option of the same tool and role removes such entries. Member `mode` uses the shared names `Full access` and `Limited`. A different saved value is a settings error.
 
 ### Places
 
-**Built.** A container and a worker have no options of their own. A member there gets the same options as on this computer. The script runs on this computer and only its command line travels, so the options need nothing on the worker.
+**Built.** A container and a worker have no options of their own. A member there gets the saved per-tool options. The script runs on this computer and only its command line travels, so the options need nothing on the worker.
 
 ## Desktop apps
 

@@ -165,7 +165,7 @@ async def inbox_write(
             if action == "answer":
                 if not letter_id:
                     raise PostError("Answer needs the letter ID")
-                source = post.read(letter_id).envelope.source
+                source = post.read(letter_id, show_emojis=False).envelope.source
                 if source is None:
                     return post.send_topics(text, paths, message_id, reply_to=letter_id)
                 destination = source
@@ -226,7 +226,8 @@ def add_inbox_tools(server: FastMCP) -> None:
     server.add_tool(
         inbox_write,
         description=(
-            "Send a letter, or take one before working on it. Answer with its ID while you hold it, then mark it done. To put it back, pass taken_at. "
+            "Take a new letter before working on it. Post adds 👀 when its talk topic supports emojis. Use react to replace it. "
+            "Answer a letter after you take it, also after your Guardian finishes it. If it needs an answer, send it before done, unless the news comes later. To put it back, pass taken_at. "
             "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),

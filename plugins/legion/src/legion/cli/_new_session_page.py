@@ -17,11 +17,12 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core import _validate
+from legion.core._atomic_write import FileChangedError
 from legion.core._settings_models import Agent
 from legion.services.guardians._guardian import Guardian, validate_duty, validate_name
 from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
-from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.guardians._guardian_store import GuardianStore, missing_guardian_record
 
 if TYPE_CHECKING:
     from legion.services.launch._plan import LaunchPlan
@@ -29,6 +30,10 @@ if TYPE_CHECKING:
 
 def _view(prompt: str, *notes: str, heading: str = "New session") -> View:
     return View([Section(heading), Lines([prompt, *notes])])
+
+
+def _duty_view(heading: str, note: str) -> View:
+    return _view("Guardian duty", note, heading=heading)
 
 
 class NewSessionPage:
@@ -95,6 +100,20 @@ class NewSessionPage:
             return finish(choice, first)
         return self.ask_identity(choice, finish, first=first)
 
+    def repair_guardian(self, guardian: str) -> None:
+        name = self.guardians.guardian_name(guardian)
+
+        def save(duty: str) -> None:
+            try:
+                self.guardians.save_guardian(Guardian(guardian, name, [duty]), only_if_missing=True)
+            except FileChangedError as error:
+                raise ValueError(str(error)) from None
+            except OSError:
+                raise ValueError("Legion could not save the duty. Check that Legion can write to its Guardian folder, then try again.") from None
+
+        problem = missing_guardian_record(guardian)["problem"]
+        Page(_duty_view(name, f"{problem}."), color=self.color).read(validate=save)
+
     def ask_identity[R](
         self,
         choice: GuardianChoice | None,
@@ -127,7 +146,7 @@ class NewSessionPage:
                 view = _view("Guardian name", *problems, heading=heading)
                 validate = validate_name
             elif step == 1:
-                view = _view("Guardian duty", f"Guardian id: {guardian}", heading=heading)
+                view = _duty_view(heading, f"Guardian id: {guardian}")
                 validate = validate_duty
             else:
                 view = _view("Persona and tone (optional, you can change it later in conversation)", heading=heading)

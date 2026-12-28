@@ -28,6 +28,7 @@ from legion.services.post.letters import (
     PostError,
     PostServices,
     Reader,
+    check_store_format,
 )
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import open_test_post, set_test_channel
@@ -220,16 +221,76 @@ def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path
             send(post, sender=_SECOND, destination=sender, reply_to=letter)
         with pytest.raises(PostError, match="original sender"):
             send(post, sender=_FIRST, reply_to=letter)
-        with pytest.raises(PostError, match="no longer holds"), post.letters.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
+        with pytest.raises(PostError, match="has not taken"), post.letters.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
             post.letters.put_back(_SECOND, letter, taken_at)
         post.letters.take(_FIRST, letter)
         answer = send(post, sender=_FIRST, destination=sender, reply_to=letter)
         reply = post.letters.fetch(_SENDER, answer).envelope
         assert reply.reply_to == letter
         assert reply.reply_session == _SENDER.session
+        finished = post.letters.finish(_FIRST, letter, "News will follow")
+        later = send(post, "later-answer", sender=_SECOND, destination=sender, reply_to=letter)
+        assert post.letters.fetch(_SENDER, later).envelope.reply_to == letter
+        assert send(post, "later-answer", sender=_FIRST, destination=sender, reply_to=letter) == later
+        assert send(post, "last-answer", sender=_FIRST, destination=sender, reply_to=letter) != later
+        assert post.letters.fetch(_FIRST, letter).envelope == finished
+        with post.letters.upload(_FIRST, sender, "during", Manifest(text="Reply"), reply_to=letter):
+            pass
+
+
+def test_an_upload_can_end_after_the_letter_is_done(tmp_path: Path) -> None:
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+        post.letters.take(_FIRST, letter)
+        with post.letters.upload(_FIRST, Mailbox(guardian=_SENDER.guardian), "slow", Manifest(text="News"), reply_to=letter) as upload:
+            post.letters.finish(_FIRST, letter)
+        assert upload.letter_id is not None
+        assert post.letters.fetch(_SENDER, upload.letter_id).envelope.reply_to == letter
+
+
+def test_only_the_finishing_guardian_answers_a_done_letter(tmp_path: Path) -> None:
+    places = frozenset({tmp_path.resolve()})
+    holder = Reader("keeper", "2000", "first-chat", places)
+    unread = Reader("keeper", "3000", "second-chat")
+    other = Reader("other", "4000", "other-chat", places)
+    with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post, destination=Mailbox(repository=tmp_path))
+        post.letters.take(holder, letter)
+        post.letters.finish(holder, letter)
+        sender = Mailbox(guardian=_SENDER.guardian)
+        with pytest.raises(PostError, match=r"Only the Guardian that finished it can still answer it\."):
+            send(post, sender=other, destination=sender, reply_to=letter)
+        assert post.letters.fetch(unread, letter).envelope.state == "done"
+        send(post, sender=unread, destination=sender, reply_to=letter)
+
+
+@pytest.mark.parametrize("during_upload", [False, True])
+@pytest.mark.parametrize("gone", ["deleted", "expired"])
+def test_an_answer_to_a_letter_that_is_gone_says_so(tmp_path: Path, gone: str, during_upload: bool) -> None:
+    clock = Clock()
+    default_settings(tmp_path)
+    with open_test_post(tmp_path, session_exists=lambda _: True, clock=clock) as post:
+        letter = send(post)
+        post.letters.take(_FIRST, letter)
         post.letters.finish(_FIRST, letter)
-        with pytest.raises(PostError, match=r"This letter is done\. Send a new letter instead\."):
-            send(post, "another-answer", sender=_FIRST, destination=sender, reply_to=letter)
+
+        def remove() -> None:
+            if gone == "expired":
+                clock.now += 3 * _DAY
+            else:
+                saved = post.inbox.letter(letter).envelope
+                assert post.inbox.change(InboxSelection(letter_id=letter, revision=saved.revision), "delete")
+
+        def answer() -> None:
+            with post.letters.upload(_FIRST, Mailbox(guardian=_SENDER.guardian), "late", Manifest(text="News"), reply_to=letter):
+                if during_upload:
+                    remove()
+
+        if not during_upload:
+            remove()
+        with pytest.raises(PostError, match="deleted or its kept time has ended"):
+            answer()
+        assert post.letters.waiting(_SENDER) == []
 
 
 @pytest.mark.parametrize("data", [b"a", b"abd", b"abcd"])
@@ -412,7 +473,6 @@ def test_empty_index_initializes_when_opened(tmp_path: Path) -> None:
     assert not storage(tmp_path).exists()
     storage(tmp_path).mkdir(parents=True, mode=0o700)
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
-        db.execute("CREATE TABLE older (id INTEGER)")
         db.execute("PRAGMA user_version = 2")
     with opening as post:
         assert send(post)
@@ -453,24 +513,101 @@ def make_format_two_index(home: Path) -> Path:
     return index
 
 
-@pytest.mark.parametrize("empty", [True, False])
-def test_post_opens_only_an_empty_format_two_store(tmp_path: Path, empty: bool) -> None:
+def add_format_two_letter(index: Path, letter_id: str, state: str) -> None:
+    accepted = state != "incoming"
+    taken = 2.0 if state in ("delivered", "handled") else None
+    handled = 3.0 if state == "handled" else None
+    with closing(sqlite3.connect(index)) as db, db:
+        # A state that 0.54.0 never wrote has to pass its CHECK.
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        db.execute(
+            """INSERT INTO letters(letter_id, source, destination, message_id, state, saved_at, manifest_digest, size, part_count,
+                                   delivered_at, delivered_by, handled_at, handled_by)
+               VALUES (?, 'sender@repo', 'keeper@repo', ?, ?, ?, 'fixture', 0, 0, ?, ?, ?, ?)""",
+            [letter_id, letter_id, state, 1.0 if accepted else None, taken, taken and "1000", handled, handled and "1000"],
+        )
+
+
+def add_format_two_pack(home: Path, letter_id: str) -> Path:
+    pack = storage(home) / f"pack-{letter_id}"
+    pack.mkdir()
+    (pack / "manifest.json").write_text("{}", encoding="utf-8")
+    (pack / "part-00").write_bytes(b"data")
+    return pack
+
+
+@pytest.mark.parametrize(
+    ("states", "packs"),
+    [
+        pytest.param([], 0, id="empty"),
+        pytest.param(["handled"], 0, id="finished"),
+        pytest.param(["handled", "handled"], 2, id="finished-with-packs"),
+    ],
+)
+def test_post_starts_fresh_from_a_format_two_store_with_nothing_open(tmp_path: Path, states: list[str], packs: int) -> None:
     index = make_format_two_index(tmp_path)
-    if not empty:
-        with closing(sqlite3.connect(index)) as db, db:
-            db.execute(
-                """INSERT INTO letters(letter_id, source, destination, message_id, state, manifest_digest, size, part_count)
-                   VALUES (?, 'sender', 'keeper', 'one', 'incoming', 'fixture', 0, 0)""",
-                ["a" * 32],
-            )
-        with pytest.raises(PostError, match="This version of Legion cannot open the letter store"), open_test_post(tmp_path, session_exists=lambda _: True):
-            pass
-        with closing(sqlite3.connect(index)) as db:
-            assert db.execute("SELECT count(*) FROM letters").fetchone()[0] == 1
-        return
+    for number, state in enumerate(states):
+        add_format_two_letter(index, f"{number:032x}", state)
+    folders = [add_format_two_pack(tmp_path, f"{number:032x}") for number in range(packs)]
+    notice = check_store_format(tmp_path, {STORE_FORMAT})
+    if states:
+        assert notice == "This update stores letters in a new way. When Post starts, it will remove finished letters and receipts."
+    else:
+        assert notice is None
     with open_test_post(tmp_path, session_exists=lambda _: True) as post:
+        assert not post.inbox.envelopes(finished=True)
+        assert not any(folder.exists() for folder in folders)
         letter = send(post)
         assert [item.letter_id for item in post.letters.waiting(_FIRST)] == [letter]
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        pytest.param("pending", "This version of Legion cannot open the letter store", id="new"),
+        pytest.param("delivered", "This version of Legion cannot open the letter store", id="taken"),
+        pytest.param("incoming", "This version of Legion cannot open the letter store", id="unfinished-upload"),
+        pytest.param("archived", "Legion could not read the letter store", id="unknown"),
+    ],
+)
+def test_post_keeps_a_format_two_store_with_an_open_letter(tmp_path: Path, state: str, message: str) -> None:
+    index = make_format_two_index(tmp_path)
+    add_format_two_letter(index, "a" * 32, "handled")
+    add_format_two_letter(index, "b" * 32, state)
+    folders = [add_format_two_pack(tmp_path, letter * 32) for letter in "ab"]
+    before = index.read_bytes()
+    with pytest.raises(PostError, match="Legion could not read the letter store"):
+        check_store_format(tmp_path, {STORE_FORMAT})
+    with pytest.raises(PostError, match=message), open_test_post(tmp_path, session_exists=lambda _: True):
+        pass
+    assert index.read_bytes() == before
+    assert all(folder.is_dir() for folder in folders)
+
+
+@pytest.mark.parametrize(
+    ("states", "packs", "extra_table"),
+    [
+        pytest.param([], 1, False, id="pack-beside-an-empty-table"),
+        pytest.param(["handled"], 2, False, id="pack-without-a-letter"),
+        pytest.param(["handled"], 1, True, id="another-table"),
+        pytest.param([], 0, True, id="another-table-beside-an-empty-one"),
+    ],
+)
+def test_post_keeps_a_format_two_store_that_is_not_surely_finished(tmp_path: Path, states: list[str], packs: int, extra_table: bool) -> None:
+    index = make_format_two_index(tmp_path)
+    for number, state in enumerate(states):
+        add_format_two_letter(index, f"{number:032x}", state)
+    if extra_table:
+        with closing(sqlite3.connect(index)) as db, db:
+            db.execute("CREATE TABLE letters_copy AS SELECT * FROM letters")
+    folders = [add_format_two_pack(tmp_path, f"{number:032x}") for number in range(packs)]
+    before = index.read_bytes()
+    with pytest.raises(PostError, match="Legion could not read the letter store"):
+        check_store_format(tmp_path, {STORE_FORMAT})
+    with pytest.raises(PostError, match="This version of Legion cannot open the letter store"), open_test_post(tmp_path, session_exists=lambda _: True):
+        pass
+    assert index.read_bytes() == before
+    assert all(folder.is_dir() for folder in folders)
 
 
 @pytest.mark.parametrize(

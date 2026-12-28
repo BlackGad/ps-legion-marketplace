@@ -21,7 +21,7 @@ from legion.services.post._error import PostError
 from legion.services.post._mailbox import GuardianName
 
 Mode = Literal["simple", "topics"]
-ToLegion = Literal["text", "files", "menu"]
+ToLegion = Literal["text", "files", "menu", "emojis"]
 FromLegion = Literal["text", "files", "emojis"]
 Purpose = Literal["talk", "follow", "leave"]
 CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
@@ -30,8 +30,10 @@ MenuAction = ReportAction | Literal["message"]
 REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
 CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
-CHANNEL_ID = r"[a-z0-9-]{1,128}"
+CHANNEL_ID_LIMIT = 128
+CHANNEL_ID = rf"[a-z0-9-]{{1,{CHANNEL_ID_LIMIT}}}"
 ChannelId = Annotated[str, Field(pattern=rf"^{CHANNEL_ID}$")]
+ChannelName = Annotated[str, Field(pattern=r"\S")]
 
 
 def orders_cutoff(allowed_at: float) -> float:
@@ -85,8 +87,9 @@ class Binding(PostData):
     title: str
     account: str
     address: str
-    reference: str = Field(pattern=r"^[0-9a-f]{32}$")
+    reference: str | None = Field(pattern=r"^[0-9a-f]{32}$")
     revision: str
+    hidden_fields: frozenset[str]
 
 
 class Channel(PostData):
@@ -97,6 +100,7 @@ class Channel(PostData):
     mode: Mode
     writer: str | None = None
     place: str | None = None
+    options: dict[str, str] = Field(default_factory=dict)
     own_program: bool = False
     menu: list[MenuItem] = []
 
@@ -109,10 +113,10 @@ class Channel(PostData):
     def shown_menu(self) -> list[ProgramMenuItem]:
         return [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu] if self.has_menu else []
 
-    def validate_configuration(self, *, check_mode: bool = True) -> None:
+    def validate_configuration(self) -> None:
         if not self.capabilities.modes or not (self.capabilities.incoming or self.capabilities.outgoing):
             raise PostError("A channel needs a direction and mode")
-        if check_mode and self.mode not in self.capabilities.modes:
+        if self.mode not in self.capabilities.modes:
             raise PostError("The channel cannot use that mode")
 
     def supports(self, purpose: str) -> bool:
@@ -237,6 +241,8 @@ class OutsideMessage(PostData):
     place: str | None = None
     written_at: FiniteFloat
     answers: str | None = None
+    edits: str | None = Field(default=None, min_length=1, max_length=256, exclude_if=lambda value: value is None)
+    informational: bool = Field(default=False, exclude_if=lambda value: not value)
     menu: str | None = None  # The command that was chosen from the menu.
 
     @field_validator("sender")
@@ -248,7 +254,7 @@ class OutsideMessage(PostData):
     @property
     def own_word(self) -> bool:
         # Only the owner writes without a sender. A blank name is somebody whose name is unknown.
-        return not self.forwarded and self.sender is None
+        return not self.informational and not self.forwarded and self.sender is None
 
 
 class OutsideReceipt(PostData):
@@ -282,7 +288,7 @@ class Entry(PostData):
     sender_session: str | None = None
     kind: Literal["message", "command", "reaction"]
     command: Command | None = None
-    message: str | None = None  # The program's own ID of the message that gets the reply or emoji.
+    message: str | None = None  # The program's ID of the message that gets the reply or emoji.
     emoji: str | None = None
     result: Result | None = None
     failure: str | None = None
@@ -295,20 +301,20 @@ class Ends(PostData):
 
 @dataclass(frozen=True)
 class ChannelEnds:
-    # The topics that a change of a channel deletes or stops.
+    # Places that stop or lose their right to orders with a channel change.
 
-    deleted: list[Topic]
     stopped: list[Topic]
+    orders_ending: frozenset[str | None]
 
     @property
     def ids(self) -> frozenset[str | None]:
-        return frozenset(topic.id for topic in [*self.deleted, *self.stopped])
+        return frozenset(topic.id for topic in self.stopped) | self.orders_ending
 
     @classmethod
-    def between(cls, old: Channel, new: Channel, topics: Sequence[Topic]) -> "ChannelEnds":
-        deleted = [topic for topic in topics if topic.id is not None] if old.mode != "simple" and new.mode == "simple" else []
+    def between(cls, old: Channel, new: Channel, topics: Sequence[Topic], orders: frozenset[str | None]) -> "ChannelEnds":
         stopped = [topic for topic in topics if (new.mode == "topics" or topic.id is None) and topic.purpose and old.supports(topic.purpose) and not new.supports(topic.purpose)]
-        return cls(deleted, stopped)
+        ending = frozenset(topic_id for topic_id in orders if topic_id is None or new.mode == "simple") if old.mode != new.mode else frozenset()
+        return cls(stopped, ending)
 
 
 @dataclass(frozen=True)
@@ -320,7 +326,6 @@ class ReadyEntry:
 class TopicStatus(Topic):
     stopped: bool
     reason: str | None
-    command_waiting: bool
     orders: bool = False  # The owner can give orders here.
     orders_at: float | None = None  # When the owner allowed it.
     revision: str = ""  # Changes with anything that the owner is shown before allowing orders.

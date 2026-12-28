@@ -50,9 +50,9 @@ def address(mailbox: Mailbox, names: dict[str, str], *, full: bool = False) -> C
 def sender(row: InboxRow, names: dict[str, str]) -> Cell:
     if row.source:
         return address(row.source, names)
-    display = row.source_name or row.topic_name or ""
-    if row.topic_name and row.topic_name != display:
-        display += f" · {row.topic_name}"
+    display = row.topic_name or row.source_name or ""
+    if row.source_name and row.topic_name and not f"{row.topic_name}, ".startswith(f"{row.source_name}, "):
+        display = f"{row.source_name} · {row.topic_name}"
     return Cell(safe_text(display))
 
 

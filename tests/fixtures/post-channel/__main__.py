@@ -21,7 +21,7 @@ for line in sys.stdin:
     frame = json.loads(line)
     data = frame["data"]
     if frame["call"] == "pair":
-        key = call("ask", {"label": "Lantern key", "help_text": "Paste the key", "secret_name": "api"})
+        key = data["secrets"]["api"]
         assert all(key not in value for value in [*sys.argv, *os.environ.values()])
         code = call("code", {"instructions": "Send this code"})
         call("wait", {"text": "Waiting for the code"})

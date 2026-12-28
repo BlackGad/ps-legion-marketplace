@@ -69,6 +69,11 @@ def plugin(tmp_path: Path) -> Path:
         for folder in ("hooks", "extensions"):
             if (descriptor.parent / folder).is_dir():
                 shutil.copytree(descriptor.parent / folder, skill / folder)
+    telegram = PLUGIN / "skills/legion-telegram"
+    installed = root / "skills/legion-telegram"
+    (installed / "channel").mkdir(parents=True)
+    for name in ("channel.json", "SKILL.md", "channel/__main__.py", "channel/options.py"):
+        shutil.copyfile(telegram / name, installed / name)
     shutil.copytree(PLUGIN / "schemas", root / "schemas")
     shutil.copyfile(PLUGIN / "helpers.json", root / "helpers.json")
     for name in ("install.sh", "install.ps1"):
@@ -123,7 +128,7 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
         assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
     extension = plugin / "extensions/legion-letters/extension.mjs"
     assert extension.read_bytes() == (PLUGIN / extension.relative_to(plugin)).read_bytes()
-    options = []
+    options = [plugin / "skills/legion-telegram/channel/options.schema.json"]
     for descriptor in sorted((plugin / "skills").glob("*/tool.json")):
         tool = ToolDescriptor.model_validate_json(descriptor.read_bytes())
         options.extend(descriptor.parent / role.options for role in (tool.member, tool.overseer) if role is not None)
@@ -144,6 +149,15 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
         assert f"{schema.name} for {schema.parent.name} is missing or out of date" in check.output
         assert schema.read_bytes() == b"{}"
         assert runner.invoke(generator.main).exit_code == 0
+
+    channel_model = plugin / "skills/legion-telegram/channel/options.py"
+    saved_model = channel_model.read_bytes()
+    channel_model.write_bytes(saved_model.replace(b"bot_token: str", b"bot_token: int"))
+    for args in ([], ["--check"]):
+        rejected = runner.invoke(generator.main, args)
+        assert rejected.exit_code == 1
+        assert "options.schema.json" in rejected.output
+    channel_model.write_bytes(saved_model)
 
     stale_hook = plugin / "hooks/removed-tool.json"
     stale_hook.write_bytes(b"{}")

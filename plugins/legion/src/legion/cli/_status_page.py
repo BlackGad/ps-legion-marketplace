@@ -4,10 +4,12 @@ from functools import partial
 
 import click
 
+from legion.cli._new_session_page import NewSessionPage
+from legion.cli._page_actions import repair_row
 from legion.cli._page_builders import open_channels
 from legion.cli._status_commands import service_register_question
 from legion.reports._status_view import issue_action, status_groups, status_title
-from legion.reports._status import StatusReport
+from legion.reports._status import StatusReport, install_issues
 from legion.console import (
     Action,
     Cell,
@@ -17,6 +19,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
+from legion.core._settings_io import repair_home
 from legion.services.status._models import Issue, IssueCode
 
 
@@ -31,15 +34,21 @@ class StatusPage:
         page: Page[str] = Page(View([Section("Status")]), color=self.color)
         while action := page.choose(first=False, selected=selected, reload=self._reader):
             selected = action() or ""
+            if selected == "repair":
+                self.run(["install"])
+                return
 
     def _reader(self) -> Page[str]:
         report = self.report.read().data
+        repairs = install_issues(report.issues, self.report.command)
         groups = []
         for group in status_groups(report):
-            rows = []
+            rows = [repair_row(repairs, lambda: "repair", details=True)] if group.title == "Legion" and repairs else []
             for row in group.rows:
                 label, *cells = row.cells
                 issue = row.issue
+                if issue in repairs:
+                    continue
                 identity = f"{group.title}:{row.id}"
                 enter = issue_action(issue) if issue else ""
                 # Keep action text clear of the terminal's last column when space is tight.
@@ -53,8 +62,15 @@ class StatusPage:
         return Page(View([Section(status_title(report))]), groups, color=self.color)
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
+        if issue.code == IssueCode.GUARDIAN_NEEDS_DUTY:
+            NewSessionPage(self.report.stores.guardians, color=self.color).repair_guardian(issue.item)
+            return identity
         if issue.code == IssueCode.CHANNEL_CONNECTION:
             open_channels(self.report.stores, self.color, channel_id=issue.item)
+            return identity
+        if issue.code == IssueCode.SETTINGS_RETIRED:
+            for message in repair_home(self.report.stores.home):
+                click.echo(message)
             return identity
         if issue.fix is None or issue.fix.command is None:
             details: Future[View] = Future()
@@ -67,6 +83,8 @@ class StatusPage:
             question = f"Open interactive sign-in for {issue.item}?"
         elif issue.code == IssueCode.SERVICE_STOPPED:
             question = service_register_question(version)
+        elif issue.code == IssueCode.SERVICE_OUTDATED:
+            question = "Restart the Legion service now and start it at login?"
         try:
             if question and not click.confirm(question):
                 return identity

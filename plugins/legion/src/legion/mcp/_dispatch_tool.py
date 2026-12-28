@@ -36,7 +36,7 @@ def add_dispatch_tool(server: FastMCP) -> None:
             assert id is not None  # Required by action validation.
             return await finish_in_thread(lambda: dispatch_progress(stores.home, id))
 
-        progress = progress_sender(ctx, limit_check=action == "close")
+        progress = progress_sender(ctx)
         if action == "start":
             assert request is not None
             return await finish_in_thread(lambda: start(stores, request, ctx.caller, copy_progress=progress))

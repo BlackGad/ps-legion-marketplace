@@ -7,16 +7,16 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 
-LEGION_SERVER = (
+LEGION_SERVER = [
     "-c",
     'mcp_servers.legion.command="legion"',
     "-c",
     'mcp_servers.legion.args=["mcp"]',
-)
+]
 
 
 class MemberOptions(BaseModel):
-    mode: Literal["Full access", "Limited"] = Field("Full access", title="Mode", description="What a member may write on this computer.", json_schema_extra={"platforms": ["win32"]})
+    mode: Literal["Full access", "Limited"] = Field("Full access", title="Mode", description="What a member may write on this computer.")
 
 
 def read_request() -> dict:
@@ -33,13 +33,14 @@ def start(request: dict, options: MemberOptions) -> dict:
     # A member never loads the Legion server.
     without_legion = [*LEGION_SERVER, "-c", "mcp_servers.legion.enabled=false"]
     run = request["run"]
-    folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
+    windows = not run.startswith("/")
+    folder = PureWindowsPath(run) if windows else PurePosixPath(run)
     last = str(folder / "out" / "report.md.last.md")
     model = ["-m", request["model"]] if request["model"] else []
     writable = request["writable"] if options.mode == "Limited" else None
     rights = ["--dangerously-bypass-approvals-and-sandbox"]
     if writable is not None:
-        roots = json.dumps([PureWindowsPath(place).as_posix() for place in writable], ensure_ascii=False)
+        roots = json.dumps([PureWindowsPath(place).as_posix() for place in writable] if windows else writable, ensure_ascii=False)
         without_legion.extend(
             [
                 "-c",
@@ -47,7 +48,7 @@ def start(request: dict, options: MemberOptions) -> dict:
                 "-c",
                 'approval_policy="never"',
                 "-c",
-                'windows.sandbox="mxc"',
+                'windows.sandbox="mxc"' if windows else "sandbox_workspace_write.exclude_slash_tmp=true",
                 "-c",
                 "sandbox_workspace_write.network_access=true",
                 "-c",
@@ -63,9 +64,12 @@ def start(request: dict, options: MemberOptions) -> dict:
     if request["resume"]:
         answer["session"] = request["resume"]
     if writable is not None:
-        system = PureWindowsPath(os.environ.get("SYSTEMROOT") or r"C:\Windows") / "System32"
-        answer["check"] = [*without_legion, "sandbox", "--", str(system / "cmd.exe"), "/d", "/c", "exit", "0"]
-        answer["commits"] = "legion"
+        command = ["/usr/bin/true"]
+        if windows:
+            system = PureWindowsPath(os.environ.get("SYSTEMROOT") or r"C:\Windows") / "System32"
+            command = [str(system / "cmd.exe"), "/d", "/c", "exit", "0"]
+        answer["check"] = [*without_legion, "sandbox", "--", *command]
+        answer["limited"] = True
     return answer
 
 

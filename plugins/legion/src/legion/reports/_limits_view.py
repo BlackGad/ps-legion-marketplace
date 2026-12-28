@@ -188,7 +188,7 @@ def _subscriptions(reports: list[AccountLimits]) -> list[AccountLimits]:
     return [next((item for item in pool.values() if item.state == "current"), next(iter(pool.values()))) for pool in pools.values()]
 
 
-def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None, chat: bool = False) -> View:
+def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None) -> View:
     if now is None:
         now = datetime.now(UTC)
     tools = account_tools(report.tool for report in reports)
@@ -198,7 +198,7 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
         legend.extend([Cell(SEPARATOR), Cell(" this session", mark="current", role="muted")])
     legend.extend([Cell(SEPARATOR), Cell(mark="low", role="danger"), Cell(f" below {_LOW}%", role="muted")])
     pieces: list[Table | Lines] = [Table(_HEADERS, blocks)]
-    if not chat and any(cell.text == "unknown" for block in blocks for row in block for cell in row[1:]):
+    if any(cell.text == "unknown" for block in blocks for row in block for cell in row[1:]):
         pieces.append(Lines(["See legion limits --details for why."]))
     return View(pieces, note=Cell(parts=legend))
 

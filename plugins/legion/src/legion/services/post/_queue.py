@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -53,9 +54,14 @@ class Queue:
             self.entries.fail(db, row["id"], row["created"] + RECEIPT_SECONDS, "expired")
             return False
         if row["kind"] == "command":
-            if self.command_allowed(config, Command.model_validate_json(row["command"]), target):
+            command = Command.model_validate_json(row["command"])
+            if command.kind == "topic_delete" and config is not None and config.mode == "simple" and "topics" in config.capabilities.modes:
+                return False
+            if self.command_allowed(config, command, target):
                 return True
             self.entries.fail(db, row["id"], at, "command_unsupported")
+            return False
+        if target is not None and target.resting:
             return False
         if row["kind"] == "answer":
             # An answer to the menu goes back to its place, whatever that place is used for, while that is unchanged.
@@ -141,6 +147,10 @@ class Queue:
     def pending(self, channel: str) -> list[Entry]:
         with self.index.connection() as db:
             return [view(row, None) for row in db.execute("SELECT * FROM entries WHERE channel = ? AND settled IS NULL ORDER BY rowid", [channel])]
+
+    def commands_waiting(self, entries: list[str]) -> bool:
+        with self.index.connection() as db:
+            return db.execute("SELECT 1 FROM entries WHERE id IN (SELECT value FROM json_each(?)) AND settled IS NULL AND outcome = 'pending' LIMIT 1", [json.dumps(entries)]).fetchone() is not None
 
     def waiting_count(self, read_at: float) -> int:
         with self.index.connection() as db:

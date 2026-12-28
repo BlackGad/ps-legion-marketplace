@@ -373,7 +373,7 @@ class Runner:
         self.client_path = client_path if client_path is not None else self.env["PATH"]
         self.base_path = self.uv_path(self.client_path)
         self.env["PATH"] = self.base_path
-        (self.work / "user-path.txt").touch(exist_ok=True)
+        (self.work / "user-path.txt").write_text(str(self.uv.parent), encoding="utf-8")
         for tool in TOOLS:
             self.env[self.catalog[tool]["configEnv"]] = str(self.folder(tool))
 

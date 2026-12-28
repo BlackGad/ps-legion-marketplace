@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 class MemberOptions(BaseModel):
     format: Literal["plain", "compact"] = Field("plain", title="Format", description="How the sample client prints its answer.")
+    mode: Literal["Full access", "Limited"] = Field("Full access", title="Mode", description="What a member may write on this computer.")
 
 
 def start(request: dict, options: MemberOptions) -> dict:
@@ -17,7 +18,10 @@ def start(request: dict, options: MemberOptions) -> dict:
     args = ["reopen", session] if session else ["work"]
     if options.format == "compact":
         args.append("--compact")
-    return {"args": [*args, "--brief", str(folder / "brief.md")], "stdin": "none", "fallback": "stdout", **({"session": session} if session else {})}
+    answer = {"args": [*args, "--brief", str(folder / "brief.md")], "stdin": "none", "fallback": "stdout", **({"session": session} if session else {})}
+    if options.mode == "Limited" and request["writable"] is not None:
+        answer["limited"] = True
+    return answer
 
 
 if __name__ == "__main__":

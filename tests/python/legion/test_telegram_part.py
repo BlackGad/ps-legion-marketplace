@@ -73,9 +73,21 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+async def test_refused_emoji_has_a_plain_reason() -> None:
+    def respond(raw: bytes) -> None:
+        frame = json.loads(raw)
+        program.pending[frame["id"]].set_result({"error": {"code": "connection"}})
+
+    program = module.TelegramProgram(asyncio.StreamReader().readline, respond)
+    with pytest.raises(module.ChannelError) as error:
+        await program.call("emoji", {})
+    assert module.error_detail(error.value)["detail"] == "Legion could not accept the emoji."
+
+
 class Telegram(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.key = str(42) + ":" + "".join(choice(ascii_letters) for _ in range(32))
+        self.new_key = ""
         self.calls: list[str] = []
         self.updates: list[dict] = []
         self.sent: list[dict] = []
@@ -93,6 +105,7 @@ class Telegram(httpx.AsyncBaseTransport):
         self.polls: list[dict] = []
         self.attempts: list[dict] = []
         self.pause_download = False
+        self.delay_mode = False
         self.downloading = Event()
 
     async def wait(self, seconds: float) -> None:
@@ -102,9 +115,10 @@ class Telegram(httpx.AsyncBaseTransport):
         self.closed += 1
 
     def add(self, number: int, **data: Any) -> None:
-        edited = data.pop("edited", False)
+        edited = "edit_date" in data
+        update_id = data.pop("update_id", number + 100)
         message = {"message_id": number, "date": 123, "from": {"id": 7, "first_name": "Alex", "username": "alex", "is_bot": False}, "chat": {"id": 9, "type": "private"}, **data}
-        self.updates.append({"update_id": number + 100, "edited_message" if edited else "message": message})
+        self.updates.append({"update_id": update_id, "edited_message" if edited else "message": message})
 
     @staticmethod
     async def body(request: httpx.Request) -> bytes:
@@ -121,7 +135,7 @@ class Telegram(httpx.AsyncBaseTransport):
         method = request.url.path.split("/")[-1]
         if method != "getUpdates":
             self.calls.append(method)
-        if request.url.path not in {"/bot" + self.key + "/" + method, "/file/bot" + self.key + "/" + method}:
+        if request.url.path not in {f"{prefix}{key}/{method}" for key in (self.key, self.new_key) if key for prefix in ("/bot", "/file/bot")}:
             return failure(401)
         body = await self.body(request)
         if method == "sendMessage":
@@ -143,19 +157,23 @@ class Telegram(httpx.AsyncBaseTransport):
             assert int(request.headers["content-length"]) == len(body)
             self.uploads.append(body)
             data = {key.decode(): int(value) for key, value in re.findall(rb'name="(chat_id|message_thread_id)"\r\n\r\n(-?\d+)', body)}
+            if reply := re.search(rb'name="reply_parameters"\r\n\r\n([^\r\n]+)', body):
+                data["reply_parameters"] = json.loads(reply[1])
             assert b"caption" not in body
         else:
             data = json.loads(body)
         if method == "getMe":
             return success({"id": 42, "username": "test_bot", "first_name": "Lamp", "is_bot": True})
         if method == "getUpdates":
-            assert data["allowed_updates"] == ["message", "edited_message"]
+            assert data["allowed_updates"] == ["message", "edited_message", "message_reaction"]
             self.polls.append(data)
             self.offset = data["offset"]
             self.updates[:] = [u for u in self.updates if u["update_id"] >= self.offset]
             if not self.updates and data["timeout"]:
                 await asyncio.sleep(0.01)  # wait-ok: simulate an idle long poll
             return success(self.updates[:100])
+        if method == "setMySettings" and self.delay_mode:
+            await asyncio.sleep(0.1)  # wait-ok: simulate a slow mode change while topic commands are ready
         return self.dispatch(method, data)
 
     def dispatch(self, method: str, data: dict) -> httpx.Response:
@@ -308,9 +326,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             [kind] = client.get("/post/owner/channels/kinds").json()
             assert kind["id"] == "telegram"
             assert kind["name"] == "Telegram"
-            session = client.post(PAIR, json={"action": "start", "kind": "telegram", "id": "fern"}).json()["session"]
-            assert poll(client, session, "ask")["secret"]
-            client.post(PAIR, json={"action": "answer", "session": session, "answer": bot.key})
+            pairing = client.post(PAIR, json={"action": "start", "kind": "telegram", "name": " Fern_🪴 ", "values": {"bot_token": bot.key}}).raise_for_status().json()
+            session = pairing["session"]
+            assert "id" not in pairing
             page = eventually(lambda: value if (value := poll(client, session, "wait"))["code"] else {}, "code", timeout=4)
             assert "@test_bot" in page["shown"]
             code = page["code"]
@@ -323,12 +341,21 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             assert confirm["person"] == "Alex @alex (7)"
             assert confirm["place"] == "9"
             assert bot.offset == 105
-            assert "again" in bot.sent[0]["text"]
-            assert client.post(PAIR, json={"action": "confirm", "session": session}).json()["step"] == "connected"
+            assert bot.sent[0]["text"] == "The code is right. Continue in Legion."
+            saved = client.post(PAIR, json={"action": "confirm", "session": session}).json()
+            assert (saved["step"], saved["id"]) == ("connected", "fern")
+            assert client.get(BASE).json()[0]["channel"]["name"] == " Fern_🪴 "
             assert client.patch(BASE + "/fern", json={"mode": "topics"}).is_success
             eventually(lambda: bot.enabled, "topics", timeout=5)
             talk(mail, "t")
             eventually(lambda: bot.topics, "created", timeout=5)
+            if check == "kind":
+                assert client.patch(BASE + "/fern", json={"mode": "simple"}, headers={"Prefer": "wait=2"}).is_success
+                assert not bot.enabled
+                bot.delay_mode = True
+                assert client.patch(BASE + "/fern", json={"mode": "topics"}, headers={"Prefer": "wait=2"}).is_success
+                assert bot.enabled
+                assert mail.queue.pending("fern") == []
             bot.add(6, text="hello", message_thread_id=20)
             [letter] = eventually(mail.inbox.envelopes, "letter", timeout=5)
             assert dropped_messages(mail, "fern") == 1
@@ -343,14 +370,61 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
                         assert post.read(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
                         assert post.take(letter.letter_id).envelope.model_dump().get("source_kind") == "telegram"
                         assert "legion-telegram" in post.summary(None)
+                        bot.new_key = "42:" + "".join(choice(ascii_letters) for _ in range(32))
+                        changed = client.patch(BASE + "/fern/options", json={"field": "bot_token", "value": bot.new_key})
+                        assert changed.json() == ""
+                        assert [sent["text"] for sent in bot.sent] == ["The code is right. Continue in Legion."]
+                        if bot.new_key in client.get(BASE).text + caplog.text:
+                            pytest.fail("The replacement token escaped")
                     else:
-                        post.take(letter.letter_id)
+                        bot.files["report"] = b"edited file"
+                        bot.add(7, message_id=6, edit_date=124, text="hello", link_preview_options={"is_disabled": True}, message_thread_id=20)
+                        bot.add(8, message_id=6, edit_date=125, text="one change", message_thread_id=20)
+                        bot.add(9, update_id=108, message_id=6, edit_date=125, text="one change", message_thread_id=20)
+                        bot.add(10, message_id=6, edit_date=125, caption="two changes", document={"file_id": "report", "file_unique_id": "report"}, message_thread_id=20)
+                        eventually(lambda: bot.offset == 111, "all edits read", timeout=5)
+                        original, first, second = mail.inbox.envelopes()
+                        first_edit = post.read(first.letter_id)
+                        assert first_edit.envelope.edits == original.message_id == "6"
+                        assert first_edit.envelope.message_id == "6:125:108"
+                        assert (first_edit.previous_text, first_edit.manifest.text) == ("hello", "one change")
+
+                        edit = post.take(second.letter_id)
+                        assert edit.envelope.edits == "6"
+                        assert edit.envelope.message_id == "6:125:110"
+                        assert (edit.previous_text, edit.manifest.text) == ("one change", "two changes")
+                        assert [part.part_id for part in edit.manifest.parts] == ["report"]
+                        eventually(lambda: bot.reactions, "sign on the edited message", timeout=5)
+                        assert bot.reactions[-1]["message_id"] == 6
+                        post.react(second.letter_id, "👍")
+                        eventually(lambda: len(bot.reactions) == 2, "Guardian emoji", timeout=5)
+                        assert bot.reactions[-1]["message_id"] == 6
                         paths = [tmp_path / name for name in ("shot.png", "spoken.OGG", "music.mp3")]
                         for path in paths:
                             path.write_bytes(b"fixture")
-                        assert post.send_topics("", paths, "reply", reply_to=letter.letter_id).status == "accepted"
+                        assert post.send_topics("An answer", paths, "reply", reply_to=second.letter_id).status == "accepted"
                         eventually(lambda: len(bot.uploads) == 3, "reply files", timeout=5)
                         assert bot.calls[-3:] == ["sendPhoto", "sendVoice", "sendDocument"]
+                        assert [piece["reply_parameters"]["message_id"] for piece in bot.sent[-4:]] == [6] * 4
+
+                        count = len(mail.inbox.envelopes())
+                        for update, message, emoji in [(111, len(bot.sent) - 3, "👍"), (112, len(bot.sent) - 3, "🌊"), (113, 600, "👍")]:
+                            bot.updates.append(
+                                {
+                                    "update_id": update,
+                                    "message_reaction": {
+                                        "chat": {"id": 9},
+                                        "user": {"id": 7},
+                                        "message_id": message,
+                                        "new_reaction": [{"type": "emoji", "emoji": emoji}],
+                                    },
+                                }
+                            )
+                        eventually(lambda: bot.offset == 114, "the owner's emojis read", timeout=5)
+                        assert len(mail.inbox.envelopes()) == count
+                        [emoji] = post.read(second.letter_id).owner_emojis
+                        assert (emoji.emoji, emoji.message) == ("🌊", "An answer")
+                        assert post.read(second.letter_id).owner_emojis == []
                 return
             mail.queue.send_test("fern", "t", "topics")
             eventually(lambda: len(bot.sent) == 2, "sent", timeout=5)
@@ -526,16 +600,18 @@ async def test_mode_and_place(tmp_path: Path, bot: Telegram) -> None:
 async def test_refusals_and_notes(bot: Telegram) -> None:
     bot.add(1, forum_topic_created={})
     bot.add(2, pinned_message={})
-    bot.add(3, edited=True, text="changed")
+    bot.add(3, sticker={"is_animated": True, "is_video": False})
     bot.add(4, document={"file_size": 20 * 1024**2 + 1})
     bot.add(5, location={})
     bot.add(6, poll={})
     bot.add(7, document={"file_name": "odd"})
-    bot.faults.extend([429] * 5)
-    await until(lambda: bot.offset == 108)
-    assert [call["reply_parameters"]["message_id"] for call in bot.attempts] == list(range(3, 8))
-    assert "new message" in bot.attempts[0]["text"]
-    assert "20 MB" in bot.attempts[1]["text"]
+    bot.add(8, contact={})
+    bot.add(5, update_id=109, edit_date=124, location={"latitude": 1, "longitude": 2})
+    bot.faults.extend([429] * 6)
+    await until(lambda: bot.offset == 110)
+    assert [call["reply_parameters"]["message_id"] for call in bot.attempts] == list(range(3, 9))
+    assert bot.attempts[0]["text"] == "Legion cannot carry this kind of message."
+    assert bot.attempts[1]["text"] == "This file is too big. Telegram gives a bot files up to 20 MB."
     assert not bot.waits
 
 
@@ -567,13 +643,23 @@ async def test_album_and_files(opened: TelegramSession, bot: Telegram) -> None:
     await opened.acknowledge(first, OutsideReceipt(status="accepted"))
     await until(lambda: bool(bot.attempts))
     assert bot.attempts[-1]["text"] == "This file is no longer available."
-    for number, kind in enumerate(["voice", "video", "audio", "document"], 3):
+    for number, kind in enumerate(["voice", "video", "audio", "document", "video_note", "animation"], 3):
         bot.add(number, **{kind: {"file_id": "large", "file_unique_id": kind, "file_size": 20 * 1024**2, "file_name": "test", "mime_type": "audio/ogg"}})
         incoming = await opened.read()
         [item] = incoming.manifest.parts
         assert item.voice == (kind == "voice")
         assert item.display_name == "test"
         assert item.type == "audio/ogg"
+        await opened.acknowledge(incoming, OutsideReceipt(status="accepted"))
+
+    for number, sticker in enumerate([{"emoji": "😉"}, {"emoji": "😉", "is_animated": True}, {"emoji": "😉", "is_video": True}, {}], 9):
+        bot.add(number, sticker={"file_id": "large", "file_unique_id": "sticker", **sticker})
+        incoming = await opened.read()
+        assert incoming.text == ("Sticker: 😉" if sticker else "Sticker")
+        assert incoming.message.informational
+        assert len(incoming.manifest.parts) == (0 if sticker.get("is_animated") or sticker.get("is_video") else 1)
+        if incoming.manifest.parts:
+            assert incoming.manifest.parts[0].type == "image/webp"
         await opened.acknowledge(incoming, OutsideReceipt(status="accepted"))
 
 
@@ -627,6 +713,45 @@ async def test_upload_limits_and_repeat(opened: TelegramSession, bot: Telegram) 
 
 async def test_blank_pieces(opened: TelegramSession) -> None:
     assert await opened.send(message("a" * 4096 + "\n")) == Result(status="arrived", message_ids=["1"])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("**Legion is running**\n\n- River is ready.", "*Legion is running*\n\n" + r"\- River is ready\."),
+        ("**Limits**\n```python\ndef f(**a, **b):\n    pass\n```", "*Limits*\n```python\ndef f(**a, **b):\n    pass\n```"),
+        ("**Done.** See `shop_api`", r"*Done\.* See " + "`shop_api`"),
+        (r"**a_b** 1\.5 done\.", r"*a\_b* 1\.5 done\."),
+        ("**See** [docs](https://example.test/a_b)", "*See* [docs](https://example.test/a_b)"),
+        (r"**Done** in C:\Users\name", r"*Done* in C:\\Users\\name"),
+        ("**Read [v1.2](https://example.test/a)**", r"*Read [v1\.2](https://example.test/a)*"),
+        ("**Use `shop_api` and [docs](https://example.test/a_b)**", "*Use `shop_api` and [docs](https://example.test/a_b)*"),
+        ("```\ndef f(**a, **b):\n    pass\n```", "```\ndef f(**a, **b):\n    pass\n```"),
+        (
+            "> **Warning**\n>  See `shop_api` and [docs](https://example.test/a_b)\\.\nReady.",
+            ">*Warning*\n> See `shop_api` and [docs](https://example.test/a_b)\\.\nReady\\.",
+        ),
+        (
+            "> **⏸️ STOPPED - WAITING FOR YOU**\n> Choose a test bed.",
+            ">*⏸️ STOPPED \\- WAITING FOR YOU*\n>Choose a test bed\\.",
+        ),
+        ("**Limits**\n2 > 1", "*Limits*\n2 \\> 1"),
+        ("**Example**\n```\n> prompt\n```", "*Example*\n```\n> prompt\n```"),
+        ("**Example**\n\\> literal", "*Example*\n\\> literal"),
+        ("**> literal**", r"*\> literal*"),
+        ("> Native quote", "> Native quote"),
+    ],
+)
+async def test_markdown_in_chat(opened: TelegramSession, bot: Telegram, text: str, expected: str) -> None:
+    await opened.send(message(text))
+    assert bot.sent[-1]["text"] == expected
+    assert bot.sent[-1]["parse_mode"] == "MarkdownV2"
+
+
+async def test_a_long_answer_keeps_its_bold_headings(opened: TelegramSession, bot: Telegram) -> None:
+    await opened.send(message(("**Account**\n" + "- row.\n" * 8 + "\n") * 65))
+    assert all(entry["parse_mode"] == "MarkdownV2" and "**" not in entry["text"] for entry in bot.sent)
+    assert sum(entry["text"].count("*Account*") for entry in bot.sent) == 65
 
 
 async def test_reaction(opened: TelegramSession, bot: Telegram) -> None:

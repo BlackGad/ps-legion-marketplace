@@ -15,6 +15,8 @@ class ProgramMessage(PostData):
     forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
+    edits: str | None = Field(default=None, min_length=1, max_length=256, exclude_if=lambda value: value is None)
+    informational: bool = Field(default=False, exclude_if=lambda value: not value)
     menu: str | None = Field(default=None, pattern=f"^{channels.COMMAND_PATTERN}$")  # The command that was chosen.
     manifest: Manifest
 
@@ -25,8 +27,7 @@ class SkillMessage(ProgramMessage):
 
 
 class NewProgram(PostData):
-    id: channels.ChannelId
-    name: str | None = None
+    name: channels.ChannelName
     mode: channels.Mode
     capabilities: channels.Capabilities
 
@@ -55,7 +56,7 @@ def channel_view(configs: channels.Channels, topics: channels.Topics, channel: s
         "id": config.id,
         "mode": config.mode,
         "capabilities": config.capabilities.model_dump(mode="json", by_alias=True),
-        "topics": [{"id": topic.id, "name": topic.name} for topic in topics.saved_topics(channel)],
+        "topics": [{"id": topic.id, "name": topic.name} for topic in topics.saved_topics(channel) if config.mode == "topics" or topic.id is None],
     }
 
 

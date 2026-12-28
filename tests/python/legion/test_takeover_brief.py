@@ -488,6 +488,29 @@ def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> N
     assert entry.text is None
 
 
+@pytest.mark.parametrize("dirty", [False, True])
+def test_brief_reports_the_tag_after_strategy_recovery(launched: tuple[Path, Path], dirty: bool) -> None:
+    repo, home = launched
+    commit(repo)
+    head = _guard.guard_path(repo).parent / "legion/head.json"
+    head.parent.mkdir(parents=True, exist_ok=True)
+    head.write_bytes(b"{")
+    if dirty:
+        (repo / ".legion/state/owner.md").write_text("Uncommitted owner text", encoding="utf-8")
+
+    brief = takeover_brief(repo, SessionStore(home), fixture_caller(home))
+
+    if dirty:
+        assert brief.repository.newest_tag is None
+        assert any("run legion repair" in warning for warning in brief.warnings)
+        assert head.read_bytes() == b"{"
+    else:
+        assert brief.repository.newest_tag == json.loads(head.read_bytes())["last"]
+        assert brief.repository.newest_tag
+        assert brief.strategy.interrupted is None
+        assert not any("run legion repair" in warning for warning in brief.warnings)
+
+
 @pytest.mark.parametrize("case", ["valid", "empty", "interrupted", "linked", "unreadable-git"])
 def test_repository_tag_reads_the_head_without_writing(tmp_path: Path, case: str) -> None:
     git_dir = tmp_path / ".git"
@@ -567,6 +590,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
         git(repo / ".legion", "add", "configuration", "scripts", "state")
     assert reserve(home, "pending", repo=repo)
     monkeypatch.chdir(repo / ".legion/configuration")
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    capsys.readouterr()
     before = snapshot(repo.parent)
 
     brief = read_brief(capsys)
@@ -604,7 +629,7 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
     head = _guard.guard_path(repo).parent / "legion/head.json"
     head.parent.mkdir(parents=True, exist_ok=True)
     head.write_text('{"last":"0000000001","pending":null}', encoding="utf-8")
-    assert read_brief(capsys)["repository"]["newest_tag"] == "0000000001"
+    assert read_brief(capsys)["repository"]["newest_tag"] == json.loads(head.read_bytes())["last"]
 
 
 @pytest.mark.integration
@@ -697,6 +722,7 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
     brief = json.loads(output)["data"]
     assert "private setting value" not in output
     assert brief["settings"]["state"] == "invalid"
+    assert "Your settings are damaged. Run legion install to put them back." in brief["warnings"]
     assert brief["accounts"]["items"] == []
     assert brief["limits"] == []
 

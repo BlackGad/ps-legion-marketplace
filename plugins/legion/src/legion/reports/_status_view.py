@@ -2,6 +2,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from legion.reports._name_cells import account_cell, account_tools
+from legion.reports._proofs import proof_line
 from legion.console import (
     Cell,
     Lines,
@@ -40,6 +41,8 @@ def status_title(report: StatusReport) -> str:
 def issue_action(issue: Issue) -> str:
     if issue.code == IssueCode.CHANNEL_CONNECTION:
         return "Open channel"
+    if issue.code == IssueCode.GUARDIAN_NEEDS_DUTY:
+        return "Add duty"
     if issue.fix is None:
         return "Check again"
     if issue.fix.command is None:
@@ -48,7 +51,7 @@ def issue_action(issue: Issue) -> str:
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
         IssueCode.WORKER_NEEDS_DEPLOY: "Update",
         IssueCode.SERVICE_STOPPED: "Start",
-        IssueCode.KNOWLEDGE_UNAVAILABLE: "Install",
+        IssueCode.SERVICE_OUTDATED: "Restart",
     }[issue.code]
 
 
@@ -61,20 +64,30 @@ def _row_issue(issues: list[Issue], item: str, code: IssueCode, failed: str) -> 
 
 
 def _problem_state(issue: Issue) -> Cell:
+    if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH):
+        return Cell(issue.message, role="low")
     state = {
-        IssueCode.SETTINGS_INVALID: "Damaged",
+        IssueCode.SETTINGS_INVALID: "Needs attention",
         IssueCode.DESCRIPTORS_INVALID: "Damaged",
         IssueCode.GUARDIAN_INVALID: "Damaged",
+        IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
         IssueCode.HANDOVER_FAILED: "Update failed",
+        IssueCode.REMOVAL_FAILED: "Uninstall failed",
         IssueCode.SERVICE_STOPPED: "Not running",
+        IssueCode.SERVICE_OUTDATED: "Older version",
         IssueCode.POST_UNAVAILABLE: "Unavailable",
         IssueCode.KNOWLEDGE_UNAVAILABLE: "Unavailable",
         IssueCode.CHECK_FAILED: "Check failed",
     }[issue.code]
-    return Cell(state, role="danger")
+    detail = (
+        [Cell(issue.message, role="hint")]
+        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.SETTINGS_INVALID, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
+        else []
+    )
+    return Cell(state, role="danger", below=detail)
 
 
-def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGroup]:
+def status_groups(report: StatusReport) -> list[StatusGroup]:
     tools = account_tools(account.tool for account in report.accounts)
     accounts = []
     for account in report.accounts:
@@ -121,9 +134,8 @@ def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGro
         "Service": service,
         "Post": Cell(legion.post, role="done" if legion.post == "Ready" else None),
         "Knowledge": Cell(legion.knowledge.state),
+        "Folder": Cell(folder_label),
     }
-    if not chat:
-        facts["Folder"] = Cell(folder_label)
     channels = []
     for channel in report.channels:
         issue = _row_issue(report.issues, channel.id, IssueCode.CHANNEL_CONNECTION, "Channels")
@@ -137,7 +149,7 @@ def status_groups(report: StatusReport, *, chat: bool = False) -> list[StatusGro
     findings = [issue for issue in report.issues if issue not in attached]
     system_rows = [StatusRow(_system_row_id(issue), [Cell(issue.item), _problem_state(issue)], issue) for issue in findings]
     system_rows.extend(StatusRow(name, [Cell(name), value]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
-    blocked = any(issue.item == "Settings" for issue in report.issues)
+    blocked = any(issue.code == IssueCode.SETTINGS_INVALID or (issue.code == IssueCode.CHECK_FAILED and issue.item == "Settings") for issue in report.issues)
     hidden = "Not shown until the settings are fixed."
     return [
         StatusGroup("Legion", system_rows),
@@ -155,9 +167,8 @@ def _system_row_id(issue: Issue) -> str:
     return issue.item
 
 
-def _text_cells(row: StatusRow, *, chat: bool) -> list[Cell]:
-    # A chat gets the state only, without the words about a problem and its repair.
-    if row.issue is None or chat:
+def _text_cells(row: StatusRow) -> list[Cell]:
+    if row.issue is None:
         return [replace(cell, word_limit=False) for cell in row.cells]
     issue = row.issue
     label, *cells = row.cells
@@ -169,11 +180,13 @@ def _text_cells(row: StatusRow, *, chat: bool) -> list[Cell]:
     return [replace(label, below=[Cell(detail, role="hint")]) if detail else label, *cells]
 
 
-def status_view(report: StatusReport, *, legion: str, chat: bool = False) -> View:
+def status_view(report: StatusReport, *, legion: str) -> View:
     pieces: list[Piece] = [Section(status_title(report))]
-    for group in status_groups(report, chat=chat):
-        pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row, chat=chat) for row in group.rows], group.empty)])
-    if report.show_setup and not chat:
+    for group in status_groups(report):
+        pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row) for row in group.rows], group.empty)])
+    if report.proofs:
+        pieces.extend([Section("Tests"), Lines([proof_line(proof) for proof in report.proofs])])
+    if report.show_setup:
         pieces.extend(_setup(report, legion))
     return View(pieces)
 

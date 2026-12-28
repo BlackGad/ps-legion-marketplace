@@ -8,7 +8,7 @@ from legion.core._home import resolve_directory
 from legion.services.post._entries import Entries, NewEntry
 from legion.services.post._error import PostError
 from legion.services.post._history import History, ReceiptCounts
-from legion.services.post._mail_index import MailIndex, held_letter
+from legion.services.post._mail_index import MailIndex, answerable_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._queue import carries
@@ -100,7 +100,8 @@ class TopicPost:
             topics = self.topics.refresh(db, addresses)
             counts = self.history.counts(db, reader.guardian)
             route = None
-            reacts_to = None
+            original = None
+            resting = []
             if message.reply_to is None:
                 reachable = self.reachable(topics, addresses, reader, repository)
                 current = self.current(reader, repository, counts, reachable)
@@ -108,9 +109,17 @@ class TopicPost:
                     answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
                     return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
                 targets = [item for item in reachable if item.text_id is None or item.text_id in message.text_ids]
+                resting = [
+                    SkippedTopic(**item.ref.model_dump(), reason="This topic rests in simple mode.")
+                    for item in topics
+                    if item.resting
+                    and item.topic.purpose in {"talk", "follow"}
+                    and (item.text_id is None or item.text_id in message.text_ids)
+                    and item.topic.allows(reader.guardian, repository)
+                    and item.usable(addresses, reader.guardian, repository)
+                ]
             else:
-                original = held_letter(db, reader, message.reply_to)
-                reacts_to = original["message_id"]
+                original = answerable_letter(db, reader, message.reply_to, self.index.finished_cutoff())
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
@@ -119,7 +128,7 @@ class TopicPost:
                 targets = [route]
             skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
             targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
-            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=skipped, **counts)
+            receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=[*skipped, *resting], **counts)
             if not targets and skipped:
                 return receipt
             at = self.clock()
@@ -142,7 +151,7 @@ class TopicPost:
                             purpose=None if is_reply else item.topic.purpose,
                             text_id=None if is_reply else item.text_id,
                             message_id=message.id,
-                            reacts_to=reacts_to,
+                            provider_id=(original["reply_to"] or original["message_id"]) if original is not None else None,
                             epoch=item.epoch,
                             needs_text=bool(manifest.text),
                             needs_files=bool(manifest.parts),

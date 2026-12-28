@@ -114,6 +114,9 @@ def main(tool: str, args: list[str]) -> int:
     if args == (["--no-auto-update", "--version"] if tool == "copilot" else ["--version"]):
         print(BANNERS[tool])
         return 0
+    # A session launch: the tool opens and the person closes it again.
+    if args[:1] == ["--session-id"]:
+        return 0
     return plugin_command(tool, args)
 
 

@@ -28,6 +28,7 @@ from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
+from legion.core._member_mode import MEMBER_MODES, MODE_OPTION, MemberMode
 from legion.core._plugin import NAME_PATTERN
 
 DEFAULT_REREAD_HOURS = 2
@@ -279,15 +280,27 @@ class Agent(SettingsModel):
         return self
 
 
+SavedToolOptions = dict[Literal["overseer", "member"], dict[Name, dict[str, JsonValue]]]
+
+
 class PersonalisationSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
     agents: list[Agent]
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
-    tool_options: dict[Literal["overseer", "member"], dict[Name, dict[str, JsonValue]]] | None = Field(None, alias="tool_options")
+    tool_options: SavedToolOptions | None = Field(None, alias="tool_options")
+    member_mode: MemberMode | None = Field(None, alias="member_mode")
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
     finished_letter_days: int = Field(DEFAULT_FINISHED_LETTER_DAYS, alias="finished_letter_days", ge=1, le=MAX_FINISHED_LETTER_DAYS, description="Days that finished letters can be read.")
+
+    @field_validator("tool_options")
+    @classmethod
+    def _member_modes(cls, value: SavedToolOptions | None) -> SavedToolOptions | None:
+        for tool, options in (value or {}).get("member", {}).items():
+            if MODE_OPTION in options and options[MODE_OPTION] not in MEMBER_MODES:
+                raise ValueError(f"member.{tool}.{MODE_OPTION} must be {' or '.join(MEMBER_MODES)}")
+        return value
 
     @model_validator(mode="before")
     @classmethod

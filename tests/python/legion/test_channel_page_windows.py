@@ -7,10 +7,18 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from legion.host._program_data import NewProgram
 from legion.host._channel_client import ChannelClient
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.post.channels import Channel, ChannelChange, Topic
+from legion.services.post.channels import (
+    Capabilities,
+    Channel,
+    ChannelChange,
+    Pick,
+    Topic,
+    TopicChange,
+)
 from legion.services.post.letters import PostError, PostServices
 from post_fixtures import mailbox, set_test_topic
 from test_channel_pages import (
@@ -20,6 +28,7 @@ from test_channel_pages import (
     UP,
     Screen,
     add,
+    answer_commands,
     app,
     channels,
     client,
@@ -33,7 +42,7 @@ from test_channel_pages import (
     store,
 )
 
-__all__ = ["app", "channels", "client", "notices", "service", "state", "store"]
+__all__ = ["answer_commands", "app", "channels", "client", "notices", "service", "state", "store"]
 
 _FILTERED = {"purpose": "follow", "guardians": frozenset({"stone"}), "what_to_send": "only releases"}
 # Name, all messages, then the settings of the channel.
@@ -172,31 +181,26 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
     assert {"files", "emojis"} <= config(store).capabilities.outgoing
 
 
-@pytest.mark.parametrize(
-    ("keys", "title", "word"),
-    [(ENTER + DOWN * 4 + ENTER, "Switch to simple mode?", "switch"), (ENTER + UP * 2 + ENTER, "Delete this channel?", "delete")],
-    ids=["mode", "delete"],
-)
-def test_a_red_box_names_all_that_goes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices, keys: str, title: str, word: str) -> None:
+@pytest.mark.parametrize("resting", [False, True])
+def test_delete_names_all_topics_even_when_another_window_adds_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices, resting: bool
+) -> None:
     add(channels, client, mode="topics", both=True)
     set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
 
     def act(screen: Screen) -> None:
-        screen.step(keys, title)
+        screen.step(ENTER + UP * 2 + ENTER, "Delete this channel?")
         set_test_topic(store, "fern", Topic(id="late", name="added-later", purpose="follow"))
+        if resting:
+            store.channels.change_channel("fern", ChannelChange(mode="simple"))
         screen.step("yes" + ENTER, "added-later")
         screen.see("Another window added to what this ends.")
         assert set(topics(store)) == {"shop", "late"}
-        assert config(store).mode == "topics"
-        screen.press("yes" + ENTER)
-        screen.see("simple mode" if word == "switch" else "Deleted the channel")
-        screen.press(ESC if word == "delete" else ESC + ESC)
+        screen.step("yes" + ENTER, "Deleted the channel")
+        screen.press(ESC)
 
     drive(monkeypatch, tmp_path, act)
-    if word == "switch":
-        assert (config(store).mode, topics(store)) == ("simple", {})
-    else:
-        assert channels.channels() == []
+    assert channels.channels() == []
 
 
 def test_a_test_message_goes_to_the_one_chosen_place(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
@@ -291,7 +295,7 @@ def test_text_of_a_deleted_topic_stays_in_the_editor(monkeypatch: pytest.MonkeyP
 @pytest.mark.usefixtures("channels")
 def test_a_channel_that_goes_during_its_first_purpose_is_not_connected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient) -> None:
     def act(screen: Screen) -> None:
-        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
+        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 10 + ENTER)
         assert client.get("/channel", headers=program(screen.key())).status_code == 200
         screen.see("What is it for?")
         deleted = client.request("DELETE", "/post/owner/channels/fern", json={"ends": []}).status_code
@@ -305,7 +309,7 @@ def test_a_channel_that_goes_during_its_first_purpose_is_not_connected(monkeypat
 
 def test_following_for_the_first_time_shows_what_can_narrow_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
     def act(screen: Screen) -> None:
-        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 9 + ENTER)
+        screen.press(ENTER + ENTER + "fern" + ENTER + DOWN * 10 + ENTER)
         assert client.get("/channel", headers=program(screen.key())).status_code == 200
         screen.see("What is it for?")
         screen.step(DOWN + ENTER, "What to send")
@@ -340,6 +344,7 @@ def test_the_folder_field_comes_back_filled(monkeypatch: pytest.MonkeyPatch, tmp
     assert topics(store)[None].repositories == frozenset({blog.resolve()})
 
 
+@pytest.mark.parametrize("answer_commands", [False])
 def test_the_mode_row_and_failed_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: PostServices) -> None:
     key = add(channels, client, mode="topics")
     set_test_topic(store, "fern", Topic(id="shop", name="shop", purpose="follow"))
@@ -359,3 +364,35 @@ def test_the_mode_row_and_failed_changes(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert re.search(r"Mode\b", output) is None
     [retry] = client.get("/channel/entries", headers=program(key)).json()
     assert retry["id"] != command["id"]
+
+
+def test_open_channel_pages_show_changes_by_themselves(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    capabilities = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
+
+    def act(screen: Screen) -> None:
+        screen.see("Connect a channel")
+        key = channels.add(NewProgram(name="Fern", mode="simple", capabilities=capabilities)).key.get_secret_value()
+        screen.see("Waiting for the program")
+        screen.step(UP * 2 + ENTER, "Connection")
+        assert client.get("/channel", headers=program(key)).status_code == 200
+        screen.see("Connected")
+        channels.change_topic("fern", None, TopicChange(purpose="talk", guardians=Pick(action="only", value="stone")))
+        screen.see("Stone")
+        channels.remove("fern", frozenset({None}))
+        screen.see("This channel was deleted.")
+        screen.step(ESC, "No channels are connected yet.")
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, act)
+
+
+def test_a_row_deleted_elsewhere_leaves_the_pointer_on_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient) -> None:
+    add(channels, client)
+
+    def act(screen: Screen) -> None:
+        screen.see("Fern")
+        channels.remove("fern", frozenset({None}))
+        screen.see("No channels are connected yet.")
+        screen.press(ENTER)
+
+    assert "How this channel is shown" not in drive(monkeypatch, tmp_path, act)

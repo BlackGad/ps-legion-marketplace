@@ -139,7 +139,7 @@ def insert_letter(
             digest,
             size,
             source_name,
-            source_topic.topic.name if source_topic else None,
+            source_topic.letter_topic_name if source_topic else None,
             source_topic.channel.id if source_topic else None,
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,
@@ -161,20 +161,42 @@ def drop_orders(db: sqlite3.Connection, channel: str) -> None:
     db.execute("UPDATE letters SET authority = 'information', order_right = NULL WHERE source_channel = ? AND order_right IS NOT NULL AND state <> 'done'", [channel])
 
 
-def held_letter(db: sqlite3.Connection, reader: Reader, letter_id: str) -> sqlite3.Row:
-    row = db.execute(
-        "SELECT * FROM letters WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ?",
-        [letter_id, reader.guardian, reader.session],
-    ).fetchone()
-    if row is None:
-        raise PostError("The session no longer holds the letter it is answering", code="conflict")
+def missing_letter() -> PostError:
+    return PostError("Letter not found in this mailbox. It may have been deleted or its kept time has ended.", code="missing")
+
+
+def may_answer(row: sqlite3.Row, reader: Reader) -> bool:
+    # A session answers the letter it has taken. A done letter is answered by any session of the Guardian that finished it.
+    return row["taken_guardian"] == reader.guardian and (row["state"] == "done" or row["taken_session"] == reader.session)
+
+
+def answerable_letter(db: sqlite3.Connection, reader: Reader, letter_id: str, cutoff: float) -> sqlite3.Row:
+    row = db.execute("SELECT * FROM letters WHERE letter_id = ? AND (done_at IS NULL OR done_at > ?)", [letter_id, cutoff]).fetchone()
+    if row is None or (row["taken_guardian"] != reader.guardian and row["destination_key"] not in reader.mailboxes):
+        raise missing_letter()
+    if not may_answer(row, reader):
+        raise PostError("This session has not taken the letter and its Guardian has not finished it", code="conflict")
     return row
+
+
+def previous_version(db: sqlite3.Connection, channel: str, topic: str | None, epoch: str, edits: str, cutoff: float, *, before: int = 2**63 - 1) -> sqlite3.Row | None:
+    # A channel letter uses reply_to for the provider ID of the original version.
+    return db.execute(
+        """SELECT * FROM letters WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
+           AND (message_id = ? OR reply_to = ?) AND (done_at IS NULL OR done_at > ?) AND sequence < ?
+           ORDER BY sequence DESC LIMIT 1""",
+        [channel, topic, epoch, edits, edits, cutoff, before],
+    ).fetchone()
 
 
 def envelope(row: sqlite3.Row) -> Envelope:
     data = dict(row)
+    # Keep the reason for an order check while showing the older letter as information.
+    if data["authority"] == "edited":
+        data["authority"] = "information"
     data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
     if row["source_channel"] is not None:
+        data["edits"] = row["reply_to"]
         data["reply_to"] = row["quoted_message_id"]
     data["answer_missing"] = bool(row["answer_missing"])
     data["destination"] = Mailbox.model_validate_json(row["destination"])
@@ -191,7 +213,7 @@ _LETTER_COLUMNS = """*, (SELECT json_extract(data, '$.binding.kind') FROM channe
 
 
 class MailIndex:
-    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, has_packs: bool) -> None:
+    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, packs: set[str]) -> None:
         self.session_exists = session_exists
         self.finished_days = finished_days
         self.receipts = receipts
@@ -207,7 +229,7 @@ class MailIndex:
                             return
                         if version:
                             try:
-                                summary = StoreSummary.read(db, version, has_packs=has_packs)
+                                summary = StoreSummary.read(db, version, packs=packs)
                             except (ValueError, sqlite3.Error):
                                 raise store_recovery(path.parent, version=version) from None
                             if summary is not None and summary.has_pending:
@@ -217,7 +239,7 @@ class MailIndex:
             except PostError:
                 if self.available:
                     raise
-            if has_packs:
+            if packs:
                 raise store_recovery(path.parent)
             for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
                 file.unlink(missing_ok=True)
@@ -255,7 +277,7 @@ class MailIndex:
                 return self.receipts.check("letter", receipt, content)
             reply_session = None
             if reply_to is not None:
-                original = held_letter(db, reader, reply_to)
+                original = answerable_letter(db, reader, reply_to, self.finished_cutoff())
                 if original["source_channel"] is not None or original["source"] != destination.guardian:
                     raise PostError("A reply goes to the original sender", code="conflict")
                 reply_session = original["source_session"]
@@ -326,12 +348,12 @@ class MailIndex:
         with self.connection() as db, closing(db.execute(f"{sql} RETURNING {_LETTER_COLUMNS}", values)) as cursor:
             return cursor.fetchone()
 
-    def take(self, letter_id: str, guardian: str, session: str, conversation: str, at: float) -> sqlite3.Row | None:
-        return self.update_letter(
-            """UPDATE letters SET state = 'taken', taken_guardian = ?, taken_session = ?, taken_conversation = ?, taken_at = ?
-               WHERE letter_id = ? AND state = 'new'""",
-            [guardian, session, conversation, at, letter_id],
-        )
+    @staticmethod
+    def take(db: sqlite3.Connection, letter_id: str, reader: Reader, at: float) -> sqlite3.Row | None:
+        sql = """UPDATE letters SET state = 'taken', taken_guardian = ?, taken_session = ?, taken_conversation = ?, taken_at = ?
+                 WHERE letter_id = ? AND state = 'new'"""
+        with closing(db.execute(f"{sql} RETURNING {_LETTER_COLUMNS}", [reader.guardian, reader.session, reader.conversation, at, letter_id])) as cursor:
+            return cursor.fetchone()
 
     def put_back(self, letter_id: str, guardian: str, taken_at: float, at: float) -> sqlite3.Row | None:
         return self.update_letter(
@@ -381,7 +403,7 @@ class MailIndex:
                 """SELECT letters.*, json_extract(channel.data, '$.binding.kind') AS source_kind
                    FROM letters LEFT JOIN channels AS channel ON channel.id = letters.source_channel AND channel.removed = 0
                    WHERE (done_at IS NULL OR done_at > :cutoff)
-                   AND ((:reply IS NOT NULL AND reply_to = :reply)
+                   AND ((:reply IS NOT NULL AND source_channel IS NULL AND reply_to = :reply)
                      OR (:reply IS NULL AND (state = 'done') = :finished))
                    ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",
                 {"cutoff": cutoff, "finished": finished, "reply": reply_to},
@@ -405,7 +427,7 @@ class MailIndex:
                 db.execute(
                     f"""{RESET_LETTER}, waiting_since = :at,
                    destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
-                   reply_to = NULL, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
+                   reply_to = CASE WHEN source_channel IS NOT NULL THEN reply_to END, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
                    WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
                     params,
                 ).rowcount

@@ -49,8 +49,8 @@ _SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["
 _SETTINGS_SIMPLE = {**_SETTINGS, "mode": "simple"}
 
 
-def create(owner: TestClient, config: dict[str, object], channel: str = "bridge") -> str:
-    response = owner.post(_OWNER, json={**config, "id": channel})
+def create(owner: TestClient, config: dict[str, object], name: str | None = None) -> str:
+    response = owner.post(_OWNER, json=config if name is None else {**config, "name": name})
     assert response.status_code == 201
     assert response.headers["cache-control"] == "no-store"
     key = response.json()["key"]
@@ -135,6 +135,27 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     assert [channel["state"] for channel in owner.get("/status").json()["channels"]] == ["Connected", "Key expired"]
 
 
+@pytest.mark.parametrize(
+    ("name", "identifier", "second"),
+    [
+        ("  MY_Bot  42  ", "my-bot-42", "my-bot-42-2"),
+        ("Мій бот", "program", "program-2"),
+        ("🪴", "program", "program-2"),
+        ("-" * 8, "program", "program-2"),
+        ("A" * 140, "a" * 128, "a" * 126 + "-2"),
+    ],
+)
+def test_program_name_makes_an_id_and_removed_ids_stay_taken(door: tuple[TestClient, FastAPI, PostServices], name: str, identifier: str, second: str) -> None:
+    owner, _, store = door
+    settings = {**_SETTINGS_SIMPLE, "name": name}
+    assert owner.post(_OWNER, json={**settings, "name": "  "}).status_code == 400
+    assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == identifier
+    assert store.channels.configuration(identifier).name == name
+    assert owner.request("DELETE", f"{_OWNER}/{identifier}", json={"ends": []}).status_code == 204
+    assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == second
+    assert owner.post(_OWNER, json=settings).raise_for_status().json()["id"] == second.removesuffix("-2") + "-3"
+
+
 def test_service_status_answers_while_channel_read_is_blocked(door: tuple[TestClient, FastAPI, PostServices], monkeypatch: pytest.MonkeyPatch) -> None:
     owner, _, store = door
     reading = Event()
@@ -164,7 +185,7 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
     now = 1000.1234567890123
     config = Channel(id="bridge", name="Bridge", own_program=True, mode="simple", capabilities=Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"})))
     with open_test_post(tmp_path, session_exists=lambda _: True, clock=lambda: now) as store:
-        first = store.keys.issue(config.id, create=config)
+        first = store.keys.create(config.name, config.mode, config.capabilities)
         index = tmp_path / ".legion/service/post/index.sqlite3"
         saved = index.read_bytes()
         if first.value.encode() in saved:
@@ -497,7 +518,7 @@ def test_rotation_ends_blocked_responses(
 
 def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastAPI, PostServices]) -> None:
     owner, _, _ = door
-    settings = {"mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}}
+    settings = {"name": "bridge", "mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}}
     access = auth(create(owner, settings))
     channel = f"{_OWNER}/bridge"
     obsolete = {"incoming": ["text"], "outgoing": ["text"], "modes": ["topics"]}
@@ -509,18 +530,20 @@ def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastA
     assert owner.get(_OWNER).json()[0]["channel"]["name"] == "bridge"
     assert save_topic(owner, "old", "Old") == 204
     [topic] = owner.get(_OWNER).json()[0]["topics"]
-    assert (topic["id"], topic["stopped"], topic["reason"], topic["command_waiting"]) == ("old", True, "Nobody reads this topic", True)
+    assert (topic["id"], topic["stopped"], topic["reason"]) == ("old", True, "Nobody reads this topic")
     [old] = owner.get("/channel/entries", headers=access).json()
-    # Without the topics capability the mode follows, which deletes the topic: the call has to name it.
-    assert switch(owner, "modes", "topics") == 409
-    assert owner.get("/channel", headers=access).json()["topics"] == [{"id": "old", "name": "Old"}]
-    assert switch(owner, "modes", "topics", ends=("old",)) == 204
+    # Without the topics capability the mode follows. The channel sees no named topics until it returns.
+    assert switch(owner, "modes", "topics") == 204
+    assert owner.get("/channel", headers=access).json()["topics"] == []
+    assert owner.get("/channel/entries", headers=access).json() == []
+    assert owner.get(_OWNER).json()[0]["topics"][0]["reason"] == "This topic rests in simple mode"
     assert owner.get(_OWNER).json()[0]["channel"]["capabilities"]["modes"] == ["simple"]
     assert switch(owner, "modes", "topics", on=True) == 204
     assert owner.patch(channel, json={"mode": "topics"}).status_code == 204
-    assert owner.get("/channel", headers=access).json()["topics"] == []
-    [mode] = owner.get("/channel/entries", headers=access).json()
+    assert owner.get("/channel", headers=access).json()["topics"] == [{"id": "old", "name": "Old"}]
+    mode, restored = owner.get("/channel/entries", headers=access).json()
     assert (mode["command"], mode["mode"]) == ("mode_update", "topics")
+    assert (restored["command"], restored["topic"]) == ("topic_add", "old")
     assert owner.get(f"/channel/entries/{old['id']}", headers=access).status_code == 403
     assert owner.post(f"{channel}/entries/{old['id']}/resend").status_code == 409
     for topic_id in ("old", "unknown"):

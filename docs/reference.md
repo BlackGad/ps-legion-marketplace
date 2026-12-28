@@ -17,7 +17,7 @@ To run members in [local containers](#member-placement), the host also needs a w
 
 ## Install
 
-The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it.
+The install one-liners are in the [README](../README.md#quick-start). The bootstrap uses the release track by default. Use `-Ref main` or `--main` to follow main. Install can skip an older enabled plugin, so run an update to refresh it. If Legion cannot read its bundled tool descriptions, use the install line it gives. The bootstrap checks the installed copy and offers to replace it even on the same release.
 
 ### Bootstrap and approve the plan
 
@@ -25,6 +25,8 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 2. After checking prerequisites, the bootstrap prints `Preparing legion (first run can take a minute)...`. Use `-DryRun` (`--dry-run`) to report missing prerequisites without installing them or printing the notice.
 3. The install plan names the marketplace source. See [plan approval and results](#first-run). Use `-Yes` for the PowerShell bootstrap or `sh -s -- --yes` for the piped POSIX bootstrap to approve the questions in advance. For a POSIX bootstrap with a directly supplied yes or no, run the script from a file so its stdin can carry the answer.
 4. Open a new terminal if the approved PATH change has yet to take effect. Add the uv tool folder named in the result only if Legion is still unavailable. Update leaves PATH alone.
+
+When install creates your first personalisation file in a terminal, it asks how local members may work after you approve the plan. **Full access** is preselected. Everything works and an agent can change all that you can. With **Limited**, agents write only in their own places, as far as their tool can keep this, and some work may fail. With advance approval or without a terminal, install reports Full access and leaves the global choice unset. Install asks only when creating personalisation. Updates skip the question. Change the choice under **Options → Local members → Access**.
 
 ### Install and update targets
 
@@ -45,14 +47,18 @@ Install and update start the Legion service and set it to start at login where a
 
 Run `legion service status` to check the service and its login entry. While the service is answering, status also shows `Post: available` or `Post: unavailable`. `legion service stop` stops it until login or until you run `legion service register`. Registration exits 11 when login start is unavailable and 2 for other registration failures. `legion service unregister` also removes the login entry. The next install or update registers it again where login start is available. If you start a copy by hand while a login entry exists, stop that copy in its terminal. A local program can connect to Post with its own key and find the service address in `<home>/.legion/service/address.json`. If it cannot connect, it reads the file again. [Program setup and HTTP calls](design/post.md#an-own-program)
 
+In Channels, enter a name and fill in the fields for the channel you chose. Select Connect to pair a skill channel or to make a key for your own program. Legion makes the ID and shows it below the name on the channel's page. [Connect a channel](design/visual-identity.md#connecting-a-channel)
+
 For a channel supplied by an installed Post skill, the service starts the skill's program when the channel connects. If the skill needs Python packages and its environment is missing, a new pairing shows a scrollable package list and asks before installing those packages and what they need. Connected channels prepare missing environments automatically as they start. The package source comes from uv's settings. [Channel program contract](design/skill-programs.md)
+
+If a skill channel loses its entry in the safe, open **Options** on its channel page and enter the required hidden values. The page names the next field it needs. Legion checks the values with the provider when all required fields are filled. [Channel options](design/post.md#changing-a-skill-channels-options)
 
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active. Their plans show the session stop step. Only an approved removal waits for sessions. Update and uninstall wait for the dispatch admission lock before raising the stop event.
 2. Review the plan for each active dispatch, account and start time. Update shows progress before planning, slow checks and changes. A dry run shows checks and the plan. Tool commands default to three minutes. If a step times out, the result names what could not finish. Earlier steps may have succeeded. Retry `legion update`.
 3. On Windows, check the reported replacement or removal log at `<home>/.legion/temp/uv-tool.log` before restarting. `legion status` also reports failed command operations. Close any remaining sessions holding files and retry.
-4. Legion stops the service before replacing the command and tries to start it again where login start is available, even if replacement fails. If Legion cannot confirm the stop, it keeps the installed command. When the update ends with a relaunch reminder, relaunch open Legion sessions. Run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
+4. Legion stops the service before replacing the command and tries to start it again where login start is available, even if replacement fails. If Legion cannot confirm the stop, it keeps the installed command. When the update ends with a relaunch reminder, relaunch open Legion sessions. Run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. If the wiki list is damaged, update points you to Status. Choose Repair there when offered to back up and replace the list. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
 
 #### What the stop event waits for
 
@@ -113,7 +119,9 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open, member starts read `tool_options.member`. The three supported tools have no options.
+Legion discovers tools and their roles from the installed skills. The catalog serves plugin installation, update, checks and removal. The Options page of `legion` shows the options of every tool by role and saves the choices that differ from the default in `tool_options` in `personalisation.json`. Windows read `tool_options.overseer` when they open. Member starts read `tool_options.member`.
+
+Under **Local members**, set **Access** to **Full access**, **Limited** or **Custom**. With Full access or Limited, the Mode row of each member tool shows this choice in grey italic and cannot be changed. With **Custom** you choose the mode of each tool, and earlier choices are back. Changes count from the next start or resume. See [Limits for members](design/safety.md) for what Limited protects.
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
@@ -180,7 +188,7 @@ When knowledge is enabled, uninstall also removes the llm-wiki plugin and market
 
 Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX). The bootstrap can repeat removal after the command is gone.
 
-- After uv uninstall succeeds or the command is already absent, purge removes recorded portable-tool PATH entries and deletes `<home>/.legion`, including settings, notes, account folders, Legion-made logins and the footprint index. Windows schedules deletion. Purge omits the link to the deleted log.
+- After uv uninstall succeeds or the command is already absent, purge removes recorded portable-tool PATH entries and deletes `<home>/.legion`, including settings, notes, backups, account folders, Legion-made logins and the footprint index. Windows schedules deletion. Purge omits the link to the deleted log.
 - If `<home>/.legion/knowledge` exists, answer the separate hub deletion question. Declining or closing input keeps it. `--yes` and `-Yes` approve only the plan.
 - Outlander folders and repositories stay. Stock CLIs manage their own plugin caches, which can remain after purge.
 
@@ -211,7 +219,7 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
 - **After a version change.** Launch finishes safe work and names what needs `legion install` or a repair. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
-- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.`
+- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, missing notes, and missing or damaged settings. Install removes only unknown fields when the rest of the file has a valid shape. An unknown worker or tool keeps its own Status issue. For missing or damaged settings, the plan can offer the last good copy with its date, accounts and local member access. If a good copy is unavailable, defaults use the same access choice as first setup. Legion keeps the damaged file before replacing it. A newer settings format requires a newer Legion release. A dry run previews the repair. An already complete plan prints `skip:` lines and `Nothing to do.`
 - **Version record.** Install updates `<home>/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
 
 #### Command installation and PATH
@@ -226,7 +234,8 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 
 #### Settings and Claude permissions
 
-- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file. Legion keeps the newest valid save at `~/.legion/backup/personalisation.last-good.json` when it can. An owner command can make the first copy from valid settings already in the home. Creating settings while a backup exists preserves that backup. Legion keeps a separate time-stamped copy when it removes a retired setting or repairs damaged settings.
+- `member_mode` is the global choice for local members. It accepts `Full access` or `Limited`. Omit it to use each tool's choice. Saved member `mode` values in `tool_options.member` accept the same two words.
 - `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
@@ -239,9 +248,21 @@ An outlander is the selected home's default `.claude`, `.codex` or `.copilot` fo
 
 ### Read status before making changes
 
-Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. Press Enter on a channel connection problem to open its page. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts, channel connections, the container engine and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. Channels appears when Post has channels. If the service is stopped, their state is Unknown and the service is the issue to fix. If the service is running and Post is ready but the channel check fails, Status reports a Channels problem. A channel connection problem shows the reason from the channel's page. Press Enter to open it. Containers appears when a configured account uses a local container. The text command announces the engine check on stderr, and the report gives the reason or repair that applies if the check fails.
 
-On the Start page, open Status and press F5 or choose Refresh to read it again. Press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. If login start is unavailable, the service shows **Not available here**. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
+Start and Status show one **Repair** row when Status finds issues that need install approval. If your settings file is missing and install can restore it from the last good copy, you get Repair in place of first-account guidance. Press Enter on it to leave the page and open the install plan. On Windows, the plan can fix the saved PATH as its only step. In Status, press F5 or choose Refresh to read again. Press Enter on another issue to see its details or follow its fix. **Restart** asks before restarting an older running service when login start is available. Otherwise Status explains how to restart it by hand. **Check again** retries removal of a retired setting if it is still present. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
+
+#### Check that Legion works
+
+`legion status --test` uses three parts of Legion and shows one line for each: it works, or what is wrong and what to do.
+
+- **Post.** The running service writes a letter, reads it back and takes the write back. Nobody sees it. A service that is starting gets up to ten seconds. A running service from an earlier build needs a restart, and the line says how.
+- **Start hook.** Legion runs its packaged session-start hook with `uv` for a Guardian session in a temporary empty home, and expects that session's call ID. `uv` must find Python 3.12 or newer without downloading it.
+- **Legion's tools.** Legion starts `legion mcp` from uv's tool folder on a temporary empty home, lists its tools and calls `status`. If another `legion` comes first on PATH, the line says so.
+
+The tests stay on this computer, use no quota, send nothing to anyone, start no container engine and touch no session. Each has a time limit. They do not show that a letter reaches a session, that each account's plugin starts, or that the tools work with your settings.
+
+The tests run only when you ask. `legion install` and `legion update` end with a line that names the command. When the command replaces itself after it ends, as it can on Windows, run it once the replacement is done.
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
@@ -356,12 +377,12 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion dashboard` | Open the live dashboard in your default browser. All work groups cards by project. Add `--by guardian` for Guardian cards or `--project <folder>` to open a project. Choose any project or Guardian in the list. Use arrows or Tab to move, Enter or a click for details and Esc to go back. A click outside closes the panel. A project without a roadmap still shows its work and Inbox. Read letters in the terminal Inbox. The page warns if a read fails or takes longer than 15 seconds. Run the command again after reloading the page or restarting the service. If the service is stopped, the command shows how to start it. Use `legion dashboard --text` to read the dashboard without the service or a browser. |
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
-| `legion status [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. JSON puts the status report in `data`. |
+| `legion status [--test] [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. `--test` also [shows that Legion works](#check-that-legion-works). JSON puts the status report in `data`. |
 | `legion inbox list [--json]` | List letters that need the owner with their reasons. JSON puts the letters in `data.letters`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
-From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
+From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. When a Guardian needs its first duty, select it in **Guardians** or choose **Add duty** in **Status**. Legion uses the name from its character profile. Press Esc after editing character, notes or an existing duty to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
 
 The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 
@@ -428,7 +449,7 @@ Use `task_key` to tie a roadmap dispatch to `<milestone-id>/<n>`. If Legion name
 
 Dispatch refuses brief references to existing lane or repository files missing from the member's commit. To supply one, pass its absolute host path in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Replace the path in the brief with an instruction to read `sample.csv` from `LEGION_INBOX`. The staged brief lists the attached basenames and gives the inbox location. Omit the field or pass `[]` for no attachments.
 
-Retries with the same ID and inputs reuse the original snapshot even if sources change or disappear. Each resume takes its own list. MCP clients requesting progress can see the copy. There is no size or count cap. The receipt warns above 1 GiB.
+Attachment basenames can start with a letter, digit or underscore. Retries with the same ID and inputs reuse the original snapshot even if sources change or disappear. Each resume takes its own list. MCP clients requesting progress can see the copy. There is no size or count cap. The receipt warns above 1 GiB.
 
 ##### Check capacity before staging
 
@@ -440,9 +461,11 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 
 1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check for letters between waits.
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. A Guardian session with current base context and, for a named project, current repository context can run `legion mcp dispatch -p action collect -p id <id>` to settle it.
-3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. Closing preserves the journal and evidence and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
-If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
+Close reports when it waits for the repository guard and waits up to 15 seconds. Closing tries to remove the private attachment snapshot. If cleanup fails, Legion closes the dispatch and says it will retry on the next collection or new dispatch.
+
+When you dispatch from the same checkout again, Legion moves a settled and closed local run's leftover folder, including a kept checkout, to `<home>/.legion/backup/` under a timestamped name. The start receipt gives the backup path. Legion can also move a folder with no journal row or recovery marker protecting it. An abandoned local run protects its folder until cleanup is confirmed. Abandoned worker and container runs leave local folder admission to the local journal and recovery markers.
 
 #### Account limits
 
@@ -515,7 +538,7 @@ Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 ch
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion. Omit the ID, status and revision from `item` and put parent IDs in `target`.
 
-If Legion reports an interrupted write, commit or restore the listed files in the state Git repository, then run `legion repair`. A clean state checkout rebuilds a missing tag record automatically. If repair is still needed, follow the message. Read the affected items again before retrying a write.
+If Legion reports an interrupted write, commit or restore the listed files in the state Git repository, then run `legion repair`. With a clean state checkout and an intact or missing activity log, the next strategy call can rebuild a missing or unreadable tag record. If repair is still needed, follow the message. Read the affected items again before retrying a write.
 
 **Descriptions.** Adding a goal, milestone or task requires `item.description`. Picking up a parked request requires `target.description`. Give one nonblank line of 1 to 200 characters about what the work brings. Goal reads show it when present, and `goals_write set` can add or update it. Backlog items use `item.reason`. The `intent` field supplies the owner's words for the Markdown companion.
 
@@ -539,9 +562,9 @@ General covers **outside topics**. Each topic you add in Legion gets a Teams cha
 
 ### Pairing Telegram
 
-In `legion`, open **Channels**, choose **Connect a channel** and select **Telegram**. The owner enters the bot token on the hidden prompt, sends the pairing code from a private chat with the bot and confirms the person and chat in Legion. The owner chooses a purpose for each topic. Use **Talk with a Guardian** for conversations, **Follow the work** for news or **Leave messages for a repository** for incoming letters. The service connects the bot and takes messages even when the Guardian's window is closed. [Setup and writing guide](../plugins/legion/skills/legion-telegram/SKILL.md)
+In `legion`, open **Channels**, choose **Connect a channel** and select **Telegram**. The owner enters the name and the hidden Bot token field, selects **Connect**, sends the pairing code from a private chat with the bot and confirms the person and chat in Legion. The owner chooses a purpose for each topic. Use **Talk with a Guardian** for conversations, **Follow the work** for news or **Leave messages for a repository** for incoming letters. The service connects the bot and takes messages even when the Guardian's window is closed. [Setup and writing guide](../plugins/legion/skills/legion-telegram/SKILL.md)
 
-The channel page shows the connection and delivery results. It also lets you send a test message, change the bot key or edit the command menu. Read and answer the resulting letters from the Guardian's Inbox. Telegram plays an attached Ogg audio file as a voice message and receives other audio as a file. For voice transcription or spoken replies, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md).
+The channel page shows the connection and delivery results. It also lets you send a test message or edit the command menu. Status, Limits and Inbox give short chat answers. You can also edit a message to one of these commands. In simple mode named topics rest and their order rights end. They come back when you switch to topics mode. Reopen the Telegram chat if it still shows the old tabs. To replace the token, open **Options**, select **Bot token**, and enter the new token. Legion checks it and saves it without a code if it belongs to the same bot. For another bot, connect a new channel. Read and answer the resulting letters from the Guardian's Inbox. A Guardian takes new talk letters before working on them. Legion puts 👀 on the message when the channel supports it. The Guardian can replace it with another emoji. Edits arrive as new letters, with the earlier text when Post still has it. An accepted edit ends any unfinished order from an earlier version. Taking the current edit gives it its own sign. Still stickers arrive with their picture. Animated and video stickers arrive as text. Video notes and animations arrive as files. Your emoji on a Guardian message is shown when it next reads or takes a letter from that topic. Stickers and emoji alone carry no approval. Telegram plays an attached Ogg audio file as a voice message and receives other audio as a file. For voice transcription or spoken replies, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md).
 
 ## Modes
 
@@ -595,10 +618,21 @@ Manage accounts through the account's tool skill. See the shared [terms](../plug
 
 Before the first dispatch to a placement, the overseer explains the account's access, asks for consent and records approval or refusal in notes. Route work only to accounts you trust. Leave Legion unused to opt out.
 
-- **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. On Windows, choose **Limited** for Codex members on the Options page. Full access is the default.
-- **Limited.** The next local Codex run, including a resume, can write to its checkout except for protected top-level folders (`.git`, `.agents`, `.codex` and `.aws`), its report and temporary folders, and existing NuGet, npm and uv caches. The caches are shared with your own builds. File reads and network access remain available. Codex's own MCP servers run outside these limits. This mode helps prevent accidental writes. Use a container to isolate unknown code. Legion checks that the limits start and reports the tool's reason if the check fails. It commits build changes once the process tree is confirmed gone. Failed and stopped builds keep their commits in the unimported bundle. If Git fails, Legion reports the error and keeps the private run folder for recovery. Remove that folder after recovering the files. Containers and SSH workers use their placement's access.
+- **Host access.** A local member uses your installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments. Choose **Limited** for all tools or, with **Custom**, for single ones on the Options page for the next local start, including a resume. Full access is the default. Containers and SSH workers use their placement's access.
+- **Limited.** Members can write in the checkout, report and run temp folders and the shared NuGet, npm and uv caches, subject to the tool's restrictions. Legion makes the unsigned build commit after the process tree stops, using the host worktree's Git ignore files and line-ending setting. If Git fails, Legion reports the error and keeps the private run folder. Remove that folder after recovering the files. With Full access, members commit their own builds. Reviews need no commit. Limited helps prevent accidental writes. Use a container to isolate unknown code.
+  - **Codex** protects `.git`, `.agents`, `.codex` and `.aws` at the top of the checkout. Reads and network access remain available. Codex's own MCP servers run outside the limits. Legion checks that the limits start.
+  - **Copilot CLI** limits shell commands and file edits and can read fewer places. Its grants for the brief, inbox and uv-managed Python also allow writes in the run folder and the uv-managed Python folder.
+  - **Claude Code** requires 2.1.314 or later for Limited and limits file edits on all three systems. On Windows the shell keeps full access. On macOS and Linux the shell sandbox is required. On those systems the owner's `excludedCommands` run outside the sandbox, and writes to `.claude` settings, `.mcp.json`, `.vscode` and `.idea` can also be refused.
 - **Assignment.** The overseer assigns a task. Legion uses the supplied worktree or prepares a checkout from the request. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
 - **Strategy access.** Members use no Legion commands or MCP tools. The turn-end hook and runner are internal entry points, and `mcp` returns its own refusal. The overseer attaches whole JSON dumps of the needed host records to the read-only inbox. Each session saves its own handoff. Strategy writes require a Guardian session and current reads of the base and the place.
+
+### Limited on Linux
+
+These requirements were observed on Ubuntu 24.04. Install the system packages for the tool you use. Legion leaves system packages to you.
+
+- **Codex** needs no additional system tools.
+- **Claude Code** needs `bubblewrap` and `socat`.
+- **Copilot CLI** needs `bubblewrap`, `slirp4netns`, `iproute2`, `iptables` and `util-linux` for `nsenter`. The programs in `/usr/sbin` must be on `PATH`. The device `/dev/net/tun` must be available.
 
 ### One run lifecycle
 
@@ -629,7 +663,7 @@ sequenceDiagram
 
 #### Admission and execution
 
-1. Supply a clean, attached linked worktree for a build in an existing checkout. Give a commit for a review. When you omit the worktree, Legion prepares a clean, detached checkout for a review or starts a build with an empty commit in `<report>.files/`. The dispatch receipt names the folder, and collected build files stay there. Keep the brief, report and other outputs beside the generated build folder. With a project, put the brief and report in `.legion/temp/` of the supplied worktree or the repository. Without a project, use an existing brief and an unused report path in existing directories reached without links. Choose a folder outside other Git repositories or name the repository. A frozen review can run only named, targeted, read-only checks allowed by its brief. A report-only brief permits no checks. You can supply a clean, detached worktree if you need to manage it yourself. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
+1. Supply a clean, attached linked worktree for a build in an existing checkout. Give a commit for a review. When you omit the worktree, Legion prepares a clean, detached checkout for a review or starts a build with an empty commit in `<report>.files/`. The dispatch receipt names the folder, and collected build files stay there. Keep the brief, report and other outputs beside the generated build folder. With a project, put the brief and report in `.legion/temp/` of the supplied worktree or the repository. Without a project, use an existing brief and an unused report path in existing directories reached without links. Choose a folder outside other Git repositories or name the repository. A frozen review can run only named, targeted, read-only checks allowed by its brief. A report-only brief permits no checks. You can supply a clean, detached worktree if you need to manage it yourself. Legion captures the target and reserves the worktree and outputs. Local admission moves leftover folders from settled and closed runs to the Legion home backup before reusing their paths. It refuses paths with links below the Legion home and preserves folders that may still be in use or needed for recovery.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
 3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. The brief asks members to read it to the end and tells reopened members they have a new task and brief. It then gives a member pack with fixed rules and no owner notes, repository text or host paths. Container members read the two required skills directly from the image. Local and SSH members load them by name. Members work from the checkout and supplied inputs and leave private owner state unread. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. A Copilot member also gets its run folder granted with `--add-dir`, so it can read the brief and inbox and write `out/` without a prompt. The runner attempts member start once and monitors the heartbeat.
 
@@ -908,7 +942,7 @@ The overseer consults the hub before planning and when a failure looks familiar.
 Members use note text supplied with their task. They report missing excerpts to the overseer.
 
 - **Precedence.** Your notes and topics take priority within their stated scope. The baseline fills gaps. For conflicts the overseer cites both and identifies the applicable lesson.
-- **Dissent.** The overseer places one `LEGION WARNING GATE - Constructive Dissent` at the start of its reply. Work continues and the owner decides. Members report material discoveries with evidence and consequence in ordinary prose.
+- **Dissent.** The overseer places one `LEGION WARNING GATE - Constructive Dissent` at the start of its reply. Work continues and the owner decides. Members report material discoveries with evidence and consequence in ordinary prose. [How Guardians set gates apart](../plugins/legion/skills/legion-overseer/references/communication.md#gate-format)
 - **Reflection.** At milestone close, the overseer proposes a lesson only when it would change work in any project. Most milestones yield none. It shows the knowledge gate separately and files the lesson only on approval. Skill rules and closing prompts also work with knowledge disabled.
 - **Public contributions.** Review the public rewrite, exact diff and destination. With your approval, the overseer opens a pull request under `docs/knowledge-sources/legion-baseline/`. [Knowledge skill](../plugins/legion/skills/legion-knowledge/SKILL.md)
 

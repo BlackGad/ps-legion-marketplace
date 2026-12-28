@@ -51,7 +51,11 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 **Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A successful read replaces the view and actions together. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. After a failed opening read, the first success moves the pointer from Back to the first issue when there is one. Enter uses the action on screen.
 
+A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. **Check again** retries that repair. Start and Status show one **Repair** row when local checks find changes that need install approval. Enter leaves the page and runs the install plan so command replacement can finish. [Checks and repairs](self-repair.md#what-the-owner-sees)
+
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
+
+**Built.** Channels, one channel and one topic read their data again every two seconds and keep the pointer on its row. When a reading fails, the last view stays with `Read failed.` until the next success.
 
 **Built.** The [dashboard](dashboard.md#staying-fresh) uses the same reload engine.
 
@@ -70,7 +74,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
 
-An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
+An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. Pages show a blank line below headings followed by rows. The engine also leaves a blank line before facts that follow another piece and between consecutive problems.
 
 ## Text with and without colour
 
@@ -175,12 +179,15 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Kind of problem | Example | Enter on the page |
 | --- | --- | --- |
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
-| Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
+| Legion can fix it | The installed command is missing from saved PATH on Windows, or the settings file is damaged | Enter on **Repair** leaves the page and opens the install plan |
+| Legion can fix it | A retired setting is still present | Retries the home repair and reads Status again |
+| Only a person can finish it | An account is signed out, or a file needs the owner's attention | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Only a person can finish it | A channel has a connection problem | Opens that channel's page |
+| Only a person can finish it | A Guardian needs a duty | Asks for the duty and uses the name from the Guardian's profile |
 | Only a person can finish it | The container engine is unavailable | Shows the reason or repair for that engine check |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
-- Each issue appears beside its item. Use the session list for conversation activity.
+- The **Repair** row groups issues whose fix is `legion install`. Other issues appear beside their items. Use the session list for conversation activity. [Checks and repairs](self-repair.md)
 - Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
 - `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
 - The text form prints the command or repair instructions below the item when available.
@@ -195,13 +202,13 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
+| Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian or asks for its duty if its identity record is missing. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
 | Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Left and Right also move along the Goal timeline. Enter opens an entry or its details. Esc closes details, returns to All work or goes back |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
-| One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, the state of its key, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, change the key, delete it |
+| One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, its state, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, edit a skill channel's [Options](post.md#changing-a-skill-channels-options), change the key of an own program, delete it |
 | One menu item | **Built.** Its command, description, action and, for Message, the prepared text | Enter changes one of them. The text opens on [the text page](#the-text-page). [The page](visual-identity.md#connecting-a-channel) |
 | One topic | **Built.** Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the [time they are kept](post.md#looking-back), filtered by days, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |

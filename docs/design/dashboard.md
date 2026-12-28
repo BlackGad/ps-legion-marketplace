@@ -92,7 +92,7 @@ flowchart TD
     Goal --> Current["Current milestone name, description, progress and task preview"]
 ```
 
-The Goal spans the page. It shows the goal in work or the first open goal. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. The first planned milestone is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. The browser wraps the timeline. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
+The Goal spans the page. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. The first planned milestone outside the current one is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. The browser wraps the timeline. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
 
 Now, Inbox and Backlog stand on the left. The backlog preview shows the first three items in the project's order with their dates. An unreadable backlog with no known items says “Not known”. The current milestone stands on the right. It groups finished tasks into one row, then shows each active or waiting task with its description and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
 
@@ -113,7 +113,7 @@ Now, Inbox and Backlog stand on the left. The backlog preview shows the first th
  ╭─ Now ───────────────────────────────────┃ quote.
 ```
 
-The Goal panel includes descriptions, the milestones and their states, the current tasks and the other open goals. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Archived titles appear as text. Details show descriptions in full.
+The Goal panel includes descriptions, the milestones and their states, the current tasks and the other open goals. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Each open goal lists its finished milestones from history before its recorded milestones. An empty goal says “No milestones yet”. When history is uncertain, the panel says “Earlier milestones · Not known”. Descriptions wrap in full. In the terminal the timeline connects milestones through descriptions and task rows.
 
 Every widget opens its details in the same place. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The Inbox also shows the first words of a letter, because they stay on this computer's terminal.
 
@@ -139,7 +139,8 @@ From 100 columns the widgets can stand side by side, and the details open from t
 - A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a letter needs the owner, cyan while the group is under work, or grey otherwise.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
-- The current goal and milestone are the first active one, or else the first waiting one. The takeover brief takes the first that is either, so the two can differ.
+- In every dashboard form, the current milestone and goal come from the newest run under work that names an existing roadmap task in an open milestone and goal. Newness uses the start time, or the request time before the run starts.
+- Without such a run, the dashboard and takeover brief take the first active goal with an active milestone and its first active milestone. Otherwise they take the first active goal, then the first waiting goal, then the first open goal. Within that goal they look for an active, waiting or paused milestone, in that order.
 - The backlog follows the owner's order, then come the other items by ID.
 
 ### Printed once
@@ -175,6 +176,8 @@ The page makes one decision for all its idle words: could it read every run, eve
 The dashboard skips a session when no live launch names it and none of its conversation files changed in the last hour. If it cannot check, it reads the session. Start and `legion session list` still check all sessions.
 
 A run counts only when its record can be read. Otherwise the page names it as damaged, and it counts nowhere. The page trusts the values that Legion wrote itself. A record that somebody changed by hand can still give a wrong word. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
+
+A Guardian that needs repair stays in the list by name or ID. Its page points to Status in Legion, and printed views mark the Guardian where it appears. The command's JSON keeps the full problem and repair text.
 
 ## Where each fact comes from
 
@@ -216,9 +219,9 @@ flowchart LR
 
 - The terminal page shows `Loading…` and offers Esc from its first frame through the opening read. It shows the list and navigation hints when that read finishes. Later reads leave the page usable. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running.
 - The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. When the selected row is gone, the pointer returns to its widget.
-- For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
+- For project rows it reads the order and headings of goals and milestones. It also reads tasks for projects with runs under work that name a task. The page of one project reads its full roadmap and backlog.
 - The terminal and browser wait up to one second for a busy dispatch journal. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.
-- If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
+- If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. **Not built.** The page names the problem without repair text, because [Status](self-repair.md#what-the-owner-sees) holds the repair. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms
 
@@ -232,7 +235,7 @@ flowchart LR
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
 
-JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `done_milestones` lists archived titles for the goal in work or the first open goal. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
+JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `done_milestones` lists archived titles for the goal shown on the dashboard. `milestone_history` holds the `done` titles and any `problems` for each open goal by ID, from one history read. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. `history_problems` lists any gaps. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
 ```json
 {
@@ -286,10 +289,10 @@ sequenceDiagram
 - **The view key** is made new at each start of the service and is kept in memory. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
-- The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory and uses no cookie or browser storage.
+- The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory.
 - The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
-- The browser receives the command's dashboard data without `project.letters`. In `display` it receives the report's work labels, roadmap steps, counts and project previews. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
+- The browser receives the command's dashboard data with letter summaries and problems that belong on the work page. In `display` it receives the report's work labels, roadmap steps, counts, project previews and the wording for Guardians that need repair. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts letters needing the owner, running work, runs to close and open conversations. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
 - Limits sits below the four counts in All work. It shows the age of the reading and fits as many subscriptions on each row as space allows. Each subscription uses the tool's account colour and shows the available windows with their remaining capacity. Below each bar, the brighter countdown precedes the local reset time, or the window says `not started` when its reset time is missing. The widget and panel use the Limits page wording. Paid appears on one line when a percentage or amount is known. The panel also shows the other accounts sharing the subscription and reasons for unknown limits. Without accounts the widget is hidden. The terminal dashboard and the text, HTML and JSON command output omit limits.
 - If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
@@ -297,10 +300,11 @@ sequenceDiagram
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The list stays on the left or above the cards at 700 pixels and below. It counts unclosed runs and open conversations once per entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show letters. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
 - Choose a project for its Goal, current milestone, Now, Inbox and Backlog. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for work by project, letters and accounts. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
-- The goal panel follows milestones from done to later with current tasks visible and other goals folded. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
+- On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
+- The goal panel follows milestones from done to later with current tasks visible and other goals folded. A state and its count can wrap at spaces. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives reasons, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task or backlog preview opens its widget's panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. Only a missing project or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
-- Partial readings count the work found and flag the problem above. Empty counts for uncertain work say Not known.
+- Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.
 - After a reload or a refused opening code or view key, the page asks the owner to run the command again. Each request has a 15-second limit. If the service stops answering, the page marks the last view out of date and asks the owner to run the command again.
 
 ## Empty and broken
@@ -310,10 +314,11 @@ sequenceDiagram
 | No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
 | The service is stopped | The console page works. Inbox shows "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
-| The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
+| The journal cannot be read | The current reading's problem stands on top. Today its fix stands there too. Nothing is called [Quiet](#quiet-or-not-known) |
 | The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Esc stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | One roadmap is damaged | The problem stands at that project. The rest is shown |
+| A Guardian record needs repair | The Guardian stays in the list with a repair mark. Open its page for the Status guidance |
 | A record of a session that could be open, or what an open conversation has read, is damaged | The overview names the Guardian when known. The relevant project and Guardian pages show the problem too. Nothing is called Quiet |
 | The Guardian of a run is deleted | Its ID stands in place of the name |
 

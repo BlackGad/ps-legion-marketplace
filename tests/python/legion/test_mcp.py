@@ -232,7 +232,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)["data"]
-    assert set(expected) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert set(expected) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
     assert expected["channels"] == [{"id": "quill", "name": "Quill", "kind": "own-program", "state": "Unknown"}]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
@@ -412,9 +412,10 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     home = tmp_path / "home"
     seed(shared_repo)
     write_settings(home, [{"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}])
-    # A damaged record makes the status answers carry a warning.
+    # A damaged record makes the status answers carry a warning. The uncommitted file keeps the reads from repairing it.
     (shared_repo / ".git/legion").mkdir(parents=True, exist_ok=True)
     (shared_repo / ".git/legion/head.json").write_text("{broken", encoding="utf-8")
+    (shared_repo / ".legion/state/note.md").write_text("Not committed.", encoding="utf-8")
     (tmp_path / "other").mkdir()
     other_repo = make_repo(tmp_path / "other", "shared", monkeypatch)
     # Two open chats, each with its own repository and handoff, call one server.

@@ -33,6 +33,8 @@ that every new tool would otherwise need.
 | Attachments | Read-only copies of files the overseer names in the dispatch, in the folder that `LEGION_INBOX` points to |
 | Its checkout | The repository at the admitted commit, with the repository's own rules and design files |
 
+Local admission moves leftover folders from settled and closed local runs, including kept checkouts, to the Legion home backup and names the destination in the start receipt. It can also move a folder with no journal row or recovery marker protecting it. An open run that has not been abandoned, an abandoned local run with unconfirmed cleanup, or recovery markers without a matching closed local run keep the folder in place. An abandoned worker or container run does not protect a local folder. The journal records when abandonment cleanup is confirmed.
+
 When a member needs host facts such as the roadmap, the backlog or records
 to check, the overseer writes JSON dumps directly from the shell and
 attaches the files. Goal and backlog dumps carry the tags of individual
@@ -51,8 +53,9 @@ same for every placement and is described in
 **Built.**
 
 A Guardian can assign work such as comparing offers. The member still
-receives a private checkout, a brief and any attachments. It commits its
-files and writes a report as it would for any build.
+receives a private checkout, a brief and any attachments. It writes files
+and a report.
+[Member limits](safety.md) says who commits them.
 
 | The Guardian supplies | Legion prepares | What comes back |
 | --- | --- | --- |

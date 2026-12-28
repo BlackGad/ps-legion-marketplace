@@ -230,7 +230,7 @@ Post gives each letter one of three levels:
 - **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
-- A yes counts only for the question that it answers, and an approval only for the action that the question or the order names.
+- A yes counts only for the question that it answers, and an approval only for the action that the question or the order names. Stickers and emoji alone are information.
 - **When the Guardian is not sure what the owner means, it asks again and offers one phrase for each action.** The phrases sound completely different from each other, so a bad recording cannot turn one into another. They are in the owner's language. "Not sure" includes an unclear recording, words whose opposite sounds almost the same, and an answer that fits more than one open question.
 
 ```text
@@ -242,9 +242,11 @@ river:  I am not sure I heard you right.
 
 Post adds a repository to each letter from a topic: the one of the topic, otherwise the one of the message that the owner replies to, otherwise none. It says what the letter is probably about. It does not decide what [an order](#orders) can approve.
 
+An edit arrives as a new letter with the whole text and files. The envelope's `edits` names the original message. Reading or taking the letter shows `previous_text` when Post still has the preceding version in the same mailbox and topic history. The edit time is used for orders. When the saved text and files match, Post quietly drops the edit.
+
 ### When a topic changes
 
-A topic changes when its Guardian, repository, purpose or pairing changes. This cuts it off from everything before:
+A topic changes when its Guardian, repository or purpose changes. This cuts it off from everything before:
 
 - A message written before the change is not delivered. Neither is a reply to a message Post still keeps from before it. Post tells the writer: "This topic changed. Please send it again."
 - The right to orders ends.
@@ -305,19 +307,21 @@ A Guardian sees letters sent to it wherever its sessions work. A repository lett
 
 A session takes a letter with one conditional write. The first session gets it. Another is told who has it. The same session gets it again with the original conversation and time, even if it has reopened in a different conversation. The session can list, read, download and reply to its taken letters after its context resets. A session can take several letters.
 
-The Guardian checks its duties before taking a repository letter. **Not built.** What comes in and adding a line about a repository letter.
+Take a new letter before starting work on it. When a talk letter is taken, Post saves the [first emoji](#emojis) in the same write. The Guardian checks its duties before taking a repository letter. **Not built.** What comes in and adding a line about a repository letter.
 
 ### Finishing it
 
 - Only the session that took a letter can finish it. A repeat returns the first note and time.
 - Any session of the Guardian that took the letter can put it back by ID with the taking time it saw. If the time changed, Post returns the current state. A successful put-back makes the letter new for sessions that can see its mailbox.
 - When a session closes, its letters stay taken. If its saved session record is gone, Post puts its taken letters back before listing them. If the record cannot be read, the letters stay taken.
-- A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
+- A session answers a letter it has taken. A done letter is answered by any session of the Guardian that finished it, for as long as Post [keeps it](#looking-back). One letter can get several answers. A letter that is new or taken by another session is refused, and so is a letter that another Guardian finished.
+- A reply to a Guardian's letter goes to the original sender as a new letter that names the one it answers. A reply to a channel letter goes [back through its topic](#the-way-back). Finishing needs no reply.
+- An answer leaves a done letter done, with its note and times, and does not extend the time it is kept. After that time, or once the owner deletes it, Post says that the letter may be gone.
 
 The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
 
 - If another conversation of the session is still active, leave the letter to it.
-- After a pause, look whether the session still has the letter before replying or finishing.
+- After a pause, look whether the session still has the letter before finishing it or answering a letter that is not done.
 - Any other session of the Guardian, and the owner, can put back the letters of a session that nobody opens again.
 
 ### Letters that need the owner
@@ -375,7 +379,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 
 | Caller | Allowed work |
 | --- | --- |
-| Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
+| Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, reply to and finish letters it has taken, and read and reply to letters its Guardian has finished |
 | Member, container, SSH worker or unverified chat | No access |
 | Owner on the computer | Inspect all mail, give, put back and delete letters. Manage channels in `legion` through owner HTTP calls. Only the owner can confirm a pairing |
 | Channel | Bring or carry mail within its rights through the internal Python interface or the local HTTP calls for own programs |
@@ -384,7 +388,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 
 The [local door](service.md#the-local-door) checks the host key. Post also requires the [call ID](guardians.md#the-session-id) that the Guardian uses for its tools. `GuardianCaller` resolves it against the local launch or the saved conversation of an open chat. Post checks the Guardian, session and conversation against their records and rechecks the caller before accepting an upload. Call IDs travel in the `Legion-Call-Id` header. Post keeps them out of letters, URLs, errors and logs.
 
-Every operation checks the caller. Looking up another mailbox's letter ID gives the same result as looking up an unknown letter. The taking Guardian can put back its letters by ID, even from another conversation that has yet to read that repository's context.
+Every session of a Guardian can read a letter that its Guardian finished, also a repository letter whose place it has not read, so that it can answer it. Every operation checks the caller. Looking up another mailbox's letter ID gives the same result as looking up an unknown letter. The taking Guardian can put back its letters by ID, even from another conversation that has yet to read that repository's context.
 
 ## What travels
 
@@ -432,8 +436,9 @@ The receipt of a sender Guardian and message ID decides concurrent repeats. The 
 | A record lacks a complete pack | Keep the record and report damage when it is read |
 | The index is missing, empty or damaged and there are no packs | Start with a fresh index |
 | The old index has no update views, letters or packs | Start with a fresh index |
+| The index of Legion 0.54.0 has only its letters table, every letter in it is finished and every pack beside it belongs to one of them | Start fresh and remove the old packs |
 | The index has a different format and its update views show no open letters or waiting messages | Start fresh and remove the old packs and receipts |
-| The index is missing, empty or damaged beside packs, or a different format has pending mail or unreadable update views | Preserve the files and report Post as unavailable. Host management stays available |
+| The index is missing, empty or damaged beside packs, or a different format has pending mail, cannot be read or is a 0.54.0 index outside the rule above | Preserve the files and report Post as unavailable. Host management stays available |
 | The index cannot be opened during a call because of a passing storage error | Report the error for the call and try the index again on the next call |
 
 Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove the pack of a deleted letter because a file is open, maintenance tries again, and so does the next start.
@@ -466,6 +471,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | Operation | Request and result |
 | --- | --- |
 | `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` and can report that the letter waits for a Guardian session |
+| `POST /post/proof` | For `legion status --test`: write a letter and its pack, take the row back so no reader sees it, then read the pack and remove it. Answers 204 |
 | `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
 | `POST /post/owner/inbox` | Count, list, open, give, put back or delete letters. Fetch a file by letter ID and part ID. Delete all finished letters using the page's `read_at` time |
 | `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter on the owner's word. To save a file through `inbox`, the caller must have access to its mailbox |
@@ -486,7 +492,7 @@ Post stores capabilities, mode and topics and checks what the channel may carry.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
-A page sends only what the owner changed, and Post applies it to the channel or topic as it is then. So two windows keep each other's changes, and the last change of the same thing wins. A red box names every topic that goes. If more would go at the time of the yes, nothing changes and the box shows the present list.
+A page sends only what the owner changed, and Post applies it to the channel or topic as it is then. So two windows keep each other's changes, and the last change of the same thing wins. A red box names every topic that goes, including topics that rest. If more would go at the time of the yes, nothing changes and the box shows the present list.
 
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
@@ -502,7 +508,7 @@ What a channel can do is one piece of JSON:
 ```json
 {
   "capabilities": {
-    "toLegion": ["text", "files", "menu"],
+    "toLegion": ["text", "files", "menu", "emojis"],
     "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }
@@ -514,6 +520,7 @@ What a channel can do is one piece of JSON:
 | `toLegion`: what the channel brings | `text` | Messages |
 | | `files` | Files, pictures and recorded messages |
 | | `menu` | The channel shows [a menu](#the-menu) and brings the choice |
+| | `emojis` | The channel brings the owner’s emoji on a Guardian message |
 | `fromLegion`: what the channel carries out | `text` | Messages |
 | | `files` | Files, pictures and recorded messages |
 | | `emojis` | A Guardian can put [an emoji](#emojis) on a message |
@@ -524,26 +531,27 @@ What a channel can do is one piece of JSON:
 - The pages in `legion` show the full list, also what the channel cannot do.
 - An own program does not report what it can do. It reads what it may do with `GET /channel`, and Post refuses anything else.
 - A change counts at once. If a purpose needs what the owner takes away, that topic stops and the page says so. Taking away the mode that is on is [a switch to the other mode](#the-mode-of-a-channel).
-- Post sends a letter to the topics that can carry it and names each skipped topic with its reason. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
+- Post sends a letter to the topics that can carry it and names each skipped topic with its reason. A resting topic with its own text is named only if the news was meant for it. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
-**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text. The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
+**Text is just text for Post.** A letter and its preview identify the kind of a connected skill channel. Before replying, the Guardian reads that skill for its formatting and file rules. For an own program, the owner writes those rules in the general notes. News for topics is plain text and can include [quoted gates](../../plugins/legion/skills/legion-overseer/references/communication.md#gate-format). The Post client infers the media type of a Guardian's attachment from its name and uses a generic type when it does not recognize the extension.
 
 ### The mode of a channel
 
 With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
-- **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
-- **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
-- A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
-- When the owner switches off the current mode among an own program's capabilities, the same change switches to the other mode. The page asks first when that removes topics.
+- **To simple mode** puts named topics to rest. Legion keeps their settings, channel topic IDs and letters already received. While they rest, Post sends no messages or topic commands to them and accepts no new letters from them. The part outside the topics is used for all messages. A topic deletion waits for topics mode for up to three days.
+- **To topics mode** brings back the named topics and applies changes such as a removed Guardian. What was used for all messages stays for the part outside the topics. A letter from there is labelled with the channel name and “outside topics”.
+- A mode change ends the right to orders outside the topics. Putting named topics to rest also ends their rights. The page asks first when rights will end.
+- If a skill loses its current mode, the channel stops until the owner chooses a supported mode. When the owner switches off the current mode for an own program, the change selects the other mode.
 
 The switch counts in Legion at once, and the channel gets `mode_update`.
 
 ### ID and name of a channel
 
-- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The Channels page uses it.
-- **The name** is what the pages show. The owner can change it on the page of the channel at any time. It exists only in Legion, and the channel does not learn it. At first it is the same as the ID.
+- **The name** is what the owner enters and the pages show. Legion keeps the name as entered and asks again if it contains only blanks. The owner can change it on the channel page at any time. It exists only in Legion, and the channel does not learn it.
+- **The ID** is made by Legion in the transaction that saves the channel. It uses small letters, digits and `-`. Each run of other characters becomes one dash. Legion drops dashes at the ends and uses the kind's ID if the result is empty.
+- An ID that is taken, even by a removed channel, gets a suffix such as `-2` or `-3`. Two pairings can use the same name. The ID fits in 128 characters with its suffix. The console and commands use it. It is shown below the name on the channel page and stays the same after a rename.
 
 ### Legion decides, the channel follows
 
@@ -561,7 +569,8 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 | --- | --- | --- |
 | Name, description and [capabilities](#capabilities) | Manifest `channel.json` | Show them and hold to them |
 | Python packages | Optional `dependencies` in `channel.json` | Ask when needed during pairing and use a private Python environment |
-| [Pairing](#pairing) | Program | Draw each step, keep the secret, ask for the last yes |
+| Options | Schema named by `options` in `channel.json` | Draw the fields in schema order and check the values |
+| [Pairing](#pairing) | Program | Draw the code and ask for the last yes |
 | Reading messages, with writer, place, time and files | Program | Check rights, save and deliver |
 | How to write for this channel: formatting, types of files, limits | Text for the Guardian | Nothing. The Guardian reads it |
 | Sending a letter | Program | Queue it, repeat it and record the result |
@@ -569,30 +578,32 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 ```json
 {
-  "id": "beacon",
+  "id": "lantern",
   "program": "channel",
-  "name": "Beacon",
+  "name": "Lantern",
+  "options": "options.schema.json",
   "description": "Talk to Legion from another device",
   "capabilities": {
-    "toLegion": ["text", "files", "menu"],
+    "toLegion": ["text", "files", "menu", "emojis"],
     "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }
 }
 ```
 
-Legion starts the skill's [program](skill-programs.md) with the Python of its package environment, or with Legion's Python when the manifest lists no packages. The program speaks the contract of an own program through a pipe. Post decides who may write and give orders. The program receives its own channel state and the named secrets it asked for.
+Legion starts the skill's [program](skill-programs.md) with the Python of its package environment, or with Legion's Python when the manifest lists no packages. The program speaks the contract of an own program through a pipe. Post decides who may write and give orders. At open the program receives its own channel state, `options` and `secrets`.
 
 ### Pairing
 
-If a new channel needs a package environment, Legion shows a scrollable package list before the first provider step. Yes installs the packages and what they need. No ends pairing. The skill decides the provider steps and Legion draws them. A named secret field supplies a credential. The code and final confirmation are required. During pairing the program can ask Legion to draw four kinds of steps:
+**Built.** The Connect page shows the Legion name and the skill's fields. Connect checks the required values. If a new channel needs a package environment, Legion shows a scrollable package list before it starts the program. Yes installs the packages and what they need. No ends pairing.
+
+The `pair` call carries all values together. Fields marked `writeOnly` go in `secrets`, and the other fields go in `options`. The code and final confirmation appear below the fields.
 
 | Call | What the owner sees |
 | --- | --- |
-| Ask | A field with a label and a help text. A field with a secret name stays hidden. Post saves the answers together in [the system's safe](#keys) |
-| Show | Plain text, including a link |
-| Code | Six digits, shown as `482 913`. The code works once for ten minutes from the time it appears. Spaces do not matter |
-| Wait | "Waiting for the code…", until the program is done or the owner goes back |
+| `show` | Plain text, including a link |
+| `code` | Six digits, shown as `482 913`. The code works once for ten minutes from the time it appears. Spaces do not matter |
+| `wait` | "Waiting for the code…", until the program is done or the owner goes back |
 
 At the end the program names the account and its address, and the person and place on the other side. With both modes, Legion sends the initial mode after confirmation. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** The program returns the code for Legion to check. If a step fails, the owner sees the reason and can try again.
 
@@ -605,29 +616,61 @@ sequenceDiagram
     participant K as Skill program
     participant V as Provider
     participant P as Post
-    O->>L: connect a channel: kind, ID
-    L->>K: pair
-    K->>L: ask for the token
-    L->>O: field, hidden
-    O->>L: token
-    L->>K: token
+    O->>L: choose the kind
+    L->>O: name and fields from the schema
+    O->>L: fill the fields and connect
+    L->>K: pair with options and secrets
     K->>V: whose token is this?
     V-->>K: name and address
     K->>L: show the account, then a code
     L->>P: make a one-time code
     L->>K: six digits to wait for
-    L->>O: account, capabilities, code
+    L->>O: account and code below the fields
     O->>V: code, from the phone
     V-->>K: code, with the writer and the place
     K-->>L: account, person, place
     L->>O: Is this you?
     O->>L: yes
     L->>P: save all named secrets under a new reference in the safe
-    P->>P: commit the reference, person and place
+    P->>P: make the ID and commit the reference, options, person and place
     L->>O: What is it for?
 ```
 
-Messages from anyone else are counted and dropped without an answer. [A new key](#changing-a-key) uses the same steps.
+Messages from anyone else are counted and dropped without an answer. To pair with another account, connect a new channel.
+
+### Changing a skill channel's options
+
+**Built.** Options shows the same fields as Connect. Enter changes one field. A required field needs a value. Clear an optional field to use its default or `none`. A saved hidden value shows as dots and its prompt starts empty. If the schema has no fields or cannot be read, the page shows one line in place of Options.
+
+The program checks all proposed values with the provider and returns the actual account ID. Legion saves the checked values when the account matches. The writer and place stay paired. The running channel keeps its old values during the check and on a refusal. After a save it opens with the new values.
+
+If another window saves during a check, Legion applies your field to the latest values and checks them all again. Different fields keep both edits, and the later save counts for the same field.
+
+If the safe entry is missing or damaged, enter the required hidden values in Options. The page names the next field it needs. Legion checks the full set and opens the channel once all required fields are there.
+
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    participant L as legion
+    participant K as Skill program
+    participant V as Provider
+    participant P as Post
+    O->>L: change one field in Options
+    L->>K: pair with options, secrets and expected_account
+    K->>V: check values and identify the account
+    V-->>K: account or refusal
+    K-->>L: actual account or error
+    alt same account
+        L->>P: save the checked values
+        P->>P: make open orders information if hidden values changed
+        P->>K: open with the saved values
+        L-->>O: Options saved
+    else other account or refusal
+        L-->>O: show the reason on the channel page
+    end
+```
+
+A changed hidden value makes open orders from the channel information. The topics keep their right to orders for new messages. If the old secret could not be removed from the safe, the page tells the owner to stop it at the provider.
 
 ### An own program
 
@@ -665,9 +708,9 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the Guardian, the repository and the topic and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
 3. Ask for a typed `yes`. Anything else leaves it off. If the topic is different by then, also in its mode, pairing, capabilities or the channel's name, nothing is switched on and Post asks again. Switching off asks nothing.
-4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. For the part outside the topics it also ends when the mode of the channel changes, because the place is then a different one. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
+4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. It also ends when a named topic goes to rest or the part outside the topics changes mode. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
-Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them.
+Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them. When Post accepts an edit, any unfinished order from an earlier version becomes information and the order check names the newer version.
 
 **A message is an order only when it was surely written under the present right.** The right that Post finds when the message begins to arrive must still be the right when Post accepts it. Clocks differ, so for every program Post counts the stated time a minute earlier, or the time of arrival a minute earlier when that comes first. The counted time must be:
 
@@ -693,7 +736,7 @@ The owner is told on the computer when a right changes. **Built** on the page of
 
 ## Carrying messages out
 
-**Built** in Post. The service sends ready entries to skill programs. Own programs can read their ready entries and receive a signal when more are ready. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. Maintenance signals retries when they become due. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
+**Built** in Post. The service sends ready entries to skill programs. Own programs can read their ready entries and receive a signal when more are ready. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. Maintenance signals retries when they become due. The transport comes with the channel. The host waits for a ready or active mode change before starting entries for named topics in a skill channel. A channel can send any ready entry independently of the other entries.
 
 **Built** for own-program HTTP, the channel pages, menu actions and emojis.
 
@@ -716,6 +759,7 @@ The topic list and context show the Guardian's failed and unconfirmed counts and
 | Call | Meaning |
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its [menu](#the-menu) when it has one? |
+| `POST /channel/emojis` | Bring the owner’s emoji on a Guardian message |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
 | `GET /channel/entries` | List ready messages and [commands](#commands-for-a-channel). Command fields match the single-entry answer. Message text and files are in the single-entry answer |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
@@ -726,17 +770,13 @@ The topic list and context show the Guardian's failed and unconfirmed counts and
 
 See the [Post refusal table](#post-refusals) for the JSON body and codes, and use only the HTTP status when an error reply has no such body.
 
-In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender`, `forwarded` and `menu`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. All of these make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `edits`, `sender`, `forwarded`, `informational` and `menu`, and a `manifest` with `text` and `parts`. In a talk topic, the paired writer's own words or voice carry the owner's word. `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. These make the message information, along with a blank name or `informational: true`. Use `informational: true` for a sticker rendered as text. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+
+For an edit, use a stable new `id` for that version, the original provider message ID in `edits` and the edit time in `written_at`. Send the whole text and all files. Use `answers` for a reply to a Guardian's message. The outgoing `message` field gives the provider's original message ID for both replies and reactions.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
-
-A reply has the same `kind` as news. Only the reply names the message it answers in `message`, using the program's own ID from the incoming letter. A program can use it to put the reply in the right thread. Sending a failed reply again keeps that ID.
-
-```json
-{ "id": "e42", "kind": "message", "topic": "t7", "message": "m812", "text": "Yes", "files": [] }
-```
 
 #### Files for a program
 
@@ -760,7 +800,9 @@ A retry takes the entry off the list until its retry time. By ID, the entry and 
 
 **Built.**
 
-A Guardian can put an emoji on a message instead of writing one, for example 👀 for "I am on it". It comes as its own kind of entry and names the program's own message ID:
+When a session takes a letter from a talk topic with a way back and `emojis`, Post queues 👀 to show that the Guardian has it. Taking the same letter again while it is held adds nothing. The sign is for the current version. A Guardian's own reaction for that version takes precedence when it is waiting or has arrived. Post leaves failures of its own sign out of delivery reports. A retake after reactions expire can put 👀 over the Guardian’s emoji.
+
+A Guardian can put an emoji on a message instead of writing one. It comes as its own kind of entry and names the program's own message ID:
 
 ```json
 { "id": "e45", "kind": "reaction", "topic": "t7", "message": "m812", "emoji": "👀" }
@@ -771,7 +813,7 @@ A Guardian can put an emoji on a message instead of writing one, for example �
 - A new emoji of the same Guardian on the same message replaces a waiting one.
 - The Guardian uses `react` of `inbox_write` on a letter it can read. An emoji goes back the [way a reply goes](#the-way-back), so only a letter from a talk topic can get one. A channel without `emojis` gets one sentence that tells the Guardian to write instead.
 - `done` ends the entry. A failed one counts among the failed messages of the Guardian, and the Guardian's [context](guardians.md#what-is-in-it) names the letter and the reason. Its page does not send it again.
-- An emoji from the owner reaches nobody and never counts as a yes.
+With `emojis` under `toLegion`, a program brings a reaction using `POST /channel/emojis`. Send `message` with the delivered message ID, and `emoji` with the new emoji or `null` to remove it. Include `topic` when the message ID alone is ambiguous. Use `null` for the part outside the topics. Post accepts reactions only on messages it still knows were sent by a Guardian. It keeps the newest emoji with that message. When the Guardian next reads or takes a letter from that topic, the letter includes the emoji and the start of the message in `owner_emojis`. The reaction counts as no letter or approval and wakes nobody. For a message sent in pieces, Post can miss an emoji before delivery ends or clear it when the owner removes an emoji from another piece.
 
 #### Commands for a channel
 
@@ -793,10 +835,10 @@ A program gets the owner's changes as entries too:
 
 - A channel gets topic commands with topics mode, `mode_update` with both modes and `menu_update` with a menu.
 - A command names the wanted state, so a repeat does no harm. When Post refuses the result of a `topic_add`, the topic exists already. Read the entry again: it is now a `topic_update`. A newer change of the same thing replaces a command that still waits.
-- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it. A menu sent again is the present list.
+- The channel answers `done`, `retry` or `failed`. A page waits up to two seconds for the commands it just sent before drawing. It shows “waiting for the channel” before an answer and “the channel will try again” after a retry. After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it. A menu sent again is the present list.
 - Messages for a new topic wait until its `topic_add` is done.
 - A channel carries out one command for a topic, records the result and then asks for the next one.
-- The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic. Pairing a new place clears the old IDs and adds the topics there.
+- The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic.
 - A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
 - The program of [a channel from a skill](#a-channel-from-a-skill) gets the same commands and turns them into calls of its provider.
 
@@ -824,12 +866,13 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
 - `status`, `limits` and `inbox` are reserved words. They always mean their own action.
-- A typed command alone in a message, such as `/status`, is the same as a choice. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
+- A typed command alone in a message, such as `/status`, is the same as a choice, including when it arrives as an edit. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
 - A choice written before its item last got another command, action or text is answered as for a changed topic, also when the item changes while the message arrives. A new description changes nothing.
 - Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
 - A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
-- The answer leaves out paths, commands to type and technical errors.
+- Status, Limits and Inbox answer with short Markdown for chat. The answer leaves out paths, commands to type and technical errors.
+- The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
 - Legion reads the answers one after another. Those that still wait when the service stops are dropped.
 - A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
 - For a Guardian, a message counts the same as text that the owner types in that topic, not more.
@@ -863,7 +906,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Built** for own programs. For a skill, `SystemSafe` keeps the channel’s named secrets together through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
+**Built.** For a skill, `SystemSafe` keeps the channel’s named secrets together through the Python package `keyring`. It names the safe of the system itself, so no plugin of `keyring` can write the key into a plain file. Tests use a safe in memory.
 
 Every call from a program carries its key:
 
@@ -883,13 +926,13 @@ The key alone says which channel is calling. A name inside a message proves noth
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
 | `ps-` key of a program | No, it only checks it | A fingerprint in a dedicated column of the channel row. The key cannot be read back |
-| Named provider secrets, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
+| Named `writeOnly` values, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
 
-Legion keeps provider secrets out of settings, state, logs and errors. It replaces each secret in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its program. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
+Post stores the other options with the channel. Legion keeps provider secrets out of settings, state, logs and errors. It replaces each secret in incoming text with `[hidden]`. It does not search files. A computer without a safe cannot pair a channel that needs a token. While the safe is locked, the channel shows "waiting for the safe" and Post tries again. Deleting a channel removes it from Post and stops its program. Legion then removes the key and the private folder independently. If either cleanup fails, the owner is asked to stop the key at the provider. At startup the service removes unused channel folders.
 
 ### Changing a key
 
-**Built.** A skill channel repeats pairing with a new key. The account ID must match.
+**Built.** An own program gets a new key through its channel page. For a channel from a skill, use [Options](#changing-a-skill-channels-options).
 
 A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
@@ -915,7 +958,6 @@ sequenceDiagram
 - The old key ends every open line and unfinished call that uses it. The channel is off until the program has the new key. Messages wait meanwhile.
 - Orders that came with the old key and are still open become information, because somebody else may have sent them. The topics keep their right to orders for new messages.
 - Topics, purposes, the menu and waiting messages stay.
-- For a channel from a skill, the owner enters every secret again. The channel pauses during pairing. Post accepts the replacement only for the same account. It saves all secrets under one new reference and switches to that reference before deleting the old one. If a secret is missing or refused, or the commit fails, the channel resumes with its previous secrets. If the safe keeps the old secrets, the page tells the owner to stop the old key at the provider.
 - A program cannot change its own key, because then a stolen key could lock the owner out.
 
 ## Protecting the door
@@ -942,20 +984,21 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 The service status includes each channel's ID, name, kind and connection state. It uses the connection words from Channels and a general failure message for provider details. When live state is unavailable, Status reads the saved channel identities and shows Unknown.
 
-These calls use the same service key as Inbox and reject a Guardian call ID. The owner response lists each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `command_waiting`, `orders` and `revision`. For own programs, add and replace-key calls return the address and key once, with `issued`, the time the key was made. The list gives the same time as `key_issued`.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, `orders` and `revision`. For own programs, add and replace-key calls return the channel's `id`, address and key. The key is shown only in that answer. The answer includes `issued`, the time the key was made. The list gives the same time as `key_issued`.
 
 | Call | Meaning |
 | --- | --- |
 | `GET /post/owner/channels/kinds` | List installed skill manifests without loading their code |
-| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `id`, optional `name` and `replace`. Send the returned `session` with `poll`, `answer` (with `answer` in the body), `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. A `connected` page carries a warning in `text` if the old key could not be removed |
-| `GET /post/owner/channels` | List channels and their state |
-| `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
-| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the topics that the owner agreed to delete or stop. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
+| `POST /post/owner/channels/pairing` | Start with `action=start`, `kind`, `name` and a `values` object keyed by field name. Send the returned `session` with `poll`, `install`, `again`, `confirm` or `cancel`. Use the new session returned by `again`. Only `confirm` after proof saves the channel. The `connected` answer gives the channel ID |
+| `GET /post/owner/channels` | List channels and their state. For a skill channel, `channel.binding.hidden_fields` lists saved hidden field names |
+| `POST /post/owner/channels` | Add an own program with `name`, `mode` and `capabilities`. The answer gives the generated `id` |
+| `PATCH /post/owner/channels/{channel}` | Change one thing: `name`, `mode`, own program `capability` (`group`, `value`, `on`) or `menu` (the item's `id` with `add`, `remove`, `command`, `description`, `action` or `text`). An item keeps its ID when its command changes; a program never sees it. `ends` lists the IDs of the places that the owner agreed to stop or take orders away from. `null` is the place outside the named topics. When more would end, the answer is 409 and nothing changes |
+| `PATCH /post/owner/channels/{channel}/options` | Change one field of a skill channel with `field` and `value`. Send an empty value to clear an optional field. On success, the answer can name the next required hidden field or carry a warning from the safe. Otherwise it is an empty string |
 | `POST /post/owner/channels/{channel}/key` | Replace an own program key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel. The body names in `ends` the topics that the owner saw. When there are more, the answer is 409. Success returns 204, or 200 with a `warning` if the key or folder could not be removed |
 | `PATCH /post/owner/channels/{channel}/topics?id={topic}` | Change a topic: `name`, `purpose`, `what_to_send`, `what_comes_in`, and `guardians` or `repositories` as `action` (`any`, `only`, `add`, `remove`) with `value`. An ID that does not exist yet adds a topic when `name` is given. Omit `id` for the place outside the named topics |
 | `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic |
-| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is the `revision` of the topic that the owner saw. It changes with the topic's name, purpose, Guardian and repository, and with the channel's name, mode, pairing and capabilities. When it is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
+| `PUT /post/owner/channels/{channel}/orders?id={topic}` | Allow [orders](#orders). The body is the `revision` of the topic that the owner saw. It changes with the topic's name, purpose, Guardian and repository, and with the channel's name, mode and capabilities. When it is different now, the answer is 409 and nothing changes. Only the pages of `legion` call it |
 | `DELETE /post/owner/channels/{channel}/orders?id={topic}` | Switch orders off |
 | `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send a failed message, or the latest failed command for its topic, again |
 | `POST /post/owner/channels/{channel}/test` | Send a test message to one `topic` by the normal way out. `null` is the place outside the named topics. `mode` is the mode that the owner saw. If it changed, nothing is sent |
@@ -991,10 +1034,25 @@ Keep the names and ways of single tools out of Post's routing and storage.
 
 1. In `plugins/legion/skills/legion-<kind>/`, write `SKILL.md` for the Guardian. Explain formatting, file types, sizes and limits. Copy the [manifest example](#a-channel-from-a-skill) into `channel.json`. Match the ID to the skill folder suffix and put `__main__.py` in the folder named by `program`.
 2. Read and write the [pipe contract](skill-programs.md#the-contract-through-the-pipe) in UTF-8. Add any [pinned packages](skill-programs.md#the-manifest) to the manifest. A program with packages uses its own environment. Keep provider diagnostics and keys out of files and output. Stop provider calls and exit when stdin closes.
-3. On `pair`, use `ask` once per named secret. Use `show` for the account and `code` and `wait` for the owner to prove who they are. Consider only new messages of six digits after removing spaces. Confirm the matching message at the provider. If that drops earlier messages, tell the writer to send them again. Return the account, address, writer ID, person, place ID and received code. Legion checks the code and asks “Is this you?” The safe stores all named secrets together. Windows Credential Manager allows 1,280 UTF-16 code units for the whole JSON entry.
-4. On `open`, restore the cursor, mode and topic IDs from the private folder. Clear its `downloads` folder. Bring letters with stable IDs, provider times and Legion topic IDs. Omit `sender` for the owner's words. Bring a stranger's IDs to Post for counting and skip their downloads. Tell only the paired person about a local refusal. On a Post answer, attempt the reply once and advance the cursor. Keep the cursor on a temporary error.
-5. Handle `entry` while polling the provider. Post can send one entry per topic at a time. Read files by path in blocks. Return a [result](#results-and-message-ids) with all known message IDs. Save a new provider topic ID before answering `topic_add` and reuse it on a repeat. Return `retry` for a command that arrives before its mode is on. Report a lost connection with `problem`.
-6. Exercise the program with in-memory input and a fake provider. Use [Lantern](../../tests/python/legion/test_skill_channels.py) as the example of a service test and run the repository checks. Test EOF and process errors through the pipe.
+3. Put `ChannelOptions` in `options.py` beside `__main__.py`. Name the generated schema in `channel.json`. See the example below.
+4. On `pair`, read `options` and `secrets` from the call. Use `show` for the account and `code` and `wait` for the owner to prove who they are. Consider only new messages of six digits after removing spaces. Confirm the matching message at the provider. If that drops earlier messages, document that the writer can send them again. Return the account, address, writer ID, person, place ID and received code. Legion checks the code and asks “Is this you?” The safe stores all named secrets together. Windows Credential Manager allows 1,280 UTF-16 code units for the whole JSON entry.
+5. On `open`, read `options` and `secrets` again. Restore the cursor, mode and topic IDs from the private folder. Clear its `downloads` folder. Bring letters with stable IDs, provider times and Legion topic IDs. Omit `sender` for the owner's words. Bring a stranger's IDs to Post for counting and skip their downloads. Tell only the paired person about a local refusal. On a Post answer, attempt the reply once and advance the cursor. Keep the cursor on a temporary error.
+6. Handle `entry` while polling the provider. Post can send one entry per topic at a time. Read files by path in blocks. Return a [result](#results-and-message-ids) with all known message IDs. Save a new provider topic ID before answering `topic_add` and reuse it on a repeat. Return `retry` for a command that arrives before its mode is on. Report a lost connection with `problem`.
+7. Exercise the program with in-memory input and a fake provider. Use [Lantern](../../tests/python/legion/test_skill_channels.py) as the example of a service test and run the repository checks. Test EOF and process errors through the pipe.
+
+```python
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class ChannelOptions(BaseModel):
+    tenant: str = Field(title="Tenant", description="The name of your workspace", pattern=r"^[a-z]+$")
+    region: Literal["river", "quill"] = Field("river", title="Region", description="Where your workspace lives")
+    key: str = Field(title="Key", description="Paste the key for your workspace", json_schema_extra={"writeOnly": True})
+```
+
+Run `tools/generate.py` in the repository's Python environment. It generates the schema and `--check` checks it. Every field is a string. The schema uses titles, descriptions, required fields, `writeOnly`, choices, defaults and patterns. An optional visible field can use a default. A hidden field cannot have a default. The generator shares its schema code with [tool role options](tool-roles.md#options).
 
 
 To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.

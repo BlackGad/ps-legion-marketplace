@@ -1,5 +1,6 @@
 from contextlib import nullcontext
-from typing import Literal
+from functools import partial
+from typing import TYPE_CHECKING, Literal
 
 import click
 
@@ -7,6 +8,9 @@ from legion.cli._command_context import owner_hint, select_home
 from legion.core import _plugin
 from legion.core._output import error_line
 from legion.core._plugin import DEFAULT_SOURCE
+
+if TYPE_CHECKING:
+    from legion.core._apply import Results
 
 
 @click.command("update", help="Check for updates, or update legion to the newest version of its track", short_help="Check for updates or update Legion")
@@ -23,7 +27,7 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
         raise click.UsageError("--json requires --check")
     if force and not check:
         raise click.UsageError("--force requires --check")
-    select_home(context, as_json=as_json)
+    select_home(context, as_json=as_json, dry_run=dry_run)
     if check:
         for flag in ("yes", "dry_run", "source", "ref"):
             if context.get_parameter_source(flag) == click.core.ParameterSource.COMMANDLINE:
@@ -60,8 +64,9 @@ def _run_lifecycle(
 ) -> None:
     from legion.core._apply import apply
     from legion.core._run import bound_commands
+
     from legion.core._settings_io import load_or_empty
-    from legion.services.installation import _tool_install
+    from legion.services.installation import _tool_install, _uv_tool
     from legion.services.lifecycle import _install_plan, _plugins, _uninstall
     from legion.services.lifecycle._account_guidance import account_guidance
     from legion.services.lifecycle._errors import ERRORS, INSTALL_ERRORS
@@ -87,15 +92,19 @@ def _run_lifecycle(
                 ref=ref,
                 dry_run=dry_run,
                 knowledge=knowledge,
+                yes=yes,
             )
-            results = apply(changes, yes=yes, errors=errors)
+            results = apply(changes, yes=yes, errors=errors, check_update=partial(_name_self_test, context))
             code = results.exit_code
+            if intent == "install" and code == 0 and not (dry_run or results.declined):
+                _name_self_test(context, results)
             if intent == "install" and code == 0 and COMMAND_TARGET in results.ready_targets:
                 if any(step.target == COMMAND_TARGET for step in changes.steps):
                     VersionStamp(home).record_installed()
-                if not load_or_empty(home).agents:
+                if not load_or_empty(home, references=False).agents:
                     guidance = account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools, legion=owner_hint(context))
                     click.echo("No accounts yet.\n" + "\n".join(guidance), err=True)
+                _uv_tool.record_install_complete(home)
             if results.summary:
                 click.echo(results.summary)
     except errors as error:
@@ -112,6 +121,11 @@ def _run_lifecycle(
     context.exit(code)
 
 
+def _name_self_test(context: click.Context, results: "Results") -> None:
+    purpose = "check the new release once it is in place" if results.replacement_scheduled else "test that Legion works"
+    click.echo(f"Run `{owner_hint(context)} status --test` to {purpose}.")
+
+
 @click.command("install", help="Install or repair Legion and its local accounts")
 @click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
@@ -120,6 +134,7 @@ def _run_lifecycle(
 @click.option("--knowledge/--no-knowledge", default=None, help="Set whether accounts use llm-wiki.")
 @click.pass_context
 def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool, knowledge: bool | None) -> None:
+    select_home(context, dry_run=dry_run)
     _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 
@@ -129,4 +144,5 @@ def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: b
 @click.option("--yes", is_flag=True)
 @click.pass_context
 def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> None:
+    select_home(context, dry_run=dry_run)
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)

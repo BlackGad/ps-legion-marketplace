@@ -11,7 +11,15 @@ from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
 
-Piece = Section | Table | ListPiece | Lines | Facts | Problem | DangerBox | BoxGrid
+
+@dataclass(frozen=True)
+class Gutter:
+    view: "View"
+    first: Cell
+    rest: Cell
+
+
+Piece = Section | Table | ListPiece | Lines | Facts | Problem | DangerBox | BoxGrid | Gutter
 
 
 @dataclass(frozen=True)

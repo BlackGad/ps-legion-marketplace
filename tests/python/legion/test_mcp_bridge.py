@@ -19,6 +19,7 @@ from legion.core._launch_record import launch_path
 from legion.mcp import _dispatch_tool, server
 from legion.mcp.server import build
 from legion.services.sessions._session_store import SessionStore
+from legion.services.status._models import ServiceReading, ServiceStatus
 from legion.services.strategy import backlog_list
 from legion.services.takeover import brief as takeover
 from mcp.server.fastmcp import FastMCP
@@ -48,6 +49,32 @@ shared_repo = test_strategy_writes.shared_repo
 def owner_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("LEGION_ROLE", "LEGION_TASK", "LEGION_LAUNCH_ID", "LEGION_HOME"):
         monkeypatch.delenv(name, raising=False)
+
+
+def test_mcp_status_read_is_usable_and_shell_repairs_the_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[]}'
+    path.write_bytes(original)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as client:
+            answer = await client.call_tool("status", {})
+            assert not answer.isError
+            assert answer.structuredContent is not None
+            [issue] = answer.structuredContent["result"]["issues"]
+            assert issue["code"] == "settings.retired"
+
+    anyio.run(check)
+    assert path.read_bytes() == original
+    assert list(path.parent.iterdir()) == [path]
+    assert run(["--home", str(tmp_path), "mcp", "status"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["data"]["issues"] == []
+    assert "Legion removed the old channel settings and kept a copy." in output.err
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
+    assert copy.read_bytes() == original
 
 
 @pytest.fixture
@@ -404,7 +431,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
     assert len(cli["accounts"]) == 51
-    assert set(cli) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert set(cli) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
     assert any(issue["code"] == "worker.needs_deploy" for issue in cli["issues"])
     if view == "overview":
         assert expected == cli

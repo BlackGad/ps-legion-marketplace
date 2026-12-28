@@ -22,6 +22,7 @@ from legion.services.installation import _tool_install
 from legion.services.lifecycle import _targets
 from legion.services.repository import _guard, _repository
 from legion.services.status import status
+from legion.services.status._settings import settings_status
 from legion.services.stores import Stores
 from legion.services.takeover.dispatches import dispatch_status, recent_dispatch_status
 from legion.services.takeover.repository import project_file_problems
@@ -281,7 +282,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     elif field == "channels":
         data["channels"] = []
         data[token] = token
-        expected = "channels is no longer used"
+        expected = "unexpected setting"
     elif field == "row-extra":
         agent[token] = token
     elif field == "reserved-worker":
@@ -308,20 +309,23 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     if field == "channels":
         assert run(["--home", str(tmp_path), "account", "list"]) == 0
         accounts = capsys.readouterr()
-        assert "channels is no longer used. Fix: Delete it from this file." in accounts.err
+        assert "Legion removed the old channel settings and kept a copy." in accounts.err
         assert token not in accounts.out + accounts.err
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr()
     assert token not in output.out + output.err
     report = json.loads(output.out)["data"]
     assert any(issue["code"] == "settings.invalid" for issue in report["issues"])
+    repairable = field in {"extra", "channels", "configDir", "row-extra", "guest", "reserved-worker", "provider.endpoint"}
+    if repairable:
+        expected = "Your settings are damaged. Run legion install to put them back."
     assert any(expected.casefold() in issue["message"].casefold() for issue in report["issues"] if issue["code"] == "settings.invalid")
 
     assert run(args) == 0
     output = capsys.readouterr()
     assert token not in output.out + output.err
     assert output.err == ""
-    assert "personalisation.json" in output.out
+    assert ("personalisation.json" in output.out) is not repairable
     if stamp is not None:
         assert stamp.read_text(encoding="utf-8") == "0.0.0\n"
 
@@ -365,8 +369,8 @@ def test_status_checks_settings_and_project_fixtures(tmp_path: Path, monkeypatch
     shutil.copyfile(FIXTURES / fixture, path)
     for guardian in ("keeper", "other"):
         seed_guardian(tmp_path, guardian, "# Guardian\n")
-    report = status(Stores(tmp_path), read_service)
-    found = [item["problem"] for item in project_file_problems(tmp_path)] if project else [item.message for item in report.issues if item.code == "settings.invalid"]
+    problems = project_file_problems(tmp_path) if project else settings_status(tmp_path).problems
+    found = [item["problem"] for item in problems]
     assert len(found) == len(expected)
     assert all(wanted in problem for wanted, problem in zip(expected, found, strict=True))
 
@@ -378,24 +382,31 @@ def test_status_accepts_utf8_bom_and_crlf(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 @pytest.mark.parametrize(
-    ("document", "problem", "fix"),
+    ("document", "problem"),
     [
-        (b'{"schemaVersion":1,"agents":[]}\xff', "unreadable text encoding", "UTF-8"),
-        (b'{"schemaVersion":1,"agents":[],"reread_hours":1,"reread_hours":2}', "duplicate key", "one entry for each key"),
-        (b"[" * 1200 + b"]" * 1200, "invalid JSON", "bundled schema"),
-        (b'{"schemaVersion":1,"agents":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "invalid JSON", "bundled schema"),
-        (b'{"schemaVersion":' + b"9" * 5000 + b',"agents":[]}', "invalid JSON", "bundled schema"),
-        (b'{"schemaVersion":99,"agents":[]}', "newer settings format", "Update Legion"),
+        (b'{"schemaVersion":1,"agents":[]}\xff', "unreadable text encoding"),
+        (b'{"schemaVersion":1,"agents":[],"reread_hours":1,"reread_hours":2}', "duplicate key"),
+        (b"[" * 1200 + b"]" * 1200, "invalid JSON"),
+        (b'{"schemaVersion":1,"agents":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "invalid JSON"),
+        (b'{"schemaVersion":' + b"9" * 5000 + b',"agents":[]}', "invalid JSON"),
+        (b'{"schemaVersion":99,"agents":[]}', "newer settings format"),
     ],
 )
-def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: bytes, problem: str, fix: str) -> None:
+def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: bytes, problem: str) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     file = tmp_path / ".legion/configuration/personalisation.json"
     file.parent.mkdir(parents=True)
     file.write_bytes(document)
     [finding] = [issue for issue in status(Stores(tmp_path), read_service).issues if issue.code == "settings.invalid"]
-    assert problem in finding.message
-    assert fix in finding.message
+    assert finding.fix
+    if problem == "newer settings format":
+        assert problem in finding.message
+        assert "Update Legion" in finding.message
+        assert finding.fix.command is None
+    else:
+        assert finding.message == "Your settings are damaged. Run legion install to put them back."
+        assert finding.fix.command
+        assert finding.fix.command.endswith(" install")
 
 
 @pytest.mark.parametrize("broken", ["invalid", "extra", "unreadable"])
@@ -414,8 +425,7 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     write(stamp, "0.0.1\n")
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
-    expected = {"invalid": "invalid JSON", "extra": "unexpected setting", "unreadable": "cannot be read"}[broken]
-    assert "personalisation.json" in output.out
+    expected = "cannot be read" if broken == "unreadable" else "Your settings are damaged. Run legion install to put them back."
     assert expected in output.out
     assert "1 problem" in output.out
     assert output.out.count("Not shown until the settings are fixed.") == 2
@@ -426,7 +436,7 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert run(["--home", str(home), "status", "--json"]) == 0
     answer = capsys.readouterr().out
     [issue] = [issue for issue in json.loads(answer)["data"]["issues"] if issue["code"] == "settings.invalid"]
-    assert str(file) in issue["message"]
+    assert (str(file) in issue["message"]) == (broken == "unreadable")
     assert "private-sentinel" not in answer
 
 
@@ -437,8 +447,9 @@ def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
 @pytest.mark.parametrize(
     ("case", "code", "problem", "instruction"),
     [
-        ("missing", "guardian.invalid", "keeper/guardian.json is missing", "legion --guardian keeper"),
+        ("missing", "guardian.needs_duty", "Guardian keeper needs a duty", "Open it in Guardians to add a duty"),
         ("damaged", "guardian.invalid", "keeper/guardian.json is unreadable", "Restore a regular guardian.json"),
+        ("linked", "guardian.invalid", "keeper/guardian.json is linked", "Restore a regular guardian.json"),
         ("bad-id", "guardian.invalid", "Uppercase", "with a lowercase ID"),
         ("linked-root", "check.failed", "Guardians check failed", "use a real folder"),
     ],
@@ -455,12 +466,16 @@ def test_status_reports_guardian_record_problems(tmp_path: Path, case: str, code
         write(folder / "profile.md", "# Keeper\n")
         if case == "damaged":
             write(folder / "guardian.json", "{")
+        elif case == "linked":
+            other = tmp_path / "other"
+            other.mkdir()
+            make_link(folder / "guardian.json", other)
     [issue] = status(Stores(tmp_path), read_service).issues
     assert issue.code == code
-    assert issue.item == "Guardians"
+    assert issue.item == ("keeper" if case == "missing" else "Guardians")
     assert problem in issue.message
     assert instruction in issue.message
-    if code == "guardian.invalid":
+    if code != "check.failed":
         assert issue.fix is not None
         assert issue.fix.needs_person
         assert issue.fix.command is None
@@ -479,7 +494,7 @@ def test_status_rejects_duplicate_workers(tmp_path: Path) -> None:
     assert any("duplicate worker" in message for message in messages)
 
 
-def test_damaged_descriptor_keeps_the_status_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_damaged_descriptor_gives_the_install_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     settings(tmp_path)
     plugin = tmp_path / "plugin"
     shutil.copytree(REPO / "plugins/legion/skills", plugin / "skills")
@@ -490,7 +505,14 @@ def test_damaged_descriptor_keeps_the_status_report(tmp_path: Path, monkeypatch:
     assert [row.id for row in report.accounts] == ["claude-a", "codex-a"]
     assert report.legion.version
     [issue] = [issue for issue in report.issues if issue.code == "descriptors.invalid"]
-    assert "bundled descriptors could not be read" in issue.message
+    assert issue.message.startswith("Legion could not read its tool descriptions and needs the install line")
+    assert "/main/install." in issue.message
+    assert issue.fix is not None
+    assert issue.fix.command is None
+    assert run(["--home", str(tmp_path), "install"]) == 1
+    error = capsys.readouterr().err
+    assert issue.message in error
+    assert "Traceback" not in error
 
 
 def test_account_list_notes_failed_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -515,6 +537,10 @@ def test_status_ignores_replacement_failures_before_a_success(tmp_path: Path) ->
     write(log, f"{failed}Legion updated.\n{failed}")
     [issue] = status(Stores(tmp_path), read_service).issues
     assert issue.code == "version.handover_failed"
+    assert issue.message == "Legion could not finish updating."
+    assert issue.fix is not None
+    assert issue.fix.command is not None
+    assert issue.fix.command.endswith(" install")
 
 
 def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -533,6 +559,10 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
         pytest.fail("status started a process without a tracked repository")
 
     monkeypatch.setattr(_repository, "run_command", refuse)
+    assert run(["--home", str(home), "status"]) == 0
+    copy = home / ".legion/backup/personalisation.last-good.json"
+    assert copy.read_bytes() == (home / ".legion/configuration/personalisation.json").read_bytes()
+    capsys.readouterr()
     before = snapshot(home)
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr().out

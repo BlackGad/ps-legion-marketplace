@@ -11,7 +11,7 @@ from legion.host._health import Health
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
-from legion.services.post.letters import Mailbox, PostError
+from legion.services.post.letters import Letter, Mailbox, PostError
 from legion.mcp import _inbox_tools
 from legion.mcp.server import call
 from post_fixtures import caller, mailbox
@@ -71,7 +71,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
 
     def exchange(request: httpx.Request) -> httpx.Response:
         routes.append(request.url.path)
-        if request.method == "GET":
+        if request.method == "GET" or request.url.path.endswith("/take"):
             return httpx.Response(
                 200,
                 json={
@@ -82,7 +82,7 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
                         "source_session": "",
                         "source_name": "Owner",
                         "source_channel": "example",
-                        "source_topic": "talk",
+                        "source_topic": None,
                         "destination": {"guardian": "keeper"},
                         "message_id": "question",
                         "reply_to": None,
@@ -107,9 +107,12 @@ def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
     with folder.acquire():
+        taken = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "take", "letter_id": letter_id}))
         reply = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "answer", "letter_id": letter_id, "text": "Yes"}))
+    assert taken.error is None
+    assert Letter.model_validate(taken.data).manifest.text == "Question"
     assert reply.error is None
-    assert routes == [f"/post/letters/{letter_id}", "/post/messages"]
+    assert routes == [f"/post/letters/{letter_id}/take", f"/post/letters/{letter_id}", "/post/messages"]
 
 
 @pytest.mark.parametrize("repo", [None, "", "  ", "../shop"], ids=["none", "empty", "blank", "another repository"])

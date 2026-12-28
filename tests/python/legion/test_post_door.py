@@ -88,7 +88,7 @@ def notices() -> list[GuardianLaunch]:
 
 
 @pytest.fixture
-def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, notices: list[GuardianLaunch]) -> Iterator[FastAPI]:
+def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, notices: list[GuardianLaunch], answer_commands: bool) -> Iterator[FastAPI]:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     stores = Stores(tmp_path)
 
@@ -99,8 +99,17 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         return True
 
     post_notices = PostNotices(stores.sessions, wake, lambda _: True)
+
+    def program_ready(channel: str) -> None:
+        if not answer_commands:
+            return
+        for entry in mail.queue.ready(channel):
+            if entry.command is not None:
+                topic_id = f"fixture-{entry.topic}" if entry.command.kind == "topic_add" else None
+                mail.delivery.record(channel, entry.id, Result(status="done", topic_id=topic_id))
+
     with (
-        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start) as mail,
+        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, entries_ready=program_ready) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
     ):
         app.state.mail = mail
@@ -194,10 +203,10 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
             pass
         removed = caller(tmp_path, project, open_chat=True)
         assert upload.letter_id is not None
-        post.index.take(upload.letter_id, removed.guardian, removed.session_id, removed.conversation_id, 1)
+        post.letters.take(Reader("missing", removed.session_id, removed.conversation_id), upload.letter_id)
         sessions.delete(removed.session_id)
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
-        program = post.keys.issue("quill", create=Channel(id="quill", name="Quill", mode="simple", own_program=True, capabilities=caps))
+        program = post.keys.create("Quill", "simple", caps)
         own_program = {"Authorization": f"Bearer {program.value}"}
         view_key = browser_view_key(browser, owner)
         view = {"Authorization": f"Bearer {view_key}"}
@@ -229,6 +238,8 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert overview.headers["cache-control"] == "no-store"
         assert "innerHTML" not in page.text
         assert "textContent" in page.text
+        assert ".split > .state, .pill { flex:none; white-space:nowrap }" in page.text
+        assert 'id="panel-edge"' in page.text
         assert "--running:" in page.text
         assert overview.headers["content-type"] == "application/json"
         assert overview.json()["ok"]
@@ -422,11 +433,11 @@ def test_service_stops_during_a_limits_probe(tmp_path: Path, state: ServiceState
         ("Connecting", "Connecting", False),
         ("Installing packages…", "Installing packages…", False),
         ("Waiting for the safe", "Waiting for the safe", True),
-        ("The key was refused. Change the key.", "The key was refused. Change the key.", True),
+        ("The key was refused. Check Options.", "The key was refused. Check Options.", True),
         ("Install the channel skill", "Install the channel skill", True),
         ("Choose a supported mode", "Choose a supported mode", True),
         ("This channel needs a safe. This computer has no safe that Legion can use.", "This channel needs a safe. This computer has no safe that Legion can use.", True),
-        ("fixture private provider detail", "The channel could not connect. Try again.", True),
+        ("Another program is using this channel.", "Another program is using this channel.", True),
     ],
 )
 def test_service_status_exposes_only_channel_connection_health(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch, detail: str, label: str, fault: bool) -> None:

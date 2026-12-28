@@ -24,7 +24,7 @@ To look up an account name, read the roster in `data` from `legion account list 
 
 ## Account limits
 
-For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only when scope or consent is unresolved. Run `legion limits`, repeating `--id <id>` for a selected set, and copy the output with its read-time legend from standard output. Use `--no-color` for plain text from a terminal and `--width <columns>` to fit the reader's screen. When answering a letter, follow the channel's writing rules. Send news for topics in plain text. [Owner communication](communication.md)
+For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only when scope or consent is unresolved. Run `legion limits`, repeating `--id <id>` for a selected set, and copy the output with its read-time legend from standard output. Use `--no-color` for plain text from a terminal and `--width <columns>` to fit the reader's screen. When answering a letter, follow the channel's writing rules. For news, follow [Telling the owner's topics](inbox.md#telling-the-owners-topics). [Owner communication](communication.md)
 
 Use `legion limits --details` for individual windows, reset times, plans and each account's reason when its check failed. The default table points to this command when a row shows `unknown`. The list rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block. Use `--width <columns>` to stack the fields for a narrow screen. A dash in Status means the window has no additional message. For structured results, pass an explicit nonempty `accounts` list to the MCP `limits` tool.
 
@@ -41,7 +41,7 @@ Use the quota lines from takeover and dispatch close to route work. They share a
 
 Read every local account's line in the takeover brief and the finished run's account line on close. The lines mark `low` below 30% left and `expiring unused` above 50% left when the window resets within 24 hours. Use a detailed live check if an owner request needs more detail.
 
-For each current window under 30% left, or under the owner's threshold in notes if one is set, warn in the console and tell the topics that ask for it. Name the account, window, percentage left and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
+For each current window under 30% left, or under the owner's threshold in notes if one is set, warn where the owner is following the work and tell the topics that ask for it. Use the [channel letter rule](../../legion-personalisation/SKILL.md#channel-letters) for the window. Name the account, window, percentage left and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. Drop records for windows that have reset.
 
 If no current usage is available, say so in the takeover report.
 

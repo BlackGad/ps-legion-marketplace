@@ -22,7 +22,6 @@ class LimitsReport:
         progress: Callable[[str], None] | None = None,
         command: str = "legion",
         details: bool = False,
-        chat: bool = False,
     ) -> None:
         self.home = home
         self.accounts = accounts
@@ -30,7 +29,6 @@ class LimitsReport:
         self.progress = progress
         self.command = command
         self.details = details
-        self.chat = chat  # A chat gets no commands to type.
 
     def read(self) -> Reading[list[AccountLimits]]:
         from legion.core._plugin import PackagedToolsError
@@ -62,11 +60,10 @@ class LimitsReport:
         from legion.core._plugin import PackagedToolsError
 
         if not reading.data:
-            empty = "No accounts yet." if self.chat else no_accounts(self.command)
-            return View([Lines([], empty=empty)])
+            return View([Lines([], empty=no_accounts(self.command))])
         if self.details:
             return limits_details_view(reading.data)
         launch = os.environ.get(LAUNCH_ID)
         session = read_launch_account(legion_home(self.home), launch) if launch else ""
         with report_errors(PackagedToolsError):
-            return limits_view(reading.data, session=session, chat=self.chat)
+            return limits_view(reading.data, session=session)

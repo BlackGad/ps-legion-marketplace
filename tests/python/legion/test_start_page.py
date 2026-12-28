@@ -7,8 +7,10 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import cast
 
+import click
 import pytest
 from cli_runner import run, terminal
+from legion.cli import main
 from legion.reports._limits_view import remaining_capacity_cell
 from legion.cli._page_builders import start_page
 from legion.cli._status_page import StatusPage
@@ -25,6 +27,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._home import settings_path
+from legion.core._settings_io import load
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
@@ -42,9 +45,109 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status._models import ServiceReading, ServiceStatus, StatusReport
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
+from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.input import PipeInput
 from vt_screen import shown
 from waiting import eventually
+
+
+CHANNELS_REMOVED = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
+
+
+@pytest.mark.parametrize("retired", [[{"kind": "example"}], [], "wrong type"])
+def test_opening_legion_removes_retired_channels_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, retired: object) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    settings = {"schemaVersion": 1, "agents": [], "knowledgeEnabled": False}
+    original = json.dumps({**settings, "channels": retired}).encode()
+    path.write_bytes(original)
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    assert json.loads(path.read_bytes()) == settings
+    assert load(tmp_path).agents == []
+    backup = tmp_path / ".legion/backup"
+    copies = list(backup.iterdir())
+    assert len(copies) == 2
+    assert (backup / "personalisation.last-good.json").read_bytes() == path.read_bytes()
+    [retired_copy] = backup.glob("*-personalisation.json")
+    assert retired_copy.read_bytes() == original
+    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in [path, *copies]}
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED not in screen.getvalue()
+    assert {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in [path, *backup.iterdir()]} == before
+
+
+def test_opening_legion_keeps_other_settings_problems(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'\xef\xbb\xbf{\r\n  "channels": null,\r\n  "schemaVersion" : 1,\r\n  "agents" : false\r\n}\r\n'
+    path.write_bytes(original)
+    with terminal(monkeypatch, "\x1b[A\r", columns=150) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    assert run(["--home", str(tmp_path), "status", "--json"]) == 0
+    [issue] = json.loads(capsys.readouterr().out)["data"]["issues"]
+    assert issue["message"] == "Your settings are damaged. Run legion install to put them back."
+    assert json.loads(path.read_bytes()) == {"schemaVersion": 1, "agents": False}
+    [copy] = (tmp_path / ".legion/backup").iterdir()
+    assert copy.read_bytes() == original
+
+
+def test_failed_channels_removal_is_visible_in_status_and_retried(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"channels":[],"agents":[]}'
+    path.write_bytes(original)
+    replace_path = Path.replace
+
+    def blocked(source: Path, target: Path) -> Path:
+        if target == path:
+            raise PermissionError("fixture write denied")
+        return replace_path(source, target)
+
+    backup = tmp_path / ".legion/backup"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", blocked)
+        for _ in range(2):
+            assert run(["--home", str(tmp_path), "status", "--json"]) == 0
+            output = capsys.readouterr()
+            [issue] = json.loads(output.out)["data"]["issues"]
+            assert issue["message"] == "An old setting is still in the file"
+            assert output.err == ""
+            assert path.read_bytes() == original
+        assert list(backup.iterdir()) == []
+
+    with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
+        assert run(["--home", str(tmp_path)]) == 0
+    assert CHANNELS_REMOVED in screen.getvalue()
+    [copy] = backup.glob("*-personalisation.json")
+    assert copy.read_bytes() == original
+
+
+def test_member_start_leaves_retired_channels_for_owner_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[]}'
+    path.write_bytes(original)
+    words = ["--home", str(tmp_path)]
+    with monkeypatch.context() as member:
+        member.setenv("LEGION_ROLE", "member")
+        assert run(words) == 1
+        assert "Legion members cannot run legion commands" in capsys.readouterr().err
+    assert path.read_bytes() == original
+    assert not (tmp_path / ".legion/backup").exists()
+    assert run([*words, "status", "--json"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["data"]["issues"] == []
+    assert output.err.splitlines() == [CHANNELS_REMOVED]
+    assert json.loads(path.read_bytes()) == {"schemaVersion": 1, "agents": []}
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
+    assert copy.read_bytes() == original
 
 
 def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -59,6 +162,65 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     for label in ("Guardians", "Limits", "Status", "Dashboard", "Inbox", "Leave Legion?", "Exit"):
         assert label in output
     assert not home.exists()
+
+
+@pytest.mark.parametrize("settings", ["fresh", "damaged", "missing"])
+def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], settings: str) -> None:
+    path = settings_path(tmp_path)
+    copy = tmp_path / ".legion/backup/personalisation.last-good.json"
+    if settings == "damaged":
+        path.parent.mkdir(parents=True)
+        path.write_text("{", encoding="utf-8")
+    elif settings == "missing":
+        copy.parent.mkdir(parents=True)
+        copy.write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
+
+    repair = settings != "fresh"
+    assert run(["--home", str(tmp_path), "status"]) == 0
+    status = capsys.readouterr().out
+    assert ("Next: add your first account" in status) is not repair
+    assert run(["--home", str(tmp_path), "status", "--json"]) == 0
+    issues = json.loads(capsys.readouterr().out)["data"]["issues"]
+    settings_issues = [issue for issue in issues if issue["code"] == "settings.invalid"]
+    assert len(settings_issues) == int(repair)
+    if repair:
+        assert settings_issues[0]["fix"]["command"].endswith(" install")
+        assert not settings_issues[0]["fix"]["needs_person"]
+    if settings == "missing":
+        assert not path.exists()
+        assert copy.read_text(encoding="utf-8") == '{"schemaVersion":1,"agents":[]}'
+    calls = []
+
+    def install(args: list[str], *, standalone_mode: bool) -> int:
+        assert not standalone_mode
+        assert get_app_or_none() is None
+        calls.append(args)
+        return 0
+
+    page = start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0)
+    monkeypatch.setattr(main, "main", install)
+    with terminal(monkeypatch, None, columns=130, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def choose() -> None:
+            try:
+                if repair:
+                    eventually(lambda: "1 thing needs your yes" in screen.getvalue(), "Start has the background Status result")
+                    pipe.send_text("\x1b[A\r")
+                    return
+                eventually(lambda: "New session" in screen.getvalue(), "Start is drawn")
+            finally:
+                pipe.send_text("\x1b\x1b\x1b[A\r")
+
+        driving = driver.submit(choose)
+        if repair:
+            with pytest.raises(click.exceptions.Exit):
+                page.show()
+        else:
+            assert page.show() == 0
+        driving.result()
+    assert ("1 thing needs your yes" in screen.getvalue()) is repair
+    assert calls == ([["--home", str(tmp_path), "--no-color", "install"]] if repair else [])
 
 
 def test_selecting_a_session_with_no_account_explains_how_to_choose_an_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -358,7 +520,7 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
 
 def test_stopped_service_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("legion.host._host_client.read_service", stopped_service)
-    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+    with terminal(monkeypatch, None, rows=17) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
         def exit_after_count() -> None:

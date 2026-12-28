@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -34,12 +34,18 @@ def guard_path(repo: Path) -> Path:
 
 
 @contextmanager
-def guard(repo: Path, *, timeout: float = 5) -> Iterator[Path]:
+def guard(repo: Path, *, timeout: float = 5, on_wait: Callable[[], None] | None = None) -> Iterator[Path]:
     path = guard_path(repo)
     lock = FileLock(path, timeout=timeout)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        lock.acquire()
+        try:
+            lock.acquire(timeout=0 if on_wait is not None else None)
+        except Timeout:
+            if on_wait is None:
+                raise
+            on_wait()
+            lock.acquire()
     except Timeout:
         raise GuardBusyError("repository is busy in another session; try again") from None
     try:

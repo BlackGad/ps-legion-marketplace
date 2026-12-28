@@ -20,4 +20,4 @@ Only the owner enters the bot token and approves the pairing. Keep the token out
 
 ## Write for Telegram
 
-Read owner letters in Inbox. Answer a letter with `inbox_write` and `action: answer`. Send news with `tell_topics` through the [Guardian's topic flow](../legion-overseer/SKILL.md#take-over-and-advance) in plain text for all destinations. Use the [writing guide](references/formats.md) for formatting, files and reactions, and check the delivery result before repeating a message.
+Take new owner letters in Inbox before other work. Answer a letter with `inbox_write` and `action: answer`. Send news with `tell_topics` through the [Guardian's topic flow](../legion-overseer/SKILL.md#take-over-and-advance). Use the [writing guide](references/formats.md) for formatting, files and reactions, and check the delivery result before repeating a message.

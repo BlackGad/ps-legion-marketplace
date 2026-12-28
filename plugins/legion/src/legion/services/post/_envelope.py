@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from legion.services.post._emoji_notice import EmojiNotice
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 
@@ -48,6 +49,7 @@ class Envelope(LetterSummary):
     source_topic: str | None = None
     what_comes_in: str | None = None
     answer_missing: bool = False
+    edits: str | None = Field(default=None, exclude_if=lambda value: value is None)
     taken_session: str | None
     taken_conversation: str | None
 
@@ -61,3 +63,5 @@ class Letter(BaseModel):
 
     envelope: Envelope
     manifest: Manifest
+    previous_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    owner_emojis: list[EmojiNotice] = Field(default_factory=list, exclude_if=lambda value: not value)
