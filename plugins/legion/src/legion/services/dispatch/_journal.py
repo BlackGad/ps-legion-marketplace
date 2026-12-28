@@ -2,10 +2,11 @@
 import json
 import math
 import os
+import re
 import sqlite3
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -296,6 +297,19 @@ def worktree_conflict(home: Path, key: str) -> tuple[str, str] | None:
             (key,),
         ).fetchone()
     return (row["id"], row["conflict"]) if row else None
+
+
+def has_run_owner(home: Path, token: str) -> bool:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return False
+        row = connection.execute(
+            """SELECT json_extract(launch, '$.run_token') AS token FROM dispatches
+               WHERE closed_at IS NULL OR state IN ('starting', 'running')
+                  OR json_extract(launch, '$.remote') IS NOT NULL
+                  OR json_extract(launch, '$.remote_outcome') = 'abandoned'"""
+        )
+        return any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value) or value == token for (value,) in row)
 
 
 def task_dispatch(home: Path, repo: Path, key: str, *, skip: str | None) -> str | None:
@@ -671,6 +685,30 @@ def reconcile(home: Path, *, after_update_stop: bool = False, recover_contained:
         _recover_containers(home, dispatch_id)
 
 
+def retry_attachment_cleanup(home: Path) -> None:
+    rows: list[Row] = []
+    with suppress(DispatchError), _transaction(home, create=False) as connection:
+        if connection is None:
+            return
+        rows = connection.execute(
+            """SELECT id, CASE WHEN json_valid(launch) THEN json_extract(launch, '$.attachment_directory') END AS directory
+               FROM dispatches
+               WHERE closed_at IS NOT NULL AND state IN ('done', 'failed', 'stopped', 'lost')
+                 AND CASE WHEN json_valid(launch) THEN json_extract(launch, '$.remote') IS NULL END
+                 AND directory IS NOT NULL"""
+        ).fetchall()
+    for row in rows:
+        if not _attachments.try_remove(home, row["directory"]):
+            continue
+        with suppress(DispatchError), _transaction(home, create=False) as connection:
+            if connection is not None:
+                connection.execute(
+                    """UPDATE dispatches SET launch = json_remove(launch, '$.attachment_directory')
+                       WHERE id = ? AND CASE WHEN json_valid(launch) THEN json_extract(launch, '$.attachment_directory') END = ?""",
+                    (row["id"], row["directory"]),
+                )
+
+
 def close_dispatch(home: Path, id: str) -> str:
     reconcile(home, dispatch_id=id)
     with _transaction(home, create=False) as connection:
@@ -691,14 +729,15 @@ def close_dispatch(home: Path, id: str) -> str:
         WaitMark(home, id).remove()
         if row["closed_at"] is not None:
             return f"skip: dispatch {id} (already closed)"
+        warning = ""
         if (directory := launch.get("attachment_directory")) is not None:
-            try:
-                _attachments.remove(home, directory)
-            except _attachments.AttachmentError as error:
-                raise DispatchError(str(error)) from None
+            if _attachments.try_remove(home, directory):
+                launch.pop("attachment_directory")
+            else:
+                warning = "\nA private copy of an attachment could not be removed yet. Legion tries again later."
         assert connection is not None
-        connection.execute("UPDATE dispatches SET closed_at = ? WHERE id = ?", (time.time(), id))
-    return f"closed: dispatch {id}"
+        connection.execute("UPDATE dispatches SET closed_at = ?, launch = ? WHERE id = ?", (time.time(), json.dumps(launch), id))
+    return f"closed: dispatch {id}{warning}"
 
 
 # An absent, reused or zombie process counts as gone. Other probe failures leave the row active.
