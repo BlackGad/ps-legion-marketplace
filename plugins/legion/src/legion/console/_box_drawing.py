@@ -57,6 +57,15 @@ def _timeline(box: Box, width: int, selected: str, draw: DrawCell) -> list[Text]
 
 
 def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
+    lines, pointed = _body_rows(box, inner, selected, draw, console)
+    if box.footer:
+        if selected == f"{box.id}/{box.footer.id}":
+            pointed = len(lines)
+        lines.append(fitted(draw(box.footer.label, inner), inner))
+    return lines, pointed
+
+
+def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
     if box.timeline and box.rows and inner >= max(74, 15 * len(box.rows), len(box.rows) * (max(len(row.value.text) for row in box.rows) + 1)):
         return _timeline(box, inner, selected, draw), -1
     lines: list[Text] = []
@@ -81,6 +90,7 @@ def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console)
 def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
     if width < 8:
         cells = [box.title, box.badge, *box.intro, *(cell for row in box.rows for cell in [row.label, row.value, *row.notes])]
+        cells.extend([box.footer.label] if box.footer else [])
         return [fitted(text, width) for cell in cells if (text := draw(cell, width)).plain]
     inner = width - 4
     active = bool(selected) and (selected == box.id or selected.startswith(f"{box.id}/"))

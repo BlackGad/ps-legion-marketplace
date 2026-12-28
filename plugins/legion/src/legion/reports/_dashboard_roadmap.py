@@ -175,7 +175,8 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
         notes.append(Cell("Earlier milestones are found by the goal’s title.", role="muted"))
     notes.extend(Cell(problem, role="low") for problem in details.history_problems)
     detail = _goal_detail(goal, others, steps, badge, notes) if terminal else None
-    goal_box = Box("goal", Cell("Goal"), [*steps] if terminal else [], badge, detail, intro=intro, timeline=True)
+    more = BoxRow(Cell(count(len(others), "more goal"), role="muted"), id="more-goals") if others else None
+    goal_box = Box("goal", Cell("Goal"), [*steps] if terminal else [], badge, detail, intro=intro, timeline=True, footer=more)
     return ProjectDisplay(goal_box, _milestone_box(current, steps[done]) if current else empty, backlog, steps, notes, others, done if current else None)
 
 

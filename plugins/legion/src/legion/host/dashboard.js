@@ -3,12 +3,28 @@ const $ = selector => document.querySelector(selector);
 const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), details = $("#details");
 const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
+const restarted = "Legion was restarted. Open Dashboard in Legion or run legion dashboard.";
+const silent = "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
+// The browser gives each tab its own store, so a reload finds the view key and the choice again.
+const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, returnTo, data, work, known, display, projectView, roles, guardianRepairs, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
+
+function remember() {
+  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection})); } catch {}
+}
+
+function recall() {
+  try { return JSON.parse(sessionStorage.getItem(tabKey)); } catch { return null; }
+}
+
+function forget() {
+  try { sessionStorage.removeItem(tabKey); } catch {}
+}
 
 function element(tag, parent, text, style) {
   const node = document.createElement(tag);
@@ -225,10 +241,11 @@ function widget(parent, id, text, render) {
 }
 
 function workCard(parent, item, hideGuardian = false, overview = false) {
-  const {label, color, endLabel, endColor} = display[item.uid];
+  const {label, color, endLabel, endColor, kind} = display[item.uid];
   split(parent, item.title || (item.session ? "Untitled conversation" : item.id), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
   if (item.intent) element("span", parent, item.intent, "reason");
   const meta = element("span", parent, null, "meta");
+  if (item.session) meta.append(kind + (hideGuardian ? " · " : " with "));
   if (!hideGuardian) element("i", meta, guardian(item.guardian) + " · ", "guardian");
   meta.append(item.account);
 }
@@ -408,6 +425,9 @@ function projectCard(parent, id, box, render, steps = []) {
       split(node, row.label.text, row.value.text, row.value.role);
       description(node, row.notes[0]?.text.trimStart());
     } else element("div", card, row.label.text, row.label.role);
+  }
+  if (box.footer) {
+    const node = button(card, id + ":" + box.footer.id, box.footer.label.text, () => { heading.click(); returnTo = node.dataset.id; }, "row " + box.footer.label.role);
   }
 }
 
@@ -611,6 +631,7 @@ function draw() {
     focus = selection;
     $("#notice").textContent = "That selection is no longer available. Showing All work.";
   }
+  remember();
   nav.replaceChildren();
   element("h1", nav, "Legion");
   navigation(null);
@@ -742,7 +763,8 @@ async function read() {
     }
     if (reply.status === 403) {
       key = null;
-      setStatus(reopen);
+      forget();
+      setStatus(restarted);
       return;
     }
     if (reply.status === 404) {
@@ -768,7 +790,7 @@ async function read() {
     draw();
     previous = snapshot;
   } catch {
-    if (opening === attempt) setStatus("Read failed. " + stale + " " + reopen);
+    if (opening === attempt) setStatus("Read failed. " + stale + " " + silent);
   } finally {
     reading = false;
     const pause = Math.max(2000, 10 * Math.min(serviceMs, performance.now() - started));
@@ -786,19 +808,22 @@ async function openView() {
   quotaFailed = false;
   closePanel();
   setStatus(reopen);
-  if (!code) return;
-  try {
-    const reply = await request("/dashboard/key", code);
-    if (!reply.ok) return;
-    const grant = await reply.json();
-    if (current !== attempt) return;
-    key = grant.key;
-  } catch {
-    return;
+  let tab = code ? null : recall();
+  if (code) {
+    try {
+      const reply = await request("/dashboard/key", code);
+      if (!reply.ok) return;
+      const grant = await reply.json();
+      if (current !== attempt) return;
+      tab = {key:grant.key, by:opening.get("by") === "guardian" ? "guardian" : "project", selection:opening.has("project") ? "project:" + opening.get("project") : "all"};
+    } catch {
+      return;
+    }
   }
+  if (!tab) return;
+  ({key, by, selection} = tab);
   previous = null;
-  by = opening.get("by") === "guardian" ? "guardian" : "project";
-  selection = opening.has("project") ? "project:" + opening.get("project") : "all";
+  remember();
   setStatus("Loading…");
   navigate();
   readLimits();

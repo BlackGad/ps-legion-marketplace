@@ -26,6 +26,7 @@ from legion.services.sessions._session import activity_text
 type Work = DashboardRun | DashboardConversation
 
 NO_PROJECT = "No project"
+OPEN_CHAT = "Open chat"  # Says that a row is a conversation and not a piece of work.
 _WORDS = {
     "starting": Cell("Starting", role="running"),
     "overdue": Cell("Overdue", role="low"),
@@ -109,6 +110,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             display[f"chat:{chat.session}:{chat.id}"] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
+                "kind": OPEN_CHAT,
             }
     return display
 
@@ -182,6 +184,8 @@ class WorkCells:
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
         meta = [] if hide_guardian else [guardian]
+        if not run:
+            meta.insert(0, Cell(OPEN_CHAT if hide_guardian else f"{OPEN_CHAT} with ", role="muted"))
         if item.account:
             if meta:
                 meta.append(Cell(" · ", role="muted"))

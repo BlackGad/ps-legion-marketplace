@@ -149,8 +149,12 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter"):
+    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter", "Open chat with River", "Open chat with Stone"):
         assert word in text
+    # The Guardian page leaves out its own name.
+    guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
+    assert "Open chat · " in guardian_page
+    assert "Open chat with" not in guardian_page
 
 
 def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,6 +217,8 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "The end of the description." not in text
     assert text.index("Coupons") < text.index("Gift cards")
     assert "Compare three hosts" not in text
+    assert "1 more goal" in text
+    assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"]["label"]["text"] == "1 more goal"
     reading = source.read()
     panels = {}
     for piece in source.view(reading).pieces:
@@ -357,6 +363,40 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("2 of 2")
                 pipe.send_text("\x1b")
                 see("❯ Current milestone")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_the_line_of_other_goals_opens_the_goal_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Open the spring shop", "Payment")
+    assert "more goal" not in drawn(report(place, project=shop))
+    assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"] is None
+    other = "20260601-100200-a001"
+    write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Second goal", "planned"))
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 104, 34)), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("❯ Goal")
+                pipe.send_text("\x1b[C")
+                see("❯ Payment")
+                pipe.send_text("\x1b[C")
+                see("❯1 more goal")
+                pipe.send_text("\r")
+                see("┃ Goal")
+                see("Second goal")
             finally:
                 pipe.send_text("\x03")
 

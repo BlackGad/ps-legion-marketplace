@@ -118,7 +118,7 @@ class WidgetPage:
 
     def _rows(self) -> list[BoxRow]:
         box = self._box()
-        return [row for row in box.rows if row.id] if box else []
+        return [row for row in [*box.rows, box.footer] if row and row.id] if box else []
 
     def _row(self) -> BoxRow | None:
         return next((row for row in self._rows() if row.id == self.row), None)

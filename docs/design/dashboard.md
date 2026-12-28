@@ -92,7 +92,7 @@ flowchart TD
     Goal --> Current["Current milestone name, description, progress and task preview"]
 ```
 
-The Goal spans the page. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. The first planned milestone outside the current one is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. The browser wraps the timeline. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
+The Goal spans the page. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. The first planned milestone outside the current one is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. When the project has other open goals, a last line on the Goal card, such as "9 more goals", opens the same details as the card. The browser wraps the timeline, so every milestone stays on the card. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
 
 Now, Inbox and Backlog stand on the left. The backlog preview shows the first three items in the project's order with their dates. An unreadable backlog with no known items says “Not known”. The current milestone stands on the right. It groups finished tasks into one row, then shows each active or waiting task with its description and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
 
@@ -134,7 +134,7 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Rules of the content
 
-- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. A work row uses up to three lines. Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
+- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation. The row of a conversation says "Open chat with" and the Guardian, so it does not read as a piece of work. On a Guardian's own page it says "Open chat". A work row uses up to three lines. Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
 - All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
 - A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a letter needs the owner, cyan while the group is under work, or grey otherwise.
@@ -272,6 +272,7 @@ sequenceDiagram
     B->>B: clear the fragment
     B->>S: GET /dashboard/key, with the opening code in a header
     S-->>B: the view key
+    B->>B: keep the view key and the choice for this tab
     par Read the work
         loop while the tab is visible
             B->>S: GET /dashboard/view, with the view key and optional project ID
@@ -289,7 +290,7 @@ sequenceDiagram
 - **The view key** is made new at each start of the service and is kept in memory. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
-- The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key in page memory.
+- The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key, the chosen project or Guardian and the `--by` grouping in the tab's `sessionStorage`, never in `localStorage` or the address. A reload without an opening code uses them, so the tab shows the same choice again. An opening code in the address wins. A refused view key is removed from the store. A new tab has its own empty store and needs a new opening code. A browser that restores or duplicates a tab may copy that store, and the key in it works only until the service stops.
 - The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no path. Only an unknown ID gets 404. A listed project without details opens with “Roadmap not available”.
 - The browser receives the command's dashboard data with letter summaries and problems that belong on the work page. In `display` it receives the report's work labels, roadmap steps, counts, project previews and the wording for Guardians that need repair. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
@@ -305,7 +306,7 @@ sequenceDiagram
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task or backlog preview opens its widget's panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. Only a missing project or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
 - Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.
-- After a reload or a refused opening code or view key, the page asks the owner to run the command again. Each request has a 15-second limit. If the service stops answering, the page marks the last view out of date and asks the owner to run the command again.
+- A tab with no opening code and no kept view key, or with a refused opening code, asks the owner to run the command again. A refused view key means the service started again: the page says "Legion was restarted. Open Dashboard in Legion or run legion dashboard." and keeps the view it has. Each request has a 15-second limit. When a read fails, the page marks the last view out of date and says what to do if Legion was restarted. The service takes a new port at each start, so an old tab usually gets no answer rather than a refusal, and reloading it then shows the browser's own connection error.
 
 ## Empty and broken
 
