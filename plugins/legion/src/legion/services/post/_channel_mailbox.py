@@ -144,7 +144,7 @@ class ChannelMailbox:
                     previous is not None
                     and previous["authority"] != "edited"
                     and previous["manifest_digest"] == digest
-                    and previous["quoted_message_id"] == quote_id
+                    and (quote_id is None or previous["quoted_message_id"] in (None, quote_id))
                     and (message.own_word or previous["authority"] not in {"order", "owner_word"})
                 ):
                     self._end_earlier_orders(db, item, message.edits, previous["message_id"])

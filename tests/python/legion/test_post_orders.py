@@ -299,6 +299,35 @@ def test_a_same_text_edit_with_another_quote_ends_the_order(post: PostServices, 
     assert orders.allowed(replacement)
 
 
+@pytest.mark.parametrize("finished", [False, True], ids=["open", "finished"])
+@pytest.mark.parametrize("answers", ["remote-question", None], ids=["expired-quote", "no-quote"])
+def test_an_unchanged_edit_keeps_the_letter_after_its_quote_expires(post: PostServices, clock: Clock, finished: bool, answers: str | None) -> None:
+    orders = Orders(post, clock, own_program=True)
+    orders.allow()
+    assert submit(post, _RIVER, "question").status == "accepted"
+    [question] = post.queue.ready(orders.id)
+    post.delivery.record(orders.id, question.id, Result(status="arrived", message_ids=["remote-question"]))
+    original = orders.message(answers="remote-question")
+    letter = orders.bring(original)
+    assert post.letters.take(_RIVER, letter).envelope.reply_to == "question"
+    assert orders.allowed(letter)
+    if finished:
+        post.letters.finish(_RIVER, letter)
+
+    clock.now += 3 * _DAY + 1
+    post.queue.maintain()
+    assert not post.history.settled(orders.id)
+    before = post.inbox.letter(letter)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id, answers=answers), Manifest(text="Merge it"))
+
+    assert receipt.status == "dropped"
+    assert receipt.answer is None
+    assert post.inbox.letter(letter) == before
+    assert post.inbox.envelopes() == ([] if finished else [before.envelope])
+    assert orders.allowed(letter) == (not finished)
+
+
 @pytest.mark.parametrize("fields", [{"sender": "Another person"}, {"forwarded": True}, {"informational": True}])
 def test_a_same_text_edit_without_the_owners_word_ends_the_order(post: PostServices, clock: Clock, fields: dict[str, Any]) -> None:
     orders = Orders(post, clock, own_program=True)
