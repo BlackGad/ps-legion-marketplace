@@ -7,6 +7,7 @@ from legion.core._validate import (
     Problem,
     check_text,
     finding,
+    has_retired_settings,
     read_text,
     settings_reference_problems,
     validation_descriptors,
@@ -19,6 +20,7 @@ class SettingsReading:
     state: SettingsState
     settings: PersonalisationSettings | None
     problems: list[Problem]
+    has_retired_settings: bool = False
 
 
 @dataclass
@@ -27,6 +29,7 @@ class SettingsStatus:
     tools: list[ToolDescriptor]
     problems: list[Problem]
     descriptors_ready: bool
+    has_retired_settings: bool
 
     @property
     def settings(self) -> PersonalisationSettings | None:
@@ -46,7 +49,7 @@ def read_settings_state(home: Path) -> SettingsReading:
         problem = finding("personalisation.json has an unreadable text encoding", "Open the file with its original encoding and save it as UTF-8")
         return SettingsReading(SettingsState(state="invalid", path=str(file)), None, [problem])
     settings, problems = check_text(PersonalisationSettings, text, references=False)
-    return SettingsReading(SettingsState(state="invalid" if problems else "ok", path=str(file)), settings, problems)
+    return SettingsReading(SettingsState(state="invalid" if problems else "ok", path=str(file)), settings, problems, has_retired_settings(text))
 
 
 def settings_status(home: Path) -> SettingsStatus:
@@ -55,4 +58,4 @@ def settings_status(home: Path) -> SettingsStatus:
     settings = reading.settings
     if settings is not None:
         reading.problems.extend(settings_reference_problems(settings, tools))
-    return SettingsStatus(settings, tools or [], reading.problems, tools is not None)
+    return SettingsStatus(settings, tools or [], reading.problems, tools is not None, reading.has_retired_settings)

@@ -51,6 +51,8 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 **Built.** Status reads its report in the background when it opens, when the owner presses F5 or chooses Refresh, and after returning from an issue action. A successful read replaces the view and actions together. The page keeps the pointer by row ID and scrolls as needed to keep it visible. If an issue can no longer be chosen, the pointer uses its former place among the issues or goes to Back. After a failed opening read, the first success moves the pointer from Back to the first issue when there is one. Enter uses the action on screen.
 
+A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. [Checks and repairs](self-repair.md#what-the-owner-sees)
+
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
 **Built.** Channels, one channel and one topic read their data again every two seconds and keep the pointer on its row. When a reading fails, the last view stays with `Read failed.` until the next success.
@@ -179,6 +181,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
 | Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Only a person can finish it | A channel has a connection problem | Opens that channel's page |
+| Only a person can finish it | A Guardian needs a duty | Asks for the duty and uses the name from the Guardian's profile |
 | Only a person can finish it | The container engine is unavailable | Shows the reason or repair for that engine check |
 | Unknown | A check failed with an unexpected error | Shows the error and checks again |
 
@@ -198,7 +201,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
 | Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
+| Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian or asks for its duty if its identity record is missing. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
 | Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Left and Right also move along the Goal timeline. Enter opens an entry or its details. Esc closes details, returns to All work or goes back |

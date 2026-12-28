@@ -234,7 +234,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 
 #### Settings and Claude permissions
 
-- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
+- `~/.legion/configuration/personalisation.json` holds account folders and runtime settings. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file. When an owner command removes a retired setting, Legion keeps the original in `~/.legion/backup` and shows one line about it.
 - `member_mode` is the global choice for local members. It accepts `Full access` or `Limited`. Omit it to use each tool's choice. Saved member `mode` values in `tool_options.member` accept the same two words.
 - `finished_letter_days` is how long finished letters can be read. Change it on the Options page.
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook names the base and place answers that need reading because the session has not read them, the text changed or the interval elapsed. It can give those calls alongside a fix for an unreadable rules file. Changes to other Guardians leave a completed base read current.
@@ -370,7 +370,7 @@ Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-c
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
-From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. Press Esc after editing to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
+From Start, open **Guardians** to create, rename or delete a Guardian. **+ New Guardian** asks for a name, one duty and optional persona and tone. Open a Guardian to edit its name, character, notes or duties. When a Guardian needs its first duty, select it in **Guardians** or choose **Add duty** in **Status**. Legion uses the name from its character profile. Press Esc after editing character, notes or an existing duty to choose Save, Discard or Continue editing. A duty can have up to 120 characters and each Guardian keeps at least one. Deletion asks for a typed `yes`.
 
 The page shows the fix below any file problem. Name and duty changes are available when the profile is missing and the name and duty record is valid. If a save would replace newer text or has to add a draft as a new duty, the editor keeps the draft and asks first.
 

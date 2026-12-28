@@ -67,7 +67,7 @@ def test_pack_shows_own_guardian_and_one_line_per_peer(tmp_path: Path) -> None:
     assert "Keep it short." in pack.text
     assert "My recurring preference." in pack.text
     assert pack.text.split("## Other Guardians\n\n", 1)[1].split("\n\n", 1)[0].splitlines() == [
-        "- fern/guardian.json is missing. Fix: Run legion --guardian fern in a terminal to set its name and duty.",
+        "- Guardian fern needs a duty. Fix: Open it in Guardians to add a duty.",
         "- Stone Keeper (stone) — reviewer | release news",
     ]
     assert "Peer character." not in pack.text
@@ -91,7 +91,7 @@ def test_pack_names_broken_own_and_peer_guardian_files(tmp_path: Path, own_recor
     pack = build_base_pack(GuardianStore(home), "river", tool="codex")
 
     own_issue = (
-        "river/guardian.json is missing. Fix: Run legion --guardian river in a terminal to set its name and duty."
+        "Guardian river needs a duty. Fix: Open it in Guardians to add a duty."
         if own_record is None
         else "river/guardian.json is unreadable. Fix: Restore a regular guardian.json with a name and one or more duties."
     )
@@ -100,7 +100,7 @@ def test_pack_names_broken_own_and_peer_guardian_files(tmp_path: Path, own_recor
     assert "Keep it short." in own_section
     assert "stone/guardian.json is unreadable. Fix: Restore a regular guardian.json with a name and one or more duties." in peers
     assert "fern/profile.md is missing. Fix:" in peers
-    assert "stone/guardian.json is missing" not in peers
+    assert "Guardian stone needs a duty" not in peers
 
 
 @pytest.mark.parametrize("override_body", ["", "Team override\n- Rules file: `ignored.md`\n### Nested\nNested override\n"])

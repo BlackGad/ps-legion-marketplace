@@ -18,7 +18,7 @@ from legion.core._home import (
 )
 from legion.core._text import TextFormat, encode_text, text_tag
 from legion.core._validate import Problem, finding
-from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian import Guardian, validate_name
 from legion.services.guardians._guardian_text import GuardianText, GuardianTextField
 
 GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
@@ -49,12 +49,8 @@ class GuardianFiles:
     record: Path
 
 
-def _missing_record_message(guardian: str) -> str:
-    return f"{guardian}/guardian.json is missing"
-
-
-def _missing_record(guardian: str) -> Problem:
-    return finding(_missing_record_message(guardian), f"Run legion --guardian {guardian} in a terminal to set its name and duty")
+def missing_guardian_record(guardian: str) -> Problem:
+    return finding(f"Guardian {guardian} needs a duty", "Open it in Guardians to add a duty")
 
 
 def _record_bytes(guardian: Guardian) -> bytes:
@@ -122,7 +118,7 @@ class GuardianStore:
     def require_guardian(self, guardian: str) -> Guardian:
         record = self.read_guardian(guardian)
         if record is None:
-            raise ValueError(_missing_record_message(guardian) + ".")
+            raise ValueError(missing_guardian_record(guardian)["problem"] + ".")
         return record
 
     def list_guardians(self) -> GuardianListing:
@@ -153,7 +149,7 @@ class GuardianStore:
                 continue
             listing.guardians[identifier] = guardian
             if guardian is None:
-                listing.problems[identifier] = _missing_record(identifier)
+                listing.problems[identifier] = missing_guardian_record(identifier)
         return listing
 
     def read_guardian_details(self, guardian: str) -> GuardianDetails:
@@ -163,7 +159,7 @@ class GuardianStore:
             record = None
             problem = finding(str(error), GUARDIAN_RECORD_FIX)
         else:
-            problem = _missing_record(guardian) if record is None else None
+            problem = missing_guardian_record(guardian) if record is None else None
 
         texts: dict[GuardianTextField, str] = {}
         for field in ("profile.md", "notes.md"):
@@ -187,16 +183,19 @@ class GuardianStore:
         atomic_write_bytes(profile, text.encode("utf-8"), keep_mode=False)
         return profile
 
-    def save_guardian(self, guardian: Guardian) -> None:
+    def save_guardian(self, guardian: Guardian, *, only_if_missing: bool = False) -> None:
         if not self.guardian_profile(guardian.id).is_file():
             raise ValueError(f"Guardian {guardian.id} does not exist")
-        self._save_guardian_details(guardian)
+        self._save_guardian_details(guardian, only_if_missing=only_if_missing)
 
-    def _save_guardian_details(self, guardian: Guardian) -> None:
+    def _save_guardian_details(self, guardian: Guardian, *, only_if_missing: bool = False) -> None:
         record = self._record(guardian.id)
         notes = self.guardian_notes(guardian.id)
         if not owner_path_safe(notes, self.home) or (notes.exists() and not notes.is_file()):
             raise ValueError(f"{guardian.id}/notes.md must be a regular file.")
+        if only_if_missing:
+            _save_edit(record, _record_bytes(guardian), lambda: not os.path.lexists(record), "This Guardian already has saved details. Go back and open it again.")
+            return
         with suppress(FileExistsError):
             notes.touch(exist_ok=False)
         atomic_write_bytes(record, _record_bytes(guardian))
@@ -295,8 +294,12 @@ class GuardianStore:
                 return identity.name
             profile = self.guardian_profile(guardian)
             if profile.is_file():
-                for line in profile.read_text(encoding="utf-8").splitlines():
+                for line in profile.read_text(encoding="utf-8-sig").split("\n"):
                     if line.startswith("# ") and (name := line[2:].strip()):
+                        try:
+                            validate_name(name)
+                        except ValueError:
+                            continue
                         return name
         except (OSError, ValueError):
             pass

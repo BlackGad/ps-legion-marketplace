@@ -288,12 +288,11 @@ def test_remove_validates_remaining_settings(world: World, capsys: pytest.Captur
     assert world.settings_bytes() == before
 
 
-@pytest.mark.parametrize(("field", "message"), [("unexpected", "unexpected setting"), ("channels", "channels is no longer used. Fix: Delete it from this file.")])
-def test_add_refuses_unknown_settings(world: World, capsys: pytest.CaptureFixture[str], field: str, message: str) -> None:
-    write_settings(world.home, {"schemaVersion": 1, "agents": [], field: []})
+def test_add_refuses_unknown_settings(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(world.home, {"schemaVersion": 1, "agents": [], "unexpected": []})
     before = world.settings_bytes()
     assert add(world) == 1
-    assert message in says(capsys)[1]
+    assert "unexpected setting" in says(capsys)[1]
     assert world.settings_bytes() == before
 
 

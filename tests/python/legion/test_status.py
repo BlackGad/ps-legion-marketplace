@@ -281,7 +281,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     elif field == "channels":
         data["channels"] = []
         data[token] = token
-        expected = "channels is no longer used"
+        expected = "unexpected setting"
     elif field == "row-extra":
         agent[token] = token
     elif field == "reserved-worker":
@@ -308,7 +308,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     if field == "channels":
         assert run(["--home", str(tmp_path), "account", "list"]) == 0
         accounts = capsys.readouterr()
-        assert "channels is no longer used. Fix: Delete it from this file." in accounts.err
+        assert "Legion removed the old channel settings and kept a copy." in accounts.err
         assert token not in accounts.out + accounts.err
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr()
@@ -437,8 +437,9 @@ def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
 @pytest.mark.parametrize(
     ("case", "code", "problem", "instruction"),
     [
-        ("missing", "guardian.invalid", "keeper/guardian.json is missing", "legion --guardian keeper"),
+        ("missing", "guardian.needs_duty", "Guardian keeper needs a duty", "Open it in Guardians to add a duty"),
         ("damaged", "guardian.invalid", "keeper/guardian.json is unreadable", "Restore a regular guardian.json"),
+        ("linked", "guardian.invalid", "keeper/guardian.json is linked", "Restore a regular guardian.json"),
         ("bad-id", "guardian.invalid", "Uppercase", "with a lowercase ID"),
         ("linked-root", "check.failed", "Guardians check failed", "use a real folder"),
     ],
@@ -455,12 +456,16 @@ def test_status_reports_guardian_record_problems(tmp_path: Path, case: str, code
         write(folder / "profile.md", "# Keeper\n")
         if case == "damaged":
             write(folder / "guardian.json", "{")
+        elif case == "linked":
+            other = tmp_path / "other"
+            other.mkdir()
+            make_link(folder / "guardian.json", other)
     [issue] = status(Stores(tmp_path), read_service).issues
     assert issue.code == code
-    assert issue.item == "Guardians"
+    assert issue.item == ("keeper" if case == "missing" else "Guardians")
     assert problem in issue.message
     assert instruction in issue.message
-    if code == "guardian.invalid":
+    if code != "check.failed":
         assert issue.fix is not None
         assert issue.fix.needs_person
         assert issue.fix.command is None

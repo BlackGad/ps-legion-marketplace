@@ -1970,6 +1970,34 @@ def test_unchanged_checkout_update_reports_it_is_current(lifecycle: Lifecycle) -
     assert "Planned changes" not in result.output
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("verb", ["install", "update"])
+def test_install_and_update_remove_retired_channels_once(lifecycle: Lifecycle, verb: str) -> None:
+    lifecycle.install()
+    settings = read_json(lifecycle.settings)
+    original = json.dumps({**settings, "channels": [{"kind": "example"}]}).encode()
+    lifecycle.settings.write_bytes(original)
+    backup = lifecycle.home / ".legion/backup"
+    words = (verb, "--source", str(lifecycle.source), "--yes")
+    message = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
+
+    for preview in ((*words, "--dry-run"), ("uninstall", "--dry-run")):
+        assert message not in lifecycle.invoke(*preview).output
+        assert lifecycle.settings.read_bytes() == original
+        assert not backup.exists()
+    result = lifecycle.invoke(*words)
+    assert message in result.stderr.splitlines()
+    assert message not in result.stdout
+    assert read_json(lifecycle.settings) == settings
+    [copy] = backup.iterdir()
+    assert copy.read_bytes() == original
+    saved = lifecycle.settings.stat().st_mtime_ns
+    assert message not in lifecycle.invoke(*words).output
+    assert lifecycle.settings.stat().st_mtime_ns == saved
+    assert copy.read_bytes() == original
+    assert list(backup.iterdir()) == [copy]
+
+
 @pytest.mark.integration
 def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("claude", "codex")
@@ -3017,9 +3045,8 @@ def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: 
     assert NEEDS_APPROVAL not in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("command", [("install", "--yes"), ("update", "--yes"), ("--guardian", "fixture", "--account", "claude1")])
 @pytest.mark.integration
-def test_removed_settings_field_is_refused_without_changing_the_installation(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
+def test_explicit_guardian_launch_removes_retired_channels(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(launch_repo)
     lifecycle.enable("claude")
     lifecycle.add("claude")
@@ -3031,15 +3058,14 @@ def test_removed_settings_field_is_refused_without_changing_the_installation(lif
     valid = path.read_bytes()
     row = {"id": "main", "kind": "example", "target": "1", "guardian": "fixture"}
     path.write_text(json.dumps(json.loads(valid) | {"channels": [row]}), encoding="utf-8")
-    before = tree(lifecycle.home / ".legion")
-    result = lifecycle.invoke(*command, code=1)
-    assert "personalisation.json: channels is no longer used. Fix: Delete it from this file." in result.stderr
-    assert "Traceback" not in result.stderr
-    assert tree(lifecycle.home / ".legion") == before
-    path.write_bytes(valid)
+    original = path.read_bytes()
     launches: list[LaunchPlan] = []
     monkeypatch.setattr(_start, "start_launch", lambda launch, **_options: launches.append(launch) or 0)
-    lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
+    result = lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
+    assert "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels." in result.stderr
+    assert json.loads(path.read_bytes()) == json.loads(valid)
+    [copy] = (lifecycle.home / ".legion/backup").iterdir()
+    assert copy.read_bytes() == original
     assert len(launches) == 1
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 

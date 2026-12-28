@@ -1247,7 +1247,7 @@ def test_guardian_repair_is_local_to_its_entry(place: DashboardHome, missing: bo
     repairs = [problem for problem in answer(capsys.readouterr().out)["problems"] if problem["about"] == "guardian"]
     (repair,) = repairs
     assert repair["id"] == "stone"
-    assert "guardian.json" in repair["message"]
+    assert ("needs a duty" if missing else "guardian.json") in repair["message"]
     assert repair["fix"]
 
     browser = browser_read(place)

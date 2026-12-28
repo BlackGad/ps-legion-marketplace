@@ -8,7 +8,6 @@ from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import ValidationError
 
 from legion.core import _stop_event
 from legion.core._home import (
@@ -18,7 +17,12 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._plugin import PackagedToolsError
-from legion.core._settings_io import SettingsError, load_or_empty, missing_settings_message
+from legion.core._settings_io import (
+    SettingsError,
+    load_or_empty,
+    load_unchecked,
+    missing_settings_message,
+)
 from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
@@ -27,12 +31,6 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._skill_limits import load_limits, tool_label
-from legion.core._validate import (
-    RETIRED_CHANNELS,
-    check_text,
-    problem_line,
-    read_text,
-)
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
@@ -131,15 +129,9 @@ def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
     if not file.is_file():
         raise LimitsError(missing_settings_message(file))
     try:
-        text = read_text(file)
-    except (OSError, ValueError) as error:
-        raise LimitsError("legion settings are not valid: " + str(error).splitlines()[0]) from None
-    try:
-        settings = PersonalisationSettings.model_validate_json(text)
-    except ValidationError as error:
-        _, problems = check_text(PersonalisationSettings, text, references=False)
-        message = problem_line(RETIRED_CHANNELS) if RETIRED_CHANNELS in problems else str(error).splitlines()[0]
-        raise LimitsError("legion settings are not valid: " + message) from None
+        settings = load_unchecked(home)
+    except SettingsError as error:
+        raise LimitsError("legion settings are not valid: " + str(error)) from None
     seen: set[str] = set()
     for agent in settings.agents:
         if agent.id in seen:

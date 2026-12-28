@@ -23,7 +23,7 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
         raise click.UsageError("--json requires --check")
     if force and not check:
         raise click.UsageError("--force requires --check")
-    select_home(context, as_json=as_json)
+    select_home(context, as_json=as_json, dry_run=dry_run)
     if check:
         for flag in ("yes", "dry_run", "source", "ref"):
             if context.get_parameter_source(flag) == click.core.ParameterSource.COMMANDLINE:
@@ -121,6 +121,7 @@ def _run_lifecycle(
 @click.option("--knowledge/--no-knowledge", default=None, help="Set whether accounts use llm-wiki.")
 @click.pass_context
 def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool, knowledge: bool | None) -> None:
+    select_home(context, dry_run=dry_run)
     _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 
@@ -130,4 +131,5 @@ def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: b
 @click.option("--yes", is_flag=True)
 @click.pass_context
 def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> None:
+    select_home(context, dry_run=dry_run)
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)

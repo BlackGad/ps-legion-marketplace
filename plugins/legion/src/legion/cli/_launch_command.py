@@ -36,8 +36,11 @@ def report_overseer(context: click.Context, request: "LaunchRequest", *, show_st
     )
     if interactive_page:
         from legion.cli._page_builders import start_page
+        from legion.console import Cell
 
-        code = start_page(stores, owner_command, no_color=no_color, launch=launch).show()
+        line = context.meta.get("repair_notice")
+        notice = Cell(line, role="done") if line else None
+        code = start_page(stores, owner_command, no_color=no_color, launch=launch).show(notice=notice)
     else:
         code = launch(None)
     context.exit(code or 0)

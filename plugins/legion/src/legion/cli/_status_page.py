@@ -4,6 +4,7 @@ from functools import partial
 
 import click
 
+from legion.cli._new_session_page import NewSessionPage
 from legion.cli._page_builders import open_channels
 from legion.cli._status_commands import service_register_question
 from legion.reports._status_view import issue_action, status_groups, status_title
@@ -53,6 +54,9 @@ class StatusPage:
         return Page(View([Section(status_title(report))]), groups, color=self.color)
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
+        if issue.code == IssueCode.GUARDIAN_NEEDS_DUTY:
+            NewSessionPage(self.report.stores.guardians, color=self.color).repair_guardian(issue.item)
+            return identity
         if issue.code == IssueCode.CHANNEL_CONNECTION:
             open_channels(self.report.stores, self.color, channel_id=issue.item)
             return identity

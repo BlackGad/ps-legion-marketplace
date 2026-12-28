@@ -4,6 +4,7 @@ from pathlib import Path
 from legion.core._home import home_path, settings_path
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._text import read_json
+from legion.core._validate import personalisation_data, read_text
 
 
 BASELINE_BUNDLE = Path("skills/legion-knowledge/baseline/docs/knowledge/legion-baseline/checkpoint.json")
@@ -15,7 +16,8 @@ CHECKPOINT_ID = re.compile(r"sha256:([0-9a-f]{12})[0-9a-f]{52}")
 def knowledge_hub(configured_home: str | None) -> Path | None:
     try:
         home = Path(configured_home) if configured_home else Path.home()
-        if read_json(settings_path(home)).get("knowledgeEnabled") is not True:
+        settings = personalisation_data(read_text(settings_path(home))).data
+        if not isinstance(settings, dict) or settings.get("knowledgeEnabled") is not True:
             return None
         pointer = read_json(home / ".config" / "llm-wiki" / "config.json")
         value = pointer.get("hub_path") or pointer.get("resolved_path") or "~/.legion/knowledge"

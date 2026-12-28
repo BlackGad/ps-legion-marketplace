@@ -121,18 +121,20 @@ Python callers use `legion.services.post.letters` and `legion.services.post.chan
 
 ### Status issues
 
-The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). The interactive page reads the report on open, on F5 or Refresh, and after an issue action. The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
+The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). Owner commands, including `legion status` and `legion mcp <tool>`, can remove retired settings during home selection and write the notice to stderr. The Status collector, coding-tool hooks and `legion mcp` server leave retired settings out when reading. The interactive page reads the report on open, on F5 or Refresh, and after an issue action. The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
 
 `channels` lists `id`, `name`, `kind` and a display `state`. Use the issue code to detect faults. When live state is unavailable, saved channels show `Unknown`. A failed read adds `check.failed` for `Channels` if the service is running and Post is ready. For an own program, `Connected` records the first use of its current key and can remain visible after the program stops. `containers` is null when no configured account uses a local container. Otherwise its `state` is `running`, `not running` when Docker reports the daemon is stopped, or `not available` when the check cannot confirm a working Linux engine.
 
-An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means follow the manual instructions in the message. A null fix means Status has no repair to offer.
+An issue's `item` names the row or check. `message` is for people and can change. A fix has `command` and `needs_person`. Commands include `--home` when needed to target the reported home. A null command in a fix means the person follows the message or uses the issue's console action. A null fix means Status has no repair to offer.
 
 | Code | Meaning |
 | --- | --- |
 | `check.failed` | The named check could not determine health. Enter shows the reason, then Status checks again. |
 | `settings.invalid` | The personalisation file could not be read or a field failed validation. |
+| `settings.retired` | The file still contains a setting on Legion's retired list. Readers leave it out and Status gives a null `fix`. |
 | `descriptors.invalid` | Legion could not load its bundled tool descriptors. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
+| `guardian.needs_duty` | A Guardian with a profile is missing its identity record. `item` is the Guardian ID and `fix` has `command: null` and `needs_person: true`. Enter prompts for a duty in Status. |
 | `version.handover_failed` | The command replacement log records a failure after its last successful update. |
 | `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
 | `post.unavailable` | The service is running and reports Post unavailable. |
