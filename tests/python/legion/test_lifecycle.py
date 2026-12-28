@@ -3349,7 +3349,8 @@ def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, mo
     module = installed / "shutdown_dependency.py"
     module.write_text("message = 'shutdown dependency loaded'\n", encoding="utf-8")
     monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir))
-    monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
+    if case != "update":
+        monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
     lifecycle.uv.write_text(json.dumps({"version": lifecycle.version}), encoding="utf-8")
     data = lifecycle.home / ".legion" / "notes.md"
     data.parent.mkdir()
@@ -3374,7 +3375,7 @@ def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, mo
         last = "Legion updated."
 
     # Exercise the synchronous uv path on Windows too. The installed and bootstrap
-    # prefixes differ, and only the fixture module in the installed prefix is deleted.
+    # prefixes differ. Update moves the installed prefix aside before calling uv.
     script = """
 import atexit
 import importlib
@@ -3426,6 +3427,7 @@ main()
     assert not (lifecycle.home / ".legion/run/stop").exists()
     if case == "update":
         assert read_json(lifecycle.uv)["version"] == UPDATED
+        assert not list(tool_dir.glob(".legion-update-*"))
     if case == "failed":
         assert "fake uv: uninstall failed" in child.stdout
         assert "uv tool uninstall exited 1" in child.stdout

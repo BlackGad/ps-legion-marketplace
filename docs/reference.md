@@ -226,6 +226,10 @@ Install, update, uninstall and `legion account add` show their plans and ask `Ap
 
 Install gets the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. It can run `uv tool update-shell` to edit the shell profile or Windows user PATH as part of command setup. Dry runs list the planned command work. Repeating a complete install requires no approval and repeats the PATH instructions if the terminal still cannot find the command. Closing input or declining approval leaves the installation unchanged.
 
+During replacement, Legion moves the previous uv tool and its launcher aside. If uv fails, Legion puts them back and starts the service again where login start is available. If Windows cannot move files held open by another program, close that program and repeat the update. For a failed replacement scheduled after exit on Windows, read the log named in the result.
+
+If the `legion` command cannot start, use the install line for your shell with `-Update` in PowerShell or `sh -s -- --update` on macOS and Linux. The bootstrap can replace an incomplete uv tool, including a missing launcher or Python package. It checks that the service is stopped before replacing the command.
+
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
 If Legion is installed and unavailable on PATH, install prints the PATH instructions. Open a new terminal and add the named uv tool folder to PATH if Legion is still unavailable. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`.

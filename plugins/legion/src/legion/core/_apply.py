@@ -59,6 +59,7 @@ class Plan:
     failures: list[Failure] = field(default_factory=list)
     current_targets: set[str] = field(default_factory=set)
     rejected_tools: set[str] = field(default_factory=set)
+    update_retry: str = "Run legion update again."
 
 
 @dataclass
@@ -207,11 +208,11 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
             changed = outcome.result not in ("already done", "off", "skipped", "skipped (no successful plugin copy)")
             updated = updated or changed
             relaunch = relaunch or (changed and step.loads_skills and outcome.loads_skills)
-    _finish_update(results, updated, relaunch, scheduled)
+    _finish_update(results, updated, relaunch, scheduled, changes.update_retry)
     return results
 
 
-def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
+def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: str | None, retry: str) -> None:
     if relaunch:
         when = "After the command replacement succeeds, relaunch" if scheduled else "Relaunch"
         targets = "for the updated targets " if results.failures else ""
@@ -221,6 +222,6 @@ def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: s
             _progress("Error: Update incomplete. Run legion update again after the command replacement.")
         click.echo(scheduled)
     elif results.failures:
-        _progress(error_line("Update incomplete. Earlier steps may have succeeded. Run legion update again."))
+        _progress(error_line(f"Update incomplete. Earlier steps may have succeeded. {retry}".rstrip()))
     else:
         click.echo("Legion updated." if updated else "Legion is already up to date.")

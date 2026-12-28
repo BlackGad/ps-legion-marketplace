@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from legion.host._host_client import read_service
 from legion.services.installation import _handover, _uv_tool
 from legion.services.status import status
 from legion.services.stores import Stores
+from ssh_fake import windows_executable
 from waiting import eventually
 
 WINDOWS = sys.platform == "win32"
@@ -58,7 +60,20 @@ def test_start_runs_base_python_detached_and_prepares_the_log(tmp_path: Path, mo
     ((command, options),) = started
     assert command[:3] == [getattr(sys, "_base_executable", sys.executable), "-I", "-c"]
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    assert json.loads(command[4]) == [[os.getpid()], _handover.UV_WAIT_SECONDS, [str(stop)], [str(tmp_path / ".legion")], ["uv", "tool", "uninstall", "legion"], str(log), None, flags, None, None]
+    assert json.loads(command[4]) == [
+        [os.getpid()],
+        _handover.UV_WAIT_SECONDS,
+        [str(stop)],
+        [str(tmp_path / ".legion")],
+        ["uv", "tool", "uninstall", "legion"],
+        str(log),
+        None,
+        flags,
+        None,
+        None,
+        None,
+        None,
+    ]
     assert options["stdin"] == options["stdout"] == options["stderr"] == subprocess.DEVNULL
     assert log.is_file()
     assert ("creationflags" in options) if WINDOWS else options["start_new_session"] is True
@@ -97,7 +112,7 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
         return subprocess.CompletedProcess(arguments, exit_code)
 
     pids = [os.getpid()] if exit_code is None else []
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([pids, 0, [str(stop)], [str(purge_root)] if purge else [], command, str(log), None, 0, None, None])])
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([pids, 0, [str(stop)], [str(purge_root)] if purge else [], command, str(log), None, 0, None, None, None, None])])
     monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == (exit_code if isinstance(exit_code, int) else 1)
     assert not stop.exists()
@@ -140,7 +155,7 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     if receipt_fails:
         receipt.mkdir()
     command = ["fake-uv", "tool", "install", "legion"]
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", None])])
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", None, None, None])])
 
     def wait(pid: int, _deadline: float) -> None:
         assert pid == 42
@@ -180,7 +195,7 @@ def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exi
         "timeout": 45,
     }
     install = ["uv", "tool", "install", "legion"]
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[], 10, [str(stopped)], [], install, str(log), None, 0, "1.2.3", register])])
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[], 10, [str(stopped)], [], install, str(log), None, 0, "1.2.3", register, None, None])])
     commands: list[list[str]] = []
 
     def run(arguments: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
@@ -237,3 +252,73 @@ sys.stdin.read()
     assert result_file.read_text(encoding="utf-8") == "legion[mcp] & 100% !x!"
     assert "uv output" in log.read_text(encoding="utf-8")
     assert _handover.FAILURE_PREFIX not in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("state", ["failed", "broken", pytest.param("held", marks=pytest.mark.skipif(not WINDOWS, reason="Windows file sharing"))])
+def test_handover_keeps_the_old_launcher_and_service_after_a_failed_install(tmp_path: Path, state: str) -> None:
+    tool = tmp_path / "tools/legion"
+    tool.mkdir(parents=True)
+    version = tool / "version"
+    version.write_text("0.55.0", encoding="ascii")
+    stop = tmp_path / "stop"
+    stop.touch()
+    log = tmp_path / "handover.log"
+    service = tmp_path / "registered"
+    installer = tmp_path / "uv-ran"
+    script = tmp_path / "legion.py"
+    script.write_text(f"from pathlib import Path\nprint(Path({str(version)!r}).read_text(encoding='ascii'))\n", encoding="utf-8")
+    launcher = tmp_path / ("legion.exe" if WINDOWS else "legion")
+    if state == "broken":
+        script.write_text("raise SystemExit(1)\n", encoding="utf-8")
+    if WINDOWS:
+        windows_executable(launcher, [sys.executable, str(script)])
+    else:
+        launcher.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(script)])} "$@"\n', encoding="utf-8")
+        launcher.chmod(0o755)
+
+    replace = [
+        sys.executable,
+        "-c",
+        f"""
+from pathlib import Path
+tool, launcher, installer = map(Path, {list(map(str, (tool, launcher, installer)))!r})
+assert not tool.exists() and not launcher.exists()
+tool.mkdir()
+(tool / 'version').write_text('partial install', encoding='ascii')
+launcher.write_bytes(b'partial launcher')
+installer.touch()
+raise SystemExit(2)
+""",
+    ]
+    register = [
+        sys.executable,
+        "-c",
+        f"""
+from pathlib import Path
+import subprocess
+assert not Path({str(stop)!r}).exists()
+assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).strip() == '0.55.0'
+Path({str(service)!r}).touch()
+""",
+    ]
+    recovery = _uv_tool.bootstrap_recovery()
+    registration = {"command": register, "unavailable_code": 11, "skip": "unavailable", "warning": "Try legion service register later.", "timeout": 10}
+    payload = [[], 10, [str(stop)], [], replace, str(log), None, 0, "0.55.1", registration, [str(tool), str(launcher)], recovery]
+    script_path = Path(_handover.__file__)
+    command = [sys.executable, "-I", str(script_path), json.dumps(payload)]
+    with version.open("rb") if state == "held" else open(os.devnull, "rb"):
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+
+    assert result.returncode == (1 if state == "held" else 2), result.stderr
+    assert not stop.exists()
+    assert installer.exists() is (state != "held")
+    assert service.exists() is (state != "broken")
+    assert version.read_text(encoding="ascii") == "0.55.0"
+    assert not list(tmp_path.rglob(".legion-update-*"))
+    output = log.read_text(encoding="utf-8")
+    if state == "held":
+        assert "The installed files were left in place" in output
+    assert (recovery in output) is (state == "broken")
+    assert ("Run `legion update` again." in output) is (state != "broken")
+    assert "service register" not in output

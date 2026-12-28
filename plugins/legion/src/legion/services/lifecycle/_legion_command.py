@@ -70,6 +70,8 @@ class LegionCommandPlanner:
             return []
         expected_root = self._checkout_root or (_newest(self._found).root if self._found else PLUGIN_ROOT)
         receipt = f"{self._checkout_root}\n{source.digest}" if self._checkout_root else None
+        if updating and _uv_tool.from_bootstrap():
+            changes.update_retry = _uv_tool.bootstrap_recovery()
         try:
             plan = _uv_tool.plan_command(uv, expected_root, home, receipt, updating=updating, update_shell=not updating)
         except _run.CommandTimeoutError:
@@ -122,7 +124,12 @@ class LegionCommandPlanner:
             applied = _uv_tool.plan_command(plan.uv, root, home, plan.receipt, updating=plan.updating, update_shell=plan.update_shell)
             if plan.service_check == CHECK_UNAVAILABLE:
                 applied = replace(applied, service_check=CHECK_UNAVAILABLE)
-        outcome = _uv_tool.apply_command(root, home, applied, say)
+        try:
+            outcome = _uv_tool.apply_command(root, home, applied, say)
+        except _uv_tool.UvToolError as error:
+            if error.recovery:
+                self._changes.update_retry = ""
+            raise
         if outcome.state == "scheduled":
             result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
             return StepResult(result, outcome.lines[-1], ready=False)
