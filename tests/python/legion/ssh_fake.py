@@ -162,7 +162,10 @@ def windows_executable(target: Path, command: list[str]) -> None:
             f"#!/usr/bin/env python\nimport runpy, sys\nsys.argv = {command[1:]!r} + sys.argv[1:]\nrunpy.run_path({command[1]!r}, run_name='__main__')\n",
             encoding="utf-8",
         )
-        ScriptMaker(source, str(target.parent)).make(script.name)
+        maker = ScriptMaker(source, str(target.parent))
+        # Without it a script of the same name and age in the target folder stops the build.
+        maker.force = True
+        maker.make(script.name)
 
 
 def expected_options(interactive: bool) -> list[str]:
