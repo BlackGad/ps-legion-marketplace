@@ -116,15 +116,14 @@ def _newest_story(items: list[Work]) -> DashboardConversation | None:
 
 # A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
 def _now_rows(cells: WorkCells, items: list[Work]) -> list[BoxRow]:
+    windows = {item.id: cells.row(item, now=True) for item in items if isinstance(item, DashboardConversation)}
     told = _newest_story(items)
-    windows = [cells.row(item, now=True) for item in items if isinstance(item, DashboardConversation)]
-    blocks = [
-        [cells.story_row(told)] if told else [],
-        [*windows[:1], *(replace(row, above="nothing") for row in windows[1:])],
-        [cells.row(item) for item in items if isinstance(item, DashboardRun)],
-    ]
-    first, *others = [block for block in blocks if block] or [[]]
-    return [*first, *(row for block in others for row in [replace(block[0], above="line"), *block[1:]])]
+    story = [cells.story_row(told, windows[told.id])] if told else []
+    runs = [cells.row(item) for item in items if isinstance(item, DashboardRun)]
+    rows: list[BoxRow] = []
+    for block in filter(None, [story, list(windows.values()), runs]):
+        rows.extend([replace(block[0], above="line") if rows else block[0], *block[1:]])
+    return rows
 
 
 def _work_box(

@@ -200,7 +200,7 @@ A handoff that cannot be read or decoded, or is over the size limit, gives no li
 
 A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end: the last state Legion saw, so a wake or a cancel without a hook leaves the old one. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
 
-Below the title a window on Stand by shows what Legion knows: **Your decision** (the session's current [Needs you](#needs-you) lines, shared by all its windows), else the count of runs under work that this window started, else **Free**, or **Not known** when a read failed. `+N` counts what the line leaves out. A working window shows no second line.
+In a project's Now, a window on Stand by shows below its title what Legion knows: **Your decision** (the session's current [Needs you](#needs-you) lines, shared by all its windows), else the count of runs under work that this window started, else **Free**, or **Not known** when a read failed. `+N` counts what the line leaves out. A working window shows no second line there.
 
 On a project's page Now has up to three blocks with a line between them. A block without rows has no line.
 
@@ -210,7 +210,7 @@ On a project's page Now has up to three blocks with a line between them. A block
 
 The count in the title is the number of windows and runs.
 
-The cards of All work and a Guardian's own page have no story block. There the first line of the story stands below the title, in place of what the window waits for, and the row ends with the Guardian, account and age. The age is the story's, or the last activity without one.
+The cards of All work and a Guardian's own page have no story block. There the line below the title is the first line of the story, else what a window on Stand by waits for. The row ends with the Guardian and account, and a window's row also with an age: the story's, or the last activity without one. A Guardian's own page leaves out its own name and says "Open chat" instead.
 
 The details of a window show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show each window's story, its age and all reasons once, after the widgets. A story that stands in Now is not repeated there.
 

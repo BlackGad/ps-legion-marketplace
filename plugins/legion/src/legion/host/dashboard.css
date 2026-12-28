@@ -37,9 +37,9 @@ h2 button { font-weight:inherit }
 .description { margin-top:3px }
 #view .description { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .goal-summary { margin-bottom:14px }
-:is(.goal-summary, .milestone-summary, .backlog-summary) h2 { display:flex; gap:8px; justify-content:space-between }
-:is(.goal-summary, .milestone-summary, .backlog-summary) h2 button { width:auto }
-:is(.goal-summary, .milestone-summary, .backlog-summary) h2 span { text-align:right }
+:is(.goal-summary, .milestone-summary, .backlog-summary, .now) h2 { display:flex; gap:8px; justify-content:space-between }
+:is(.goal-summary, .milestone-summary, .backlog-summary, .now) h2 button { width:auto }
+:is(.goal-summary, .milestone-summary, .backlog-summary, .now) h2 span { text-align:right }
 :is(.goal-summary, .milestone-summary) h3 { margin:6px 0 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .milestone-line { display:flex; flex-wrap:wrap; gap:10px 0; padding:0; margin-top:12px }
 .milestone-line:empty { display:none }

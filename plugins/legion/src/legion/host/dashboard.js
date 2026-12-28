@@ -249,7 +249,7 @@ function widget(parent, id, text, render) {
   const card = element("section", parent);
   const header = element("h2", card);
   const open = opener(header, id, text, render);
-  card.onclick = event => { if (!event.target.closest("button") && getSelection()?.isCollapsed) open.click(); };
+  card.onclick = event => { if (!event.target.closest("button, hr") && getSelection()?.isCollapsed) open.click(); };
   return card;
 }
 
@@ -292,7 +292,8 @@ function storyCard(parent, item) {
 // A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
 function nowBlocks(parent, items, box) {
   const windows = items.filter(item => item.session);
-  const told = windows.filter(item => display[item.uid].story.length).sort((a, b) => Date.parse(b.story_at) - Date.parse(a.story_at))[0];
+  // The times are UTC text to the microsecond. Without the Z they sort as text.
+  const told = windows.filter(item => display[item.uid].story.length).sort((a, b) => a.story_at.slice(0, -1) < b.story_at.slice(0, -1) ? 1 : -1)[0];
   const blocks = [
     told ? [() => storyCard(box("story:" + told.uid, told, "work"), told)] : [],
     windows.map(item => () => windowCard(box(item.uid, item, "work window"), item)),
@@ -311,6 +312,7 @@ function nowWidget(parent, items) {
     nowBlocks(details, items, () => element("div", details, null, "tile"));
   });
   card.className = "now";
+  if (items.length || known) element("span", card.querySelector("h2"), String(items.length), "muted");
   nowBlocks(card, items, (id, item, style) => opener(card, "now/" + id, null, () => workPanel(item), style, item.task_key ? project(item.project)?.id : null));
 }
 
@@ -740,6 +742,10 @@ function draw() {
   }
   if (group) focusView(group);
   else allWork();
+  // A story that gave way to a newer one leaves what was open or focused on its window's row.
+  const kept = id => id && !find(id) ? id.replace("now/story:", "now/") : id;
+  opened = kept(opened);
+  focus = kept(focus);
   if (opened) {
     const node = find(opened);
     if (node) showPanel(node);

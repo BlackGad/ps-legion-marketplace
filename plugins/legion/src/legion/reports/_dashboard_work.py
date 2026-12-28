@@ -260,14 +260,15 @@ class WorkCells:
         return lines
 
     # The story on a project's Now. It opens the details of the window that told it.
-    def story_row(self, chat: DashboardConversation) -> BoxRow:
+    def story_row(self, chat: DashboardConversation, window: BoxRow) -> BoxRow:
         guardian = Cell(self.names.get(self.guardian(chat), self.guardian(chat)), role="guardian")
         return BoxRow(
             Cell(parts=[Cell("Story · ", role="muted"), guardian]),
             Cell(self.chat_age(chat), role="muted"),
-            [Cell(line) for line in chat.story.split("\n")] if chat.story else [],
+            [Cell(line) for line in (chat.story or "").split("\n")],
             f"story:{chat.id}",
-            self.row(chat).detail,
+            window.detail,
+            fallback=window.id,
         )
 
     # On a project's Now a window says who it is, its state and what it waits for. The story stands above.
@@ -281,26 +282,27 @@ class WorkCells:
         label = Cell(parts=[Cell(mark=mark, role=mark_role), Cell(" "), Cell(title, role="strong")])
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
-        meta = [] if hide_guardian else [guardian]
-        # Without its Guardian the row says what it is.
-        if not run and hide_guardian:
-            meta.insert(0, Cell(OPEN_CHAT, role="muted"))
-        if item.account:
-            if meta:
-                meta.append(Cell(" · ", role="muted"))
-            meta.append(account)
-        told_below = not run and self.story_below and bool(item.story)
-        if not run and not told_below and (age := self.chat_age(item)):
-            meta.append(Cell(f" · {age}", role="muted"))
-        notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
-        if not run and not told_below and (note := self.note(item)):
-            notes.append(Cell("  ", parts=[note]))
-        if meta:
-            notes.append(Cell("  ", parts=meta))
         if now and not run:
             label = Cell(parts=[*label.parts, Cell(" · ", role="muted"), guardian])
             waiting = self.waiting(item)
             notes = [Cell("  ", parts=[waiting])] if waiting else []
+        else:
+            meta = [] if hide_guardian else [guardian]
+            # Without its Guardian the row says what it is.
+            if not run and hide_guardian:
+                meta.insert(0, Cell(OPEN_CHAT, role="muted"))
+            if item.account:
+                if meta:
+                    meta.append(Cell(" · ", role="muted"))
+                meta.append(account)
+            told_below = not run and self.story_below and bool(item.story)
+            if not run and not told_below and (age := self.chat_age(item)):
+                meta.append(Cell(f" · {age}", role="muted"))
+            notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
+            if not run and not told_below and (note := self.note(item)):
+                notes.append(Cell("  ", parts=[note]))
+            if meta:
+                notes.append(Cell("  ", parts=meta))
         project = self.projects.get(item.project) if run and item.project else None
         return BoxRow(
             label,
@@ -312,6 +314,7 @@ class WorkCells:
             compact_value=short,
             fit_notes=True,
             wrap_value=isinstance(item, DashboardRun) and item.state == "overdue",
+            above="nothing" if now and not run else None,  # Windows stand together.
         )
 
     def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:

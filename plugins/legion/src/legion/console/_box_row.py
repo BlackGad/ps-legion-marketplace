@@ -26,3 +26,4 @@ class BoxRow:
     compact_notes: list[Cell] | None = None
     compact_below: int = 40  # Under this width the compact value and notes are drawn.
     above: Literal["line", "nothing"] | None = None  # What parts it from the row before, in place of the box's own spacing.
+    fallback: str = ""  # The row that takes the pointer and open details when this one is gone.

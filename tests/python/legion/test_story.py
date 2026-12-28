@@ -4,12 +4,16 @@ import io
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
 import pytest
+from cli_runner import terminal
 from dashboard_home import DashboardHome
+from legion.cli._dashboard_page import DashboardPage
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._renderer import Renderer
@@ -25,12 +29,17 @@ from legion.core._launch_writer import mark_turn, publish_launch
 from legion.hook._hook import main, mode_text, record_thread
 from legion.hook._turn_end import turn_end
 from legion.mcp.server import build
+from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_view import dashboard_book, dashboard_view
 from legion.reports._dashboard_work import browser_work
 from legion.services.context._context import overseer_pack
 from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._reader import DashboardReader
 from mcp.shared.memory import create_connected_server_and_client_session
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
+from vt_screen import shown
+from waiting import eventually
 
 STORY = "We are making Legion easier to follow.\nThat part is being tested."
 
@@ -391,3 +400,47 @@ def test_the_browser_gets_the_story_and_what_a_window_waits_for(monkeypatch: pyt
     assert (web["story"], web["storyAge"]) == (STORY.split("\n"), "just now")
     assert (web["waits"], web["waitsColor"]) == ("Free", "muted")
     assert web["note"] == "We are making Legion easier to follow."
+
+
+def test_a_newer_story_keeps_the_open_details_and_the_pointer_on_the_window(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    turn_on(place.home)
+    shop = place.project("shop")
+    first, second = window(place, story_on=True), window(place, "Receipts", os.getppid(), story_on=True)
+    for one in (first, second):
+        place.read_places(one, shop)
+    assert not tell(place, monkeypatch, first, "Told first.")[0]
+    page = DashboardPage(DashboardReport(place.stores, place.inbox), color=False, interval=0.05)
+
+    with terminal(monkeypatch, None, columns=130, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        # The page waits ten times its last read before the next one, so a busy machine needs the default wait.
+        def see(word: str) -> None:
+            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 130, 40)), word)
+
+        def visit() -> None:
+            try:
+                see("╭─ shop")
+                pipe.send_text("\x1b[B\r")
+                see("❯ Goal")
+                pipe.send_text("\x1b[B\x1b[B")
+                see("❯ Now")
+                pipe.send_text("\x1b[C")
+                see("❯Story · River")
+                pipe.send_text("\r")
+                see("┃ Conversation")
+                assert not tell(place, monkeypatch, second, "Told later.")[0]
+                see("Told later.")
+                text = "\n".join(shown(screen.getvalue(), 130, 40))
+                assert "┃ Conversation" in text
+                assert "┃ Told first." in text
+                assert "no longer shown" not in text
+                pipe.send_text("\x1b")
+                see("❯• Requests")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
