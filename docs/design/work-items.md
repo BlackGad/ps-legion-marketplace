@@ -2,7 +2,7 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Not built.** This is a proposal the owner has not approved yet. [Coordination](coordination.md) describes how goals, milestones, tasks and the backlog work today, and [Dashboard](dashboard.md) what the page shows today.
+**Not built.** The owner approved this design. [Coordination](coordination.md) describes how goals, milestones, tasks and the backlog work today, and [Dashboard](dashboard.md) what the page shows today.
 
 ## Why
 
