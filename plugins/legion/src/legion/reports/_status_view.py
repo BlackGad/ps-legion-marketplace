@@ -66,9 +66,8 @@ def _row_issue(issues: list[Issue], item: str, code: IssueCode, failed: str) -> 
 def _problem_state(issue: Issue) -> Cell:
     if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH):
         return Cell(issue.message, role="low")
-    if issue.code == IssueCode.SETTINGS_INVALID:
-        return Cell(issue.message, role="danger")
     state = {
+        IssueCode.SETTINGS_INVALID: "Needs attention",
         IssueCode.DESCRIPTORS_INVALID: "Damaged",
         IssueCode.GUARDIAN_INVALID: "Damaged",
         IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
@@ -82,7 +81,7 @@ def _problem_state(issue: Issue) -> Cell:
     }[issue.code]
     detail = (
         [Cell(issue.message, role="hint")]
-        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
+        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.SETTINGS_INVALID, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
         else []
     )
     return Cell(state, role="danger", below=detail)

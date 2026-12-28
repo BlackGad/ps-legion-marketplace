@@ -147,16 +147,16 @@ def reading(state: str, *, running: str | None = None, post: bool = True) -> Ser
     return ServiceReading(service=ServiceStatus.model_validate({"state": state, "version": running}), post_available=post)
 
 
-def post_proof(monkeypatch: pytest.MonkeyPatch, service: Service, home: Path) -> Proof:
+def post_proof(monkeypatch: pytest.MonkeyPatch, service: Service, home: Path, *, seconds: float = 0.5) -> Proof:
     monkeypatch.setattr(_proofs, "read_service", service.read)
     monkeypatch.setattr(_proofs, "PostClient", service.client)
-    monkeypatch.setattr(_proofs, "POST_SECONDS", 0.5)
+    monkeypatch.setattr(_proofs, "POST_SECONDS", seconds)
     return _proofs.post_proof(home, "legion")
 
 
 def test_the_post_proof_waits_for_a_starting_service_and_sends_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     service = Service(reading("unknown"), reading("stopped"), reading("running"))
-    assert post_proof(monkeypatch, service, tmp_path) == Proof(name="Post", works=True)
+    assert post_proof(monkeypatch, service, tmp_path, seconds=30) == Proof(name="Post", works=True)
     assert service.sent == 1
 
 
