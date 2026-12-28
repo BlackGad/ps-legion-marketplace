@@ -7,9 +7,10 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from functools import partial
@@ -97,6 +98,10 @@ def _checked_path(boundary: Path, path: Path) -> Path:
     if not _home.owner_path_safe(path, boundary):
         raise RunRefusalError("run path contains a link")
     return path
+
+
+def _commit_prefix(root: Path) -> str:
+    return f"commit-{root.name}-"
 
 
 class NamedRun:
@@ -193,11 +198,18 @@ class NamedRun:
         root = self._directory()
         if not root.is_dir():
             return False
-        if _state(root).startswith("running "):
+        state = _state(root)
+        if state.startswith("running "):
             raise RunRefusalError("the member is still running; stop it first")
         inbox = root / INBOX
         if not _home.is_reparse(inbox) and inbox.is_dir():
             inbox.chmod(0o700)
+        # A supervisor that sealed a result owns the copy until it exits.
+        if state != "finished":
+            for private in root.parent.glob(f"{_commit_prefix(root)}*"):
+                if _home.owner_path_safe(private, root.parent) and private.is_dir():
+                    with suppress(FileNotFoundError):
+                        shutil.rmtree(private, onexc=partial(_home.unlink_readonly, private))
         shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root, allow_shared=True))
         return True
 
@@ -207,7 +219,8 @@ class NamedRun:
     def supervise(self, prepare: Callable[[Launch], MemberCommand]) -> None:
         root = self._directory()
         try:
-            _run(root, prepare)
+            with ExitStack() as scope:
+                _run(root, prepare, scope)
         except (OSError, ValueError, psutil.Error):
             with suppress(OSError):
                 atomic_write_bytes(root / _UNKNOWN, b"supervision did not complete\n")
@@ -287,43 +300,89 @@ def _tail(path: Path, limit: int) -> tuple[int, bytes]:
         return skipped, source.read(size - skipped)
 
 
-def _bundle(repo: Path, admitted: str, destination: Path) -> None:
-    if not _home.owner_path_safe(repo, repo.parent):
-        raise ValueError("repository path contains a link")
+def _bundle(repo: Path, admitted: str, destination: Path, private: Path | None) -> None:
+    if private is None:
+        if not _home.owner_path_safe(repo, repo.parent):
+            raise ValueError("repository path contains a link")
+        git = partial(exchange.git, repo)
+    else:
+        git = partial(exchange.git, private, f"--git-dir={private / '.git'}")
     # Every local branch with commits beyond the admitted commit, by full ref name, one per line.
-    listing = exchange.git(repo, "for-each-ref", f"--no-merged={admitted}", "--format=%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
+    listing = git("for-each-ref", f"--no-merged={admitted}", "--format=%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
     refs = [ref for ref in listing.decode("utf-8").split("\n") if ref]
     if not refs:
         return
-    exchange.git(repo, *exchange.result_bundle_args(admitted, str(destination), refs), stderr=subprocess.DEVNULL)
+    git(*exchange.result_bundle_args(admitted, str(destination), refs), stderr=subprocess.DEVNULL)
     if destination.stat().st_size > exchange.RESULT_LIMITS[exchange.RESULT_BUNDLE]:
         raise ValueError("result bundle exceeds the exchange limit")
 
 
-def commit_changes(root: Path, launch: Launch) -> str | None:
+def _keep_uncommitted(root: Path, reason: str) -> str:
+    atomic_write_bytes(root / KEEP_CHECKOUT, b"", keep_mode=False)
+    return f"Could not commit the member's changes. {reason}\nCopy the files out of {root / 'repo'} without running Git there."
+
+
+def _linked_staged_path(repo: Path, changes: bytes) -> str | None:
+    fields = changes.removesuffix(b"\0").split(b"\0")
+    for metadata, name in zip(fields[::2], fields[1::2], strict=True):
+        mode = metadata.split(b" ", 2)[1]
+        if mode == b"000000":
+            continue
+        relative = os.fsdecode(name)
+        path = repo / relative
+        # A staged symlink records the link itself, but its parent must be inside the checkout.
+        if not _home.owner_path_safe(path.parent if mode == b"120000" else path, repo):
+            return relative
+    return None
+
+
+def commit_changes(root: Path, launch: Launch, private: Path | None) -> str | None:
     if launch.commit_title is None or launch.mode != "build":
         return None
+    if private is None or not (private / ".git" / "index").is_file():
+        return _keep_uncommitted(root, "Legion's Git folder is missing or damaged.")
     repo = root / "repo"
+    git = partial(
+        exchange.git,
+        private,
+        f"--git-dir={private / '.git'}",
+        f"--work-tree={repo}",
+        "-c",
+        "maintenance.auto=false",
+        stderr=subprocess.PIPE,
+    )
     try:
-        try:
-            exchange.git(repo, "symbolic-ref", "--quiet", "HEAD", stderr=subprocess.PIPE)
-        except subprocess.CalledProcessError as error:
-            if error.returncode == 1:
-                raise ValueError("the member left its branch") from None
-            raise
-        exchange.git(repo, "add", "--all", stderr=subprocess.PIPE)
-        exchange.git(repo, "reset", "--quiet", "--", ":(icase).legion", stderr=subprocess.PIPE)
-        if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout:
+        if not _home.owner_path_safe(repo, root) or not repo.is_dir():
+            return _keep_uncommitted(root, "The member checkout is missing or linked.")
+        excluded = []
+        for entry in repo.iterdir():
+            if entry.name.lower() != ".legion":
+                continue
+            # Some Git versions complain about ignored paths even in an exclusion pathspec.
+            try:
+                git("check-ignore", "--quiet", "--no-index", "--", entry.name)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1:
+                    raise
+                excluded.append(f":(top,literal,exclude){entry.name}")
+        git("add", "--all", "--", *excluded)
+        entries = git("ls-files", "--stage", "-z", stdout=subprocess.PIPE).stdout
+        if any(entry.startswith(b"160000 ") for entry in entries.split(b"\0")):
+            return _keep_uncommitted(root, "The changes add a nested Git repository.")
+        git("reset", "--quiet", "--", ":(top,icase).legion")
+        changes = git("diff", "--cached", "--raw", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", stdout=subprocess.PIPE).stdout
+        if not changes:
             return None
+        if linked := _linked_staged_path(repo, changes):
+            return _keep_uncommitted(root, f"The staged path {linked!r} goes through a filesystem link.")
         message = root / "out" / "commit.md"
         data = message.read_bytes() if _regular(root, message) else b""
         has_message = b"\0" not in data and not data.startswith((b"\xff\xfe", b"\xfe\xff")) and data.decode("utf-8-sig", errors="replace").strip()
         words = ["-F", str(message)] if has_message else ["-m", launch.commit_title]
-        exchange.git(repo, "commit", "--quiet", "--no-gpg-sign", *words, stderr=subprocess.PIPE)
+        git("commit", "--quiet", "--no-status", "--no-gpg-sign", *words)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         detail = error.stderr.decode("utf-8", errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
-        (root / KEEP_CHECKOUT).touch(mode=0o600)
-        return f"could not commit the member's changes. Work kept at {repo}. {detail}"
+        return _keep_uncommitted(root, f"Git failed in Legion's Git folder. {detail}")
     return None
 
 
@@ -335,6 +394,7 @@ def _seal(
     session: str | None = None,
     hit: str | None = None,
     admitted: str | None = None,
+    private: Path | None = None,
     failure: str | None = None,
     supervisor_error: str | None = None,
 ) -> None:
@@ -351,20 +411,23 @@ def _seal(
             source = root / name
             if _regular(root, source):
                 (partial / name).write_bytes(_tail(source, exchange.RESULT_LIMITS[name])[1])
-    if supervisor_error:
-        (partial / exchange.RESULT_SUPERVISOR_ERROR).write_bytes(supervisor_error.encode()[:_LIMIT])
     if admitted is not None:
         try:
-            _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE)
+            _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE, private)
         except (OSError, ValueError, subprocess.CalledProcessError):
             (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
-            stderr = partial / exchange.RESULT_STDERR
-            with stderr.open("ab") as errors:
-                errors.write(b"could not package the result commits\n")
-            error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
-            stderr.write_bytes(error_tail)
+            if private is None:
+                stderr = partial / exchange.RESULT_STDERR
+                with stderr.open("ab") as errors:
+                    errors.write(b"could not package the result commits\n")
+                error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
+                stderr.write_bytes(error_tail)
+            else:
+                supervisor_error = _keep_uncommitted(root, "Legion could not package the commit from its Git folder.")
             if code == 0 and not stopped and hit is None:
                 code = 1
+    if supervisor_error:
+        (partial / exchange.RESULT_SUPERVISOR_ERROR).write_bytes(supervisor_error.encode()[:_LIMIT])
     artifacts = {}
     for name in exchange.RESULT_LIMITS:
         if name == exchange.RESULT_MANIFEST:
@@ -422,7 +485,19 @@ def _check_member(member: MemberCommand, root: Path) -> bool:
     return False
 
 
-def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
+def _copy_limited_git(root: Path, launch: Launch, scope: ExitStack) -> Path | None:
+    if launch.mode != "build" or launch.commit_title is None:
+        return None
+    # Copilot CLI can write throughout the run directory, so this copy is a sibling.
+    try:
+        private = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=root.parent, prefix=_commit_prefix(root))))
+        shutil.copytree(root / "repo" / ".git", private / ".git")
+    except OSError:
+        raise RunRefusalError(_keep_uncommitted(root, "Legion could not prepare its Git folder.")) from None
+    return private
+
+
+def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStack) -> None:
     atomic_write_bytes(root / SUPERVISOR, json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii"))
     if (root / STOP).exists():
         _seal(root, code=None, stopped=True)
@@ -439,6 +514,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         reader = load_limits(member.tool)
         stream_reader = load_output_stream(member.tool)
         reported_session_id = getattr(load_skill(member.tool, "account.py"), "reported_session_id", None)
+        private = _copy_limited_git(root, launch, scope)
     except RunRefusalError as error:
         _seal(root, code=1, failure=str(error))
         return
@@ -493,6 +569,6 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         session = stdout_reader.session_id
     session = session if session and valid_conversation_id(session) else None
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
-    reason = commit_changes(root, launch)
+    reason = commit_changes(root, launch, private)
     code = (code or 1) if reason else code
-    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None, supervisor_error=reason)
+    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" and reason is None else None, private=private, supervisor_error=reason)

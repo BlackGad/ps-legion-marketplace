@@ -54,6 +54,7 @@ from legion.cli import main
 from legion.core import (
     _http,
     _lifetime,
+    _member_mode,
     _process,
     _stop_event,
     _validate,
@@ -2893,6 +2894,7 @@ def test_first_install_without_a_terminal_explains_member_access(lifecycle: Life
 @pytest.mark.parametrize(("answer", "mode"), [("Limited\n", "Limited"), ("\n", "Full access")])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str, mode: str) -> None:
+    monkeypatch.setattr(_member_mode, "sys", SimpleNamespace(platform="win32"))
     tty = SimpleNamespace(isatty=lambda: True)
     monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
     result = lifecycle.install(answer=f"y\n{answer}")
@@ -2902,6 +2904,7 @@ def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, m
         QUESTION,
         "Full access: Everything works. An agent can change all that you can.",
         "Limited: Agents write only in their own places, as far as their tool can keep this. Some work may fail.",
+        "On Windows, Claude Code restricts file edits. Its shell commands keep full access.",
         question,
         INSTALL_DONE,
     )
