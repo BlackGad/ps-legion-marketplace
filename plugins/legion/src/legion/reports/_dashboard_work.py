@@ -51,7 +51,9 @@ def progress(done: int, total: int, role: CellRole = "done") -> Cell:
 
 
 def duration(run: DashboardRun, now: datetime) -> int:
-    return elapsed_minutes(((run.ended or now) - (run.started or run.requested)).total_seconds())
+    minutes = elapsed_minutes(((run.ended or now) - (run.started or run.requested)).total_seconds())
+    # A run past its estimate never reads as exactly on plan.
+    return max(minutes, run.expected_minutes + 1) if run.state == "overdue" and run.expected_minutes else minutes
 
 
 def _clock(at: datetime, now: datetime) -> str:
@@ -209,6 +211,7 @@ class WorkCells:
             project.id if details and run and item.task_key and project else "",
             compact_value=short,
             fit_notes=True,
+            wrap_value=isinstance(item, DashboardRun) and item.state == "overdue",
         )
 
     def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:

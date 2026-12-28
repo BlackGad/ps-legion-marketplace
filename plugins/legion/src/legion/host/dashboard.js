@@ -3,7 +3,7 @@ const $ = selector => document.querySelector(selector);
 const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), details = $("#details");
 const reopen = "Run legion dashboard again.";
 const stale = "The dashboard is not up to date.";
-const restarted = "Legion was restarted. Open Dashboard in Legion or run legion dashboard.";
+const restarted = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard.";
 const silent = "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
@@ -245,9 +245,9 @@ function workCard(parent, item, hideGuardian = false, overview = false) {
   split(parent, item.title || (item.session ? "Untitled conversation" : item.id), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
   if (item.intent) element("span", parent, item.intent, "reason");
   const meta = element("span", parent, null, "meta");
-  if (item.session) meta.append(kind + (hideGuardian ? " · " : " with "));
-  if (!hideGuardian) element("i", meta, guardian(item.guardian) + " · ", "guardian");
-  meta.append(item.account);
+  if (item.session) meta.append(hideGuardian ? kind : kind + " with ");
+  if (!hideGuardian) element("i", meta, guardian(item.guardian), "guardian");
+  if (item.account) meta.append((item.session || !hideGuardian ? " · " : "") + item.account);
 }
 
 function workRows(card, items, prefix, hideGuardian = false, overview = false) {
@@ -427,7 +427,12 @@ function projectCard(parent, id, box, render, steps = []) {
     } else element("div", card, row.label.text, row.label.role);
   }
   if (box.footer) {
-    const node = button(card, id + ":" + box.footer.id, box.footer.label.text, () => { heading.click(); returnTo = node.dataset.id; }, "row " + box.footer.label.role);
+    const node = button(card, id + ":" + box.footer.id, box.footer.label.text, () => {
+      heading.click();
+      returnTo = node.dataset.id;
+      // The line names the other goals, so the panel starts at the first of them.
+      panel.scrollTop = details.querySelector("details").offsetTop;
+    }, "row " + box.footer.label.role);
   }
 }
 
@@ -740,9 +745,9 @@ function navigate() {
   read();
 }
 
+// An open panel covers the page, so it carries the same words.
 function setStatus(text) {
-  const status = $("#status");
-  if (status.textContent !== text) status.textContent = text;
+  for (const status of [$("#status"), $("#panel-status")]) if (status.textContent !== text) status.textContent = text;
 }
 
 async function read() {
@@ -770,6 +775,7 @@ async function read() {
     if (reply.status === 404) {
       closePanel();
       if (selection.startsWith("project:")) selection = "all";
+      remember();
       $("#notice").textContent = "This project is no longer available.";
       if (data) draw();
       changed = true;
@@ -808,8 +814,11 @@ async function openView() {
   quotaFailed = false;
   closePanel();
   setStatus(reopen);
-  let tab = code ? null : recall();
-  if (code) {
+  const asked = opening.has("code");
+  // A new opening replaces what the tab kept, also when its code is refused.
+  if (asked) forget();
+  let tab = asked ? null : recall();
+  if (asked) {
     try {
       const reply = await request("/dashboard/key", code);
       if (!reply.ok) return;

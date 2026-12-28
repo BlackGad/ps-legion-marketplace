@@ -378,6 +378,8 @@ def test_the_line_of_other_goals_opens_the_goal_panel(place: DashboardHome, monk
     assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"] is None
     other = "20260601-100200-a001"
     write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Second goal", "planned"))
+    # Enough tasks to push the other goals below the first screen of the panel.
+    write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [(str(n), f"Task {n}", "planned", None) for n in range(1, 41)])
     page = DashboardPage(report(place), color=False, interval=0.1)
     with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -389,14 +391,13 @@ def test_the_line_of_other_goals_opens_the_goal_panel(place: DashboardHome, monk
             try:
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
-                see("❯ Goal")
+                see("1 more goal")  # The roadmap is read, not its placeholder.
                 pipe.send_text("\x1b[C")
                 see("❯ Payment")
                 pipe.send_text("\x1b[C")
                 see("❯1 more goal")
                 pipe.send_text("\r")
-                see("┃ Goal")
-                see("Second goal")
+                see("┃ Second goal")
             finally:
                 pipe.send_text("\x03")
 
@@ -880,6 +881,7 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
         ("Running 12 min", True, {"minutes": 12, "expected": 30}),
         ("Running 12 min, planned 10", True, {"minutes": 12, "expected": 10}),
         ("In progress 12 min, planned 10", True, {"minutes": 12, "expected": 10, "mode": "review"}),
+        ("Running 26 min, planned 25", True, {"minutes": 25.01, "expected": 25}),
         ("Starting 12 min, planned 10", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
         ("Did not start", False, {"state": "starting", "minutes": 12}),
         ("No watcher", False, {"watched": False}),
@@ -918,6 +920,10 @@ def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: Das
     label = shown["display"]["work"]["run:form-1"]
     assert (label["label"], label["color"], label["state"]) == ("Running 31 min, planned 25", "low", "Running")
     assert shown["data"]["runs"][0]["state"] == "overdue"
+    place.run("form-2", "river", shop, "Receipts", minutes=15001, expected=15000)
+    lines = drawn(report(place), 28).splitlines()
+    assert any("15001 min, planned 15000" in line for line in lines)
+    assert any("■ Receipts" in line for line in lines)
 
 
 def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) -> None:

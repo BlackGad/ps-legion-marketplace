@@ -81,7 +81,10 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
         if row.id and selected == f"{box.id}/{row.id}":
             pointed = len(lines)
         value = row.compact_value if inner < 40 and row.compact_value is not None else row.value
-        lines.append(right_aligned(label, draw(value, inner), inner))
+        if row.wrap_value and label.cell_len + 1 + draw(value, inner).cell_len > inner:
+            lines.extend([fitted(label, inner), *_wrapped(value, inner, draw, console)])
+        else:
+            lines.append(right_aligned(label, draw(value, inner), inner))
         for note in () if box.timeline else row.notes:
             lines.extend([fitted(draw(note, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
     return lines, pointed

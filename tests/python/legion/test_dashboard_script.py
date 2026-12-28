@@ -5,7 +5,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from dashboard_home import DashboardHome
+from legion.core._home import repo_key
 from legion.host._dashboard_door import PAGE
+from test_dashboard import browser_read
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
 STAND_IN = r"""
@@ -21,6 +24,9 @@ shell.querySelector = () => null;
 page.querySelector = selector => selector === "#status" ? status : selector === "#view" ? shell : anything();
 page.querySelectorAll = () => [];
 page.hidden = false;
+page.activeElement = {dataset: {}};
+const made = [];
+page.createElement = () => made[made.push(anything()) - 1];
 globalThis.document = page;
 globalThis.window = anything();
 globalThis.history = anything();
@@ -31,23 +37,25 @@ globalThis.setTimeout = () => 0;
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
-  if (path === "/dashboard/key") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
+  if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
+  if (scenario.answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => scenario.answer};
   return {ok: false, status: scenario.service, headers: {get: () => "1"}};
 };
-process.on("exit", () => console.log(JSON.stringify({status: status.textContent, stored: Object.fromEntries(stored), requests})));
+const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
+process.on("exit", () => console.log(JSON.stringify({projects: projects(), status: status.textContent, stored: Object.fromEntries(stored), requests})));
 """
 TAB = "legion-dashboard-tab"
-RESTARTED = "Legion was restarted. Open Dashboard in Legion or run legion dashboard."
+RESTARTED = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard."
 KEPT = json.dumps({"key": "old-key", "by": "guardian", "selection": "project:shop"})
 
 
-def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service: int | str = 202) -> dict:
+def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service: int | str = 202, answer: dict | None = None) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is not installed")
     script = tmp_path / "page.js"
     script.write_text(STAND_IN + PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0], "utf-8")
-    scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service}
+    scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer}
     found = subprocess.run([node, str(script), json.dumps(scenario)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
     return json.loads(found.stdout)
 
@@ -79,6 +87,30 @@ def test_a_silent_service_keeps_the_key_and_says_what_to_do(tmp_path: Path) -> N
     result = opened(tmp_path, stored=KEPT, service="gone")
     assert result["status"] == "Read failed. The dashboard is not up to date. If Legion was restarted, open Dashboard in Legion or run legion dashboard."
     assert TAB in result["stored"]
+
+
+@pytest.mark.integration
+def test_a_reload_draws_the_chosen_project(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Open the spring shop")
+    chosen = f"project:{repo_key(shop)}"
+    result = opened(tmp_path, stored=json.dumps({"key": "old-key", "by": "project", "selection": chosen}), answer=browser_read(place, repo_key(shop)))
+    assert (result["status"], result["projects"]) == ("", ["shop"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("code", ["expired", ""])
+def test_a_refused_opening_code_drops_the_earlier_choice(tmp_path: Path, code: str) -> None:
+    result = opened(tmp_path, hash=f"#code={code}&by=project", stored=KEPT, service=403)
+    assert [path for path, _ in result["requests"]] == ["/dashboard/key"]
+    assert result["stored"] == {}
+    assert result["status"] == "Run legion dashboard again."
+
+
+@pytest.mark.integration
+def test_a_missing_project_is_forgotten_at_once(tmp_path: Path) -> None:
+    result = opened(tmp_path, stored=KEPT, service=404)
+    assert json.loads(result["stored"][TAB])["selection"] == "all"
 
 
 @pytest.mark.integration

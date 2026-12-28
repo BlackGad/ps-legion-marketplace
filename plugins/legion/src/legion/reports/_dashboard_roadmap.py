@@ -79,7 +79,8 @@ def _milestone_detail(goal: Goal, step: MilestoneStep) -> View:
     )
 
 
-def _goal_detail(goal: Goal, others: list[OtherGoal], steps: list[MilestoneStep], badge: Cell, notes: list[Cell]) -> View:
+# The view and the number of its pieces that stand above the other goals.
+def _goal_detail(goal: Goal, others: list[OtherGoal], steps: list[MilestoneStep], badge: Cell, notes: list[Cell]) -> tuple[View, int]:
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
     pieces: list[Piece] = [heading, Lines([*_description(goal.description), *notes])]
     for index, step in enumerate(steps):
@@ -100,7 +101,7 @@ def _goal_detail(goal: Goal, others: list[OtherGoal], steps: list[MilestoneStep]
         for milestone in other.milestones or []:
             rows.append(BoxRow(Cell("  " + milestone.title), Cell(milestone.status, role="muted"), _description(milestone.description, indent="    ")))
             rows.extend(_task_row(task, "    ") for task in milestone.tasks or [])
-    return View([*pieces, *_detail_rows(rows)])
+    return View([*pieces, *_detail_rows(rows)]), len(pieces)
 
 
 def _milestone_box(current: Milestone, step: MilestoneStep) -> Box:
@@ -174,8 +175,8 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
     if details.done_milestones or details.history_problems:
         notes.append(Cell("Earlier milestones are found by the goal’s title.", role="muted"))
     notes.extend(Cell(problem, role="low") for problem in details.history_problems)
-    detail = _goal_detail(goal, others, steps, badge, notes) if terminal else None
-    more = BoxRow(Cell(count(len(others), "more goal"), role="muted"), id="more-goals") if others else None
+    detail, above = _goal_detail(goal, others, steps, badge, notes) if terminal else (None, 0)
+    more = BoxRow(Cell(count(len(others), "more goal"), role="muted"), id="more-goals", detail=detail, anchor=above) if others else None
     goal_box = Box("goal", Cell("Goal"), [*steps] if terminal else [], badge, detail, intro=intro, timeline=True, footer=more)
     return ProjectDisplay(goal_box, _milestone_box(current, steps[done]) if current else empty, backlog, steps, notes, others, done if current else None)
 
