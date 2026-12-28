@@ -4338,7 +4338,10 @@ def test_install_records_version_and_repairs_only_the_original_shell_path(lifecy
     assert all(command[:2] != ["tool", "install"] for command in calls(log))
 
 
-@pytest.mark.parametrize("location", ["current", "saved", "missing"])
+SAVED_ON_WINDOWS = pytest.param("saved", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows keeps the saved PATH"))
+
+
+@pytest.mark.parametrize("location", ["current", SAVED_ON_WINDOWS, "missing"])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, location: str) -> None:
     monkeypatch.setenv("FAKE_UV_FAIL", "update-shell")
@@ -4346,7 +4349,6 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
     if location != "current":
         monkeypatch.setenv("UV_TOOL_BIN_DIR", str(folder))
     if location == "saved":
-        monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=sys.prefix))
         monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(folder)] if folder.exists() else [])
     result = lifecycle.install()
     assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
