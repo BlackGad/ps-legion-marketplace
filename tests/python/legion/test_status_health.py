@@ -571,6 +571,7 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
     report = StatusReport(Stores(tmp_path))
     reading = report.read()
     reads = 0
+    finish_unchanged = Event()
     finish_retry = Event()
     slow_read = Event()
     finish_read = Event()
@@ -580,6 +581,8 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
     def read() -> Reading[StatusData]:
         nonlocal reads
         reads += 1
+        if reads == 2:
+            eventually(finish_unchanged.is_set, "permission to finish the unchanged read", timeout=10)
         if reads == 3:
             raise OSError("fixture report failed")
         if reads == 4:
@@ -615,6 +618,8 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
 
                 eventually(stayed_idle, "no read without a trigger", timeout=8)
                 pipe.send_text("\x1b[15~")
+                eventually(lambda: "Loading…" in frame(), "unchanged refresh started", timeout=8)
+                finish_unchanged.set()
                 eventually(lambda: reads == 2 and "Loading…" not in frame() and "❯ Back" in frame(), "unchanged report leaves Back selected", timeout=8)
                 pipe.send_text("\x1b[15~")
                 eventually(lambda: warning in frame(), "failed report warning", timeout=8)
@@ -634,6 +639,7 @@ def test_status_refresh_keeps_its_last_reading_until_recovery_and_can_close_whil
                 eventually(page_closed.is_set, "Escape closes Status before the slow read finishes", timeout=3)
             finally:
                 pipe.send_text("\x1b")
+                finish_unchanged.set()
                 finish_retry.set()
                 finish_read.set()
 
