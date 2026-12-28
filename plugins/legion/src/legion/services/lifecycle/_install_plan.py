@@ -14,7 +14,7 @@ from legion.core._apply import (
     Say,
     Step,
 )
-from legion.core._home import full_path, settings_path
+from legion.core._home import full_path
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._settings_models import (
     CatalogTool,
@@ -22,7 +22,7 @@ from legion.core._settings_models import (
     ToolsCatalog,
     placement,
 )
-from legion.core._validate import load_tool_descriptor
+from legion.core._validate import load_tool_descriptor, validation_descriptors
 from legion.services.accounts import _accounts
 from legion.services.accounts._profile import Profile, account_profile
 from legion.services.installation import _tool_install, _uv_tool
@@ -56,13 +56,15 @@ def plan(
         click.echo("Checking the update source...", err=True)
     home = full_path(home)
     _uv_tool.check_home_path(home)
+    if not updating and validation_descriptors() is None:
+        raise LifecycleError(_uv_tool.descriptor_recovery())
     if updating and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
         raise LifecycleError("Close this Legion session, run `legion update` from a terminal, then reopen Legion.")
     changes = Plan(intent, dry_run=dry_run)
     origin = _plugins.Source.resolve(source, ref, source_explicit)
     catalog = load_catalog(origin.checkout or origin.location, origin.ref)
     repair = None if updating or finishing else _settings_io.read_repair(home)
-    settings = repair.settings if repair else _load_settings(home, references=finishing)
+    settings = repair.settings if repair else _settings_io.load_or_empty(home, references=finishing)
     label = _source_label(origin)
     if updating:
         click.echo(f"Source: {label}")
@@ -86,13 +88,6 @@ def plan(
     elif not (changes.steps or changes.failures):
         changes.summary = "Nothing to do. Legion is already installed for the available targets."
     return changes
-
-
-def _load_settings(home: Path, *, references: bool) -> PersonalisationSettings:
-    try:
-        return _settings_io.load_or_empty(home, references=references)
-    except _settings_io.SettingsError as error:
-        raise LifecycleError(f"Fix invalid settings in {settings_path(home)}: {str(error).rstrip('.')}. Run legion status for settings checks.") from error
 
 
 def _source_label(source: _plugins.Source) -> str:

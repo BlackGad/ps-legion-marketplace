@@ -74,6 +74,7 @@ If the installed release cannot read the home at all, its own `legion update` ca
 - A check that fails becomes a problem without a `fix`, and Enter checks again. It does not stop the other checks.
 - A check starts no coding CLI and contacts no worker.
 - **Not built.** No problem sends the owner to a file. Today some open a page that only says which file to change.
+- **Not built.** Status does not say when the Legion plugin of an account is missing, off or old.
 
 ### Repairs
 
@@ -102,7 +103,7 @@ The reason that a skill gives is one plain sentence without keys or raw answers 
 
 ## What the owner sees
 
-**Built.** Status offers **Check again** when a retired setting is still present. The action tries the home repair again before reading Status. The shared **Repair** row includes damaged settings, unfinished command replacement, missing PATH entries, unreadable tool descriptions and incomplete knowledge. An older running service offers **Restart** through service registration.
+**Built.** Status offers **Check again** when a retired setting is still present. The action tries the home repair again before reading Status. The shared **Repair** row includes damaged settings, unfinished command replacement, missing saved PATH on Windows and knowledge repairs. Start takes it from the background Status read. A failed uninstall has its own message. If the packaged tool descriptions are unreadable, Status and install give the install line for a fresh release. The installed command reports an older running service and offers **Restart** when login start is available. Otherwise it explains how to restart the service by hand.
 
 **After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
 
@@ -132,9 +133,9 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Built** for settings. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. **Not built.** Moving other files or folders that the owner gives up.
+**Built** for settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
 
-**Settings. Built.** A save keeps its valid predecessor as `personalisation.last-good.json`. The save can proceed if this copy fails. When the file is damaged, `legion install` offers the last good copy or new defaults. It saves the damaged file under a time-stamped name before replacing it.
+**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings are valid. Otherwise it offers the last good copy with its date, accounts and local member access, or new defaults with first setup's access choice. It keeps the damaged file under a time-stamped name before replacing it. A file using a newer settings format needs a newer Legion release.
 
 - A copy contains the whole file and is private to the owner.
 - If the settings path is a link, Legion repairs nothing.
@@ -171,7 +172,7 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 | Setting in the file | What Legion does |
 | --- | --- |
 | On Legion's retired list | **Built.** Reads leave the setting out. The writer removes it after keeping a copy and says so in one line |
-| Unknown | Status reports the problem. The install plan names the unknown field before asking to replace the file |
+| Unknown | Status reports the problem. The install plan names the field if its name has at most 32 letters or underscores. It calls other names “a setting that Legion does not know” |
 
 - **The list. Built** for root settings. Each entry in `core/_validate.py` holds the full path and the sentence for the owner. The current entry is `channels`. **Not built.** Retiring a nested setting such as `workers[].old`.
 - **Reading. Built.** Readers leave out the retired settings before checking the rest. Dry runs, the service and commands after a failed repair can still use the settings.

@@ -1,4 +1,5 @@
 from importlib import import_module
+from importlib.metadata import version
 from pathlib import Path
 from re import fullmatch
 
@@ -18,6 +19,7 @@ from legion.host._health import Health
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.services.installation._update import installed_service_outdated
 from legion.services.status._models import ServiceReading, ServiceStatus
 
 
@@ -106,6 +108,7 @@ def read_service(home: Path) -> ServiceReading:
     if isinstance(health, Health):
         return ServiceReading(
             service=ServiceStatus(state="running", started_at=health.started_at, version=health.version),
+            login_start_available=not installed_service_outdated(health.version, version("legion")) or _login_check(home).code != CHECK_UNAVAILABLE,
             post_available=health.post_available,
             post_error=health.post_error,
             channels=health.channels,
@@ -113,15 +116,18 @@ def read_service(home: Path) -> ServiceReading:
     if health.code != 1:
         return ServiceReading(service=ServiceStatus(), message=health.message)
 
-    try:
-        # The login manager and server are optional. A running host only needs loopback HTTP.
-        host = import_module("legion.host._container")
-    except ModuleNotFoundError:
-        return ServiceReading(service=ServiceStatus(state="unavailable"))
-    registration: Result = host.execute(CHECK, home)
+    registration = _login_check(home)
     if registration.code == CHECK_UNAVAILABLE:
         return ServiceReading(service=ServiceStatus(state="unavailable"))
     if registration.code == CHECK_REGISTER:
         return ServiceReading(service=ServiceStatus(state="stopped"), message=health.message)
     message = "Legion service is starting. Try again." if registration.code == CHECK_CURRENT else registration.message
     return ServiceReading(service=ServiceStatus(), message=message)
+
+
+def _login_check(home: Path) -> Result:
+    try:
+        host = import_module("legion.host._container")
+    except ModuleNotFoundError:
+        return Result(code=CHECK_UNAVAILABLE, message="Legion service login start is unavailable")
+    return host.execute(CHECK, home)

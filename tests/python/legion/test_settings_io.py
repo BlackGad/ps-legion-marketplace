@@ -45,21 +45,20 @@ def folder_names(home: Path) -> list[str]:
 
 @pytest.mark.parametrize("blocked", [False, True])
 def test_save_keeps_only_the_latest_replaced_valid_settings(tmp_path: Path, blocked: bool) -> None:
-    original = write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "knowledgeEnabled": False})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "knowledgeEnabled": False})
     backup = tmp_path / ".legion/backup"
     copy = backup / "personalisation.last-good.json"
     if blocked:
         backup.touch()
     with _settings_io.writer(tmp_path):
         _settings_io.save_locked(tmp_path, model())
-        replaced = settings_path(tmp_path).read_bytes()
         if not blocked:
-            assert copy.read_bytes() == original
+            assert copy.read_bytes() == settings_path(tmp_path).read_bytes()
         _settings_io.save_locked(tmp_path, model(agents=[]))
     assert _settings_io.load(tmp_path).agents == []
     if not blocked:
         assert list(backup.iterdir()) == [copy]
-        assert copy.read_bytes() == replaced
+        assert copy.read_bytes() == settings_path(tmp_path).read_bytes()
 
 
 def test_load_without_settings_refuses(tmp_path: Path) -> None:
@@ -164,7 +163,7 @@ def test_load_refuses_invalid_utf8_in_one_line(tmp_path: Path) -> None:
     path.write_bytes(b"\xff")
     with pytest.raises(SettingsError) as error:
         _settings_io.load(tmp_path)
-    assert "decode" in str(error.value)
+    assert str(error.value) == "Your settings are damaged. Run legion install to put them back."
     assert "\n" not in str(error.value)
 
 
@@ -434,7 +433,7 @@ def test_a_duplicate_retired_key_is_still_invalid(tmp_path: Path) -> None:
     original = b'{"schemaVersion":1,"agents":[],"channels":[],"channels":null}'
     path = older_settings(tmp_path, original)
     assert _settings_io.repair_home(tmp_path) == ()
-    with pytest.raises(_settings_io.SettingsError, match="duplicate key"):
+    with pytest.raises(_settings_io.SettingsError, match="Your settings are damaged"):
         _settings_io.load(tmp_path)
     assert path.read_bytes() == original
     assert not (tmp_path / ".legion/backup").exists()

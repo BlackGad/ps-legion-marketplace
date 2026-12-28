@@ -84,7 +84,7 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
     log.parent.mkdir(parents=True)
     stop = tmp_path / "stop"
     stop.touch()
-    command = ["fake-uv", "legion[mcp] & 100% !x!"]
+    command = ["fake-uv", "tool", "uninstall" if purge else "install", "legion"]
 
     def run(arguments: list[str], *, stdout: TextIO, stderr: TextIO, **_options: object) -> subprocess.CompletedProcess[bytes]:
         assert arguments == command
@@ -103,18 +103,33 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
     assert not stop.exists()
     assert purge_root.exists() is (not purge or exit_code != 0)
     monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
-    assert any(issue.message == "Legion could not finish updating." for issue in status(Stores(tmp_path), read_service).issues) is (exit_code != 0)
+    issues = status(Stores(tmp_path), read_service).issues
+    if exit_code == 0:
+        assert issues == []
+    else:
+        [issue] = issues
+        assert issue.fix is not None
+        if purge:
+            assert issue.code == "version.removal_failed"
+            assert issue.message == "Legion could not finish uninstalling."
+            assert issue.fix.command is None
+        else:
+            assert issue.code == "version.handover_failed"
+            assert issue.message == "Legion could not finish updating."
+            assert issue.fix.command is not None
+            assert issue.fix.command.endswith(" install")
     if purge_root.exists():
         output = log.read_text(encoding="utf-8")
         if exit_code is None:
             assert "Timed out waiting for the legion command to exit" in output
         elif exit_code == "missing":
-            assert "legion handover failed: uv is missing" in output
+            assert "legion removal failed: uv is missing" in output
         else:
             assert "uv output" in output
             assert "uv error" in output
             assert f"exited {exit_code}" in output
-        assert (_handover.FAILURE_PREFIX in output) is (exit_code != 0)
+        prefix = _handover.REMOVAL_FAILURE_PREFIX if purge else _handover.FAILURE_PREFIX
+        assert (prefix in output) is (exit_code != 0)
 
 
 @pytest.mark.parametrize("receipt_fails", [False, True])

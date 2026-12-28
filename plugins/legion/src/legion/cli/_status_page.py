@@ -9,7 +9,7 @@ from legion.cli._page_actions import repair_row
 from legion.cli._page_builders import open_channels
 from legion.cli._status_commands import service_register_question
 from legion.reports._status_view import issue_action, status_groups, status_title
-from legion.reports._status import StatusReport
+from legion.reports._status import StatusReport, install_issues
 from legion.console import (
     Action,
     Cell,
@@ -20,7 +20,6 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._settings_io import repair_home
-from legion.services.status import install_issues
 from legion.services.status._models import Issue, IssueCode
 
 

@@ -179,7 +179,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 | Kind of problem | Example | Enter on the page |
 | --- | --- | --- |
 | Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
-| Legion can fix it | The installed command is missing from PATH, or the settings file is damaged | Enter on **Repair** leaves the page and opens the install plan |
+| Legion can fix it | The installed command is missing from saved PATH on Windows, or the settings file is damaged | Enter on **Repair** leaves the page and opens the install plan |
 | Legion can fix it | A retired setting is still present | Retries the home repair and reads Status again |
 | Only a person can finish it | An account is signed out, or a file needs the owner's attention | Opens the sign-in of the tool, or shows the file and what is wrong in it |
 | Only a person can finish it | A channel has a connection problem | Opens that channel's page |

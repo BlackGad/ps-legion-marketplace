@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from legion.cli._launch_refused import LaunchRefused
 from legion.console import Action, Cell
 from legion.core._output import error_line
 from legion.core._settings_io import SettingsError
-from legion.services.status._models import Issue
+
+if TYPE_CHECKING:
+    from legion.services.status._models import Issue
 
 
 def repair_row[T](issues: list[Issue], run: Callable[[], T], *, details: bool = False) -> Action[T]:

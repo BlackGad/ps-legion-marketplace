@@ -697,6 +697,7 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
     brief = json.loads(output)["data"]
     assert "private setting value" not in output
     assert brief["settings"]["state"] == "invalid"
+    assert "Your settings are damaged. Run legion install to put them back." in brief["warnings"]
     assert brief["accounts"]["items"] == []
     assert brief["limits"] == []
 

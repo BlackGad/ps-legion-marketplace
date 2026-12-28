@@ -113,7 +113,7 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 
 With knowledge enabled, update reports a planning failure for each host account whose tool is absent from the selected catalog and continues independent checks. The CLI also reports unexpected update errors in the final result.
 
-The install plan offers to restore damaged settings from `~/.legion/backup/personalisation.last-good.json` or start with defaults. Applying the plan keeps the damaged file as a time-stamped backup. Declining or using `--dry-run` leaves the damaged file in place. Start and Status group the local checks whose fix is install into one **Repair** row.
+The install plan removes unknown fields alone when that makes the settings valid. Otherwise it offers the newest good copy from `~/.legion/backup/personalisation.last-good.json` or new defaults. The restore offer names the copy date, its accounts and local member access. A newer settings format requires a newer release. Applying a repair keeps the damaged file as a time-stamped backup. Declining or using `--dry-run` leaves the damaged file in place. Start uses its background Status read to show the same **Repair** row.
 
 Install and update check a Post format change in the plan and again after the service stops. They exit 1 if the store is unreadable or has open letters or waiting messages. Dry runs report the plan check. A stop after applying plugin changes leaves the old command installed. When a check detects a format change that can proceed, it lists any channels and own programs the owner must reconnect. It asks the owner to stop old skill channel keys at their providers. Channel commands do not count as waiting messages.
 
@@ -134,15 +134,16 @@ An issue's `item` names the row or check. `message` is for people and can change
 | `check.failed` | The named check could not determine health. Enter shows the reason, then Status checks again. |
 | `settings.invalid` | The personalisation file could not be read or a field failed validation. A damaged file that Legion can safely replace has a `legion install` fix with `needs_person: false`. |
 | `settings.retired` | The file still contains a setting on Legion's retired list. Readers leave it out. The JSON `fix` is null and **Check again** retries the home repair. |
-| `descriptors.invalid` | Legion could not load its bundled tool descriptions. The fix is `legion install`. |
+| `descriptors.invalid` | Legion could not load its bundled tool descriptions. The message gives the install line for a fresh release. |
 | `guardian.invalid` | A Guardian profile or identity record needs attention. |
 | `guardian.needs_duty` | A Guardian with a profile is missing its identity record. `item` is the Guardian ID and `fix` has `command: null` and `needs_person: true`. Enter prompts for a duty in Status. |
 | `version.handover_failed` | Legion could not finish replacing its command. The fix is `legion install`. |
-| `command.not_on_path` | The installed Legion command folder is missing from PATH for new terminals. The fix is `legion install`. |
+| `version.removal_failed` | Legion could not finish uninstalling. The message gives the outcome of the uninstall. |
+| `command.not_on_path` | On Windows, the installed Legion command folder is missing from saved PATH for new terminals. The fix is `legion install`. |
 | `service.stopped` | The Legion service is stopped and login start is available. The service state is `unavailable` when login start is unavailable. |
-| `service.outdated` | The running service is older than the installed release. The fix is `legion service register`, which can restart the service. |
+| `service.outdated` | The installed command found an older running service. If login start is available, `legion service register` restarts it. Otherwise the message explains how to restart it by hand. |
 | `post.unavailable` | The service is running and reports Post unavailable. |
-| `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. The fix is `legion install`. |
+| `knowledge.unavailable` | The enabled knowledge hub or an account's knowledge plugin needs attention. The fix is `legion install` where Legion can safely prepare the hub or install the plugin. |
 | `account.signed_out` | The account is missing its sign-in file and Legion knows the account needs sign-in. |
 | `channel.connection` | The message gives the channel's reported connection problem. `item` is the channel ID. Open the channel's page in the console. |
 | `container.engine_unavailable` | The local container engine did not pass the startup check. The message gives the reason or repair that applies. |

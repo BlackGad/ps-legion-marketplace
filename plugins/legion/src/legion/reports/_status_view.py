@@ -73,13 +73,18 @@ def _problem_state(issue: Issue) -> Cell:
         IssueCode.GUARDIAN_INVALID: "Damaged",
         IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
         IssueCode.HANDOVER_FAILED: "Update failed",
+        IssueCode.REMOVAL_FAILED: "Uninstall failed",
         IssueCode.SERVICE_STOPPED: "Not running",
         IssueCode.SERVICE_OUTDATED: "Older version",
         IssueCode.POST_UNAVAILABLE: "Unavailable",
         IssueCode.KNOWLEDGE_UNAVAILABLE: "Unavailable",
         IssueCode.CHECK_FAILED: "Check failed",
     }[issue.code]
-    detail = [Cell(issue.message, role="hint")] if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE) else []
+    detail = (
+        [Cell(issue.message, role="hint")]
+        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
+        else []
+    )
     return Cell(state, role="danger", below=detail)
 
 

@@ -63,6 +63,7 @@ from legion.core._apply import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
+from legion.core import _service_contract
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
@@ -1984,14 +1985,14 @@ def test_install_and_update_remove_retired_channels_once(lifecycle: Lifecycle, v
     for preview in ((*words, "--dry-run"), ("uninstall", "--dry-run")):
         assert message not in lifecycle.invoke(*preview).output
         assert lifecycle.settings.read_bytes() == original
-        assert not backup.exists()
+        assert not list(backup.glob("*-personalisation.json"))
     result = lifecycle.invoke(*words)
     assert message in result.stderr.splitlines()
     assert message not in result.stdout
     assert read_json(lifecycle.settings) == settings
     [copy] = backup.glob("*-personalisation.json")
     last_good = backup / "personalisation.last-good.json"
-    assert last_good.read_bytes() == original
+    assert last_good.read_bytes() == lifecycle.settings.read_bytes()
     assert copy.read_bytes() == original
     saved = lifecycle.settings.stat().st_mtime_ns
     assert message not in lifecycle.invoke(*words).output
@@ -2989,26 +2990,22 @@ def test_install_add_and_first_run_leave_guardian_creation_to_launch(lifecycle: 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("has_copy", [False, True])
-def test_install_repairs_damaged_settings_with_one_yes(lifecycle: Lifecycle, has_copy: bool) -> None:
-    lifecycle.install()
+@pytest.mark.parametrize("original", [b"{", b'{"agents":[],"agents":[]}', b"\xff"])
+def test_install_repairs_damaged_settings_with_one_yes(lifecycle: Lifecycle, original: bytes) -> None:
+    lifecycle.enable("codex")
+    lifecycle.add("codex")
     backup = lifecycle.home / ".legion/backup"
     last_good = backup / "personalisation.last-good.json"
-    previous = b'{"schemaVersion":1,"agents":[{"id":"codex-a","tool":"codex","configDir":"~/.codex"}]}'
-    if has_copy:
-        backup.mkdir(exist_ok=True)
-        last_good.write_bytes(previous)
-        lifecycle.enable("codex")
-    original = b"{" if has_copy else b'{"schemaVersion":1,"agents":[],"channels":[],"unexpected":"fixture-private-value"}'
+    previous = lifecycle.settings.read_bytes()
+    assert last_good.read_bytes() == previous
+    copy_date = time.strftime("%Y-%m-%d", time.localtime(last_good.stat().st_mtime))
     lifecycle.settings.write_bytes(original)
     words = ("install", "--source", str(lifecycle.source))
-    offer = "Restore the last good settings" if has_copy else "Start with new default settings"
     for dry_run in (True, False):
         result = lifecycle.invoke(*words, "--dry-run") if dry_run else lifecycle.install(answer="n\n")
-        assert offer in result.output
-        if not has_copy:
-            assert "unexpected" in result.output
-            assert "fixture-private-value" not in result.output
+        assert f"Restore the last good settings from {copy_date}" in result.output
+        assert "1 account: codex1" in result.output
+        assert "Full access" in result.output
         assert result.output.count(QUESTION) == int(not dry_run)
         assert lifecycle.settings.read_bytes() == original
         assert not list(backup.glob("*-personalisation.json"))
@@ -3016,19 +3013,46 @@ def test_install_repairs_damaged_settings_with_one_yes(lifecycle: Lifecycle, has
     result = lifecycle.install()
     assert result.output.count(QUESTION) == 1
     assert "kept the damaged file" in result.stdout
-    assert "fixture-private-value" not in result.output
     assert result.stdout.rstrip().endswith("Install completed.")
     [damaged] = backup.glob("*-personalisation.json")
     assert damaged.read_bytes() == original
-    if has_copy:
-        assert lifecycle.settings.read_bytes() == last_good.read_bytes() == previous
-    else:
-        assert read_json(lifecycle.settings)["agents"] == []
+    assert lifecycle.settings.read_bytes() == last_good.read_bytes() == previous
     files = [lifecycle.settings, *backup.iterdir()]
     before = {file: file.stat().st_mtime_ns for file in files}
     assert "Nothing to do." in lifecycle.install().output
     assert list(backup.iterdir()) == files[1:]
     assert {file: file.stat().st_mtime_ns for file in files} == before
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize(("name", "label"), [("extra_name", "extra_name"), ("example-123", "a setting that Legion does not know")])
+def test_install_removes_only_unknown_settings(lifecycle: Lifecycle, name: str, label: str) -> None:
+    lifecycle.enable("codex")
+    lifecycle.add("codex")
+    settings = read_json(lifecycle.settings)
+    settings["agents"][0][name] = "fixture-private-value"
+    original = json.dumps(settings).encode()
+    lifecycle.settings.write_bytes(original)
+    result = lifecycle.install()
+    assert f"Remove {label}" in result.output
+    assert "fixture-private-value" not in result.output
+    if name != label:
+        assert name not in result.output
+    del settings["agents"][0][name]
+    assert read_json(lifecycle.settings) == settings
+    [damaged] = (lifecycle.home / ".legion/backup").glob("*-personalisation.json")
+    assert damaged.read_bytes() == original
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_leaves_newer_settings_alone(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    original = b'{"schemaVersion":99,"agents":[],"channels":[]}'
+    lifecycle.settings.write_bytes(original)
+    result = lifecycle.install(code=1)
+    assert "Update Legion" in result.output
+    assert QUESTION not in result.output
+    assert lifecycle.settings.read_bytes() == original
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3047,7 +3071,7 @@ def test_failed_settings_repair_keeps_the_damaged_file(lifecycle: Lifecycle, mon
     result = lifecycle.install(code=1)
     assert "fixture write denied" in result.output
     assert lifecycle.settings.read_bytes() == original
-    assert not list((lifecycle.home / ".legion/backup").iterdir())
+    assert not list((lifecycle.home / ".legion/backup").glob("*-personalisation.json"))
 
 
 @pytest.mark.integration
@@ -3131,12 +3155,27 @@ def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip
     lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
     lifecycle.settings.write_bytes(b"{broken")
     result = lifecycle.invoke("update", "--yes", code=1)
-    reason = "personalisation.json: invalid JSON"
-    assert result.stderr.splitlines()[-1].startswith(f"Error: Update failed. Fix invalid settings in {lifecycle.settings}: {reason}")
-    assert "Correct the JSON syntax in personalisation.json" in result.stderr
+    reason = "Your settings are damaged. Run legion install to put them back."
+    assert result.stderr.splitlines()[-1] == f"Error: Update failed. {reason}"
     result = lifecycle.invoke("uninstall", "--dry-run")
     assert f"skip: account folders (settings invalid: {reason}" in result.stdout
     assert lifecycle.settings.read_bytes() == b"{broken"
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("interactive", [False, True])
+def test_repair_defaults_offer_member_access(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, interactive: bool) -> None:
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_bytes(b"{")
+    if interactive:
+        tty = SimpleNamespace(isatty=lambda: True)
+        monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    result = lifecycle.install(answer="y\nLimited\n")
+    if interactive:
+        assert "Access for local members" in result.output
+        assert read_json(lifecycle.settings)["member_mode"] == "Limited"
+    else:
+        assert "Local members have Full access. Change it in Options." in result.output
 
 
 @pytest.fixture
@@ -3794,11 +3833,15 @@ def test_purge_keeps_legion_files_after_uv_failure(lifecycle: Lifecycle, monkeyp
             lambda: log.is_file() and "uv tool command exited 1" in log.read_text(encoding="utf-8") and not stop.exists(),
             "failed handover to report its error and clear the stop marker",
         )
+        issues = json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"]
+        [issue] = [issue for issue in issues if issue["code"] == "version.removal_failed"]
+        assert issue["fix"]["command"] is None
     assert lifecycle.uv.is_file()
     assert lifecycle.settings.is_file()
     monkeypatch.delenv("FAKE_UV_FAIL")
     lifecycle.invoke_in_child("uninstall", "--purge", "--yes", answer="")
     lifecycle.await_removal(lifecycle.home / ".legion")
+    assert "version.removal_failed" not in lifecycle.invoke("status", "--json").output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3994,11 +4037,12 @@ def test_first_install_repairs_the_original_shell_path(lifecycle: Lifecycle, mon
     ordered(result.output, QUESTION, "Local members have Full access. Change it in Options.", "not on PATH in this terminal.", "Open a new terminal.", INSTALL_DONE)
     assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
     args = ("install", "--source", str(lifecycle.source))
-    for path in (lifecycle.home, lifecycle.bin_dir):
-        monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(path))
-        repeat = lifecycle.invoke(*args, answer="").output
-        assert repeat.splitlines()[-1] == INSTALL_CURRENT
-        assert QUESTION not in repeat
+    repeat = lifecycle.invoke(*args, answer="n\n").output
+    ordered(repeat, "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+    monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.bin_dir))
+    repeat = lifecycle.invoke(*args, answer="").output
+    assert repeat.splitlines()[-1] == INSTALL_CURRENT
+    assert QUESTION not in repeat
     assert calls(lifecycle.uv.with_suffix(".log")).count(["tool", "update-shell"]) == 1
     assert lifecycle.uv.with_suffix(".path").read_text(encoding="utf-8") == str(lifecycle.home)
 
@@ -4019,7 +4063,6 @@ def test_windows_ignores_bootstrap_path(lifecycle: Lifecycle, monkeypatch: pytes
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_records_version_and_repairs_only_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, empty_path: bool) -> None:
     lifecycle.install()
-    (lifecycle.home / ".legion/version").unlink()
     log = lifecycle.uv.with_suffix(".log")
     log.unlink()
     original_path = "" if empty_path else str(lifecycle.home)
@@ -4060,21 +4103,60 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
         ordered(result.output, "not on PATH in this terminal.", instruction, INSTALL_DONE)
         ordered(result.output, FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
         args = ("install", "--source", str(lifecycle.source))
-        for on_path in (False, False, True):
-            if on_path:
-                only_on_path(monkeypatch, lifecycle.bin_dir, folder)
-            repeat = lifecycle.invoke(*args, answer="").output
-            assert repeat.splitlines()[-1] == INSTALL_CURRENT
-            assert QUESTION not in repeat
-            assert "Install plan:" not in repeat
-            assert "running Legion sessions end" not in repeat
-            assert (instruction in repeat) == (not on_path)
+        repeat = lifecycle.invoke(*args, answer="n\n").output
+        ordered(repeat, "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+        assert "running Legion sessions end" not in repeat
+        only_on_path(monkeypatch, lifecycle.bin_dir, folder)
+        repeat = lifecycle.invoke(*args, answer="").output
+        assert repeat.splitlines()[-1] == INSTALL_CURRENT
+        assert QUESTION not in repeat
         only_on_path(monkeypatch, lifecycle.bin_dir)
         commands = calls(lifecycle.uv.with_suffix(".log"))
         assert [args[:2] for args in commands].count(["tool", "install"]) == 1
         assert commands.count(["tool", "update-shell"]) == 1
     else:
         ordered(result.output, f"installed ({lifecycle.version})", FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.skipif(sys.platform != "win32", reason="Status reads saved PATH on Windows")
+def test_status_path_repair_clears_the_row(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = lifecycle.home / "installed"
+    runtime.mkdir()
+    (runtime / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(runtime)))
+    monkeypatch.setenv("FAKE_UV_FAIL", "update-shell")
+    lifecycle.install()
+    assert (lifecycle.home / ".legion/version").is_file()
+    [issue] = json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"]
+    assert issue["code"] == "command.not_on_path"
+    monkeypatch.delenv("FAKE_UV_FAIL")
+    ordered(lifecycle.invoke("install", answer="n\n").output, "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+    assert "command.not_on_path" in lifecycle.invoke("status", "--json").output
+    lifecycle.invoke("install", answer="y\n")
+    assert "command.not_on_path" not in lifecycle.invoke("status", "--json").output
+    assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    lifecycle.invoke("install", "--source", str(lifecycle.source), "--knowledge", answer="y\n")
+    hub = lifecycle.home / ".legion/knowledge"
+    registry = hub / "wikis.json"
+    registry.write_text("{broken", encoding="utf-8")
+    (hub / "topics/keep.md").touch()
+    assert "knowledge.unavailable" in lifecycle.invoke("status", "--json").output
+    ordered(lifecycle.invoke("install", answer="n\n").output, "wiki list will be given up", "wiki folders will stay", QUESTION, "Nothing changed.")
+    assert registry.read_text(encoding="utf-8") == "{broken"
+    assert not list((lifecycle.home / ".legion/backup").glob("*-wikis.json"))
+    lifecycle.invoke("install", answer="y\n")
+    assert "knowledge.unavailable" not in lifecycle.invoke("status", "--json").output
+    assert (hub / "topics/keep.md").is_file()
+    [backup] = (lifecycle.home / ".legion/backup").glob("*-wikis.json")
+    assert backup.read_text(encoding="utf-8") == "{broken"
+    lifecycle.install()
+    assert list(backup.parent.glob("*-wikis.json")) == [backup]
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

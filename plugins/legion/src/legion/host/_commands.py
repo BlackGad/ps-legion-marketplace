@@ -11,7 +11,7 @@ from legion.host._health import Health
 from legion.host._host_client import HostClient
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._service_folder import ServiceFolder
-from legion.services.installation._update import older_version
+from legion.services.installation._update import installed_service_outdated
 
 
 LOGIN_LABELS = {
@@ -66,7 +66,7 @@ class HostCommands:
             if self.folder.held() and not restart:
                 if status in (ServiceStatus.REGISTERED, ServiceStatus.NOT_REGISTERED):
                     health = self.client.health()
-                    restart = isinstance(health, Health) and older_version(health.version, version("legion"))
+                    restart = isinstance(health, Health) and installed_service_outdated(health.version, version("legion"))
                 if not restart and status is ServiceStatus.REGISTERED:
                     return Result(code=0, message="skip: Legion service login entry (already registered)")
                 if not restart and status is ServiceStatus.NOT_REGISTERED:
@@ -79,6 +79,8 @@ class HostCommands:
         except ValueError:
             return Result(code=failure_code, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
         except ServiceError:
+            if failure_code == _service_contract.CHECK_UNAVAILABLE and isinstance(health := self.client.health(), Health) and installed_service_outdated(health.version, version("legion")):
+                return Result(code=failure_code, message=_service_contract.MANUAL_RESTART)
             return Result(code=failure_code, message="Legion service could not be registered to start at login")
         return Result(code=0, message="Legion service registered to start at login")
 

@@ -1,6 +1,9 @@
+import json
 import sys
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import httpx
@@ -118,14 +121,43 @@ def test_register_leaves_a_running_host_alone(
     assert login.mock_calls == [call.status()]
 
 
-def test_register_restarts_an_older_registered_service(login: Mock, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("installed", [False, True])
+def test_register_restarts_an_older_service_and_clears_status(
+    login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], installed: bool
+) -> None:
+    if installed:
+        (paths.home / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(paths.home)))
+    monkeypatch.setenv("PATH", str(paths.home))
     login.status.return_value = ServiceStatus.REGISTERED
     login.stop.side_effect = published_lock.release
-    health = Health(pid=42, started_at=datetime.now(UTC), version="0.1.0")
+    health = Health(pid=42, started_at=datetime.now(UTC), version="0.1.0", post_available=True, channels=[])
     monkeypatch.setattr(HostClient, "health", lambda _: health)
+
+    def start() -> None:
+        nonlocal health
+        health = health.model_copy(update={"version": version("legion")})
+
+    login.register.side_effect = start
+    args = ["--home", str(paths.home), "status", "--json"]
     with published_lock:
-        assert command("register", monkeypatch, capsys) == (0, "Legion service registered to start at login")
-    assert login.mock_calls == [call.status(), call.stop(), call.register()]
+        before = CliRunner().invoke(main, args)
+        assert before.exit_code == 0, before.output
+        issues = json.loads(before.output)["data"]["issues"]
+        if installed:
+            [issue] = issues
+            assert issue["code"] == "service.outdated"
+            assert command("register", monkeypatch, capsys) == (0, "Legion service registered to start at login")
+            login.stop.assert_called_once()
+            login.register.assert_called_once()
+        else:
+            assert issues == []
+            assert command("register", monkeypatch, capsys) == (0, "skip: Legion service login entry (already registered)")
+            login.stop.assert_not_called()
+            login.register.assert_not_called()
+    after = CliRunner().invoke(main, args)
+    assert after.exit_code == 0, after.output
+    assert json.loads(after.output)["data"]["issues"] == []
 
 
 @pytest.mark.parametrize(

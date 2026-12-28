@@ -4,7 +4,6 @@ import os
 import shutil
 import sys
 import tempfile
-import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
+from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._run import (
     CommandTimeoutError,
     display_command,
@@ -35,7 +35,6 @@ from legion.core._run import (
 )
 from legion.core._service_contract import login_fenced
 from legion.core._settings_models import PluginManifest
-from legion.core._validate import validation_descriptors
 from legion.services.dispatch import (
     DispatchError,
     dispatch_lock,
@@ -272,9 +271,13 @@ def _hand_over(
 
 
 def handover_failed(home: Path) -> bool:
+    return handover_problem(home) == "install"
+
+
+def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
-        return False
+        return None
     try:
         with log.open("rb") as stream:
             stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
@@ -282,10 +285,18 @@ def handover_failed(home: Path) -> bool:
                 if line in (_handover.UPDATE_COMPLETE.encode("ascii"), _handover.INSTALL_COMPLETE.encode("ascii")):
                     break
                 if line.startswith(_handover.FAILURE_PREFIX.encode("ascii")):
-                    return True
+                    return "install"
+                if line.startswith(_handover.REMOVAL_FAILURE_PREFIX.encode("ascii")):
+                    return "uninstall"
     except OSError:
         pass
-    return False
+    return None
+
+
+def descriptor_recovery() -> str:
+    source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
+    line = f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
+    return f"Legion could not read its tool descriptions and needs the install line `{line}`."
 
 
 def _has_bootstrap_path() -> bool:
@@ -299,19 +310,13 @@ def reachable() -> bool:
 
 
 def command_path_missing() -> bool:
-    try:
-        with (Path(sys.prefix) / "uv-receipt.toml").open("rb") as stream:
-            entrypoints = tomllib.load(stream)["tool"]["entrypoints"]
-        for entrypoint in entrypoints:
-            if entrypoint["name"] in ("legion", "legion.exe"):
-                return not path_contains(_saved_path(), Path(entrypoint["install-path"]).parent)
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+    if sys.platform == "win32" and _service_contract.installed_command() and (uv := find_uv()):
+        return path_missing(uv)
     return False
 
 
 def path_repair_needed(uv: str) -> bool:
-    return (not reachable() or (Path(sys.prefix) / "uv-receipt.toml").is_file()) and path_missing(uv)
+    return (not reachable() or (sys.platform == "win32" and _service_contract.installed_command())) and path_missing(uv)
 
 
 def path_notice(uv: str, version: str) -> str | None:
@@ -338,7 +343,7 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
     extras = ["mcp"] if worker else ["mcp", "host"]
     service = _service_for(uv, home) if "host" in extras else None
     path = home / SOURCE_RECEIPT
-    refresh = update_shell and (handover_failed(home) or validation_descriptors() is None)
+    refresh = update_shell and handover_failed(home)
     if not refresh and receipt is not None:
         refresh = not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
@@ -385,10 +390,7 @@ def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[
     check_home_path(home)
     with _settings_io.writer(home, require_existing=False):
         if settings_path(home).is_file():
-            if plan.replace and plan.update_shell and validation_descriptors() is None:
-                _settings_io.load_unchecked(home)
-            else:
-                _settings_io.load(home)
+            _settings_io.load(home)
     uv, version = plan.uv, plan.version
     if plan.replace:
         if scheduled := _replace(root, home, plan, progress):

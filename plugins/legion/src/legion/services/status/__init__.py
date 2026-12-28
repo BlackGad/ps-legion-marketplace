@@ -7,13 +7,13 @@ from legion.services.dispatch._contained import CommandTimeoutError
 from legion.services.dispatch._container_base import BaseEngine, EngineNotRunningError
 from legion.services.dispatch._security import SecurityError
 from legion.services.guardians._guardian_store import missing_guardian_record
+from legion.services.installation._uv_tool import descriptor_recovery
 from legion.services.post.channels import offline_channels
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
-from legion.services.status._legion import command_checks, knowledge_status, legion_status
+from legion.services.status._legion import legion_status
 from legion.services.status._models import (
     ContainerStatus,
-    Issue,
     IssueCode,
     ServiceReading,
     StatusReport,
@@ -23,25 +23,14 @@ from legion.services.status._workers import worker_status
 from legion.services.stores import Stores
 
 
-def install_issues(issues: list[Issue], command: str) -> list[Issue]:
-    return [issue for issue in issues if issue.fix and not issue.fix.needs_person and issue.fix.command == f"{command} install"]
-
-
-def waiting_repairs(home: Path, command: str) -> list[Issue]:
-    checks = Checks(command)
-    configuration = checks.read("Settings", lambda: settings_status(home, checks))
-    command_checks(home, checks)
-    if configuration and configuration.settings:
-        checks.read("Knowledge", lambda: knowledge_status(home, configuration.settings, configuration.tools, checks))
-    return install_issues(checks.issues, command)
-
-
 def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, command: str | None = None, progress: Callable[[str], None] | None = None) -> StatusReport:
     home = stores.home
     checks = Checks(command or legion_hint(home))
     configuration = checks.read("Settings", lambda: settings_status(home, checks))
     settings = configuration.settings if configuration else None
     tools = configuration.tools if configuration else []
+    if configuration and not configuration.descriptors_ready:
+        checks.manual(IssueCode.DESCRIPTORS_INVALID, "Descriptors", descriptor_recovery())
     guardians = checks.read("Guardians", stores.guardians.list_guardians)
     if guardians:
         for guardian, problem in guardians.problems.items():

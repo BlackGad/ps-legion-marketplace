@@ -69,7 +69,9 @@ def test_opening_legion_removes_retired_channels_once(monkeypatch: pytest.Monkey
     backup = tmp_path / ".legion/backup"
     copies = list(backup.iterdir())
     assert len(copies) == 2
-    assert all(copy.read_bytes() == original for copy in copies)
+    assert (backup / "personalisation.last-good.json").read_bytes() == path.read_bytes()
+    [retired_copy] = backup.glob("*-personalisation.json")
+    assert retired_copy.read_bytes() == original
     before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in [path, *copies]}
     with terminal(monkeypatch, "\x1b[A\r", columns=130) as screen:
         assert run(["--home", str(tmp_path)]) == 0
@@ -88,7 +90,7 @@ def test_opening_legion_keeps_other_settings_problems(monkeypatch: pytest.Monkey
     assert CHANNELS_REMOVED in screen.getvalue()
     assert run(["--home", str(tmp_path), "status", "--json"]) == 0
     [issue] = json.loads(capsys.readouterr().out)["data"]["issues"]
-    assert issue["message"].startswith("personalisation.json agents: Input should be a valid array.")
+    assert issue["message"] == "Your settings are damaged. Run legion install to put them back."
     assert json.loads(path.read_bytes()) == {"schemaVersion": 1, "agents": False}
     [copy] = (tmp_path / ".legion/backup").iterdir()
     assert copy.read_bytes() == original
@@ -177,13 +179,28 @@ def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.Monke
 
     page = start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: 0)
     monkeypatch.setattr(main, "main", install)
-    with terminal(monkeypatch, "\x1b\x1b\x1b[A\r", columns=130, rows=24) as screen:
-        assert page.show() == 0
+    with terminal(monkeypatch, None, columns=130, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def choose() -> None:
+            try:
+                if damaged:
+                    eventually(lambda: "1 thing needs your yes" in screen.getvalue(), "Start has the background Status result")
+                    pipe.send_text("\x1b[A\r")
+                    return
+                eventually(lambda: "New session" in screen.getvalue(), "Start is drawn")
+            finally:
+                pipe.send_text("\x1b\x1b\x1b[A\r")
+
+        driving = driver.submit(choose)
+        if damaged:
+            with pytest.raises(click.exceptions.Exit):
+                page.show()
+        else:
+            assert page.show() == 0
+        driving.result()
     assert ("1 thing needs your yes" in screen.getvalue()) is damaged
-    if damaged:
-        with terminal(monkeypatch, "\x1b[B\r", columns=130, rows=24), pytest.raises(click.exceptions.Exit):
-            page.show()
-    assert calls == ([["--home", str(tmp_path), "install"]] if damaged else [])
+    assert calls == ([["--home", str(tmp_path), "--no-color", "install"]] if damaged else [])
 
 
 def test_selecting_a_session_with_no_account_explains_how_to_choose_an_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -2,9 +2,10 @@ from importlib.metadata import version
 from pathlib import Path
 
 from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._service_contract import MANUAL_RESTART
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor, placement
 from legion.services.installation import _knowledge_hub, _uv_tool
-from legion.services.installation._update import older_version
+from legion.services.installation._update import installed_service_outdated
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle._catalog import load_catalog
 from legion.services.status._checks import Checks
@@ -19,13 +20,18 @@ from legion.services.status._models import (
 
 
 def legion_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks, reading: ServiceReading | None, *, settings_known: bool) -> LegionStatus:
-    installed = checks.read("Version", lambda: version("legion"))
-    command_checks(home, checks)
+    installed = checks.read("Version", lambda: _version(home, checks))
+    if checks.read("Command", _uv_tool.command_path_missing):
+        checks.repair(IssueCode.COMMAND_NOT_ON_PATH, "Command", "New terminals cannot find the Legion command.", "install")
     service = reading.service if reading else ServiceStatus()
     post = "Unknown"
     if reading and service.state == "running":
-        if older_version(service.version, installed):
-            checks.repair(IssueCode.SERVICE_OUTDATED, "Service", f"Legion {installed} is installed, but the service is still running {service.version}.", "service register", needs_person=True)
+        if installed_service_outdated(service.version, installed):
+            message = f"Legion {installed} is installed, but the service is still running {service.version}."
+            if reading.login_start_available:
+                checks.repair(IssueCode.SERVICE_OUTDATED, "Service", message, "service register", needs_person=True)
+            else:
+                checks.manual(IssueCode.SERVICE_OUTDATED, "Service", message, MANUAL_RESTART)
         post = "Ready" if reading.post_available else "Unavailable"
         if not reading.post_available:
             checks.issues.append(Issue(code=IssueCode.POST_UNAVAILABLE, item="Post", message=reading.post_error or "The service reports that Post is unavailable"))
@@ -34,7 +40,7 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     elif reading and service.state == "stopped":
         checks.repair(IssueCode.SERVICE_STOPPED, "Service", reading.message, "service register")
         post = "Waiting for the service"
-    knowledge = checks.read("Knowledge", lambda: knowledge_status(home, settings, tools, checks)) if settings_known else None
+    knowledge = checks.read("Knowledge", lambda: _knowledge(home, settings, tools, checks)) if settings_known else None
     return LegionStatus(
         version=installed,
         service=service,
@@ -44,22 +50,26 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     )
 
 
-def command_checks(home: Path, checks: Checks) -> None:
-    if checks.read("Version", lambda: _uv_tool.handover_failed(home)):
+def _version(home: Path, checks: Checks) -> str:
+    problem = _uv_tool.handover_problem(home)
+    if problem == "install":
         checks.repair(IssueCode.HANDOVER_FAILED, "Version", "Legion could not finish updating.", "install")
-    if checks.read("Command", _uv_tool.command_path_missing):
-        checks.repair(IssueCode.COMMAND_NOT_ON_PATH, "Command", "New terminals cannot find the Legion command.", "install")
+    elif problem == "uninstall":
+        checks.manual(IssueCode.REMOVAL_FAILED, "Version", "Legion could not finish uninstalling")
+    return version("legion")
 
 
-def knowledge_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks) -> KnowledgeStatus:
+def _knowledge(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], checks: Checks) -> KnowledgeStatus:
     enabled = settings.knowledge_enabled if settings else None
     if not enabled:
         return KnowledgeStatus(state="off" if enabled is False else "not asked")
     hub = _knowledge_hub.hub_status(home)
-    if hub == "invalid":
-        checks.repair(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "The knowledge hub is incomplete or damaged.", "install")
-    elif hub == "missing":
-        checks.repair(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "The knowledge hub is missing", "install")
+    if hub != "ready":
+        if _knowledge_hub.can_prepare_hub(home):
+            message = "The knowledge hub is missing." if hub == "missing" else "The knowledge hub is incomplete or damaged."
+            checks.repair(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", message, "install")
+        else:
+            checks.manual(IssueCode.KNOWLEDGE_UNAVAILABLE, "Knowledge", "Legion cannot safely read the knowledge hub", "Restore access to the knowledge hub and check again")
     descriptors = {tool.id: tool for tool in tools}
     missing = []
     if settings and tools:

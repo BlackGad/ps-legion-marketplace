@@ -50,6 +50,7 @@ DESCRIPTOR_PROBLEM = finding(
 RETIRED_SETTINGS = {
     "channels": "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels.",
 }
+UPDATE_SETTINGS = "Update Legion to a release that supports this settings format"
 
 
 class DuplicateKeyError(ValueError):
@@ -65,6 +66,10 @@ class PersonalisationDocument:
 
 def problem_line(problem: Problem) -> str:
     return f"{problem['problem'].rstrip('.')}. Fix: {problem['fix'].rstrip('.')}."
+
+
+def newer_settings(problems: list[Problem]) -> bool:
+    return any(problem["fix"] == UPDATE_SETTINGS for problem in problems)
 
 
 def read_text(path: Path) -> str:
@@ -115,6 +120,10 @@ def _invalid_json(file: str, location: str = "") -> Problem:
     return finding(f"{file}: invalid JSON{location}", f"Correct the JSON syntax in {file} and follow the bundled schema")
 
 
+def unknown_name(key: str | int) -> str | None:
+    return key if isinstance(key, str) and re.fullmatch(r"[a-zA-Z_]{1,32}", key) else None
+
+
 def _schema_problem(file: str, error: ErrorDetails, data: object, *, name_unknown: bool = False) -> Problem:
     location = error["loc"]
     kind = error["type"]
@@ -124,9 +133,11 @@ def _schema_problem(file: str, error: ErrorDetails, data: object, *, name_unknow
     if kind == "extra_forbidden":
         # Only show setting-shaped names, and only in the plan that removes them.
         key = location[-1]
-        if not (name_unknown and isinstance(key, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,31}", key)):
+        if not (name_unknown and unknown_name(key)):
             location = location[:-1]
-        message = "unexpected setting"
+            message = "a setting that Legion does not know" if name_unknown else "unexpected setting"
+        else:
+            message = "unexpected setting"
         fix = f"Remove the key at this location that is absent from {schema}"
     elif kind == "reserved_worker":
         index = error.get("ctx", {}).get("index")
@@ -136,7 +147,7 @@ def _schema_problem(file: str, error: ErrorDetails, data: object, *, name_unknow
         fix = "Prefix this account's worker alias with ssh:"
     elif location == ("schemaVersion",) and kind == "less_than_equal":
         message = "this file uses a newer settings format"
-        fix = "Update Legion to a release that supports this settings format"
+        fix = UPDATE_SETTINGS
     elif kind == "missing":
         fix = f"Add this required field as defined in {schema}"
     elif kind == "json_invalid":
@@ -322,7 +333,9 @@ def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
     return settings_reference_problems(settings, tools)
 
 
-def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False) -> tuple[Settings | None, list[Problem]]:
+def check_text[Settings: SettingsModel](
+    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None
+) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
         if file == "personalisation.json":
@@ -341,7 +354,10 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
     try:
         settings = model.model_validate_json(text)
     except ValidationError as error:
-        return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in error.errors(include_input=False)]
+        issues = error.errors(include_input=False)
+        if unknown is not None and all(issue["type"] == "extra_forbidden" for issue in issues):
+            unknown.extend(list(issue["loc"]) for issue in issues)
+        return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in issues]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
         for problem in _semantic_problems(settings):
