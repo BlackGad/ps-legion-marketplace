@@ -100,9 +100,11 @@ claude -p [--model <model>] --permission-mode bypassPermissions --strict-mcp-con
 | Claude Code's own file edits outside the member's places, and in the Git folder | Refused |
 | Shell commands | Keep full access |
 
-On macOS and Linux the settings enable the shell sandbox and require it to start. They allow local binding, allow shell commands inside the sandbox automatically, and disable unsandboxed commands. Git config and hooks are protected. The owner's `excludedCommands` run outside the sandbox, and writes to `.claude` settings, `.mcp.json`, `.vscode` and `.idea` can also be refused.
+See [how Legion commits a Limited build](safety.md#how-it-works).
 
-On Ubuntu 24.04, the sandbox shows character device placeholders for names such as `.bashrc`, `.gitconfig`, `.mcp.json` and `.vscode` in the checkout. Git refuses to stage them with `git add -A` because they are not regular files. The placeholders disappeared after runs that ended on their own. Stopped runs have yet to be tried. See the [Linux requirements](../reference.md#limited-on-linux). **Not tried:** macOS.
+On macOS and Linux the settings enable the shell sandbox and require it to start. They allow local binding, allow shell commands inside the sandbox automatically, and disable unsandboxed commands. Claude Code's file-edit rules protect Git config and Git hooks. The owner's `excludedCommands` and Claude Code hooks run outside the sandbox, and writes to `.claude` settings, `.mcp.json`, `.vscode` and `.idea` can also be refused. Legion sets no read limits.
+
+On Ubuntu 24.04, Limited needs `bubblewrap` and `socat`. The sandbox shows character device placeholders for names such as `.bashrc`, `.gitconfig`, `.mcp.json` and `.vscode` in the checkout. Git refuses to stage them with `git add -A` because they are not regular files. The placeholders disappeared after runs that ended on their own. Stopped runs have yet to be tried. **Not tried:** macOS.
 
 ## In the desktop app
 

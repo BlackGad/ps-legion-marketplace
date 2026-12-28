@@ -459,6 +459,7 @@ def home(state: State, leave: str) -> str:
     return answer
 
 
+ACCOUNT_CONTINUATION = "Continue on another account"
 SESSION_KEYS = {"Enter": "continue", "a": "continue on another account", "r": "rename", "p": "pin or unpin", "x": "delete"}
 
 
@@ -471,6 +472,8 @@ def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, st
     for value in rows:
         menu.row_keys(value, SESSION_KEYS)
     menu.row("new", [("class:add", "+ New session")])
+    if rows:
+        menu.row("continue-account", [("bold", ACCOUNT_CONTINUATION)])
     menu.lines.append([])
     if rows:
         menu.table("Continue", SESSION_HEADINGS, rows)
@@ -490,6 +493,23 @@ def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, st
     if selected in menu.values.values():
         menu.at = list(menu.values.values()).index(selected)
     return _answer(menu)
+
+
+def account_sessions(rows: dict[str, list[list]], selected: str | None = None) -> str:
+    menu = TableMenu()
+    menu.title(ACCOUNT_CONTINUATION)
+    menu.lines.append([])
+    menu.table("Sessions", SESSION_HEADINGS, rows)
+    for value in rows:
+        menu.row_keys(value, {"Enter": "Choose account", "a": "continue on another account"})
+    menu.lines.append([])
+    menu.row("back", [("class:command", "← Back")])
+    if selected in menu.values.values():
+        menu.at = list(menu.values.values()).index(selected)
+    answer = _answer(menu)
+    if answer == "back":
+        raise Back
+    return answer.removeprefix("a ")
 
 
 def setting(name: str, value: str, empty: str = "not set") -> list[Parts]:

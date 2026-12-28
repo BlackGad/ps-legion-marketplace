@@ -32,8 +32,8 @@ def row_of[T](groups: Sequence[ActionGroup[T]], run: Callable[[], object]) -> st
     return next(action.id for group in groups for action in group.actions if action.run is run)
 
 
-def choose_option(title: str, options: dict[str, str], *, color: bool, selected: str = "") -> str | None:
-    actions = [Action(f"option:{key}", Cell(safe_text(label), role="hint"), partial(str, key), enter="Choose") for key, label in options.items()]
+def choose_option(title: str, options: dict[str, str], *, color: bool, selected: str = "", help_lines: dict[str, str] | None = None) -> str | None:
+    actions = [Action(f"option:{key}", Cell(safe_text(label), role="hint"), partial(str, key), enter="Choose", help=(help_lines or {}).get(key, "")) for key, label in options.items()]
     choice = Page(View([Section(title)]), [ActionGroup(actions)], color=color).choose(first=False, selected=f"option:{selected}")
     return choice() if choice is not None else None
 
