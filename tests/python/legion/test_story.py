@@ -10,8 +10,10 @@ from typing import cast
 
 import pytest
 from dashboard_home import DashboardHome
+from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._renderer import Renderer
+from legion.console._view import View
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -270,7 +272,8 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     for by, project_id in (("project", None), ("guardian", None), ("project", data.projects[0].id)):
         out = io.StringIO()
         Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(project_id=project_id), by=by), out)
-        for text in ("Story · just now", "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
+        heading = "Story · River" if project_id else "Story · just now"  # A project's Now names who told it.
+        for text in (heading, "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
             assert out.getvalue().count(text) == 1, (by, project_id, text)
         # Only the row without a story below keeps its age. A project page lists no window that read no project.
         assert out.getvalue().count("claude-a · just now") == (0 if project_id else 1), (by, project_id)
@@ -278,3 +281,106 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     assert web["label"] == "Stand by"
     assert web["story"] == STORY.split("\n")
     assert '"launch"' not in data.model_dump_json()
+
+
+def now_box(data: Dashboard) -> Box:
+    pieces = dashboard_book(data).view(f"project:{data.projects[0].id}").pieces
+    return next(box for piece in pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.id == "now")
+
+
+def drawn_box(box: Box, width: int = 80) -> list[str]:
+    out = io.StringIO()
+    Renderer(width=width).write(View([BoxGrid([[box]])]), out)
+    return out.getvalue().splitlines()
+
+
+def rules(lines: list[str]) -> list[int]:
+    return [index for index, line in enumerate(lines) if line.startswith("│ ─") and line.endswith("─ │") and not line.strip("│ ─")]
+
+
+def at(lines: list[str], text: str) -> int:
+    return next(index for index, line in enumerate(lines) if text in line)
+
+
+def two_windows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> tuple[Path, GuardianLaunch, GuardianLaunch]:
+    turn_on(place.home)
+    shop = place.project("shop")
+    first = window(place, story_on=True)
+    second = window(place, "Receipts", os.getppid(), story_on=True)
+    for one in (first, second):
+        place.read_places(one, shop)
+        stop(place, one)
+    assert not tell(place, monkeypatch, first, "The older story.")[0]
+    assert not tell(place, monkeypatch, second, STORY)[0]
+    publish_launch(place.home, replace(stored(place, first), story_at=time.time() - 3600))
+    return shop, first, second
+
+
+def test_now_of_a_project_has_the_newest_story_then_windows_then_runs(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    shop, _, _ = two_windows(monkeypatch, place)
+    place.run("cards-1", "river", shop, "Test cards")
+    place.run("cards-2", "river", shop, "Test receipts")
+    data = read(place)
+    box = now_box(data)
+    lines = drawn_box(box)
+    story_line, window_line = rules(lines)
+
+    assert box.badge.text == "4"
+    assert at(lines, "Story · River") < at(lines, "We are making") < at(lines, "That part is being tested.") < story_line
+    assert story_line < at(lines, "Requests · River") < window_line < at(lines, "Test cards") < at(lines, "Test receipts")
+    assert lines[at(lines, "Story · River")].endswith("just now │")
+    assert "The older story." not in "\n".join(lines)
+    # Windows stand together, each with what it waits for. Runs keep their gap.
+    assert at(lines, "Receipts · River") - at(lines, "Requests · River") in (2, -2)
+    assert sum("Free" in line for line in lines) == 2
+    assert not lines[at(lines, "Test receipts") - 1].strip("│ ")
+    # The line is no row, and the story opens the details of its window.
+    assert [row.id.partition(":")[0] for row in box.rows] == ["story", "chat", "chat", "run", "run"]
+    story, chats = box.rows[0], {row.id: row for row in box.rows}
+    assert story.detail == chats[story.id.replace("story:", "chat:")].detail
+
+    out = io.StringIO()
+    Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(project_id=data.projects[0].id), by="project"), out)
+    for text in ("We are making Legion easier to follow.", "That part is being tested.", "The older story."):
+        assert out.getvalue().count(text) == 1, text
+
+
+@pytest.mark.parametrize("width", [40, 56, 116])
+def test_the_story_wraps_and_the_lines_fit_the_box(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, width: int) -> None:
+    shop, _, _ = two_windows(monkeypatch, place)
+    place.run("cards-1", "river", shop, "Test cards")
+    lines = drawn_box(now_box(read(place)), width)
+
+    assert len(rules(lines)) == 2
+    assert all(len(line) == width for line in lines)
+    assert "We are making Legion easier to follow." in " ".join(line.strip("│ ") for line in lines)
+
+
+def test_now_leaves_out_an_empty_block_and_its_line(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    shop, _, _ = two_windows(monkeypatch, place)
+    assert len(rules(drawn_box(now_box(read(place))))) == 1  # Story and windows.
+
+    turn_on(place.home, False)
+    off = drawn_box(now_box(read(place)))
+    assert not rules(off)
+    assert "Story" not in "\n".join(off)
+    place.run("cards-1", "river", shop, "Test cards")
+    assert len(rules(drawn_box(now_box(read(place))))) == 1  # Windows and runs.
+
+
+def test_now_with_only_runs_has_no_line(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    place.run("cards-1", "river", shop, "Test cards")
+    lines = drawn_box(now_box(read(place)))
+    assert not rules(lines)
+    assert "Test cards" in "\n".join(lines)
+
+
+def test_the_browser_gets_the_story_and_what_a_window_waits_for(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    two_windows(monkeypatch, place)
+    data = read(place)
+    chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Receipts")
+    web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
+    assert (web["story"], web["storyAge"]) == (STORY.split("\n"), "just now")
+    assert (web["waits"], web["waitsColor"]) == ("Free", "muted")
+    assert web["note"] == "We are making Legion easier to follow."

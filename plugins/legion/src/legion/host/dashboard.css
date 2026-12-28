@@ -82,6 +82,9 @@ section + section { margin-top:14px }
 .meta i { font-style:normal }
 .row > .meta { display:block }
 .need-text { font-weight:600 }
+.now hr { border:0; border-top:2px solid var(--line); margin:10px 0 0 }
+.now hr + .work, .now .window + .window { border-top:0 }
+.story { white-space:pre-wrap; overflow-wrap:anywhere }
 .need-details { white-space:pre-wrap; margin:8px 0; color:var(--detail) }
 a { color:var(--hint) }
 .selected { font-weight:700 }

@@ -273,6 +273,47 @@ function workRows(card, items, prefix, hideGuardian = false, overview = false) {
   if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
 }
 
+function windowCard(parent, item) {
+  const {label, color, waits, waitsColor} = display[item.uid];
+  const name = split(parent, itemTitle(item), label, color, true).firstChild;
+  name.append(" · ");
+  element("i", name, guardian(item.guardian), "guardian");
+  if (waits) element("div", parent, waits, waitsColor);
+}
+
+function storyCard(parent, item) {
+  const {story, storyAge} = display[item.uid];
+  const line = element("span", parent, null, "split");
+  element("i", element("span", line, "Story · ", "muted"), guardian(item.guardian), "guardian");
+  element("span", line, storyAge, "muted");
+  element("div", parent, story.join("\n"), "story");
+}
+
+// A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
+function nowBlocks(parent, items, box) {
+  const windows = items.filter(item => item.session);
+  const told = windows.filter(item => display[item.uid].story.length).sort((a, b) => Date.parse(b.story_at) - Date.parse(a.story_at))[0];
+  const blocks = [
+    told ? [() => storyCard(box("story:" + told.uid, told, "work"), told)] : [],
+    windows.map(item => () => windowCard(box(item.uid, item, "work window"), item)),
+    items.filter(item => !item.session).map(item => () => workCard(box(item.uid, item, "work"), item)),
+  ];
+  blocks.filter(block => block.length).forEach((block, index) => {
+    if (index) element("hr", parent);
+    for (const draw of block) draw();
+  });
+  if (!items.length) element("div", parent, known ? "No work" : "Not known", "muted");
+}
+
+function nowWidget(parent, items) {
+  const card = widget(parent, "now", "Now", () => {
+    title("Now", known || items.length ? count(items.length, "item") : "Not known");
+    nowBlocks(details, items, () => element("div", details, null, "tile"));
+  });
+  card.className = "now";
+  nowBlocks(card, items, (id, item, style) => opener(card, "now/" + id, null, () => workPanel(item), style, item.task_key ? project(item.project)?.id : null));
+}
+
 function workList(label, items) {
   title(label, known || items.length ? count(items.length, "item") : "Not known");
   for (const item of items) workCard(element("div", details, null, "tile"), item);
@@ -530,7 +571,7 @@ function focusView(group) {
     }
     const {left, right} = columns();
     needsWidget(left, group);
-    workRows(widget(left, "now", "Now", () => workList("Now", items)), items, "now");
+    nowWidget(left, items);
     if (!projectDetails) return void element("div", right, roadmapStatus(group.id), "muted");
     const {goal, steps, current_index, milestone, backlog} = projectDetails;
     projectCard(left, "backlog", backlog, () => backlogPanel(backlog.detail.pieces));

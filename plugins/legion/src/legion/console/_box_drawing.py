@@ -73,7 +73,9 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
     lines: list[Text] = []
     pointed = -1
     for index, row in enumerate(box.rows):
-        if index and box.separate:
+        if row.above == "line":
+            lines.append(Text(_style.RULE * inner, _style.BORDER))
+        elif index and box.separate and row.above != "nothing":
             lines.append(Text())
         label = draw(row.label, inner)
         if box.timeline:

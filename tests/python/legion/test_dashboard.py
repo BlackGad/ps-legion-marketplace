@@ -328,6 +328,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯ Now")
                 pipe.send_text("\x1b[C")
+                see("❯• Payment page")  # The window stands above the runs, and the line between them is skipped.
+                pipe.send_text("\x1b[B")
                 see("❯■ Build the card form")
                 before = current()
                 assert next(line.index("Build the card form") for line in board if "Build the card form" in line) == next(
@@ -351,7 +353,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯2 Card form")
                 pipe.send_text("\x1b[A")
-                pipe.send_text("\x1b[D\x1b[B\x1b[B")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")

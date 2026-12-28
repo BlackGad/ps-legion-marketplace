@@ -2,11 +2,14 @@
 import json
 import shutil
 import subprocess
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from dashboard_home import DashboardHome, drawn_home
-from legion.core._home import repo_key
+from legion.core._home import repo_key, settings_path
+from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from test_dashboard import browser_read, drawn, report
 
@@ -198,3 +201,22 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]
+
+
+@pytest.mark.integration
+def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    launch = place.launch("river", "Requests", shop)
+    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
+    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
+    publish_launch(place.home, replace(launch, story_on=True, story="First.\nSecond.", story_at=time.time(), working=False))
+    place.run("cards-1", "river", shop, "Test cards")
+
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{repo_key(shop)}"}), answer=browser_read(place, repo_key(shop)))
+
+    texts = result["texts"]
+    assert result["status"] == ""
+    assert texts.index("Story · ") < texts.index("First.\nSecond.") < texts.index("Requests") < texts.index("Free") < texts.index("Test cards")

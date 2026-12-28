@@ -133,7 +133,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = chat_state(chat, data.read_at)
-            note = cells.note(chat)
+            note, waiting = cells.note(chat), cells.waiting(chat)
             fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
@@ -141,6 +141,8 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
                 "note": plain_label(note) if note else "",
                 "noteColor": note.role if note else None,
                 "age": cells.chat_age(chat),
+                "waits": plain_label(waiting) if waiting else "",
+                "waitsColor": waiting.role if waiting else None,
                 "story": [*chat.story.split("\n")] if chat.story else [],
                 "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
                 "reasons": [{"title": title.text, "color": title.role, "items": [*items]} for title, items in cells.reasons(chat)],
@@ -217,10 +219,12 @@ class WorkCells:
         complete = self.data.known and self.data.runs is not None and not any(problem.about == "sessions" for problem in self.data.problems)
         return Cell("Free" if complete else "Not known", role="muted")
 
-    # The line below the title: the story's first line, or what a window that stands by waits for.
+    # The line below the title: the story's first line, or what the window waits for.
     def note(self, chat: DashboardConversation) -> Cell | None:
-        if chat.story:
-            return Cell(chat.story.split("\n")[0])
+        return Cell(chat.story.split("\n")[0]) if chat.story else self.waiting(chat)
+
+    # What a window that stands by waits for.
+    def waiting(self, chat: DashboardConversation) -> Cell | None:
         if not chat.window or chat.working is not False:
             return None
         needs, members = self.waits(chat)
@@ -247,15 +251,27 @@ class WorkCells:
         return found
 
     # The story and every reason, for the details and the printed forms.
-    def told(self, chat: DashboardConversation) -> list[str | Cell]:
+    def told(self, chat: DashboardConversation, *, story: bool = True) -> list[str | Cell]:
         lines: list[str | Cell] = []
-        if chat.story and chat.story_at:
+        if story and chat.story and chat.story_at:
             lines.extend(["", Cell(f"Story · {age_text(chat.story_at, self.data.read_at)}", role="muted"), *chat.story.split("\n")])
         for heading_cell, waiting in self.reasons(chat):
             lines.extend(["", heading_cell, *waiting])
         return lines
 
-    def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
+    # The story on a project's Now. It opens the details of the window that told it.
+    def story_row(self, chat: DashboardConversation) -> BoxRow:
+        guardian = Cell(self.names.get(self.guardian(chat), self.guardian(chat)), role="guardian")
+        return BoxRow(
+            Cell(parts=[Cell("Story · ", role="muted"), guardian]),
+            Cell(self.chat_age(chat), role="muted"),
+            [Cell(line) for line in chat.story.split("\n")] if chat.story else [],
+            f"story:{chat.id}",
+            self.row(chat).detail,
+        )
+
+    # On a project's Now a window says who it is, its state and what it waits for. The story stands above.
+    def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True, now: bool = False) -> BoxRow:
         run = isinstance(item, DashboardRun)
         title = (item.title or item.id) if run else (item.title or "Untitled conversation")
         status = state(item, self.data.read_at) if run else chat_state(item, self.data.read_at)
@@ -281,6 +297,10 @@ class WorkCells:
             notes.append(Cell("  ", parts=[note]))
         if meta:
             notes.append(Cell("  ", parts=meta))
+        if now and not run:
+            label = Cell(parts=[*label.parts, Cell(" · ", role="muted"), guardian])
+            waiting = self.waiting(item)
+            notes = [Cell("  ", parts=[waiting])] if waiting else []
         project = self.projects.get(item.project) if run and item.project else None
         return BoxRow(
             label,
