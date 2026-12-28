@@ -210,7 +210,8 @@ class SafeFiles:
     def _remove_tree(self, tree: Path) -> None:
         # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
         self._check_tree(tree)
-        for path in self._walk(tree):
+        # The item's own record goes first, so a half removed folder never passes for the whole item.
+        for path in sorted(self._walk(tree), key=lambda path: (len(path.parts), path.suffix != ".json", path)):
             self._remove_path(path)
         for root, _, _ in os.walk(tree, topdown=False):
             try:

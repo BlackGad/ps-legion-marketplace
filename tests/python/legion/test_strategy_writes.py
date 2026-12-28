@@ -21,7 +21,6 @@ from legion.services.repository import _repository
 from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
-    _planned_change,
     _publishing,
     _safe_files,
     backlog_list,
@@ -221,7 +220,8 @@ def stored(repo: Path, relative: str) -> dict[str, Any]:
 
 
 def move_item(current: dict[str, Any], status: str) -> dict[str, Any]:
-    return {"id": current["id"], "revision": current["revision"], "status": status}
+    result = {"result": "Checked."} if status == "done" else {}
+    return {"id": current["id"], "revision": current["revision"], "status": status, **result}
 
 
 ADDS_BY_TOOL = {
@@ -264,7 +264,7 @@ def test_roadmap_reuses_a_read_task_and_its_parent(shared_repo: Path) -> None:
     mcp_refuse(shared_repo, "goals_write", "target.goalId", action="set", item=payload, target={"kind": "task", "goalId": SIDE}, tags=shown.tags)
     result = mcp_write(shared_repo, "goals_write", action="set", item={**payload, "title": "New task title"}, target={"goalId": GOAL}, tags=shown.tags)
     assert result["item"]["title"] == "New task title"
-    desired = {**result["item"], "status": "done"}
+    desired = {**result["item"], "status": "done", "result": "Checked."}
     before = snapshot(shared_repo), commits(shared_repo)
     mcp_refuse(shared_repo, "goals_write", "target.goalId: not accepted", action="move", item=desired, target={"goalId": GOAL}, tags=result["tags"])
     assert (snapshot(shared_repo), commits(shared_repo)) == before
@@ -322,7 +322,7 @@ def test_roadmap_calls_follow_the_published_action_guide(shared_repo: Path) -> N
                 target={"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"},
             )
             task = await send(goals, "set", task["tags"], item={**task["item"], "title": "Edited task"})
-            task = await send(goals, "move", task["tags"], item={**task["item"], "status": "done"}, why=None)
+            task = await send(goals, "move", task["tags"], item={**task["item"], "status": "done", "result": "Checked."}, why=None)
             goal_tags = goals_show(shared_repo, GOAL).tags
             await send(goals, "close task", goal_tags, item=task["item"], why="Verified")
             await send(goals, "reorder goal", goals_list(shared_repo).tags, target={"kind": "goal", "order": [SIDE, GOAL]})
@@ -366,7 +366,7 @@ def test_roadmap_explains_close_state_and_accepts_a_planned_task_finish(shared_r
         shared_repo,
         "goals_write",
         action="move",
-        item={"id": "1", "revision": 1, "status": "done", "goalId": GOAL, "milestoneId": REVIEW},
+        item={"id": "1", "revision": 1, "status": "done", "goalId": GOAL, "milestoneId": REVIEW, "result": "Checked."},
         tags=shown.tags,
     )
     assert result["item"]["status"] == "done"
@@ -460,11 +460,11 @@ def test_each_action_publishes_one_commit(repo: Path, mode: Mode) -> None:
     assert commits(owner) == before + 1
     files = changed("HEAD")
     assert f"backlog/{ITEM_ONE}.json" in files
-    assert "history/backlog-" in files
+    assert "history/" not in files
 
     mcp_write(repo, "backlog_write", action="close", item=entry, why="done", tags=backlog_show(repo, entry["id"]).tags | backlog_list(repo).tags)
     assert subject(owner) == 'backlog: close "Idea"'
-    assert "history/backlog-" in changed("HEAD")
+    assert re.search(r"history/\d{8}-\d{4}-backlog-idea\.md", changed("HEAD"))
     assert git(owner, "status", "--porcelain") == ""
 
 
@@ -603,6 +603,9 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
         expected.pop("waitingOn", None)
         if destination == "waiting":
             expected["waitingOn"] = "the owner"
+        if destination in ("done", "dropped"):
+            expected["result"] = "Checked." if destination == "done" else "not needed"
+            expected["finishedAt"] = result["item"]["finishedAt"]
         assert result["item"] == expected
 
 
@@ -614,6 +617,95 @@ def test_illegal_moves_change_nothing(plain: Path, kind: str, source: str, desti
     if target:
         arguments["target"] = target
     refuse(plain, tool, f"cannot move {kind} from {source} to {destination}", **arguments)
+
+
+@pytest.mark.parametrize("kind", ["goal", "milestone", "task"])
+@pytest.mark.parametrize("result", [None, " \n ", "x" * 1001], ids=["missing", "blank", "long"])
+def test_done_needs_a_result(plain: Path, kind: str, result: str | None) -> None:
+    tool, current, target = prepare(plain, kind, "planned")
+    sent = {"id": current["id"], "revision": current["revision"], "status": "done", **({"result": result} if result is not None else {})}
+    message = "item.result: String should have at most" if result and result.strip() else "item.result" if result else "a result is required"
+    refuse(plain, tool, message, action="move", item=sent, target=target)
+
+
+@pytest.mark.parametrize("kind", ["goal", "milestone", "task"])
+def test_finished_items_keep_result_and_time(plain: Path, kind: str) -> None:
+    tool, current, target = prepare(plain, kind, "active")
+    done = write(plain, tool, action="move", item={**move_item(current, "done"), "result": "It works.\nTried twice."}, target=target)["item"]
+    assert done["result"] == "It works.\nTried twice."
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", done["finishedAt"])
+
+    # An echo is accepted; a change is not.
+    assert write(plain, tool, action="set", item=done, target=target)["skip"] == "already done"
+    for field, value in (("result", "Other."), ("finishedAt", "2020-01-01T00:00:00Z")):
+        refuse(plain, tool, f"item.{field} cannot be changed by set", action="set", item={**done, field: value}, target=target)
+
+
+def test_a_dropped_task_keeps_its_reason(plain: Path) -> None:
+    task = stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json")
+    write(plain, "goals_write", action="move", item=move_item(task, "dropped"), why="Not needed.", target={"kind": "task"})
+    goal = goals_show(plain, GOAL).goal
+    assert goal is not None
+    [dropped] = [entry for milestone in goal.milestones or [] for entry in milestone.tasks or [] if entry.status == "dropped"]
+    assert (dropped.result, dropped.finished_at is not None) == ("Not needed.", True)
+
+
+def test_only_a_finish_sets_a_result(plain: Path) -> None:
+    tool, current, target = prepare(plain, "task", "planned")
+    refuse(plain, tool, "item.result cannot be changed by move", action="move", item={**move_item(current, "active"), "result": "Early."}, target=target)
+    refuse(plain, tool, "result: String should have at most 1000", action="move", item=move_item(current, "dropped"), why="x" * 1001, target=target)
+
+
+def test_a_task_keeps_the_owners_words(plain: Path) -> None:
+    where = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW}
+    words = plain / ".legion/state/goals" / GOAL / "milestones" / REVIEW / "tasks/4.md"
+    write(plain, "goals_write", action="add", item={"title": "Told", "description": "Keep the words."}, target={**where, "number": "4"}, intent="Do it\ntoday.")
+    assert words.read_bytes() == b"> Do it\n> today.\n"
+    silent = act(plain, "goals_write", action="add", item={"title": "Silent", "description": "No words."}, target={**where, "number": "5"})
+    assert not silent.change.companions
+
+
+def test_a_task_move_keeps_the_owners_words_file(plain: Path) -> None:
+    folder = plain / ".legion/state/goals" / GOAL / "milestones" / DOCS
+    (folder / "tasks/2.md").write_text("> Edit it.\n", encoding="utf-8")
+    write(plain, "goals_write", action="move", item={"id": DOCS, "revision": 1}, target={"goalId": SIDE})
+    assert (plain / ".legion/state/goals" / SIDE / "milestones" / DOCS / "tasks/2.md").read_text(encoding="utf-8") == "> Edit it.\n"
+
+
+@pytest.mark.parametrize("name", ["notes.md", "goal.md", "tasks/goal.md", "tasks/9.md", "tasks/old/1.json"])
+def test_an_unexpected_file_stops_a_removal(plain: Path, name: str) -> None:
+    relative = f"goals/{GOAL}/milestones/{REVIEW}"
+    stray = plain / ".legion/state" / relative / name
+    stray.parent.mkdir(exist_ok=True)
+    stray.write_text("owner notes\n", encoding="utf-8")
+    current = stored(plain, f"{relative}/milestone.json")
+
+    # Finishing keeps the folder, so only the removal refuses.
+    refuse(
+        plain,
+        "goals_write",
+        f"unexpected file {relative}/{name}; move it out of the folder, or put its text into {relative}/milestone.md, commit, then retry",
+        action="move",
+        item=move_item(current, "dropped"),
+        why="gone",
+        target={"kind": "milestone"},
+    )
+
+
+def test_pick_up_keeps_title_origin_reason_and_tracker(plain: Path) -> None:
+    source = {**stored(plain, f"backlog/{ITEM_ONE}.json"), "external": {"provider": "github", "id": "142"}}
+    write_json(plain / ".legion/state/backlog" / f"{ITEM_ONE}.json", source)
+    (plain / ".legion/state/backlog" / f"{ITEM_ONE}.md").write_text("> Parked words.\n", encoding="utf-8")
+    target = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "5", "title": "Slugs", "description": "Deliver it."}
+
+    outcome = act(plain, "backlog_write", action="pick_up", item=source, target=target, why="The owner chose it.")
+
+    [companion] = outcome.change.companions
+    assert companion.name == "5.md"
+    assert companion.read_text(encoding="utf-8") == (
+        '> Parked words.\n\nPicked up from the backlog: Slugify registry\n\nOrigin: Build docs\n\nParked because: too big\n\nTracker: {"provider": "github", "id": "142"}\n\nWhy: The owner chose it.\n'
+    )
+    assert not list((plain / ".legion/state/history").glob("2*.md"))
 
 
 def test_move_resolves_duplicate_task_numbers_by_source_parents(plain: Path) -> None:
@@ -937,12 +1029,12 @@ def test_pick_up_into_each_kind(plain: Path, target: dict[str, Any], companion: 
     assert (created["status"], created["fromBacklog"], created["revision"]) == ("planned", ITEM_ONE, 1)
     assert created["title"] == target.get("title", source["title"])
     assert created["description"] == description
-    if companion is None:
-        assert not outcome.change.companions
-    else:
-        path = state / companion.format(id=created["id"])
-        assert list(outcome.change.companions) == [path]
-        assert path.read_bytes() == (source_note or b"")
+    path = state / (companion.format(id=created["id"]) if companion else f"goals/{GOAL}/milestones/{REVIEW}/tasks/5.md")
+    assert list(outcome.change.companions) == [path]
+    kept = path.read_bytes()
+    assert kept.startswith((source_note or b"").rstrip(b"\n"))
+    for part in ("Slugify registry", "Origin: Build docs", "Parked because: too big", '"id": "142"', "Why: the owner chose it"):
+        assert part in kept.decode("utf-8")
     if target["kind"] == "task":
         assert "external" not in created
     else:
@@ -950,11 +1042,10 @@ def test_pick_up_into_each_kind(plain: Path, target: dict[str, Any], companion: 
     assert not (state / "backlog" / f"{ITEM_ONE}.json").exists()
     assert not source_markdown.exists()
     assert outcome.subject == f'backlog: pick up "{source["title"]}"'
-    # One change holds the new item, the removed source and the history row.
+    # One change holds the new item and the removed source; the work tells the story, so there is no history file.
     files = changed_files(plain, outcome)
     assert f"backlog/{ITEM_ONE}.json" in files
-    assert any(name.startswith("history/backlog-") for name in files)
-    assert backlog_show(plain, ITEM_ONE, True).closed[0].outcome == f"taken into {created['title']}"
+    assert not any(name.startswith("history/") for name in files)
 
 
 def test_pick_up_with_a_bad_parent_or_number_changes_nothing(plain: Path) -> None:
@@ -1004,7 +1095,7 @@ def test_close_removes_only_owned_paths(plain: Path, tmp_path: Path) -> None:
     assert (state / "goals" / GOAL / "milestones" / "order.json").read_text(encoding="utf-8").count(REVIEW) == 0
     assert closing.subject == 'goals: close "Review"'
     closed = goals_list(plain, True).closed
-    assert any(row.id == REVIEW and row.outcome == "done" and row.why == "shipped" for row in closed)
+    assert any(row.id == REVIEW and row.outcome == "done" and row.why == "Checked." for row in closed)
     # A goal with unclosed milestones cannot close or drop.
     goal = stored(plain, f"goals/{GOAL}/goal.json")
     refuse(plain, "goals_write", "unclosed milestones", action="move", item=move_item(goal, "dropped"), why="gone", target={"kind": "goal"})
@@ -1013,7 +1104,7 @@ def test_close_removes_only_owned_paths(plain: Path, tmp_path: Path) -> None:
     refuse(plain, "backlog_write", "why: required", action="close", item=entry)
     write(plain, "backlog_write", action="close", item={**entry, "title": entry["title"]}, why="not | needed")
     assert not (state / "backlog" / f"{ITEM_ONE}.md").exists()
-    shown = backlog_show(plain, ITEM_ONE, True).closed[0]
+    [shown] = [row for row in backlog_show(plain, ITEM_ONE, True).closed if row.id == ITEM_ONE]
     assert shown.why == "not | needed"
     assert shown.outcome == "removed"
     assert backlog_list(plain).problems == []
@@ -1033,9 +1124,7 @@ def test_close_task_archives_only_that_task(plain: Path, number: str, status: st
     target = {"kind": "task"}
     if status == "dropped":
         task = write(plain, "goals_write", action="move", item=move_item(task, "dropped"), why="out of scope", target=target)["item"]
-    now = datetime.now(UTC)
-    history_path = state / "history" / f"goals-{now.year}.md"
-    before_rows = history_path.read_text(encoding="utf-8").splitlines() if history_path.is_file() else []
+    rows = (state / "history/goals-2026.md").read_bytes()
     order = stored(plain, f"{tasks}/order.json")
 
     outcome = act(plain, "goals_write", action="close", item=task, why="request settled", target=target)
@@ -1045,13 +1134,15 @@ def test_close_task_archives_only_that_task(plain: Path, number: str, status: st
     assert not (state / tasks / f"{number}.json").exists()
     assert stored(plain, f"{tasks}/order.json") == [entry for entry in order if entry != number]
     assert (state / tasks / "2.1.json").is_file()
-    rows = history_path.read_text(encoding="utf-8").splitlines()
-    assert rows[:-1] == before_rows or (not before_rows and len(rows) == 3)
-    date = now.date().isoformat()
-    assert rows[-1] == f"| {number} | task | {task['title']} | Publish guide | {date} | {status} | request settled | - |"
+    assert (state / "history/goals-2026.md").read_bytes() == rows
     goals = goals_list(plain, True)
     assert goals.problems == []
-    assert {"id": number, "kind": "task", "title": task["title"], "date": date, "outcome": status, "why": "request settled", "parent": "Publish guide"} in [row.model_dump() for row in goals.closed]
+    [row] = [row for row in goals.closed if row.id == f"{DOCS}/{number}"]
+    # A stored reason wins over the words of the close, which then stand as a closing note.
+    why = "out of scope" if status == "dropped" else "request settled"
+    assert (row.kind, row.title, row.outcome, row.why, row.parent) == ("task", task["title"], status, why, "Publish guide")
+    text = (state / str(row.file)).read_text(encoding="utf-8")
+    assert ("## Closing note\n\n> request settled\n" in text) is (status == "dropped")
 
 
 @pytest.mark.parametrize(("milestone", "number", "status"), [(REVIEW, "1", "planned"), (DOCS, "2", "active"), (DOCS, "3", "waiting")])
@@ -1105,8 +1196,7 @@ def test_close_dropped_goal_with_a_milestone_changes_nothing(plain: Path) -> Non
 
 @pytest.mark.integration
 @pytest.mark.parametrize("status", ["done", "dropped"])
-def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: Mode, status: str) -> None:
-    # The reason a dropped task kept comes from the Git history of the state.
+def test_close_milestone_keeps_each_dropped_task(repo: Path, mode: Mode, status: str) -> None:
     owner = owner_of(repo, mode)
     path = f"goals/{GOAL}/milestones/{DOCS}"
     milestone = stored(repo, f"{path}/milestone.json")
@@ -1115,7 +1205,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     result = mcp_write(repo, "goals_write", action="move", item=move_item(task, "dropped"), why="covered elsewhere", target={"kind": "task"}, tags=goals_show(repo, GOAL).tags)
     dropped = result["item"]
     assert commits(owner) == before + 1
-    assert dropped == {**task, "status": "dropped", "revision": task["revision"] + 1}
+    assert dropped == {**task, "status": "dropped", "revision": task["revision"] + 1, "result": "covered elsewhere", "finishedAt": dropped["finishedAt"]}
     assert stored(repo, f"{path}/tasks/2.json") == dropped
     mcp_write(repo, "goals_write", action="set", item={**dropped, "title": "Cut from the plan"}, target={"kind": "task"}, tags=result["tags"])
     without_reason = {**stored(repo, f"{path}/tasks/2.1.json"), "status": "dropped"}
@@ -1137,7 +1227,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
         before = commits(owner)
         milestone = mcp_write(repo, "goals_write", action="move", item=move_item(moved, "done"), target={"kind": "milestone"}, tags=goals_show(repo, goal["id"]).tags)["item"]
         assert commits(owner) == before + 1
-        assert milestone == {**moved, "status": "done", "revision": moved["revision"] + 1}
+        assert milestone == {**moved, "status": "done", "revision": moved["revision"] + 1, "result": "Checked.", "finishedAt": milestone["finishedAt"]}
     else:
         milestone["status"] = "dropped"
         write_json(repo / ".legion/state" / path / "milestone.json", milestone)
@@ -1154,17 +1244,15 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     mcp_refuse(repo, "goals_write", f"item {DOCS} not found", **request, tags={})
 
     assert {key: value for key, value in receipt.items() if key != "tags"} == {"id": DOCS, "outcome": status}
-    assert f"history/{history_file}" in receipt["tags"]
+    [written] = [name for name in receipt["tags"] if name.startswith("history/")]
     assert not (repo / ".legion/state" / path).exists()
     assert commits(owner) == before + 1
-    closed = mcp_write(repo, "goals", action="list", all=True)["result"]["closed"]
-    assert sorted((row["id"], row["title"], row["outcome"], row["why"]) for row in closed if row["kind"] == "task") == [
-        ("2", "Cut from the plan", "dropped", "covered elsewhere"),
-        ("2.1", "Fix links", "dropped", "milestone settled"),
-    ]
-    rows = (repo / ".legion/state/history" / history_file).read_text(encoding="utf-8").splitlines()
-    assert all("| task |" in row for row in rows[-3:-1])
-    assert f"| {DOCS} | milestone |" in rows[-1]
+    [closed] = [row for row in mcp_write(repo, "goals", action="list", all=True)["result"]["closed"] if row["kind"] != "goal"]
+    assert (closed["id"], closed["file"]) == (DOCS, written)
+    text = (repo / ".legion/state" / written).read_text(encoding="utf-8")
+    assert "#### Task 2: Cut from the plan" in text
+    assert 'reason: "covered elsewhere"' in text
+    assert 'reason: "not recorded"' in text
 
 
 def test_goal_closes_once_its_milestones_are_closed(plain: Path) -> None:
@@ -1183,9 +1271,8 @@ def test_goal_closes_once_its_milestones_are_closed(plain: Path) -> None:
     assert data(closed) == {"id": goal["id"], "outcome": "done"}
     assert closed.subject == 'goals: close "Ship it"'
     assert not (plain / ".legion/state/goals" / goal["id"]).exists()
-    rows = (plain / ".legion/state/history" / history_file).read_text(encoding="utf-8")
-    assert f"| {goal['id']} | goal | Ship it | - |" in rows
-    assert f"| {milestone['id']} | milestone | First | Ship it |" in rows
+    rows = {(row.id, row.kind, row.parent) for row in goals_list(plain, True).closed}
+    assert {(goal["id"], "goal", ""), (milestone["id"], "milestone", "Ship it")} <= rows
 
 
 def test_goal_with_an_open_sibling_milestone_cannot_close(plain: Path) -> None:
@@ -1277,11 +1364,11 @@ def test_concurrent_writers_get_one_winner(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_each_write_leaves_history_unrewritten(plain: Path) -> None:
-    path = plain / ".legion/state/history"
-    existing = (path / "backlog-2026.md").read_text(encoding="utf-8")
+    path = plain / ".legion/state/history/backlog-2026.md"
+    existing = path.read_bytes()
     entry = stored(plain, f"backlog/{ITEM_TWO}.json")
     outcome = act(plain, "backlog_write", action="close", item=entry, why="done")
-    assert (path / "backlog-2026.md").read_text(encoding="utf-8").startswith(existing)
+    assert path.read_bytes() == existing
     assert outcome.subject == 'backlog: close "Dark mode"'
 
 
@@ -1365,7 +1452,7 @@ def test_planned_milestone_refuses_an_unreadable_task_folder(plain: Path, monkey
         return scandir(folder)
 
     monkeypatch.setattr(os, "scandir", deny_task_listing)
-    refuse(plain, "goals_write", "could not list tasks", action="move", item=move_item(milestone, "done"), target={"kind": "milestone"})
+    refuse(plain, "goals_write", f"could not read {path}", action="move", item=move_item(milestone, "done"), target={"kind": "milestone"})
 
 
 def test_planned_milestone_finishes_with_its_own_goal_as_target(plain: Path) -> None:
@@ -1522,10 +1609,10 @@ def review_move(repo: Path, status: str, **target: str) -> dict[str, Any]:
 @pytest.mark.integration
 def test_drop_refuses_untracked_child_in_folder(repo: Path) -> None:
     initialize_activity(repo)
-    (milestone_folder(repo) / "notes.md").write_text("owner notes\n", encoding="utf-8")
+    (milestone_folder(repo) / "milestone.md").write_text("owner notes\n", encoding="utf-8")
     before = snapshot(repo)
 
-    mcp_refuse(repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/notes.md first", **review_move(repo, "dropped"))
+    mcp_refuse(repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/milestone.md first", **review_move(repo, "dropped"))
 
     assert snapshot(repo) == before
 
@@ -1746,26 +1833,27 @@ def test_drop_refuses_a_tracked_file_deleted_on_disk(shared_repo: Path) -> None:
 
 @pytest.mark.integration
 def test_drop_names_the_dirty_file_among_same_named_neighbours(shared_repo: Path) -> None:
-    nested = milestone_folder(shared_repo) / "z" / "notes.md"
-    nested.parent.mkdir()
-    for path in (milestone_folder(shared_repo) / "notes.md", nested):
+    tasks = milestone_folder(shared_repo) / "tasks"
+    for path in (milestone_folder(shared_repo) / "milestone.md", tasks / "1.md"):
         path.write_text("saved\n", encoding="utf-8")
     git(shared_repo, "add", "-A")
-    git(shared_repo, "commit", "--quiet", "-m", "Add notes")
+    git(shared_repo, "commit", "--quiet", "-m", "Add words")
     initialize_activity(shared_repo)
-    nested.write_text("owner edit\n", encoding="utf-8")
+    (tasks / "1.md").write_text("owner edit\n", encoding="utf-8")
 
-    mcp_refuse(shared_repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/z/notes.md first", **review_move(shared_repo, "dropped"))
+    mcp_refuse(shared_repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/tasks/1.md first", **review_move(shared_repo, "dropped"))
 
 
 @pytest.mark.integration
 def test_drop_of_a_large_saved_folder_succeeds(shared_repo: Path) -> None:
-    folder = milestone_folder(shared_repo) / "notes"
-    folder.mkdir()
-    for number in range(400):
-        (folder / f"n{number:03d}.md").write_text("saved\n", encoding="utf-8")
+    folder = milestone_folder(shared_repo) / "tasks"
+    numbers = [str(number) for number in range(1, 201)]
+    for number in numbers:
+        write_json(folder / f"{number}.json", item(number, "Saved", "done", goalId=GOAL, milestoneId=REVIEW))
+        (folder / f"{number}.md").write_text("saved\n", encoding="utf-8")
+    write_json(folder / "order.json", numbers)
     git(shared_repo, "add", "-A")
-    git(shared_repo, "commit", "--quiet", "-m", "Add notes")
+    git(shared_repo, "commit", "--quiet", "-m", "Add tasks")
 
     assert mcp_write(shared_repo, "goals_write", **review_move(shared_repo, "dropped"))["outcome"] == "dropped"
     assert not milestone_folder(shared_repo).exists()
@@ -1851,7 +1939,6 @@ def tagged_repo(plain: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return RunResult(exit_code=0, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", git_boundary)
-    monkeypatch.setattr(_planned_change, "run_command", git_boundary)
     monkeypatch.setattr(_publishing, "run_command", git_boundary)
     monkeypatch.setattr(_safe_files, "run_command", git_boundary)
     return plain
@@ -2110,8 +2197,9 @@ def test_seen_order_that_disappeared_is_refused(tagged_repo: Path) -> None:
 def test_unnamed_file_under_removed_folder_is_refused(closing_repo: Path) -> None:
     repo = closing_repo
     tags = goals_show(repo, NEW_GOAL).tags | goals_list(repo).tags
-    note = f"goals/{NEW_GOAL}/late.md"
-    (repo / ".legion/state" / note).write_text("Someone added a file\n", encoding="utf-8")
+    note = f"goals/{NEW_GOAL}/milestones/order.json"
+    del tags[note]  # Read before the file existed.
+    write_json(repo / ".legion/state" / note, [])
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "Add a file inside the goal")
     before = commits(repo)

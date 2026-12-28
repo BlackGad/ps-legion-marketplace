@@ -2,8 +2,8 @@
 # These readers carry no tags; the guarded reads in _activity add them from the same snapshot.
 # A damaged record becomes a finding in `problems`; the rest of the read stays usable.
 #
-# History rows are Markdown table lines in history/backlog-<year>.md and history/goals-<year>.md, cells separated by
-# unescaped pipes (a pipe inside a cell is written \| and a backslash \\):
+# Closed items are the history files (_history.py) and the rows of the old yearly tables, Markdown table lines in
+# history/backlog-<year>.md and history/goals-<year>.md, cells separated by unescaped pipes (a pipe inside a cell is written \| and a backslash \\):
 #   backlog: | id | title | date | outcome | why |
 #   goals:   | id | kind | title | parent | date | outcome | why | link |
 
@@ -35,6 +35,7 @@ from legion.core._strategy_models import (
     Task,
     TIMESTAMP_ID_PATTERN,
 )
+from legion.services.strategy import _history
 
 Item = TypeVar("Item", bound=BaseModel)
 
@@ -149,6 +150,9 @@ class _Reader:
 
     def _text(self, path: Path) -> str:
         return self.data[self._key(path)].decode("utf-8") if self.snapshot else path.read_text(encoding="utf-8")
+
+    def _bytes(self, path: Path) -> bytes:
+        return self.data[self._key(path)] if self.snapshot else path.read_bytes()
 
     def _problem(self, path: Path, text: str) -> None:
         problem = f"{path.relative_to(self.root).as_posix()}: {text}"
@@ -292,10 +296,23 @@ class _Reader:
                     if prefix == "backlog":
                         rows.append(ClosedItem(id=cells[0], kind="backlog", title=cells[1], date=cells[2], outcome=cells[3], why=cells[4]))
                     else:
-                        rows.append(ClosedItem.model_validate({"id": cells[0], "kind": cells[1], "title": cells[2], "parent": cells[3], "date": cells[4], "outcome": cells[5], "why": cells[6]}))
+                        row = {"id": cells[0], "kind": cells[1], "title": cells[2], "parent": cells[3], "date": cells[4], "outcome": cells[5], "why": cells[6]}
+                        rows.append(ClosedItem.model_validate({**row, "file": None if cells[7] == "-" else f"history/{cells[7]}"}))
                 except ValueError as error:
                     self._problem(path, f"line {number}: {_first_line(error)}")
-        return rows
+        return [*rows, *self._history_files(prefix)]
+
+    def _history_files(self, prefix: str) -> list[ClosedItem]:
+        found: list[ClosedItem] = []
+        for path in self._files(self.root / "history", "", ".md"):
+            try:
+                item = _history.read(path.name, self._bytes(path))
+            except (OSError, ValueError) as error:
+                self._problem(path, _first_line(error))
+                continue
+            if item is not None and (item.kind == "backlog") == (prefix == "backlog"):
+                found.append(item)
+        return found
 
 
 @dataclass(frozen=True)
@@ -377,7 +394,8 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
 
 def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool) -> ClosedItem:
     if all_items:
-        for row in reader.closed(prefix):
+        # The newest of them: a task number can be used again.
+        for row in reversed(reader.closed(prefix)):
             if row.id == reference:
                 return row
     raise StrategyError(f"item {reference} not found" + ("" if all_items else "; try --all"))

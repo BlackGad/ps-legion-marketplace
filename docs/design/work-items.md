@@ -2,7 +2,7 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Not built.** The owner approved this design. [Coordination](coordination.md) describes how goals, milestones, tasks and the backlog work today, and [Dashboard](dashboard.md) what the page shows today.
+**Built:** step 1 of [Order of building](#order-of-building): results and dates are kept and every closed work item gets a history file. The rest is not built. The owner approved this design. [Coordination](coordination.md) describes how goals, milestones, tasks and the backlog work today, and [Dashboard](dashboard.md) what the page shows today.
 
 ## Why
 
