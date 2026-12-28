@@ -38,9 +38,9 @@ def test_over_limit_save_keeps_the_edit(monkeypatch: pytest.MonkeyPatch) -> None
 
         def finish() -> None:
             try:
-                eventually(lambda: "4 of 3" in screen.getvalue(), "character count appeared", timeout=5)
+                eventually(lambda: "4 of 3" in screen.getvalue(), "character count appeared")
                 pipe.send_text("x\x03\r")
-                eventually(lambda: "Shorten the text to 3 characters before saving." in screen.getvalue(), "length error appeared", timeout=5)
+                eventually(lambda: "Shorten the text to 3 characters before saving." in screen.getvalue(), "length error appeared")
                 pipe.send_text("\x7f\x7f\x7f!\x03\r")
             except BaseException:
                 pipe.send_text("\x03\x03")
@@ -58,11 +58,11 @@ def test_long_text_wraps_and_scrolls_inside_the_box(monkeypatch: pytest.MonkeyPa
 
         def scroll() -> None:
             try:
-                eventually(lambda: "0123456789" in screen.getvalue(), "end of long text appeared", timeout=5)
+                eventually(lambda: "0123456789" in screen.getvalue(), "end of long text appeared")
                 assert "0123456789" * 3 not in screen.getvalue()
                 assert "Scroll to the beginning" not in screen.getvalue()
                 pipe.send_text("\x1b[A" * 25)
-                eventually(lambda: "Scroll to the begin" in screen.getvalue(), "start of long text appeared", timeout=5)
+                eventually(lambda: "Scroll to the begin" in screen.getvalue(), "start of long text appeared")
             finally:
                 pipe.send_text("\x1b")
 
@@ -94,11 +94,11 @@ def test_save_question_uses_page_colours_below_the_text(monkeypatch: pytest.Monk
 
         def finish() -> None:
             try:
-                eventually(lambda: "Examine the work" in screen.getvalue(), "editor appeared", timeout=5)
+                eventually(lambda: "Examine the work" in screen.getvalue(), "editor appeared")
                 pipe.send_text(".")
-                eventually(lambda: "Examine the work." in screen.getvalue(), "draft appeared", timeout=5)
+                eventually(lambda: "Examine the work." in screen.getvalue(), "draft appeared")
                 pipe.send_text("\x1b")
-                eventually(lambda: "Continue editing" in screen.getvalue(), "save choices appeared", timeout=5)
+                eventually(lambda: "Continue editing" in screen.getvalue(), "save choices appeared")
                 output = screen.getvalue()
                 assert output.index("Examine the work.") < output.index("Save the changes?") < output.index("Continue editing")
                 assert "38;2;226;156;210" in output  # Guardian
