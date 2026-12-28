@@ -12,7 +12,12 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, TypeAdapter, model_validator
 
-from legion.core._strategy_models import ClosedItem, TaskKey, TimestampId
+from legion.core._strategy_models import (
+    ClosedItem,
+    TaskKey,
+    TimestampId,
+    UtcTime,
+)
 from legion.services.strategy._write_models import Content
 
 Kind = Literal["goal", "milestone", "task", "backlog"]
@@ -44,12 +49,7 @@ def _behind_quote(text: str) -> str:
 def _words(content: Content) -> str:
     if content.words is None or not content.words.strip():
         return quote(NOT_RECORDED)
-    try:
-        return _behind_quote(content.words.decode("utf-8").replace("\r\n", "\n"))
-    except UnicodeDecodeError:
-        name = content.place.companion
-        assert name is not None
-        raise ValueError(f"{name.relative_to(content.place.state).as_posix()} is not UTF-8 text; save it as UTF-8, commit, then retry") from None
+    return _behind_quote(content.words.decode("utf-8").replace("\r\n", "\n"))
 
 
 # What the file says about one item. `outcome` and `why` are given for the closed item itself; an item inside tells
@@ -65,7 +65,7 @@ def _facts(content: Content, outcome: Optional[str] = None, why: Optional[str] =
         facts["finished"] = finished or getattr(item, "finished_at", None)
     else:
         facts["status"] = item.status
-        facts["waitingOn"] = item.waiting_on
+    facts["waitingOn"] = getattr(item, "waiting_on", None)
     facts["description"] = getattr(item, "description", None)
     if outcome:
         facts["result" if outcome == "done" else "reason"] = getattr(item, "result", None) or why or NOT_RECORDED
@@ -109,7 +109,7 @@ class _Header(BaseModel):  # Unknown names are ignored.
     id: str
     title: str
     outcome: str
-    closed: str
+    closed: UtcTime
     result: str = ""
     reason: str = ""
     parent: str = ""
@@ -122,19 +122,18 @@ class _Header(BaseModel):  # Unknown names are ignored.
 
 # The closed item a file records, or None for a file without the mark: somebody's own note.
 def read(name: str, data: bytes) -> Optional[ClosedItem]:
-    start = data.split(b"\n", 2)
-    if len(start) < 2 or start[0].rstrip(b"\r") != b"---" or not start[1].startswith(b"legion-history:"):
+    lines = [line.removesuffix(b"\r") for line in data.split(b"\n")]
+    if len(lines) < 2 or lines[0] != b"---" or not lines[1].startswith(b"legion-history:"):
         return None
-    lines = [line.removesuffix("\r") for line in data.decode("utf-8").split("\n")]
-    if lines[1] != MARK or "---" not in lines[2:]:
+    if lines[1] != MARK.encode() or b"---" not in lines[2:]:
         raise ValueError("not a history header this version reads")
     values = {}
-    for line in lines[2 : lines.index("---", 2)]:
-        key, _, value = line.partition(": ")
+    for line in lines[2 : lines.index(b"---", 2)]:
+        key, _, value = line.decode("utf-8").partition(": ")
         values[key] = json.loads(value)
     header = _Header.model_validate(values)
     matched = _NAME.fullmatch(name)
     if matched is None or matched[1] != header.kind:
         raise ValueError(f"the file name does not fit a closed {header.kind}")
     why = " ".join((header.result or header.reason or NOT_RECORDED).split())
-    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, parent=header.parent, file=f"history/{name}")
+    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, parent=header.parent, closed=header.closed, file=f"history/{name}")

@@ -14,6 +14,7 @@ from legion.core._home import (
 )
 from legion.core._run import run_command
 from legion.services.strategy import _activity
+from legion.services.strategy._places import files_under
 from legion.services.strategy._publishing import GIT_SECONDS
 from legion.services.strategy._read import StrategyError
 from legion.services.strategy._write_models import Change, Files, Snapshot
@@ -153,10 +154,7 @@ class SafeFiles:
         return path.relative_to(self._state).as_posix()
 
     def _walk(self, folder: Path) -> list[Path]:
-        def on_error(error: OSError) -> None:
-            raise StrategyError(f"could not read {self._name(Path(error.filename) if error.filename else folder)}")
-
-        return [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=on_error) for name in names]
+        return files_under(self._state, folder)
 
     def _change_files(self) -> Files:
         destination = self._change.move.destination if self._change.move else None
@@ -165,7 +163,8 @@ class SafeFiles:
         rewritten = {path for path in self._change.writes if path not in created and not (destination and path.is_relative_to(destination))}
         removed: set[Path] = set()
         for tree in self._change.trees:
-            removed.update(self._walk(tree) if tree.is_dir() else [tree])
+            # An absent file has nothing to delete; `check_saved` still asks Git about its name.
+            removed.update(self._walk(tree) if tree.is_dir() else [tree] if os.path.lexists(tree) else [])
         return Files(*({path.relative_to(self._state) for path in paths} for paths in (created, rewritten, removed)))
 
     def _refuse_links(self, files: Files) -> None:
@@ -225,5 +224,6 @@ class SafeFiles:
             return
         if not self._digest_matches(path):
             raise _ChangedError(path)
-        path.unlink(missing_ok=True)
-        self._done.append(path)
+        if os.path.lexists(path):
+            path.unlink(missing_ok=True)
+            self._done.append(path)

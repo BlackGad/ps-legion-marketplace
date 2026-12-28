@@ -347,7 +347,7 @@ function taskRow(parent, task, selected) {
   const line = split(row, task.id + " " + task.title, task.status, roles[task.status]);
   if (selected === task.id) line.firstChild.className = "selected";
   description(row, task.description);
-  if (task.waitingOn) element("div", row, task.waitingOn, "owner");
+  if (task.status === "waiting") element("div", row, task.waitingOn, "owner");
 }
 
 function goalPanel({goal, steps, goal_notes, others}) {

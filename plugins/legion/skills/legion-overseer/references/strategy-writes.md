@@ -21,7 +21,7 @@ Use `set` to add or change a description. For move, reparent or close, omit it o
 
 ## Finish
 
-A move to `done` needs `item.result`: one or two sentences on what came out and how it was checked, up to 1000 characters. Dropping a task stores `why` as its reason. Legion records the time. `set` cannot change either.
+A move to `done` needs `item.result`: one or two sentences on what came out and how it was checked, up to 1000 characters. Dropping a task stores `why` as its reason, with the same limit, and keeps what it was waiting on. Legion records the time. `set` cannot change either.
 
 ## Reorder
 
@@ -33,7 +33,7 @@ Follow the [pickup decision and receipt checks](roadmap.md#pick-up-and-extract-s
 
 ## Close
 
-Send the item's ID and read revision with `why`. Goals, milestones and tasks must be `done` or `dropped`. For a goal or milestone, set `target.historyFile` to an existing file inside `state/history/`. Use source parent IDs in `item` to disambiguate repeated task numbers.
+Send the item's ID and read revision with `why`. Goals, milestones and tasks must be `done` or `dropped`. For a goal or milestone, set `target.historyFile` to the path, relative to `state/history/`, of an existing file there. A goal or milestone dropped with `move` is already gone: there is nothing to close. Use source parent IDs in `item` to disambiguate repeated task numbers.
 
 Every close, and every drop of a goal or milestone, writes one history file with everything inside and writes no yearly row. The stored result or drop reason stands in it; `why` fills a missing one, or else stands as a closing note. Open the file and check it; the returned tags name it.
 

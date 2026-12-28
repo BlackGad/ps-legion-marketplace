@@ -92,13 +92,13 @@ Pickup copies the source Markdown into the new item's companion and adds the bac
 
 ## History files
 
-`move` to `done` needs `item.result`, what came out and how it was checked. A dropped task keeps `why` there. Both set `finishedAt`, and `set` changes neither. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
+`move` to `done` needs `item.result`, what came out and how it was checked. A dropped task keeps `why` there, and what it was waiting on until it is closed. Both set `finishedAt`, and `set` changes neither. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
 
 Every `close`, and every drop of a goal or milestone, creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. A history file is never rewritten. The yearly tables of earlier releases are read and left as they are.
 
-- The header holds `legion-history: 1` and then one JSON value per line. Readers take only marked files, read only the header and report a marked file they cannot read. Other notes in `history/` are ignored.
+- The header holds `legion-history: 1` and then one JSON value per line. Readers take only marked files, read only the header and report a marked file they cannot read. Other notes in `history/` are ignored. A repeated header name takes its last value, and a companion line that already starts with `>` is not quoted again.
 - The body holds the owner's words, a closing note when `why` differs from the stored result or reason, the linked evidence note, and everything inside with its facts and words. An open item inside shows its real status.
-- One walk through the item's folder serves this text and the check that work going straight to `done` has no open item inside. A removal refuses a file the walk did not read, and a companion that is not UTF-8.
+- One walk through the item's folder serves this text and the check that work going straight to `done` has no open item inside. A removal, pick-up included, refuses a file the walk did not read and a companion that is not UTF-8.
 
 Order of a write, all inside the guard:
 
@@ -120,7 +120,7 @@ files: goals/20261217-093000-a1b2/milestones/20261217-094500-c3d4/milestone.json
 repair these files from the state Git history, then run legion repair
 ```
 
-Legion does not roll back. The overseer shows the message to the owner. One write is one commit. If it was committed, it is done and is not repeated. Otherwise the listed files go back to the last commit, after any edit that is not from this write is saved and a new history file is set aside; then the call is made again with the same words. Words given only in the call are in no file until the history file is written. A removal deletes an item's own record first, so a half-removed folder cannot pass for the whole item. `legion repair` refuses while the state checkout has uncommitted changes, and then gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag, but only after the state files are removed; a failed removal keeps the interrupted-write mark.
+Legion does not roll back. The overseer follows the [stopped write rule](../../plugins/legion/skills/legion-overseer/references/read-tools.md#stopped-write): the `Legion-Tag` tells whether the write was committed. Words given only in the call may be in no file yet. A removal deletes an item's own record first, so a half-removed folder cannot pass for the whole item. `legion repair` refuses while the state checkout has uncommitted changes, and then gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag, but only after the state files are removed; a failed removal keeps the interrupted-write mark.
 
 A clean state checkout can rebuild a missing head automatically from the log, file table and `Legion-Tag` commit trailers. With an intact or missing log, it also rebuilds a damaged head on the next guarded strategy call, using the head file's modification time plus one second as another lower bound. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. If the checkout has changes, reconcile them before repairing the head. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 

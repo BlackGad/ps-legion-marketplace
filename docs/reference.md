@@ -547,7 +547,7 @@ Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 ch
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. A task takes `intent` if the owner's words should be kept. Omit the ID, status and revision from `item` and put parent IDs in `target`.
 
-If a write stops partway or its commit fails, look in the state Git repository. If the commit is there, run `legion repair` and do not repeat the write. If not, save any edit of your own, move a new history file aside, bring the listed files back to the last commit, run `legion repair`, read again and repeat the write with the same words. With a clean state checkout and an intact or missing activity log, the next strategy call can rebuild a missing or unreadable tag record. If repair is still needed, follow the message. Read the affected items again before retrying a write.
+If a write stops partway or its commit fails, do not repeat it yet: follow the [stopped write rule](../plugins/legion/skills/legion-overseer/references/read-tools.md#stopped-write). With a clean state checkout and an intact or missing activity log, the next strategy call can rebuild a missing or unreadable tag record. If repair is still needed, follow the message. Read the affected items again before retrying a write.
 
 **Descriptions.** Adding a goal, milestone or task requires `item.description`. Picking up a parked request requires `target.description`. Give one nonblank line of 1 to 200 characters about what the work brings. Goal reads show it when present, and `goals_write set` can add or update it. Backlog items use `item.reason`. The `intent` field supplies the owner's words for the Markdown companion.
 
@@ -557,7 +557,7 @@ If a write stops partway or its commit fails, look in the state Git repository. 
 
 **Finish.** A move to `done` needs `item.result`: one or two sentences on what came out and how it was checked, up to 1000 characters. Dropping a task keeps `why` as its reason. Legion records the time.
 
-**Close.** `goals_write close` removes a `done` or `dropped` item, its files and its order entry, and writes one history file in the same commit. For a goal or milestone supply the existing `target.historyFile`; the history file links it. Dropping a goal or milestone, and closing a backlog item, write a history file too. The file holds the owner's words, everything inside with its own date and result or reason, and `why`. Move a file of your own out of the item's folder first; Legion refuses to remove it.
+**Close.** `goals_write close` removes a `done` or `dropped` item, its files and its order entry, and writes one history file in the same commit. For a goal or milestone supply the existing `target.historyFile`; the history file links it. Dropping a goal or milestone, and closing a backlog item, write a history file too. The file holds the owner's words, everything inside, finished items with their date and result or reason and open ones with their status, and `why`. What was never stored reads `not recorded`. Move a file of your own out of the item's folder first; Legion refuses to remove it.
 
 Close delivered small requests individually in the standing **Small requests** milestone. [Side work](../plugins/legion/skills/legion-overseer/references/roadmap.md#side-work)
 
@@ -918,7 +918,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 
 A session saves its complete handoff through `overseer` with the `tags` from its handoff read. If the file changed, Legion gives the call to read it again so the Guardian can combine both sets of changes and save with the new tag. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion saves up to 1 MiB of UTF-8. To repair a damaged handoff, the Guardian reads the available text and uses its tag to save a replacement. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The takeover brief follows the calling session's handoff across folders.
 
-Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Tasks have one when the owner's words were kept. Each closed item leaves one file, `history/<YYYYMMDD-HHMM>-<kind>-<title>.md`; rows in the yearly tables of earlier releases stay readable. See [strategy commands and tools](#strategy-commands-and-tools) to find it.
+Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions, and a task has one when the owner's words were kept. Sibling order is in `order.json`. Each closed item leaves one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md`, with `-2`, `-3` for a taken name; rows in the yearly tables of earlier releases stay readable. See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 
 ## Knowledge baseline
 

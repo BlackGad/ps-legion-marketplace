@@ -4,6 +4,7 @@
 # A removed item leaves its files and one history file (_history.py).
 
 import json
+import os
 from datetime import UTC, datetime
 from typing import Any, Optional
 
@@ -126,6 +127,9 @@ class ChangePlanner:
             place = self._places.place(kind, number, target.goal_id, target.milestone_id)
             if place.file.exists():
                 raise StrategyError(f"task {number} already exists")
+            if os.path.lexists(place.companion):
+                name = place.companion.relative_to(place.state).as_posix()
+                raise StrategyError(f"{name} already exists and belongs to no task; keep its words elsewhere, commit its removal, then retry")
         else:
             place = Place(self._places.state, kind, probe.goal, id=new_id(probe.collection, ".md" if kind == "backlog" else ""))
         data: dict[str, object] = {**fields, "id": place.id, "status": "open" if kind == "backlog" else "planned", "revision": 1}
@@ -201,10 +205,9 @@ class ChangePlanner:
             self._file_history(place, old, "dropped", why or "", dropped_now=True)
             return Outcome({"id": old.id, "outcome": "dropped"}, f'{group}: drop "{old.title}"', change=self._change)
         data = {**_dict(old), "status": desired, "revision": old.revision + 1}
-        if desired == "waiting":
-            if desired != old.status or update_waiting:
-                data["waitingOn"] = raw.get("waitingOn")
-        else:
+        if desired == "waiting" and (desired != old.status or update_waiting):
+            data["waitingOn"] = raw.get("waitingOn")
+        elif desired != "waiting" and not (kind == "task" and desired == "dropped"):
             data.pop("waitingOn", None)
         if finishing:
             data |= {"result": raw.get("result") if desired == "done" else why, "finishedAt": _utc_text(datetime.now(UTC))}
@@ -263,14 +266,7 @@ class ChangePlanner:
         if target.kind != "task" and old.external is not None:
             fields["external"] = _dict(old)["external"]
         created = self._create(target.kind, fields, target, from_backlog=old.id)
-        source = place.companion
-        self._places.refuse_links(source)
-        try:
-            parked = source.read_bytes()
-        except FileNotFoundError:
-            parked = b""
-        except OSError as error:
-            raise StrategyError(f"could not read {source.name}: {error}") from None
+        parked = self._places.companion(place) or b""
         # The backlog item leaves without a history file, so the new companion keeps all it said.
         kept = [f"Picked up from the backlog: {old.title}", f"Origin: {old.origin}", f"Parked because: {old.reason}"]
         if old.external is not None:
@@ -312,10 +308,7 @@ class ChangePlanner:
             parent = self._places.stored(self._places.place("goal", place.goal), missing=f"item {place.goal} not found").title
         now = datetime.now(UTC)
         closed = _utc_text(now)
-        try:
-            data = _history.text(contents, outcome, why, closed, finished=closed if dropped_now else None, parent=parent, link=link)
-        except ValueError as error:
-            raise StrategyError(str(error)) from None
+        data = _history.text(contents, outcome, why, closed, finished=closed if dropped_now else None, parent=parent, link=link)
         path = _history.new_path(place.state, place.kind, old.title, now)
         # The history file is the first write, and writes come before removals.
         self._change.writes[path] = data
@@ -323,11 +316,10 @@ class ChangePlanner:
         self._remove(place)
 
     def _remove(self, place: Place) -> None:
-        # A companion nobody wrote does not exist, and Git would reject it as a pathspec.
-        owned = [path for path in place.owned if path.exists()]
-        for path in owned:
+        # A companion that is absent stays listed, so the Git check notices one that was only deleted.
+        for path in place.owned:
             self._places.refuse_links(path)
-        self._change.removes.extend(owned)
+        self._change.removes.extend(place.owned)
         self._leave_order(place)
 
     def _check_finished_children(self, place: Place, old: Any, goal_id: Optional[str]) -> None:

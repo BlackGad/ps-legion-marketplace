@@ -55,6 +55,13 @@ def new_id(collection: Path, suffix: str) -> str:
             return identifier
 
 
+def files_under(state: Path, folder: Path) -> list[Path]:
+    def unreadable(error: OSError) -> None:
+        raise StrategyError(f"could not read {Path(error.filename or folder).relative_to(state).as_posix()}")
+
+    return [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=unreadable) for name in names]
+
+
 class Places:
     def __init__(self, state: Path) -> None:
         self.state = state
@@ -84,7 +91,7 @@ class Places:
         if not place.file.is_file():
             raise StrategyError(missing) if isinstance(missing, str) else missing
         try:
-            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"))
+            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"), context="stored")
         except ValidationError as error:
             raise StrategyError(f"{place.file.name}: {invalid_text(error)}") from None
         except (OSError, ValueError) as error:
@@ -123,11 +130,8 @@ class Places:
         if place.children is None:
             return list(self._walk(place, item)), []
 
-        def unreadable(error: OSError) -> None:
-            raise StrategyError(f"could not read {Path(error.filename or place.folder).relative_to(self.state).as_posix()}")
-
         # Unreadable folders are named first: the link check can only refuse them.
-        files = {Path(root) / name for root, _, names in os.walk(place.folder, followlinks=False, onerror=unreadable) for name in names}
+        files = set(files_under(self.state, place.folder))
         if place.folder.is_symlink() or tree_has_reparse(place.folder):
             raise StrategyError("links are not followed")
         found = list(self._walk(place, item))
@@ -136,7 +140,7 @@ class Places:
         return found, sorted(files)
 
     def _walk(self, place: Place, item: Any) -> Iterator[Content]:
-        yield Content(place, item, self._companion_bytes(place))
+        yield Content(place, item, self.companion(place))
         inside = place.children
         if inside is None:
             return
@@ -144,10 +148,10 @@ class Places:
         self.refuse_links(folder)
         if folder.exists() and not folder.is_dir():
             raise StrategyError(f"{place.kind} {place.id}: {folder.name} is not a folder")
-        folders = [child.name for child in folder.iterdir() if child.is_dir()] if folder.is_dir() else []
+        folders = [child.name for child in folder.iterdir() if child.is_dir()] if inside.kind != "task" and folder.is_dir() else []
         names = self.open_ids(inside) if inside.kind == "task" else folders
         order = self.order(inside)
-        children = [self.place(inside.kind, name, inside.goal, inside.milestone) for name in sorted(names)]
+        children = [self.place(inside.kind, name, inside.goal, inside.milestone) for name in names]
         key = task_key if inside.kind == "task" else str
         for child in sorted(children, key=lambda child: (order.index(child.id) if child.id in order else len(order), key(child.id))):
             name = child.id
@@ -156,15 +160,21 @@ class Places:
                 raise StrategyError(f"{child.kind} {name} does not belong in {place.kind} {place.id}")
             yield from self._walk(child, found)
 
-    def _companion_bytes(self, place: Place) -> Optional[bytes]:
+    # The one reader of a companion: its bytes as they are, refused when they are not UTF-8 text.
+    def companion(self, place: Place) -> Optional[bytes]:
         path = place.companion
         self.refuse_links(path)
         if not os.path.lexists(path):
             return None
+        name = path.relative_to(self.state).as_posix()
         try:
-            return path.read_bytes()
+            data = path.read_bytes()
+            data.decode("utf-8")
         except OSError as error:
-            raise StrategyError(f"could not read {path.relative_to(self.state).as_posix()}: {error.strerror}") from None
+            raise StrategyError(f"could not read {name}: {error.strerror}") from None
+        except UnicodeDecodeError:
+            raise StrategyError(f"{name} is not UTF-8 text; save it as UTF-8, commit, then retry") from None
+        return data
 
     def history_link(self, name: Optional[str]) -> str:
         folder = self.state / "history"

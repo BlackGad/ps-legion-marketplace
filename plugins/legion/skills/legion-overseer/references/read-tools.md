@@ -51,7 +51,7 @@ Run `legion goals list` in the target repository for the [roadmap status reply](
 
 ## Strategy
 
-Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show` and finish any [pages](#paged-reads). The whole result matches `data` from `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. To see a milestone still in the roadmap, show its goal. `list` gives IDs and order; `show` supplies the item detail. Goal reads include `description` on goals, milestones and tasks when present. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. Keep the read's `tags`: they name the version of each file you read (`none` means it does not exist), and a write returns the new tags of the files it changed. If `interrupted` is set, `tags` is empty: show the owner the message and follow the repair steps below. `all=true` includes closed items; an entry's `file` names its history file, which tells the whole story.
+Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show` and finish any [pages](#paged-reads). The whole result matches `data` from `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. To see a milestone still in the roadmap, show its goal. `list` gives IDs and order; `show` supplies the item detail. Goal reads include `description` on goals, milestones and tasks when present. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. Keep the read's `tags`: they name the version of each file you read (`none` means it does not exist), and a write returns the new tags of the files it changed. If `interrupted` is set, `tags` is empty: show the owner the message and follow the repair steps below. `all=true` includes closed items; an entry's `file` names its history file, which tells the whole story. An older entry may have no `file`, or one that holds only evidence.
 
 Only the overseer can fall back to those CLI commands when MCP strategy reads are unavailable. To give a member these records, redirect the CLI read to a file and attach it ([host facts dump](task-loop.md#host-facts-dump)).
 
@@ -62,7 +62,7 @@ For changes, use `goals_write` or `backlog_write` and follow the fields listed f
 | Routine write | What to send and check |
 | --- | --- |
 | `set` / backlog `move` | Send the ID and read revision with the fields to edit for `set` or the desired status for `move`. You can echo the other read fields unchanged. For each milestone stage entry, set `item.stage` to the exact name in the [stage table](milestone-flow.md#milestone-state-machine). |
-| Goals `move` | Send `item.id`, its read `revision` and the requested `status`. For an ambiguous ID, use `item.goalId`, `item.milestoneId` or `target.kind` as needed. Supply `item.waitingOn` when entering waiting or changing its reason. For a milestone reparent, send the destination in `target.goalId` and omit `item.status` to keep its status. Give `why` and capture milestone detail before dropping it. After reparenting, check the milestone's tasks and its place in the new goal's order. [Move contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#dispatch-and-strategy) |
+| Goals `move` | Send `item.id`, its read `revision` and the requested `status`. For an ambiguous ID, use `item.goalId`, `item.milestoneId` or `target.kind` as needed. Supply `item.waitingOn` when entering waiting or changing its reason, and `item.result` when [finishing](strategy-writes.md#finish) as `done`. For a milestone reparent, send the destination in `target.goalId` and omit `item.status` to keep its status. Give `why` and capture milestone detail before dropping it. After reparenting, check the milestone's tasks and its place in the new goal's order. [Move contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#dispatch-and-strategy) |
 
 When you need to [add](strategy-writes.md#add), [reorder](strategy-writes.md#reorder), [pick up](strategy-writes.md#pick-up) or [close](strategy-writes.md#close) an item, open that write recipe.
 
@@ -78,10 +78,14 @@ For a damaged tag record, show the owner the reason and check the state checkout
 
 ### Stopped write
 
-A write stopped partway, or its commit failed. Show the owner the message and keep the call you sent: its words may be in no file yet. One write is one commit, so look in the state Git repository:
+A write stopped partway, or its commit failed. Keep the call you sent: its words may be in no file yet. Read goals or backlog: `interrupted` names the write's tag and its files, as paths under `.legion/state`. Show the owner the message. One write is one commit with a `Legion-Tag: <tag>` trailer; look for it with `git -C .legion/state log --grep="^Legion-Tag: <tag>$"`.
 
-- **Committed:** it is done. Check it, run `legion repair` in the main checkout and do not repeat the call.
-- **Not committed:** read the differences first and save edits that are not from this write. Move a new history file aside, bring the listed files back to the last commit (index and folder), run `legion repair`, read again and repeat the call with the same words.
+- **A commit is listed:** the write is done. Check its files, run `legion repair` in the main checkout and stop. Do not repeat the call.
+- **No commit is listed:**
+  1. Read `git -C .legion/state status --untracked-files=all -- .` and the differences. Save edits that are not from this call outside `.legion/state`, undo them there and put them back after the retry.
+  2. Ask `git -C .legion/state ls-tree -r --name-only HEAD -- <listed files>` which listed files the last commit has. Move every other listed file that exists, a new file of this call, outside `.legion/state` and remove folders this leaves empty. Keep these copies until the retry is checked.
+  3. Restore the listed files in the index with `git -C .legion/state reset HEAD -- <listed files>`, then in the folder with `git -C .legion/state checkout HEAD -- <files ls-tree printed>` when it printed any.
+  4. Run `legion repair`, read again and repeat the call with the same words.
 
 ### Owner intent
 

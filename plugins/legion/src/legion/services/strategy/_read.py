@@ -165,7 +165,7 @@ class _Reader:
         try:
             if not self._is_file(path):
                 raise ValueError("the file is missing")
-            return model.model_validate_json(self._text(path))
+            return model.model_validate_json(self._text(path), context="stored")
         except (OSError, ValueError) as error:
             self._problem(path, _first_line(error))
             return None
@@ -393,11 +393,14 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
 
 
 def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool) -> ClosedItem:
-    if all_items:
-        # The newest of them: a task number can be used again.
-        for row in reversed(reader.closed(prefix)):
-            if row.id == reference:
-                return row
+    rows = [row for row in reader.closed(prefix) if row.id == reference] if all_items else []
+    if rows:
+        # The newest of them: a task number can be used again. A history file is newer than a table row of its day.
+        newest = max(reversed(rows), key=lambda row: (row.date, row.closed or ""))
+        tied = [str(row.file) for row in rows if newest.closed and row.closed == newest.closed]
+        if len(tied) > 1:
+            raise StrategyError(f"item {reference} is in several history files of the same time: {', '.join(tied)}; read them")
+        return newest
     raise StrategyError(f"item {reference} not found" + ("" if all_items else "; try --all"))
 
 
@@ -421,7 +424,7 @@ def summarize(goals: list[Goal], backlog: int) -> StrategySummary:
     if head is None:
         return StrategySummary(backlog=backlog)
     tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting")] if milestone else []
-    waiting = [item.waiting_on for item in [head, milestone, *tasks] if item is not None and item.waiting_on]
+    waiting = [item.waiting_on for item in [head, milestone, *tasks] if item is not None and item.status == "waiting" and item.waiting_on]
     return StrategySummary(goal=head.title, milestone=milestone.title if milestone else None, tasks=[task.id for task in tasks], waiting=list(dict.fromkeys(waiting)), backlog=backlog)
 
 

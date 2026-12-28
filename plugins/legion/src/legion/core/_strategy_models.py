@@ -14,9 +14,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
+from pydantic.json_schema import SkipJsonSchema
 
 TITLE_LIMIT = 60
 TIMESTAMP_ID_PATTERN = r"\d{8}-\d{6}-[0-9a-f]{4}"
@@ -102,7 +104,8 @@ class _Item(_Model):
         reason = getattr(self, "waiting_on", None)
         if waiting and not (reason and reason.strip()):
             raise ValueError("waitingOn is required while waiting")
-        if not waiting and reason is not None:
+        # A dropped task keeps what it waited on until it is closed into its history file.
+        if not waiting and reason is not None and not (isinstance(self, Task) and self.status == "dropped"):
             raise ValueError("waitingOn is only allowed while waiting")
         return self
 
@@ -111,6 +114,16 @@ class _Item(_Model):
 class _Work(_Item):
     result: Optional[Result] = Field(default=None, exclude_if=lambda value: value is None)
     finished_at: Optional[UtcTime] = Field(default=None, exclude_if=lambda value: value is None)
+
+    # A stored record holds only itself: what lies inside is filled in on read, from its own files.
+    @model_validator(mode="after")
+    def _stored_record(self, info: ValidationInfo) -> "_Work":
+        if (self.result or self.finished_at) and getattr(self, "status", None) not in ("done", "dropped"):
+            raise ValueError("result and finishedAt belong to finished work")
+        inside = [name for name in ("milestones", "milestone_order", "tasks", "task_order", "queue") if getattr(self, name, None) is not None]
+        if info.context == "stored" and inside:
+            raise ValueError(f"a stored record cannot hold {', '.join(inside)}")
+        return self
 
 
 class Task(_Work):
@@ -174,6 +187,8 @@ class ClosedItem(_Model):
     outcome: str
     why: str
     parent: str = ""
+    # The full time, known from a history file only.
+    closed: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
     # State-relative path of the history file, or of the note an old row links.
     file: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
 

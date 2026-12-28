@@ -33,13 +33,14 @@ from strategy_fixtures import (
 )
 from test_strategy_writes import (
     Mode,
-    act,
     call,
     git,
     mcp_write,
     make_repo,
+    move_item,
     owner_of,
     plain_repo,
+    refuse,
     stored,
     subject,
     write,
@@ -232,6 +233,94 @@ def test_old_rows_and_new_files_read_together(plain: Path) -> None:
     assert goals_list(plain).closed == []
 
 
+def test_a_dropped_item_keeps_what_it_waited_on(plain: Path) -> None:
+    goal = add(plain, "goal", "Waiting goal", "Wait for it.")
+    goal = move(plain, move(plain, goal, "active")["item"], "waiting", waitingOn="CI of the goal")["item"]
+    milestone = add(plain, "milestone", "Waiting milestone", "Wait for it.", goalId=GOAL)
+    target = {"goalId": GOAL, "milestoneId": milestone["id"]}
+    alone = add(plain, "task", "Closed alone", number="1", **target)
+    inside = add(plain, "task", "Closed inside", number="2", **target)
+    for task, reason in ((alone, "CI of task one"), (inside, "CI of task two")):
+        waiting = move(plain, move(plain, task, "active")["item"], "waiting", waitingOn=reason)["item"]
+        dropped = move(plain, waiting, "dropped", why="stop")["item"]
+        assert dropped["waitingOn"] == reason
+        if task is alone:
+            close(plain, dropped, "not needed")
+    milestone = move(plain, move(plain, milestone, "active")["item"], "waiting", waitingOn="CI of the milestone")["item"]
+    move(plain, milestone, "dropped", why="stop")
+    move(plain, goal, "dropped", why="stop")
+
+    texts = {path.name.split("-", 2)[2]: path.read_text(encoding="utf-8") for path in history_files(plain)}
+    for name, reason in (("task-closed-alone.md", "CI of task one"), ("milestone-waiting-milestone.md", "CI of the milestone"), ("goal-waiting-goal.md", "CI of the goal")):
+        assert f'waitingOn: "{reason}"' in texts[name]
+        assert 'reason: "stop"' in texts[name]
+    assert '- waitingOn: "CI of task two"\n' in texts["milestone-waiting-milestone.md"]
+
+
+@pytest.mark.parametrize(
+    ("record", "extra", "message"),
+    [
+        ("tasks/1.json", {"result": "Half done."}, "result and finishedAt belong to finished work"),
+        ("milestone.json", {"finishedAt": "2026-03-14T15:53:20Z"}, "result and finishedAt belong to finished work"),
+        ("milestone.json", {"tasks": [item("7", "Hidden", "done", goalId=GOAL, milestoneId=REVIEW, result="Lost.")]}, "a stored record cannot hold tasks"),
+        ("tasks/1.json", {"result": "Half done.", "status": "waiting", "waitingOn": "CI"}, "result and finishedAt belong to finished work"),
+    ],
+    ids=["result", "finished-at", "children", "waiting"],
+)
+def test_a_damaged_record_is_refused(plain: Path, record: str, extra: dict[str, Any], message: str) -> None:
+    folder = f"goals/{GOAL}/milestones/{REVIEW}"
+    write_json(plain / ".legion/state" / folder / record, {**stored(plain, f"{folder}/{record}"), **extra})
+    current = item(REVIEW, "Review", "planned", goalId=GOAL)
+    current["revision"] = stored(plain, f"{folder}/milestone.json")["revision"]
+    refuse(plain, "goals_write", message, action="move", item=move_item(current, "dropped"), why="gone", target={"kind": "milestone"})
+
+
+@pytest.mark.parametrize("titles", [("Zulu", "Alpha"), ("Same", "Same")], ids=["later-name-first", "same-name"])
+def test_a_reused_task_number_shows_the_newest(plain: Path, monkeypatch: pytest.MonkeyPatch, titles: tuple[str, str]) -> None:
+    seconds = [20]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "Clock":
+            return cls(2026, 3, 14, 15, 53, seconds[0], tzinfo=tz)
+
+    monkeypatch.setattr(_planned_change, "datetime", Clock)
+    milestone = add(plain, "milestone", "Reuse", "Use it twice.", goalId=GOAL)
+    target = {"goalId": GOAL, "milestoneId": milestone["id"]}
+    key = f"{milestone['id']}/8"
+
+    def finish(title: str) -> None:
+        task = add(plain, "task", title, number="8", **target)
+        close(plain, move(plain, task, "done", result=f"{title} came out.")["item"], "kept")
+
+    finish(titles[0])
+    seconds[0] = 21
+    finish(titles[1])
+    shown = goals_show(plain, key, all_items=True).closed
+    assert shown is not None
+    assert (shown.title, shown.why) == (titles[1], f"{titles[1]} came out.")
+
+    finish("Third")  # The same second as the second one: the order cannot be known.
+    names = [path.name for path in history_files(plain) if "third" in path.name or path.name.endswith(("alpha.md", "same-2.md"))]
+    with pytest.raises(StrategyError) as refused:
+        goals_show(plain, key, all_items=True)
+    assert str(refused.value) == f"item {key} is in several history files of the same time: {', '.join(f'history/{name}' for name in sorted(names))}; read them"
+
+
+@pytest.mark.parametrize("extension", ["md", "json"])
+def test_a_new_task_does_not_adopt_a_file(plain: Path, extension: str) -> None:
+    path = plain / ".legion/state/goals" / GOAL / "milestones" / REVIEW / "tasks" / f"8.{extension}"
+    path.write_text("somebody else", encoding="utf-8")
+    refuse(
+        plain,
+        "goals_write",
+        "task 8 already exists" if extension == "json" else "tasks/8.md already exists",
+        action="add",
+        item={"title": "New", "description": "Deliver it."},
+        target={"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "8"},
+    )
+
+
 def marked(kind: str = "goal", identifier: str = GOAL, extra: str = "") -> str:
     return f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Kept"\noutcome: "done"\nclosed: "2026-03-14T15:53:20Z"\n{extra}---\n'
 
@@ -244,8 +333,10 @@ def marked(kind: str = "goal", identifier: str = GOAL, extra: str = "") -> str:
         ("renamed.md", marked()),
         ("20260314-1553-goal-a.md", marked(identifier="7")),
         ("20260314-1553-goal-a.md", marked().removesuffix("---\n")),
+        ("20260314-1553-goal-a.md", marked().replace('15:53:20Z"', '15:53:20ZTBAD"')),
+        ("20260314-1553-goal-a.md", marked().replace('T15:53:20Z"', '"')),
     ],
-    ids=["value", "kind", "name", "id", "no-end"],
+    ids=["value", "kind", "name", "id", "no-end", "time-tail", "date-only"],
 )
 def test_a_damaged_history_file_is_a_problem(plain: Path, name: str, text: str) -> None:
     (plain / ".legion/state/history" / name).write_text(text, encoding="utf-8")
@@ -261,7 +352,8 @@ def test_evidence_notes_are_not_history_items(plain: Path) -> None:
     (folder / "20260314-1553-goal-own.md").write_text('---\nkind: "goal"\n---\nmy note\n', encoding="utf-8")
     (folder / "20260314-1553-goal-plain.md").write_bytes(b"\xff not text")
     # A checkout that turns line ends into CRLF still reads.
-    (folder / "20260314-1553-goal-crlf.md").write_bytes(marked(extra='extra: "ignored"\n').replace("\n", "\r\n").encode())
+    # Only the header is read as text.
+    (folder / "20260314-1553-goal-crlf.md").write_bytes(marked(extra='extra: "ignored"\n').replace("\n", "\r\n").encode() + b"\xff")
 
     report = goals_list(plain, all_items=True)
 
@@ -289,7 +381,7 @@ def fail_unlink(monkeypatch: pytest.MonkeyPatch, state: Path) -> None:
     removed: list[Path] = []
 
     def unlink(self: Path, missing_ok: bool = False) -> None:
-        if self.is_relative_to(state / "goals"):
+        if self.is_relative_to(state) and self.suffix in (".json", ".md"):
             if removed:
                 raise OSError("file in use")
             removed.append(self)
@@ -316,56 +408,141 @@ def fail_record(monkeypatch: pytest.MonkeyPatch, _state: Path) -> None:
     monkeypatch.setattr(StrategySession, "record_write", record)
 
 
+# The stopped-write rule of the read-tools reference, and nothing more than it says.
+def follow_stopped_write(repo: Path, aside: Path) -> bool:
+    state = repo / ".legion/state"
+    message = goals_list(repo).interrupted
+    assert message is not None
+    tag = re.match(r"an earlier write was interrupted: (\w+)", message)
+    assert tag is not None
+    files = message.split("\nfiles: ")[1].split("\n")[0].split(", ")
+    committed = bool(git(state, "log", "--format=%H", f"--grep=^Legion-Tag: {tag[1]}$"))
+    if not committed:
+        known = git(state, "ls-tree", "-r", "--name-only", "HEAD", "--", *files).splitlines()
+        aside.mkdir()
+        for number, name in enumerate(files):
+            if name not in known and (state / name).exists():
+                shutil.move(state / name, aside / f"{number}-{Path(name).name}")
+        git(state, "reset", "--quiet", "HEAD", "--", *files)
+        git(state, "checkout", "--quiet", "HEAD", "--", *known)
+    repair(repo, Stores(repo.parent), fixture_caller(repo.parent))
+    return committed
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", ["private", "shared"])
+@pytest.mark.parametrize("action", ["drop", "pick-up"])
 @pytest.mark.parametrize(
-    "stop",
-    [fail_replace, fail_unlink, fail_commit, fail_record],
-    ids=["after-the-history-file", "during-the-removal", "failed-commit", "after-the-commit"],
+    ("stop", "failure"),
+    [(fail_replace, "disk full"), (fail_unlink, "file in use"), (fail_commit, "could not be committed; check Git, then follow Stopped write"), (fail_record, "disk full")],
+    ids=["after-the-first-file", "during-the-removal", "failed-commit", "after-the-commit"],
 )
-def test_a_stopped_removal_loses_nothing(mode: Mode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: Callable[[pytest.MonkeyPatch, Path], None]) -> None:
+def test_a_stopped_removal_loses_nothing(mode: Mode, action: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: Callable[[pytest.MonkeyPatch, Path], None], failure: str) -> None:
     repo = make_repo(tmp_path, mode, monkeypatch)
     state, owner = repo / ".legion/state", owner_of(repo, mode)
     folder = state / "goals" / GOAL / "milestones" / REVIEW
     (folder / "milestone.md").write_text("> Review it all.\n", encoding="utf-8")
     (folder / "tasks/1.md").write_text("> Read every page.\n", encoding="utf-8")
     write_json(folder / "tasks/1.json", item("1", "Read it", "done", goalId=GOAL, milestoneId=REVIEW, result="Read twice."))
+    (state / "backlog" / f"{ITEM_ONE}.md").write_text("> Parked words.\n", encoding="utf-8")
     git(owner, "add", "-A")
     git(owner, "commit", "--quiet", "-m", "Words")
     goals_list(repo)
+    title = "Review" if action == "drop" else stored(repo, f"backlog/{ITEM_ONE}.json")["title"]
+    expected = f'goals: drop "{title}"' if action == "drop" else f'backlog: pick up "{title}"'
+    # An earlier write of the same subject must not pass for this one.
+    git(owner, "commit", "--quiet", "--allow-empty", "-m", expected, "-m", "Legion-Tag: 0000000001")
 
-    def drop() -> dict[str, Any]:
-        current = stored(repo, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")
-        payload = {"id": current["id"], "revision": current["revision"], "status": "dropped"}
-        return {"action": "move", "item": payload, "why": "gone", "target": {"kind": "milestone"}, "tags": goals_show(repo, GOAL).tags}
+    def send() -> tuple[str, dict[str, Any]]:
+        if action == "drop":
+            current = stored(repo, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")
+            payload = {"id": current["id"], "revision": current["revision"], "status": "dropped"}
+            return "goals_write", {"action": "move", "item": payload, "why": "gone", "target": {"kind": "milestone"}, "tags": goals_show(repo, GOAL).tags}
+        target = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "5", "description": "Deliver it."}
+        tags = goals_show(repo, GOAL).tags | backlog_list(repo).tags | backlog_show(repo, ITEM_ONE).tags
+        return "backlog_write", {"action": "pick_up", "item": stored(repo, f"backlog/{ITEM_ONE}.json"), "target": target, "tags": tags}
 
+    tool, arguments = send()
     with monkeypatch.context() as patch:
         stop(patch, state)
-        failed, message = call(repo, "goals_write", drop())
-        assert failed, message
+        failed, message = call(repo, tool, arguments)
+    assert failed
+    assert failure in message
 
-    # The documented way. Committed: it is done. Otherwise: set the new file aside, bring the listed files back.
-    committed = subject(owner).startswith("goals: drop ")
+    committed = follow_stopped_write(repo, tmp_path / "aside")
+    assert committed == (stop is fail_record)
     if not committed:
-        if stop is fail_unlink:
-            assert not (folder / "milestone.json").exists()
-        for number, path in enumerate(history_files(repo)):
-            shutil.move(path, tmp_path / f"aside-{number}.md")
-        git(state, "reset", "--quiet", "HEAD", "--", ".")
-        git(state, "checkout", "--quiet", "HEAD", "--", ".")
-    repair(repo, Stores(repo.parent), fixture_caller(repo.parent))
-    if not committed:
-        mcp_write(repo, "goals_write", **drop())
+        tool, arguments = send()
+        mcp_write(repo, tool, **arguments)
 
-    text = only_file(repo)
-    for part in ("> Review it all.", "> Read every page.", 'result: "Read twice."', 'reason: "gone"'):
-        assert part in text
-    assert not folder.exists()
+    assert subject(owner) == expected
+    if action == "drop":
+        text = only_file(repo)
+        for part in ("> Review it all.", "> Read every page.", 'result: "Read twice."', 'reason: "gone"'):
+            assert part in text
+        assert not folder.exists()
+    else:
+        assert (folder / "tasks/5.md").read_text(encoding="utf-8").startswith("> Parked words.\n\nPicked up from the backlog")
+        assert not (state / "backlog" / f"{ITEM_ONE}.json").exists()
+        assert not (state / "backlog" / f"{ITEM_ONE}.md").exists()
     assert git(state, "status", "--porcelain", "--untracked-files=all", "--", ".") == ""
 
 
-def test_a_companion_that_is_not_text_stops_the_removal(plain: Path) -> None:
+@pytest.mark.parametrize(
+    ("action", "more"),
+    [("close", {"why": "done"}), ("pick_up", {"target": {"kind": "goal", "description": "Deliver it."}})],
+    ids=["close", "pick-up"],
+)
+def test_a_companion_that_is_not_text_stops_the_removal(plain: Path, action: str, more: dict[str, Any]) -> None:
     (plain / ".legion/state/backlog" / f"{ITEM_ONE}.md").write_bytes(b"\xff")
-    with pytest.raises(StrategyError, match=rf"backlog/{ITEM_ONE}\.md is not UTF-8 text"):
-        act(plain, "backlog_write", action="close", item=stored(plain, f"backlog/{ITEM_ONE}.json"), why="done")
-    assert history_files(plain) == []
+    source = stored(plain, f"backlog/{ITEM_ONE}.json")
+    refuse(plain, "backlog_write", f"backlog/{ITEM_ONE}.md is not UTF-8 text", action=action, item=source, **more)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("companion", ["never", "deleted", "staged"])
+@pytest.mark.parametrize("removal", ["pick-up", "task-close", "backlog-close"])
+def test_a_missing_companion_is_refused_only_when_git_has_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, removal: str, companion: str) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
+    state = repo / ".legion/state"
+    if removal == "task-close":
+        path = state / "goals" / GOAL / "milestones" / REVIEW / "tasks/1.md"
+        record = path.with_suffix(".json")
+        write_json(record, item("1", "Read it", "done", goalId=GOAL, milestoneId=REVIEW, result="Read."))
+    else:
+        path = state / "backlog" / f"{ITEM_ONE}.md"
+        record = path.with_suffix(".json")
+    if companion == "deleted":
+        path.write_text("> ORIGINAL\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Words")
+    goals_list(repo)
+    if companion == "staged":
+        path.write_text("> ORIGINAL\n", encoding="utf-8")
+        git(repo, "add", "-A")
+    path.unlink(missing_ok=True)
+    current = stored(repo, record.relative_to(state).as_posix())
+    tags = goals_show(repo, GOAL).tags | backlog_list(repo).tags | goals_list(repo).tags
+    if removal == "pick-up":
+        arguments = {"action": "pick_up", "item": current, "target": {"kind": "goal", "description": "Deliver it."}}
+        tool = "backlog_write"
+    elif removal == "task-close":
+        payload = {name: current[name] for name in ("id", "revision", "goalId", "milestoneId")}
+        arguments = {"action": "close", "item": payload, "why": "kept"}
+        tool = "goals_write"
+    else:
+        arguments = {"action": "close", "item": current, "why": "not needed"}
+        tool = "backlog_write"
+    before = git(repo, "rev-parse", "HEAD")
+
+    failed, message = call(repo, tool, {**arguments, "tags": tags})
+
+    if companion == "never":
+        assert not failed, message
+        assert not record.exists()
+        return
+    assert failed
+    name = path.relative_to(state).as_posix()
+    assert message.endswith(f"commit or {'restore' if companion == 'deleted' else 'unstage'} {name} first")
+    assert record.exists()
+    assert git(repo, "rev-parse", "HEAD") == before
