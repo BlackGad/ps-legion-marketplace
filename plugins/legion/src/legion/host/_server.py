@@ -19,6 +19,29 @@ from legion.host._service_state import ServiceState
 from legion.host._uvicorn_server import Server
 
 
+def _port_answers(port: int) -> bool:
+    try:
+        with socket.create_connection((LOOPBACK, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+@contextmanager
+def _listen(port: int) -> Iterator[socket.socket]:
+    # A specific-address bind can succeed even if a wildcard listener already answers.
+    if port and _port_answers(port):
+        raise OSError("Service port already answers")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        if os.name == "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((LOOPBACK, port))
+        listener.listen()
+        yield listener
+
+
 class ServerRunner:
     def __init__(self, open_app: Callable[[ServiceState, Callable[[], None], ProgramEvents], AbstractContextManager[FastAPI]]) -> None:
         self.open_app = open_app
@@ -44,13 +67,18 @@ class ServerRunner:
         if self.server is not None:
             self.server.should_exit = True
 
-    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready) -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, ExitStack() as resources:
-            if os.name == "nt":
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            listener.bind((LOOPBACK, 0))
+    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready, preferred_port: int | None) -> None:
+        with ExitStack() as resources:
+            try:
+                listener = resources.enter_context(_listen(preferred_port or 0))
+            except OSError:
+                if preferred_port is None:
+                    raise
+                listener = resources.enter_context(_listen(0))
             port = int(listener.getsockname()[1])
             state = make_state(port)
+            if preferred_port is not None and preferred_port != port:
+                state.health.port_warning = f"At the last start port {preferred_port} was taken or blocked. Using port {port}."
             events = ProgramEvents()
             app = resources.enter_context(self.open_app(state, self._stop, events))
             config = uvicorn.Config(

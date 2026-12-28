@@ -9,6 +9,7 @@ from legion.cli._tool_option_editor import ToolOptionEditor
 from legion.console import (
     Action,
     Cell,
+    Lines,
     Section,
     View,
 )
@@ -21,13 +22,32 @@ from legion.core._member_mode import (
     MODE_HELP,
     MODE_OPTION,
 )
+from legion.core._service_contract import BROWSER_BLOCKED_PORTS, MAX_SERVICE_PORT, MIN_SERVICE_PORT
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._tool_options import read_tool_options
+from legion.host._host_client import HostClient
+from legion.host._service_folder import ServiceFolder
 
 
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
 _CUSTOM = "Custom"
 _ACCESS_HELP = {**MODE_HELP, _CUSTOM: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
+_PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
+_PORT_TIMING = "Counts from the next service start."
+
+
+def _parse_port(value: str) -> int | None:
+    value = value.strip()
+    if not value:
+        return None
+    digits = value.lstrip("0")
+    if digits.isascii() and digits.isdigit() and len(digits) <= len(str(MAX_SERVICE_PORT)):
+        port = int(digits)
+        if MIN_SERVICE_PORT <= port <= MAX_SERVICE_PORT:
+            if port in BROWSER_BLOCKED_PORTS:
+                raise ValueError("Choose a different port because browsers block this one.")
+            return port
+    raise ValueError(_PORT_INPUT)
 
 
 class OptionsPage:
@@ -35,6 +55,7 @@ class OptionsPage:
         self.home = home
         self.tools = tools
         self.finished_letters = finished_letters
+        self.host = HostClient(ServiceFolder(home))
         self.color = color
         self.selected = ""
 
@@ -94,7 +115,29 @@ class OptionsPage:
         letters = self.finished_letters
         run = partial(self.run_row, letters.id, letters.change)
         row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), run, [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
-        return [*groups, ActionGroup([row], "Letters")]
+        port = str(settings.service_port) if settings.service_port is not None else "Automatic"
+        cells = [Cell(port if readable else "unknown", role="side")]
+        if warning := self.host.port_warning():
+            cells.append(Cell(warning, role="low"))
+        port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change", help=_PORT_TIMING)
+        return [*groups, ActionGroup([row], "Letters"), ActionGroup([port_row], "Service")]
+
+    def change_port(self) -> str:
+        try:
+            current = _settings_io.load_or_empty(self.home).service_port
+            view = View([Section("Options / Service / Port"), Lines([_PORT_INPUT, _PORT_TIMING])])
+            typed = Page(view, color=self.color).read("" if current is None else str(current), prefill=True, validate=_parse_port)
+            if typed is None:
+                return ""
+            port = _parse_port(typed)
+            with _settings_io.writer(self.home, require_existing=False):
+                settings = _settings_io.load_or_empty(self.home)
+                if settings.service_port == port:
+                    return ""
+                _settings_io.save_locked(self.home, settings.model_copy(update={"service_port": port}))
+        except _settings_io.SettingsError as error:
+            return str(error)
+        return _PORT_TIMING
 
     def change_access(self, access: str) -> str:
         try:
