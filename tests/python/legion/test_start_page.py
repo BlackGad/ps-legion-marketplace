@@ -349,24 +349,30 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
 
 @pytest.mark.parametrize("columns", [50, 80, 120])
 @pytest.mark.parametrize(("sessions", "keys"), [(1, "\x1b[B"), (6, "\x1b[B" * 6 + "\r")], ids=["start", "all"])
-@pytest.mark.parametrize(("others", "offered"), [(["claude-a"], True), ([], False)])
-def test_session_keys_offer_another_account_only_when_there_is_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, sessions: int, keys: str, others: list[str], offered: bool) -> None:
+def test_session_keys_say_that_it_can_continue_on_another_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, sessions: int, keys: str) -> None:
     for _ in range(sessions):
         SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
-    agents = [{"id": "codex-a", "tool": "codex", "configDir": str(tmp_path / "codex")}]
-    agents += [{"id": other, "tool": "claude", "configDir": str(tmp_path / other)} for other in others]
-    settings = settings_path(tmp_path)
-    settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
 
     with terminal(monkeypatch, keys, columns=columns, rows=30) as screen, pytest.raises(KeyboardInterrupt):
         start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
 
     # The last page as it stood before the terminal left it, with the wrapped key line joined again.
     text = " ".join(" ".join(shown(screen.getvalue().split("\x1b[?1049l")[-2], columns, 30)).split())
-    assert "[R] Rename" in text
-    assert ("[A] Continue on another account" in text) == offered
-    assert ("[A]" in text) == offered
+    assert ("All sessions" in screen.getvalue()) == (sessions > 1)
+    assert "[A] Continue on another account" in text
+
+
+def test_account_page_says_how_to_add_an_account_when_there_is_no_other(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [{"id": "codex-a", "tool": "codex", "configDir": str(tmp_path / "codex")}]}), encoding="utf-8")
+
+    with terminal(monkeypatch, "\x1b[Ba", columns=80, rows=30) as screen, pytest.raises(KeyboardInterrupt):
+        start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0).show()
+
+    assert "No other account is available." in screen.getvalue()
+    assert "Run legion account add to see the tools." in screen.getvalue()
 
 
 @pytest.mark.parametrize(

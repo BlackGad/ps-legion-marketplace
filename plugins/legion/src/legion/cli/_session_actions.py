@@ -19,7 +19,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger, discard_terminal_input
-from legion.core._settings_io import SettingsError, load_or_empty
+from legion.core._settings_io import load_or_empty
 from legion.core._settings_models import Agent
 from legion.services.accounts._overseer_eligibility import continuation_accounts
 from legion.services.sessions._session import activity_text, validate_title
@@ -30,8 +30,9 @@ ACCOUNT = "Continue on another account"
 
 
 class SessionActions:
-    def __init__(self, stores: Stores, *, color: bool) -> None:
+    def __init__(self, stores: Stores, command: str, *, color: bool) -> None:
         self.stores = stores
+        self.command = command
         self.color = color
 
     def group(
@@ -45,10 +46,6 @@ class SessionActions:
     ) -> ActionGroup[str | None]:
         now = datetime.now(UTC)
         tools = account_tools(session.tool for session in sessions)
-        try:
-            settings = load_or_empty(self.stores.home)
-        except SettingsError:
-            settings = None  # Keep the key: Status reports the broken file.
         actions = []
         for index, session in enumerate(sessions):
             short_id, *details = session_cells(session, now, tools.get(session.tool))
@@ -61,8 +58,6 @@ class SessionActions:
                 Action("pin", Cell("Unpin" if session.pinned else "Pin", role="hint"), partial(apply, session.id, partial(self.stores.sessions.pin_session, session.id, not session.pinned)), key="p"),
                 Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session, next_id)), key="x"),
             ]
-            if settings and not continuation_accounts(settings, session.account, session.tool):
-                del shortcuts[0]
             actions.append(Action(session.id, short_id, partial(open_session, session.id), details, enter="Continue", shortcuts=shortcuts, detail_rows=earlier_account_cells(session, now)))
         return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
@@ -114,7 +109,8 @@ class SessionActions:
             summary["Now on"] = account_cell(current, session.latest.tool, account_tools([session.latest.tool]).get(session.latest.tool)) if current else Cell("")
         facts = Facts(summary)
         if not accounts:
-            Page(View([Section(heading), facts, Lines([line for line in (note, "No other account is available.") if line])]), color=self.color).choose(first=False)
+            lines = [note, "No other account is available.", f"Run {self.command} account add to see the tools."]
+            Page(View([Section(heading), facts, Lines([line for line in lines if line])]), color=self.color).choose(first=False)
             return None
 
         previous = {}

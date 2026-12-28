@@ -361,7 +361,7 @@ Rename · [P] Pin · [X] Delete · [Esc] Back
 - The session with all its accounts is one choice.
 - Without pinned sessions the group is left out.
 
-`A` on a session opens this page. The key is shown when another account can take the session.
+`A` on a session opens this page.
 
 ```text
 7c1e / Continue on another account ────────────────────────────────────
