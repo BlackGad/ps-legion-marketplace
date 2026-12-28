@@ -2,6 +2,8 @@
 
 Play the pages in [Guardians and their context](../guardians.md), [Post](../post.md) and [Console output](../console.md). The demo keeps invented state in two ignored `*-state.json` files beside the script. Tools, messages, key changes, and repository setup are simulated. Use invented text for every token prompt.
 
+[work-items.html](work-items.html) is a separate clickable drawing for [Work items and artifacts](../work-items.md). It needs only a browser.
+
 ## Start
 
 The launcher uses [uv](https://docs.astral.sh/uv/) with Python 3.12 and the demo's pinned requirements. With those already cached, set `UV_OFFLINE=1` to run offline.
