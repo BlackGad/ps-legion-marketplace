@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work items and artifacts: how it could look</title>
+<style>
+:root { --background:#080C16; --text:#E8EEF6; --sidebar:#0B1420; --card:#0F1A28; --border:#24364B; --line:#3B4D63; --selected:#142334; --quiet:#6E7F93; --detail:#A9B6C6; --muted:#8C9BAE; --running:#00CADD; --guardian:#E29CD2; --id:#6FA8DC; --hint:#8EC5FF; --owner:#F5A524; --done:#58C98B; --low:#E6C15A; --review:#A79BFF }
+* { box-sizing:border-box }
+body { margin:0; background:var(--background); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif; color-scheme:dark; overflow-wrap:anywhere }
+button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0 }
+:focus-visible { outline:2px solid var(--hint); outline-offset:2px }
+.note { background:#1c1608; border-bottom:1px solid #5b430f; padding:8px 20px; color:var(--low); display:flex; gap:8px 18px; flex-wrap:wrap; align-items:center }
+.note button { border:1px solid var(--line); border-radius:7px; padding:3px 11px; color:var(--text) }
+.note button[aria-pressed=true] { background:var(--selected); border-color:var(--hint); color:var(--hint); font-weight:600 }
+.app { display:grid; grid-template-columns:190px minmax(0,1fr); min-height:calc(100vh - 47px) }
+nav { background:var(--sidebar); border-right:1px solid var(--border); padding:18px 10px }
+nav h1 { margin:0; padding:0 10px 12px; color:var(--running); font-size:18px }
+nav h2 { font-weight:400; font-size:13px; color:var(--muted); margin:0; padding:14px 10px 4px }
+nav div { padding:6px 10px; border-radius:7px; display:flex; justify-content:space-between }
+nav .on { background:var(--selected); color:var(--hint); font-weight:600 }
+nav small { color:var(--muted) }
+main { padding:18px 20px }
+.head { font-size:22px; font-weight:700; margin-bottom:14px; display:flex; gap:12px; align-items:baseline }
+.head small { font-size:13px; font-weight:400 }
+section { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px 16px; margin-bottom:14px }
+section.new { border-color:#1d6f7d }
+section > h2 { font-size:13px; color:var(--muted); margin:0; font-weight:600; display:flex; justify-content:space-between; gap:8px }
+.tag { color:var(--review); font-size:12.5px; white-space:nowrap }
+.grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:0 14px; align-items:start }
+.row { display:block; width:100%; border-top:1px solid var(--border); padding:7px 0; margin-top:7px }
+.row + .row { margin-top:0 }
+button.row:hover, .pack:hover, .file:hover { background:var(--selected) }
+.split { display:flex; justify-content:space-between; gap:10px; align-items:baseline }
+.split > :last-child { flex:none }
+.meta { color:var(--muted); font-size:12.5px }
+.kind { color:var(--id); font-size:12.5px; margin-right:7px }
+.owner { color:var(--owner) } .running { color:var(--running) } .done { color:var(--done) } .guardian { color:var(--guardian) } .low { color:var(--low) }
+.steps { display:flex; margin:14px 0 2px; padding:0; list-style:none }
+.steps li { flex:1; position:relative; padding-top:18px; color:var(--muted) }
+.steps li::before { content:""; position:absolute; top:1px; left:0; width:11px; height:11px; border-radius:50%; border:2px solid var(--line); background:var(--card); z-index:1 }
+.steps li:not(:last-child)::after { content:""; position:absolute; top:6px; left:8px; right:0; height:2px; background:var(--line) }
+.steps .past::before { background:var(--done); border-color:var(--done) } .steps .past::after { background:var(--done)!important }
+.steps .now { color:var(--text); font-weight:600 } .steps .now::before { border-color:var(--running) }
+.pills { display:flex; gap:8px; flex-wrap:wrap; margin-top:9px }
+.pills button { border:1px solid var(--line); border-radius:20px; padding:2px 12px }
+.pills button:first-child { border-color:var(--owner); color:var(--owner) }
+.art { display:grid; grid-template-columns:minmax(280px,1fr) minmax(0,1.5fr); gap:14px; align-items:start }
+.search { display:flex; gap:10px; align-items:center; margin-bottom:12px }
+input { flex:1; min-width:0; background:var(--card); border:1px solid var(--line); border-radius:8px; color:var(--text); font:inherit; padding:8px 12px }
+.tags { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px }
+.tags button { border:1px solid var(--border); border-radius:20px; padding:1px 10px; color:var(--review); font-size:12.5px }
+.tags button[aria-pressed=true] { border-color:var(--review); background:var(--selected) }
+.pack { display:grid; grid-template-columns:24px minmax(0,1fr); width:100%; padding:8px 6px; border-radius:7px }
+.pack.on, .file.on { background:var(--selected) }
+.pack > button:first-child { color:var(--line); font-size:15px } .pack > button.pinned:first-child { color:var(--owner) }
+.pack .open { width:100% } .group { color:var(--muted); font-size:12.5px; padding:8px 6px 3px }
+.files { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 }
+.file { border:1px solid var(--border); border-radius:7px; padding:4px 10px } .file.on { border-color:var(--hint) }
+.view { border-top:1px solid var(--border); padding-top:14px; min-height:230px }
+.view h3 { margin:0 0 6px } .view iframe { width:100%; height:210px; border:1px solid var(--line); border-radius:8px; background:#fff }
+.view audio, .view video { width:100% } .view video { background:#000; aspect-ratio:16/8 }
+pre { margin:0; font:12.5px/1.35 "Cascadia Mono",Consolas,monospace; color:var(--detail); overflow:auto; white-space:pre; overflow-wrap:normal; font-variant-ligatures:none }
+.console { background:#0b0f19; border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:18px }
+.console pre { color:var(--text); line-height:1.22 }
+h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12px; max-width:78ch }
+@media (max-width:860px) { .app { grid-template-columns:1fr } nav { display:none } .grid, .art { grid-template-columns:1fr } }
+</style>
+<body>
+<div class="note"><span>Drawing only, nothing is built. Example data.</span>
+  <span><button data-screen="project" aria-pressed="true">Project</button> <button data-screen="artifacts">Artifacts</button> <button data-screen="item">Work item</button> <button data-screen="console">Console</button></span></div>
+<div class="app">
+<nav><h1>Legion</h1><div>All work <small>2</small></div><h2>Projects</h2><div class="on">shop <small>2</small></div><div>blog</div><h2>Guardians</h2><div>River <small>1</small></div><div>Stone <small>1</small></div></nav>
+<main>
+<div id="project">
+  <div class="head">shop <small class="owner">2 need you</small></div>
+  <section><h2><span>Goal</span><span>2 of 5 milestones done</span></h2><div class="split"><b>Open the spring shop</b><span class="low">paused 2 days ago</span></div><div class="meta">Customers order and pay online from March.</div>
+    <ul class="steps"><li class="past">Catalogue<br><span class="meta">done</span></li><li class="past">Cart<br><span class="meta">done</span></li><li class="now">Payment<br><span class="meta">now · 5 of 10</span></li><li>Shipping<br><span class="meta">next</span></li><li>Spring look<br><span class="meta">later</span></li></ul>
+    <div class="row split"><span class="meta">Also paused: <b>Release for Poland</b> · stopped at “Translate the mails”</span><span class="meta">1 more</span></div></section>
+  <div class="grid"><div>
+    <section><h2><span>Needs you</span><span>2</span></h2>
+      <div class="row"><b>“Newsletter” is finished. What comes next?</b>
+        <div class="meta" style="margin-top:6px">Started and not finished</div>
+        <div class="split"><span><span class="kind">goal</span>Open the spring shop</span><span class="meta">paused 2 days ago</span></div><div class="meta">Stopped at Payment. Next step: refunds.</div>
+        <div class="split" style="margin-top:4px"><span><span class="kind">goal</span>Release for Poland</span><span class="meta">paused 3 weeks ago</span></div><div class="meta">Stopped at “Translate the mails”.</div>
+        <div class="meta" style="margin-top:6px">Answer River in the window or on the phone.</div></div>
+      <div class="row"><b>Close the goal “Old shop”? 2 tasks are still open.</b><div class="meta">Redirect old links · Export the orders</div><div class="meta">Drop them, keep them for later, or do not close.</div></div></section>
+    <section class="new"><h2><span>On its own</span><span>3</span></h2>
+      <button class="row" data-screen="item"><span class="split"><span><span class="kind">milestone</span>Gift cards</span><span class="done">closing steps</span></span><span class="meta">4 of 4 tasks</span></button>
+      <button class="row" data-screen="item"><span class="split"><span><span class="kind">task</span>Compare three hosts</span><span class="running">active</span></span><span class="meta">River · 1 pack</span></button>
+      <button class="row" data-screen="item"><span class="split"><span><span class="kind">task</span>Bigger button on the cart page</span><span class="owner">waits for your merge</span></span><span class="meta">Stone</span></button></section>
+  </div><div>
+    <section><h2><span>Current milestone</span><span>5 of 10</span></h2><b>Payment</b><div class="meta">Customers can pay by card.</div><div class="row split"><span>6 Card form</span><span class="low">stopped here</span></div><div class="row split"><span>7 Refunds</span><span class="meta">next</span></div><div class="row split"><span>8 Receipts</span><span class="meta">planned</span></div></section>
+    <section class="new"><h2><span>Artifacts</span><span>7</span></h2>
+      <button class="row split" data-screen="artifacts"><span><span class="owner">★</span> Market position</span><span class="tag">#research</span></button>
+      <button class="row split" data-screen="artifacts"><span><span class="owner">★</span> Payment design</span><span class="tag">#design</span></button>
+      <button class="row split" data-screen="artifacts"><span>Three hosts compared</span><span class="tag">#research</span></button>
+      <div class="row meta">4 more · 12 documents in docs</div></section>
+    <section><h2><span>Backlog</span><span>7</span></h2><div class="row split"><span>Second language</span><span class="meta">18 Dec</span></div><div class="row split"><span>Print the receipt</span><span class="meta">22 Dec</span></div><div class="row meta">5 more</div></section>
+  </div></div>
+</div>
+<div id="artifacts" hidden>
+  <div class="head">shop <small class="meta">Artifacts</small></div>
+  <div class="search"><input id="find" placeholder="Find: words, or #tag" aria-label="Find artifacts"><span class="meta" id="count"></span></div>
+  <div class="tags" id="tags"></div>
+  <div class="art"><section id="packs"></section><section id="pack"></section></div>
+</div>
+<div id="item" hidden>
+  <div class="head">Compare three hosts</div>
+  <section style="max-width:760px"><h2><span>Task on its own</span><span class="running">active</span></h2>
+    <p style="margin:8px 0">Find a host for the shop that costs less than today and makes backups.</p>
+    <div class="row"><div class="meta">Your words</div>“Look at some hosts and tell me which one is good for us.”</div>
+    <div class="row"><div class="meta">Stopped at</div>The report is written. Next step: you read it and say what follows.</div>
+    <button class="row" data-screen="artifacts"><span class="meta">Artifacts</span><span class="split"><span>Three hosts compared</span><span class="meta">4 files</span></span></button>
+    <div class="row"><div class="meta">After you have read it</div><div class="pills"><span class="meta">Tell River: close it, keep it for later, or build it.</span></div></div></section>
+</div>
+<div id="console" hidden>
+  <div class="head">The same in the console</div>
+  <div class="console"><h4>Project</h4><p class="why">Two new boxes: “On its own” and “Artifacts”. In a narrow window the boxes stand below each other, as today.</p><pre>Legion        │ shop                                                                2 need you
+              │ ╭─ Goal ──────────────────────────────────────────── 2 of 5 milestones done ─╮
+  All work  2 │ │ Open the spring shop                                     paused 2 days ago │
+              │ │ [x] ─────── [x] ─────── [&gt;] ─────── [ ] ─────── [ ]                        │
+  Projects    │ │ Catalogue   Cart        Payment     Shipping    Spring look                │
+&gt; shop      2 │ │ Also paused: Release for Poland                                     1 more │
+  blog        │ ╰────────────────────────────────────────────────────────────────────────────╯
+              │ ╭─ Needs you ───────────────────── 2 ─╮ ╭─ Current milestone ────── 5 of 10 ─╮
+  Guardians   │ │ • “Newsletter” is finished.         │ │ Payment                            │
+  River     1 │ │   What comes next?                  │ │ 6 Card form           stopped here │
+  Stone     1 │ │ • Close “Old shop”? 2 tasks open    │ │ 7 Refunds                     next │
+              │ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯
+              │ ╭─ On its own ──────────────────── 3 ─╮ ╭─ Artifacts ──────────────────── 7 ─╮
+              │ │ Gift cards                milestone │ │ * Market position        #research │
+              │ │   closing steps · 4 of 4 tasks      │ │ * Payment design           #design │
+              │ │ Compare three hosts            task │ │   Three hosts compared   #research │
+              │ │   active · 1 pack                   │ │   4 more · 12 documents            │
+              │ │ Bigger button on the cart      task │ ╰────────────────────────────────────╯
+              │ │   waits for your merge              │ ╭─ Backlog ────────────────────── 7 ─╮
+              │ ╰─────────────────────────────────────╯ │ Second language             18 Dec │
+              │                                         ╰────────────────────────────────────╯
+[Arrows] Move  [Enter] Open  [Esc] Back</pre></div>
+  <div class="console"><h4>Artifacts</h4><p class="why">The list stands on the left, the files of the chosen pack on the right. Typing after [/] filters at once.</p><pre>shop &gt; Artifacts                                                         Find: #research_
+
+╭─ Packs ─────────────────────── 3 of 7 ─╮ ╭─ Three hosts compared ─────────── 4 files ─╮
+│ * Market position            #research │ │ For the task “Compare three hosts”         │
+│ ────────────────────────────────────── │ │                                            │
+│ &gt; Three hosts compared       #research │ │ &gt; Answer and recommendation.md             │
+│     28 Dec                             │ │   How the backup works.mp4         browser │
+│   Voice on the phone         #research │ │   Prices.json                              │
+│     24 Dec                             │ │   Speed test.html                  browser │
+╰────────────────────────────────────────╯ ╰────────────────────────────────────────────╯
+[Arrows] Move  [Enter] Open  [/] Find  [P] Pin  [Tab] Documents  [Esc] Back</pre></div>
+  <div class="console"><h4>Reading a file</h4><p class="why">Text, Markdown, JSON and YAML are read here. Everything else opens in the browser.</p><pre>Three hosts compared &gt; Answer and recommendation.md              1 of 4
+
+  Take the second host.
+
+  It costs a third less than today and makes a backup every night.
+  The first one has no backups. The third one is good, but twice the price.
+
+  What I could not check
+  • How fast the support answers at the weekend.
+
+[Up Down] Scroll  [Left Right] Other file  [B] Browser  [Esc] Back</pre></div>
+</div>
+</main></div>
+<script>
+const packs = [
+  {t:"Market position", d:"Who else sells this and what we do better.", g:["research"], w:"", n:"20 Dec", p:true, f:["Summary.md","Prices.json"]},
+  {t:"Payment design", d:"How paying by card works, before it is built.", g:["design"], w:"Payment", n:"11 Dec", p:true, f:["Payment.md","First sketch.svg"]},
+  {t:"Three hosts compared", d:"Which host costs less and makes backups.", g:["research"], w:"Compare three hosts", n:"28 Dec", f:["Answer and recommendation.md","How the backup works.mp4","Prices.json","Speed test.html"]},
+  {t:"Voice on the phone", d:"Can customers order by voice?", g:["research","voice"], w:"", n:"24 Dec", f:["Answer.md","How it could sound.ogg"]},
+  {t:"Cart review", d:"What the review found in the cart.", g:["review"], w:"Cart", n:"9 Dec", f:["Findings.md"]},
+  {t:"Gift card texts", d:"Mails and texts for gift cards.", g:["design"], w:"Gift cards", n:"26 Dec", f:["Texts.md","Mail.html"]},
+  {t:"Test with real cards", d:"What to try before the shop opens.", g:["review"], w:"Payment", n:"15 Dec", f:["Checklist.md"]}];
+let chosen = packs[2], file = 0, tag = "";
+const $ = id => document.getElementById(id), el = (name, cls, text) => { const e = document.createElement(name); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+function show(screen) {
+  for (const id of ["project","artifacts","item","console"]) $(id).hidden = id !== screen;
+  document.querySelectorAll(".note button").forEach(b => b.setAttribute("aria-pressed", b.dataset.screen === screen));
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-screen]"); if (b) { show(b.dataset.screen); scrollTo(0, 0); } });
+function found() {
+  const words = $("find").value.toLowerCase().split(/\s+/).filter(Boolean);
+  return packs.filter(p => words.every(w => w[0] === "#" ? p.g.some(g => g.startsWith(w.slice(1))) : (p.t + " " + p.d).toLowerCase().includes(w)))
+    .sort((a, b) => (b.p ? 1 : 0) - (a.p ? 1 : 0) || a.t.localeCompare(b.t));
+}
+function list() {
+  const items = found(), box = $("packs"); box.replaceChildren(); $("count").textContent = items.length + " of " + packs.length;
+  $("tags").replaceChildren(...[...new Set(packs.flatMap(p => p.g))].sort().map(g => { const b = el("button", "", "#" + g); b.setAttribute("aria-pressed", $("find").value === "#" + g); b.onclick = () => { $("find").value = $("find").value === "#" + g ? "" : "#" + g; list(); }; return b; }));
+  let group; for (const p of items) {
+    const next = p.p ? "Pinned" : "All others"; if (next !== group) box.append(el("div", "group", group = next));
+    const row = el("div", "pack" + (p === chosen ? " on" : "")), pin = el("button", p.p ? "pinned" : "", p.p ? "★" : "☆"), open = el("button", "open"), top = el("span", "split");
+    pin.title = pin.ariaLabel = p.p ? "Unpin" : "Pin"; pin.onclick = () => { p.p = !p.p; list(); };
+    top.append(el("b", "", p.t), el("span", "meta", p.n)); const low = el("span", "split"); low.append(el("span", "meta", p.d), el("span", "tag", p.g.map(g => "#" + g).join(" ")));
+    open.append(top, low); open.onclick = () => { chosen = p; file = 0; list(); }; row.append(pin, open); box.append(row);
+  }
+  if (!items.length) box.append(el("div", "meta", "Nothing found.")); pack();
+}
+function pack() {
+  const box = $("pack"), p = chosen; box.replaceChildren(); const h = el("h2"); h.append(el("span", "", p.w ? "For “" + p.w + "”" : "Without a work item"), el("span", "", p.f.length + (p.f.length > 1 ? " files" : " file")));
+  const files = el("div", "files"); p.f.forEach((f, i) => { const b = el("button", "file" + (i === file ? " on" : ""), f); b.onclick = () => { file = i; pack(); }; files.append(b); });
+  const title = el("b", "", p.t); title.style.fontSize = "18px"; box.append(h, title, el("div", "meta", p.d), files, view(p.f[file]));
+}
+function view(name) {
+  const box = el("div", "view"), kind = name.split(".").pop();
+  if (kind === "md") box.innerHTML = "<h3>Take the second host.</h3><p>It costs a third less than today and makes a backup every night.</p><p>The first one has no backups. The third one is good, but twice the price.</p><b>What I could not check</b><ul><li>How fast the support answers at the weekend.</li></ul>";
+  else if (kind === "json") box.append(el("pre", "", '{\n  "first host":  { "price": 19, "backup": false },\n  "second host": { "price": 21, "backup": true },\n  "third host":  { "price": 44, "backup": true }\n}'));
+  else if (kind === "html") { const f = el("iframe"); f.setAttribute("sandbox", ""); f.title = name; f.srcdoc = "<body style='font:16px sans-serif;padding:16px'><h2>Speed test</h2><p>First host <b>1.9 s</b><br>Second host <b>0.8 s</b><br>Third host <b>0.7 s</b></p></body>"; box.append(f, el("p", "meta", "Shown in a closed box. It cannot reach Legion or the network.")); }
+  else if (kind === "ogg") { const a = el("audio"); a.controls = true; box.append(a, el("p", "meta", "Plays here.")); }
+  else if (kind === "mp4") { const v = el("video"); v.controls = true; box.append(v, el("p", "meta", "Plays here.")); }
+  else box.innerHTML = "<svg viewBox='0 0 420 170' role='img' aria-label='Sketch'><g fill='none' stroke='#6FA8DC' stroke-width='2'><rect x='10' y='50' width='110' height='60' rx='8'/><rect x='155' y='50' width='110' height='60' rx='8'/><rect x='300' y='50' width='110' height='60' rx='8'/><path d='M120 80h35M265 80h35'/></g><g fill='#E8EEF6' font-size='15' text-anchor='middle'><text x='65' y='85'>Cart</text><text x='210' y='85'>Card form</text><text x='355' y='85'>Receipt</text></g></svg>";
+  return box;
+}
+$("find").oninput = list; list(); show(new URLSearchParams(location.search).get("screen") || "project");
+</script>
+</body>
+</html>
