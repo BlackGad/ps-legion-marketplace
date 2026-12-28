@@ -227,7 +227,7 @@ def add_inbox_tools(server: FastMCP) -> None:
         inbox_write,
         description=(
             "Take a new letter before working on it. Post adds 👀 when its talk topic supports emojis. Use react to replace it. "
-            "Answer while you hold the letter, then mark it done. To put it back, pass taken_at. "
+            "Answer a letter after you take it, also after your Guardian finishes it. If it needs an answer, send it before done, unless the news comes later. To put it back, pass taken_at. "
             "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
