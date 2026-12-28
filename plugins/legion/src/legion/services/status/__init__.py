@@ -68,5 +68,12 @@ def status(stores: Stores, read_service: Callable[[Path], ServiceReading], *, co
         containers=containers,
         workers=workers,
         issues=checks.issues,
-        show_setup=bool(configuration and not configuration.problems and configuration.descriptors_ready and guardians is not None and not guardians.guardians),
+        show_setup=bool(
+            configuration
+            and not configuration.problems
+            and configuration.descriptors_ready
+            and guardians is not None
+            and not guardians.guardians
+            and not any(issue.code == IssueCode.SETTINGS_INVALID for issue in checks.issues)
+        ),
     )

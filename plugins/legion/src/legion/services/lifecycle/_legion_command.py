@@ -135,7 +135,7 @@ class LegionCommandPlanner:
             raise
         if outcome.state == "scheduled":
             result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
-            return StepResult(result, outcome.lines[-1], ready=False)
+            return StepResult(result, outcome.lines[-1], ready=False, scheduled=True)
         if outcome.state == "not on PATH" or (outcome.state == "already done" and not plan.updating):
             say(outcome.lines[-1])
         return StepResult(f"installed ({applied.version})" if outcome.state == "installed" else outcome.state, loads_skills=applied.replace)

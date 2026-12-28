@@ -12,6 +12,7 @@ from legion.services.post._error import PostError
 from legion.services.post._mail_index import (
     MailIndex,
     envelope,
+    insert_letter,
     may_answer,
     missing_letter,
     previous_version,
@@ -25,6 +26,9 @@ from legion.services.post._reader import Reader
 from legion.services.post._receipts import fingerprint
 from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._upload import Upload
+
+_PROOF = "legion-proof"
+_PROOF_TEXT = "Legion proves that letters work."
 
 
 def _conflict(row: sqlite3.Row) -> PostError:
@@ -82,6 +86,32 @@ class Letters:
             upload.accepted = upload.letter_id == pack.id
             upload.reply_session = reply_session
             if not upload.accepted:
+                self._files.release([pack.id])
+
+    def prove(self) -> None:
+        # Writes and reads a letter that no reader can see: its row is never committed.
+        # A pack without a row, left by a process that was killed, is removed at the next start.
+        prepared = PackManifest.prepare(Manifest(text=_PROOF_TEXT))
+        with stage_pack(self._files, prepared) as pack:
+            try:
+                self._files.publish(pack.folder, pack.id)
+                with self._index.transaction() as db:
+                    insert_letter(
+                        db,
+                        letter_id=pack.id,
+                        source=_PROOF,
+                        source_session=_PROOF,
+                        destination=Mailbox(guardian=_PROOF),
+                        message_id=pack.id,
+                        first_line=prepared.manifest.first_line,
+                        digest=pack.digest,
+                        size=prepared.manifest.size,
+                        at=self._clock(),
+                    )
+                    row = db.execute("SELECT manifest_digest FROM letters WHERE letter_id = ?", [pack.id]).fetchone()
+                    db.rollback()
+                self._files.manifest(pack.id, row["manifest_digest"])
+            finally:
                 self._files.release([pack.id])
 
     def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:

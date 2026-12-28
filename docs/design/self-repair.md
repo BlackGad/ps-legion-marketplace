@@ -135,22 +135,22 @@ When nothing is wrong, none of these lines appear. [Status](visual-identity.md#s
 
 ## Copies
 
-**Built** for settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay.
+**Built** for settings and a damaged knowledge registry. Copies go to `~/.legion/backup`. There is no repair log. Time-stamped copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home. Install asks before moving the damaged registry aside and creating a new wiki list. The wiki folders stay. Update points a damaged wiki list to Status and still prepares missing hub files, the pointer or Git history.
 
-**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Creating a missing file preserves an existing copy. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings have a valid shape. Unknown tools or workers keep their own issues and prevent the result from becoming the last good copy. The plan names the resulting local member access when there is no saved choice. For other damage or a missing file, it offers the last good copy with its date, accounts and access. If the file is damaged and there is no usable copy, the plan offers defaults with first setup's access choice. Install keeps damaged files under a time-stamped name before replacing them. A file using a newer settings format needs a newer Legion release.
+**Settings. Built.** A successful save copies the newest valid settings to `personalisation.last-good.json`. An owner command can seed this copy from an existing valid file. Creating a missing file preserves an existing copy. Copy failure leaves the save or command available. Install removes only unknown entries when the remaining settings have a valid shape. Unknown tools or workers keep their own issues and prevent the result from becoming the last good copy. The plan names the resulting local member access when there is no saved choice. For other damage or a missing file, it offers the last good copy with its date, accounts and access. With a missing file and a usable copy, Start and Status offer Repair in place of first-account guidance. If the file is damaged and there is no usable copy, the plan offers defaults with first setup's access choice. After a successful reset, Legion refreshes the rolling copy if it still matches the damaged copy found when planning. Install keeps damaged files under a time-stamped name before replacing them. A file using a newer settings format needs a newer Legion release.
 
 Status can read a healthy knowledge hub through a link. Install requires a regular hub path for repairs that write.
 
 - A copy contains the whole file and is private to the owner.
 - If the settings path is a link, Legion repairs nothing.
 
-**Letter store and run history.** Moving one aside is a step of `legion install`, for a store that is confirmed damaged or has another format. A busy store is neither.
+**Letter store and run history. Not built.** The planned `legion install` step moves a store aside when its damage or different format is confirmed. A busy store stays in place.
 
 - The question says what is given up, for example "12 open letters", if Legion can count it.
 - Install stops the service, checks again and moves the whole store. If a member still runs or the state is unclear, it moves nothing and says so.
 - A store of another format without waiting letters needs no repair. **Built.** Post [starts fresh](post.md#saving-a-letter) by itself and keeps no copy.
 
-**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. It offers to delete it with the other repairs that need a yes.
+**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. **Not built.** Offering to delete the folder with the other repairs that need a yes.
 
 ## Proofs that use a function
 
@@ -158,14 +158,24 @@ A check reads files and states. A proof uses the function and looks at the resul
 
 | Proof | What it does | When | State |
 | --- | --- | --- | --- |
-| Post | Sends a letter to a reserved mailbox, reads it and removes it | After install and update, on request | **Not built** |
-| Start hook | Runs the packaged hook and compares its answer | After install and update, on request | **Not built** |
-| Legion's tools | Starts `legion mcp`, lists the tools and calls `status` | After install and update, on request | **Not built** |
+| Post | Writes a letter, reads it back and takes the write back | On request | **Built** |
+| Start hook | Runs the packaged hook for a Guardian session in an empty home and expects that session's call ID | On request | **Built** |
+| Legion's tools | Starts the installed `legion mcp` on an empty home, lists the tools and calls `status` | On request | **Built** |
 | Channel message | Sends one visible test message | On request | **Built** on the channel's page |
 | Live sign-in | Reads the account's quota. An unknown reading or a local provider leaves the sign-in unverified | On request | **Built** as a quota reading, `legion limits` |
 | Member run | Gives one tiny task to a member of each chosen account | On request | **Not built** |
 
-The first three stay on this computer, use no quota and send nothing to anyone. They run as the last step of `legion install` and `legion update`, and on request with `legion status --test`. The result is shown there. Nothing runs in the background and nothing is stored. A proof uses a launch of its own and touches no real session.
+The first three stay on this computer, use no quota and send nothing to anyone. They run only on request, with `legion status --test`; `legion install` and `legion update` run none and end with a line that names it. The result is shown there. Nothing runs in the background and nothing is stored. A proof uses a launch of its own, touches no real session and leaves no trace that a person, a Guardian or a channel can see, also when it is interrupted. It starts no container engine.
+
+**Built.** `reports/_proofs.py` holds the three proofs, and `mcp/proof.py` the client for the tools server. The tools are those of the launcher in uv's tool folder. Another `legion` that comes first on PATH is named in the line.
+
+- **Post** is proved inside the running service (`Letters.prove`), on the real index, in a transaction that is always rolled back; the pack is read outside it. A killed proof leaves at most a pack without a letter, which the next start removes. A service that is starting gets up to ten seconds. A stopped or silent service is a failed proof, and a running service without the test must be restarted.
+- **The hook and the tools** use a temporary home that is removed afterwards. A killed proof can leave that folder among the system's temporary files.
+- A failed proof shows a fixed sentence and the step that helps, never the text of an error.
+
+The proofs do not show that a letter reaches a session, that each account's own plugin copy starts, or that the tools work with the owner's settings.
+
+A test in `tests/python/legion/` walks an older home through install, Start, New session and Status. `older_home.py` holds what older releases left, and a later release adds its own there.
 
 The others send a message, contact a provider or use quota, so only the owner starts them.
 
@@ -193,7 +203,7 @@ A setting is retired when a release no longer has it. Older homes still hold it.
 4. Give the problem an action. If its text names a file to edit, look for a repair or a page instead.
 5. Put the repair [where its class lives](#repairs). Keep a copy first, and make a second run do nothing.
 6. If the feature belongs to a tool or channel, put its words and steps in that skill.
-7. If files can look right while the function fails, add a proof. Install and update run it only if it is local, sends nothing and uses no quota.
+7. If files can look right while the function fails, add a local proof to `legion status --test` that sends nothing and uses no quota.
 8. If you remove a setting, add its full path to the retired list with its sentence.
 9. Test the broken state, the repair, the second run and a repair that fails. Assert what the owner sees.
 

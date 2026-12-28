@@ -319,10 +319,10 @@ def record_install_complete(home: Path) -> None:
 
 
 def descriptor_recovery() -> str:
-    return f"Legion could not read its tool descriptions and needs the install line `{_install_line()}`."
+    return f"Legion could not read its tool descriptions and needs the install line `{install_line()}`."
 
 
-def _install_line(*, updating: bool = False) -> str:
+def install_line(*, updating: bool = False) -> str:
     source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
     if sys.platform == "win32":
         return f"& ([scriptblock]::Create((irm {source}/install.ps1)))" + (" -Update" if updating else "")
@@ -331,7 +331,7 @@ def _install_line(*, updating: bool = False) -> str:
 
 def bootstrap_recovery(*, updating: bool = True) -> str:
     shell = "PowerShell" if sys.platform == "win32" else "your shell"
-    return f"Run `{_install_line(updating=updating)}` in {shell}."
+    return f"Run `{install_line(updating=updating)}` in {shell}."
 
 
 def _has_bootstrap_path() -> bool:

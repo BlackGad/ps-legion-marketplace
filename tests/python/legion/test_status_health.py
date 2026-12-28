@@ -49,7 +49,7 @@ def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)["data"]
-    assert set(data) == {"legion", "accounts", "channels", "containers", "workers", "issues"}
+    assert set(data) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
     assert data["accounts"] == data["workers"] == []
     assert data["channels"] == []
     assert data["containers"] is None
@@ -302,6 +302,25 @@ def test_status_check_again_retries_retired_settings_repair(tmp_path: Path, monk
     assert "Check again" in output
     assert "channels" not in json.loads(path.read_bytes())
     assert page.report.read().data.issues == []
+
+
+@pytest.mark.parametrize(
+    ("document", "explanation"),
+    [
+        ('{"schemaVersion":99,"agents":[]}', "Update Legion"),
+        ('{"schemaVersion":1,"agents":[{"id":"codex-a","tool":"codex","worker":"ssh:missing"}]}', "uses an unknown worker"),
+    ],
+)
+def test_status_shows_manual_settings_explanation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: str, explanation: str) -> None:
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(document, encoding="utf-8")
+    page = StatusPage(StatusReport(Stores(tmp_path)), lambda _: pytest.fail("no repair expected"), color=False)
+    output = read_status_screen(page, monkeypatch, columns=160)
+    assert explanation in output
+    assert "Damaged" not in output
+    assert "Repair" not in output
+    assert path.read_text(encoding="utf-8") == document
 
 
 def test_status_install_keeps_no_color(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -81,7 +81,7 @@ class PostClient:
             raise PostRefusalError(refusal.detail, code=refusal.code)
         if response.status_code == 403:
             raise PostError(VERIFIED_GUARDIAN_REQUIRED)
-        raise PostError("Post is unavailable")
+        raise PostError("Post is unavailable", code="missing" if response.status_code == 404 else "invalid")
 
     @contextmanager
     def request(

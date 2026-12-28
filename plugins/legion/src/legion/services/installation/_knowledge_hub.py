@@ -44,9 +44,13 @@ def hub_status(home: Path) -> Literal["ready", "missing", "invalid"]:
     hub = home_path(HUB_PATH, home)
     if not hub.exists():
         return "missing"
-    if registry_status(home) == "ready" and (hub / "topics").is_dir() and all((hub / name).is_file() for name in HUB_FILES):
+    if registry_status(home) == "ready" and _hub_files_ready(hub):
         return "ready"
     return "invalid"
+
+
+def _hub_files_ready(hub: Path) -> bool:
+    return (hub / "topics").is_dir() and all((hub / name).is_file() for name in HUB_FILES)
 
 
 def registry_status(home: Path) -> Literal["ready", "missing", "damaged", "unavailable"]:
@@ -88,8 +92,10 @@ def _hub_value(data: dict[str, object]) -> object:
     return data.get("hub_path") or data.get("resolved_path")
 
 
-def needs_initialization(home: Path) -> bool:
-    if hub_status(home) != "ready":
+def needs_initialization(home: Path, *, repair_registry: bool) -> bool:
+    hub = home_path(HUB_PATH, home)
+    registry = registry_status(home)
+    if not _hub_files_ready(hub) or registry == "unavailable" or (registry == "damaged" and repair_registry):
         return True
     if not can_prepare_hub(home):
         return False
@@ -98,7 +104,6 @@ def needs_initialization(home: Path) -> bool:
             return True
         if shutil.which("git") is None:
             return False
-        hub = home_path(HUB_PATH, home)
         return not (_is_own_repository(hub) and _has_head(hub))
     except (OSError, KnowledgeError):
         return True

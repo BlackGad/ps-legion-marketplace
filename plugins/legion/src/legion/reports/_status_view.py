@@ -2,6 +2,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from legion.reports._name_cells import account_cell, account_tools
+from legion.reports._proofs import proof_line
 from legion.console import (
     Cell,
     Lines,
@@ -46,8 +47,6 @@ def issue_action(issue: Issue) -> str:
         return "Check again"
     if issue.fix.command is None:
         return "Show details"
-    if not issue.fix.needs_person and issue.fix.command.endswith(" install"):
-        return "Repair"
     return {
         IssueCode.ACCOUNT_SIGNED_OUT: "Sign in",
         IssueCode.WORKER_NEEDS_DEPLOY: "Update",
@@ -68,7 +67,7 @@ def _problem_state(issue: Issue) -> Cell:
     if issue.code in (IssueCode.SETTINGS_RETIRED, IssueCode.COMMAND_NOT_ON_PATH):
         return Cell(issue.message, role="low")
     state = {
-        IssueCode.SETTINGS_INVALID: "Damaged",
+        IssueCode.SETTINGS_INVALID: "Needs attention",
         IssueCode.DESCRIPTORS_INVALID: "Damaged",
         IssueCode.GUARDIAN_INVALID: "Damaged",
         IssueCode.GUARDIAN_NEEDS_DUTY: "Needs a duty",
@@ -82,7 +81,7 @@ def _problem_state(issue: Issue) -> Cell:
     }[issue.code]
     detail = (
         [Cell(issue.message, role="hint")]
-        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
+        if issue.code in (IssueCode.HANDOVER_FAILED, IssueCode.REMOVAL_FAILED, IssueCode.SERVICE_OUTDATED, IssueCode.SETTINGS_INVALID, IssueCode.DESCRIPTORS_INVALID, IssueCode.KNOWLEDGE_UNAVAILABLE)
         else []
     )
     return Cell(state, role="danger", below=detail)
@@ -185,6 +184,8 @@ def status_view(report: StatusReport, *, legion: str) -> View:
     pieces: list[Piece] = [Section(status_title(report))]
     for group in status_groups(report):
         pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row) for row in group.rows], group.empty)])
+    if report.proofs:
+        pieces.extend([Section("Tests"), Lines([proof_line(proof) for proof in report.proofs])])
     if report.show_setup:
         pieces.extend(_setup(report, legion))
     return View(pieces)
