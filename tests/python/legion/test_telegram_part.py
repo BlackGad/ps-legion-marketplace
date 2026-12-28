@@ -720,6 +720,10 @@ async def test_blank_pieces(opened: TelegramSession) -> None:
             "> **Warning**\n>  See `shop_api` and [docs](https://example.test/a_b)\\.\nReady.",
             ">*Warning*\n> See `shop_api` and [docs](https://example.test/a_b)\\.\nReady\\.",
         ),
+        (
+            "> **⏸️ STOPPED - WAITING FOR YOU**\n> Choose a test bed.",
+            ">*⏸️ STOPPED \\- WAITING FOR YOU*\n>Choose a test bed\\.",
+        ),
         ("**Limits**\n2 > 1", "*Limits*\n2 \\> 1"),
         ("**Example**\n```\n> prompt\n```", "*Example*\n```\n> prompt\n```"),
         ("**Example**\n\\> literal", "*Example*\n\\> literal"),

@@ -8,9 +8,9 @@ A report for the owner includes a small diagram (flow, before and after, or bran
 
 A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
-<a id="gate-format"></a>Set each warning, knowledge gate and waiting gate between `----` lines in the Guardian's window. In a channel, quote each gate by starting each line with `> `. Leave a blank line between quoted gates.
+<a id="gate-format"></a>Set each warning, knowledge gate and waiting gate between `----` lines in the Guardian's window. In a channel, quote each gate by starting each line with `> ` and keep its heading in `**bold**`, including in news. Leave a blank line between quoted gates.
 
-Keep the recorded roadmap listing's indentation, line breaks and order. Send news for topics in plain text, keeping any [quoted gates](#gate-format) in the message.
+Keep the recorded roadmap listing's indentation, line breaks and order. Use plain text for topic news outside any [quoted gates](#gate-format).
 
 Use the [account limits readout](read-tools.md#account-limits) for limits replies.
 
