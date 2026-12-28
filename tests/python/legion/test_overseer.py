@@ -61,6 +61,7 @@ from strategy_fixtures import write_strategy
 from waiting import eventually
 
 THREAD = "12345678-1234-1234-1234-123456789abc"
+FIRST_SESSION = "\x1b[B" * 2  # From New session, past Continue on another account.
 
 
 def test_guardian_without_duties_requires_a_terminal(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -895,7 +896,7 @@ def test_continuation_refuses_an_unavailable_account(home: Path, repo: Path, lau
     assert not launched
 
 
-@pytest.mark.parametrize(("keys", "expected"), [("\x1b[B\r", "codex-a"), ("\x1b[Ba\r", "claude-a"), ("", "claude-a")])
+@pytest.mark.parametrize(("keys", "expected"), [(FIRST_SESSION + "\r", "codex-a"), (FIRST_SESSION + "a\r", "claude-a"), ("", "claude-a")])
 def test_missing_folder_starts_a_conversation_from_here(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], keys: str, expected: str) -> None:
     store = SessionStore(home)
     session = seed_session(home, repo / "missing", "codex-a")
@@ -977,7 +978,7 @@ def test_console_continues_the_session_on_another_account(home: Path, repo: Path
     calls = fake_account(monkeypatch, 0)
     monkeypatch.chdir(repo.parent)
     monkeypatch.setattr(limits, "limits", lambda *_args, **_kwargs: [])
-    keys = "\x1b[B\r\r" if missing_account else "\x1b[Ba\r"
+    keys = FIRST_SESSION + ("\r\r" if missing_account else "a\r")
     with terminal_keys(monkeypatch, keys, rows=30) as screen:
         assert run(["--home", str(home)]) == 0
     assert "Continue on" in screen.getvalue()
@@ -1498,7 +1499,7 @@ def test_continuation_uses_current_folder_when_repository_is_replaced(home: Path
 def test_continuation_refusal_explains_a_missing_guardian(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     session = seed_session(home, repo, "codex-a", THREAD, guardian="gone")
     codex_transcript(home, THREAD)
-    with terminal_keys(monkeypatch, "\x1b[B\r\x1b\r", columns=160, rows=28) as screen:
+    with terminal_keys(monkeypatch, FIRST_SESSION + "\r\x1b\r", columns=160, rows=28) as screen:
         assert run(["--home", str(home)]) == 0
     assert "is missing, so restore the Guardian or choose New session" in screen.getvalue()
     assert f"❯ {session.id}" in screen.getvalue()
@@ -1514,7 +1515,7 @@ def test_error_after_the_tool_starts_does_not_reopen_the_page(home: Path, repo: 
         raise OSError("fixture cleanup failed")
 
     monkeypatch.setattr(_start, "run_account", account)
-    with terminal_keys(monkeypatch, "\x1b[B\r\x1b\r") as screen:
+    with terminal_keys(monkeypatch, FIRST_SESSION + "\r\x1b\r") as screen:
         assert run(["--home", str(home)]) == 1
     assert "fixture cleanup failed" in capsys.readouterr().err
     assert "Leave Legion?" not in screen.getvalue()
