@@ -10,7 +10,7 @@ For the reported local Codex and vLLM setup using the `nemotron` parser, the wor
 
 Legion disables its MCP server for Codex members on fresh and resumed runs.
 
-The owner can choose Limited for local Codex members on the Options page. The next start uses the chosen mode, including on resume. Codex keeps Git metadata read-only. If the check before the member starts reports that the limits could not start, relay the reason and let the owner choose whether to use Full access.
+The owner's access choice on the Options page applies to the next local start, including on resume. See [Codex Limited mode](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/design/codex.md#limits).
 
 Legion saves no quota from a run. At exit, the Codex skill checks the final nonempty stderr line for a terminal quota error or an unavailable-model error. Legion can report a quota hit without a session ID. A clock-only reset uses the next occurrence in the member process's time zone when it can be resolved. If the reported model is unsupported on a ChatGPT account, Legion suggests choosing another. Follow the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) for quota and any replacement model.
 

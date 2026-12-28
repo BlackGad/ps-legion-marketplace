@@ -951,6 +951,32 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
 
 
+def test_limited_admission_plans_once_with_caches(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["member_mode"] = "Limited"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    cache = dispatch.home.parent / "uv-cache"
+    cache.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    member_triggers(dispatch, "write-without-commit")
+    plans = []
+    run = subprocess.run
+
+    def record_plans(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if str(command[-1]).endswith("member.py"):
+            plans.append(json.loads(kwargs["input"]))
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record_plans)
+    dispatch.admit("limited", tool="codex")
+    result = dispatch.wait("limited")
+
+    assert result.returncode == 0, result.stdout
+    assert len(plans) == 1
+    assert str(_home.resolve_directory(cache)) in plans[0]["writable"]
+
+
 @pytest.mark.parametrize("configured", [False, True])
 def test_limited_build_uses_host_git_ignores(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, configured: bool) -> None:
     settings = _home.settings_path(dispatch.home)

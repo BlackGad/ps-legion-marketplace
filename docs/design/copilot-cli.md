@@ -89,4 +89,6 @@ A continued session has `--resume=<id>` in place of `--session-id=<id>`.
 
 On Ubuntu 24.04, Copilot's file tool refuses writes outside the allowed places. A shell command that writes to the home folder or `/tmp` can report success. The file stays inside the sandbox and disappears after the run.
 
-If the limits cannot start, Copilot runs without executing any shell command. It exits successfully. Only the member's report says that shell commands could not run. See the [Linux requirements](../reference.md#limited-on-linux). **Not tried:** macOS.
+On Ubuntu 24.04, Limited needs `bubblewrap`, `slirp4netns`, `iproute2`, `iptables` and `util-linux` for `nsenter`. The programs in `/usr/sbin` must be on `PATH`. The device `/dev/net/tun` must be available.
+
+If the limits cannot start, Copilot runs without executing any shell command. It exits successfully. Only the member's report says that shell commands could not run. **Not tried:** macOS.

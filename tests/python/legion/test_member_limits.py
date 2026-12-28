@@ -205,7 +205,51 @@ def test_commit_changes(tmp_path: Path, mode: str, changed: bool, message: bytes
         (tmp_path / "out").mkdir()
         (tmp_path / "out" / "commit.md").write_bytes(message)
     launch = Launch.model_validate_json(json.dumps({"args": [], "stdin": True, "mode": mode, "author": ["Fixture", "fixture@example.invalid"], "commit_title": "Fixture task"}))
-    commit_changes(tmp_path, launch)
+    admitted = git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip()
+    assert commit_changes(tmp_path, launch, admitted) is None
     assert git(repo, "log", "-1", "--format=%s", stdout=subprocess.PIPE).stdout.decode().strip() == (expected or "Initial")
     assert git(repo, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.decode().splitlines() == ([".gitignore", "result.txt"] if expected else [".gitignore"])
     assert git(repo, "log", "-1", "--format=%an <%ae>", stdout=subprocess.PIPE).stdout.decode().strip() == "Fixture <fixture@example.invalid>"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", ["new gitlink", "untracked nested repo", "existing gitlink", "filter config", "config include"])
+def test_limited_commit_checks_checkout_before_staging(tmp_path: Path, change: str) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = _exchange_archive.git
+    git(repo, "init", "--quiet", "--template=")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.invalid")
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Initial")
+    initial = git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip()
+    if change.endswith("gitlink"):
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{initial},sub module")
+    if change == "existing gitlink":
+        git(repo, "commit", "--quiet", "-m", "With submodule")
+    if change == "untracked nested repo":
+        nested = repo / "nested"
+        nested.mkdir()
+        git(nested, "init", "--quiet", "--template=")
+        git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "Nested")
+    if change == "filter config":
+        git(repo, "config", "filter.fixture.required", "true")
+    if change == "config include":
+        git(repo, "config", "include.path", "fixture-config")
+    admitted = git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip()
+    (repo / "result.txt").write_text("Work to keep", encoding="utf-8")
+    launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
+
+    reason = commit_changes(tmp_path, launch, admitted)
+
+    if change == "existing gitlink":
+        assert reason is None
+        assert git(repo, "ls-tree", "--name-only", "HEAD", stdout=subprocess.PIPE).stdout.splitlines() == [b"result.txt", b"sub module"]
+        return
+    detail = "it adds a nested Git repository" if change in {"new gitlink", "untracked nested repo"} else "its Git configuration can load commands"
+    assert reason == f"Could not commit the member's changes because {detail}, so the work was kept at {repo}."
+    assert (tmp_path / "keep-checkout").is_file()
+    assert (repo / "result.txt").read_text(encoding="utf-8") == "Work to keep"
+    assert git(repo, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.decode().strip() == admitted
+    if change != "untracked nested repo":
+        assert b"result.txt" not in git(repo, "ls-files", stdout=subprocess.PIPE).stdout

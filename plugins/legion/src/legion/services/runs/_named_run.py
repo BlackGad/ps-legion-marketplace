@@ -287,9 +287,11 @@ def _tail(path: Path, limit: int) -> tuple[int, bytes]:
         return skipped, source.read(size - skipped)
 
 
-def _bundle(repo: Path, admitted: str, destination: Path) -> None:
+def _bundle(repo: Path, admitted: str, destination: Path, *, limited: bool) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
         raise ValueError("repository path contains a link")
+    if limited and (reason := _commit_config_problem(repo)):
+        raise ValueError(reason)
     # Every local branch with commits beyond the admitted commit, by full ref name, one per line.
     listing = exchange.git(repo, "for-each-ref", f"--no-merged={admitted}", "--format=%(refname)", "refs/heads/", stdout=subprocess.PIPE).stdout
     refs = [ref for ref in listing.decode("utf-8").split("\n") if ref]
@@ -300,26 +302,70 @@ def _bundle(repo: Path, admitted: str, destination: Path) -> None:
         raise ValueError("result bundle exceeds the exchange limit")
 
 
-def commit_changes(root: Path, launch: Launch) -> str | None:
+def _commit_config_problem(repo: Path) -> str | None:
+    git_dir = repo / ".git"
+    config = git_dir / "config"
+    if not _regular(repo.parent, config) or os.path.lexists(git_dir / "commondir"):
+        return "its Git metadata moved outside the expected layout"
+    keys = exchange.git(repo.parent, "config", "--file", str(config), "--no-includes", "--name-only", "--null", "--list", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    for key in keys.lower().split(b"\0"):
+        if key.startswith((b"include.", b"includeif.", b"filter.")) or key in (b"extensions.worktreeconfig", b"core.alternaterefscommand"):
+            return "its Git configuration can load commands"
+    return None
+
+
+def _gitlinks(entries: bytes) -> set[bytes]:
+    return {entry.split(b"\t", 1)[1] for entry in entries.split(b"\0") if entry.startswith(b"160000 ")}
+
+
+def _refuse_commit(root: Path, reason: str) -> str:
+    (root / KEEP_CHECKOUT).touch(mode=0o600)
+    return f"Could not commit the member's changes because {reason}, so the work was kept at {root / 'repo'}."
+
+
+def commit_changes(root: Path, launch: Launch, admitted: str) -> str | None:
     if launch.commit_title is None or launch.mode != "build":
         return None
     repo = root / "repo"
+    git = partial(
+        exchange.git,
+        repo,
+        f"--git-dir={repo / '.git'}",
+        f"--work-tree={repo}",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
+        stderr=subprocess.PIPE,
+    )
     try:
+        if reason := _commit_config_problem(repo):
+            return _refuse_commit(root, reason)
         try:
-            exchange.git(repo, "symbolic-ref", "--quiet", "HEAD", stderr=subprocess.PIPE)
+            git("symbolic-ref", "--quiet", "HEAD")
         except subprocess.CalledProcessError as error:
             if error.returncode == 1:
                 raise ValueError("the member left its branch") from None
             raise
-        exchange.git(repo, "add", "--all", stderr=subprocess.PIPE)
-        exchange.git(repo, "reset", "--quiet", "--", ":(icase).legion", stderr=subprocess.PIPE)
-        if not exchange.git(repo, "diff", "--cached", "--name-only", "-z", stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout:
+        admitted_links = _gitlinks(git("ls-tree", "-r", "-z", admitted, stdout=subprocess.PIPE).stdout)
+        indexes = ("ls-files", "--stage", "-z")
+        if _gitlinks(git(*indexes, stdout=subprocess.PIPE).stdout) - admitted_links:
+            return _refuse_commit(root, "it adds a nested Git repository")
+        # Keep admitted gitlinks in the index without staging anything inside them.
+        excluded = [f":(top,literal,exclude){os.fsdecode(path)}" for path in sorted(admitted_links)]
+        git("add", "--all", "--", *excluded)
+        if _gitlinks(git(*indexes, stdout=subprocess.PIPE).stdout) - admitted_links:
+            return _refuse_commit(root, "it adds a nested Git repository")
+        git("reset", "--quiet", "--", ":(icase).legion")
+        if not git("diff", "--cached", "--name-only", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-z", stdout=subprocess.PIPE).stdout:
             return None
         message = root / "out" / "commit.md"
         data = message.read_bytes() if _regular(root, message) else b""
         has_message = b"\0" not in data and not data.startswith((b"\xff\xfe", b"\xfe\xff")) and data.decode("utf-8-sig", errors="replace").strip()
         words = ["-F", str(message)] if has_message else ["-m", launch.commit_title]
-        exchange.git(repo, "commit", "--quiet", "--no-gpg-sign", *words, stderr=subprocess.PIPE)
+        git("-c", "diff.ignoreSubmodules=all", "commit", "--quiet", "--no-status", "--no-gpg-sign", *words)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         detail = error.stderr.decode("utf-8", errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
         (root / KEEP_CHECKOUT).touch(mode=0o600)
@@ -335,6 +381,7 @@ def _seal(
     session: str | None = None,
     hit: str | None = None,
     admitted: str | None = None,
+    limited: bool = False,
     failure: str | None = None,
     supervisor_error: str | None = None,
 ) -> None:
@@ -355,7 +402,7 @@ def _seal(
         (partial / exchange.RESULT_SUPERVISOR_ERROR).write_bytes(supervisor_error.encode()[:_LIMIT])
     if admitted is not None:
         try:
-            _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE)
+            _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE, limited=limited)
         except (OSError, ValueError, subprocess.CalledProcessError):
             (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
             stderr = partial / exchange.RESULT_STDERR
@@ -493,6 +540,6 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         session = stdout_reader.session_id
     session = session if session and valid_conversation_id(session) else None
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
-    reason = commit_changes(root, launch)
+    reason = commit_changes(root, launch, admitted)
     code = (code or 1) if reason else code
-    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None, supervisor_error=reason)
+    _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None, limited=launch.commit_title is not None, supervisor_error=reason)
