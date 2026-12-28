@@ -716,6 +716,15 @@ async def test_blank_pieces(opened: TelegramSession) -> None:
         ("**Read [v1.2](https://example.test/a)**", r"*Read [v1\.2](https://example.test/a)*"),
         ("**Use `shop_api` and [docs](https://example.test/a_b)**", "*Use `shop_api` and [docs](https://example.test/a_b)*"),
         ("```\ndef f(**a, **b):\n    pass\n```", "```\ndef f(**a, **b):\n    pass\n```"),
+        (
+            "> **Warning**\n>  See `shop_api` and [docs](https://example.test/a_b)\\.\nReady.",
+            ">*Warning*\n> See `shop_api` and [docs](https://example.test/a_b)\\.\nReady\\.",
+        ),
+        ("**Limits**\n2 > 1", "*Limits*\n2 \\> 1"),
+        ("**Example**\n```\n> prompt\n```", "*Example*\n```\n> prompt\n```"),
+        ("**Example**\n\\> literal", "*Example*\n\\> literal"),
+        ("**> literal**", r"*\> literal*"),
+        ("> Native quote", "> Native quote"),
     ],
 )
 async def test_markdown_in_chat(opened: TelegramSession, bot: Telegram, text: str, expected: str) -> None:

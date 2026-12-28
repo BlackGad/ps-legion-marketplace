@@ -6,7 +6,7 @@ Use [Owner communication](../../legion-personalisation/SKILL.md#owner-communicat
 
 A report for the owner includes a small diagram (flow, before and after, or branch state) in a monospace block when it makes a problem or choice clearer.
 
-A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
+A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines. For Telegram warnings and waiting gates, use a quote with a bold headline in place of the separator lines. Follow the [Telegram writing guidance](../../legion-telegram/SKILL.md#write-for-telegram). If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
 
 Keep the recorded roadmap listing's indentation, line breaks and order. Send news for topics in plain text.
