@@ -119,6 +119,9 @@ from ssh_fake import seed_worker_identity
 from test_post import make_format_two_index, send, storage
 from waiting import WaitTimeoutError, eventually
 
+if sys.platform == "win32":
+    from distlib.scripts import ScriptMaker
+
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
 WAITING = "Waiting for running Legion sessions to exit..."
@@ -1673,7 +1676,7 @@ def test_uv_install_failure_keeps_the_plugin_copy(lifecycle: Lifecycle, monkeypa
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_UV_FAIL", "install")
     result = lifecycle.install(code=1)
-    ordered(result.output, f"claude plugin install {PLUGIN}", WAITING, "Results:", "failed: uv tool install exited 1")
+    ordered(result.output, f"claude plugin install {PLUGIN}", WAITING, "Results:", "uv tool install exited 1")
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     assert not lifecycle.uv.exists()
     (install,) = [command for command in calls(lifecycle.uv.with_suffix(".log")) if command[:2] == ["tool", "install"]]
@@ -4027,6 +4030,87 @@ def test_install_retries_an_unfinished_command_replacement(lifecycle: Lifecycle)
     lifecycle.install()
     assert not _uv_tool.handover_failed(lifecycle.home)
     assert "Legion could not finish updating." not in lifecycle.invoke("status").output
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("detached", [False, True])
+@pytest.mark.parametrize("failure", ["dependency", "receipt", "launcher"])
+def test_replacement_recovery_command_clears_status(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, detached: bool, failure: str) -> None:
+    lifecycle.invoke("install", answer="y\n")
+    monkeypatch.setenv("LEGION_HOME", str(lifecycle.home))
+    launcher = lifecycle.bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")
+    log = lifecycle.home / _uv_tool.HANDOVER_LOG
+    receipt = lifecycle.home / _uv_tool.SOURCE_RECEIPT
+    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    verb = "install" if failure == "launcher" else "update"
+    state = read_json(lifecycle.uv)
+    lifecycle.uv.write_text(json.dumps({**state, "version": "1.0.0"}), encoding="utf-8")
+    if failure == "receipt":
+        receipt.mkdir()
+    elif failure == "dependency":
+        monkeypatch.setenv("FAKE_UV_FAIL", "install")
+        monkeypatch.setenv("FAKE_UV_DIAGNOSTIC", "error: Could not resolve demo at https://fixture.invalid/private")
+    else:
+        tool.mkdir()
+        monkeypatch.setenv("FAKE_UV_MISSING_ENTRY", "1")
+
+    if detached:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        constraints = lifecycle.home / "constraints.txt"
+        constraints.write_text("fake-dependency==1.0.0\n", encoding="utf-8")
+        uv = shutil.which("uv")
+        assert uv
+        command = [uv, "tool", "install", f"{Path(state['source'])}[mcp,host]", "--constraints", str(constraints), "--reinstall"]
+        version = lifecycle.version if verb == "update" else None
+        payload = [[], 10, [], [], command, str(log), [str(receipt), None], 0, version, None, [str(tool), str(launcher)], _uv_tool.bootstrap_recovery(updating=verb == "update")]
+        process = subprocess.run([sys.executable, "-I", str(Path(_uv_tool._handover.__file__)), json.dumps(payload)], capture_output=True, text=True, check=False, timeout=30)
+        assert process.returncode == 1, process.stdout + process.stderr
+    else:
+        output = lifecycle.invoke(verb, answer="y\n", code=1).output
+        assert log.read_text(encoding="utf-8").splitlines()[-1] in output
+
+    message = log.read_text(encoding="utf-8").splitlines()[-1]
+    if failure == "receipt":
+        assert message.startswith("Legion could not finish updating. The new version works. Could not record the installed source:")
+        assert message.endswith("Make sure Legion can write or remove the source record at `.legion/uv-source`, then run `legion install`.")
+    elif failure == "dependency":
+        assert message == ("Legion could not finish updating. The previous version still works. uv reported: Could not resolve demo at [path hidden]. Run `legion update` again.")
+    else:
+        assert message == "Legion could not finish installing. The previous version still works. The new Legion version does not start. Run `legion install` again."
+    issues = json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"]
+    [issue] = [issue for issue in issues if issue["code"] == "version.handover_failed"]
+    assert issue["message"] == message
+    assert issue["fix"]["command"].endswith(" install")
+    command = message.split("`")[-2].split()
+    assert command == ["legion", "update" if failure == "dependency" else "install"]
+    if failure == "receipt":
+        # A persistent obstruction must still report what is blocked and leave Repair available.
+        retry = lifecycle.invoke(*command[1:], answer="y\n", code=1)
+        assert "Could not record the installed source" in retry.output
+        assert "version.handover_failed" in lifecycle.invoke("status", "--json").output
+        receipt.rmdir()
+    elif failure == "dependency":
+        monkeypatch.delenv("FAKE_UV_FAIL")
+    else:
+        monkeypatch.delenv("FAKE_UV_MISSING_ENTRY")
+    if sys.platform == "win32":
+        # The fixture launcher must run from the fake uv tool so Windows can replace it after exit.
+        venv.EnvBuilder().create(tool)
+        site = Path(sysconfig.get_path("purelib", vars={"base": str(tool)}))
+        active_site = sysconfig.get_path("purelib")
+        (site / "fixture.pth").write_text(f"import site; site.addsitedir({active_site!r})\n", encoding="utf-8")
+        maker = ScriptMaker(None, str(lifecycle.bin_dir))
+        monkeypatch.setattr(maker, "executable", f'"{tool / "Scripts/python.exe"}"')
+        maker.variants.discard("X.Y")
+        maker.clobber = True
+        maker.make("legion = legion.cli:main")
+    retry = subprocess.run(command, input="y\n", capture_output=True, text=True, check=False, timeout=30)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    if sys.platform == "win32":
+        complete = _uv_tool._handover.UPDATE_COMPLETE if failure == "dependency" else _uv_tool._handover.INSTALL_COMPLETE
+        eventually(lambda: log.read_text(encoding="utf-8").endswith(f"{complete}\n"), "recovery handover to finish")
+    assert not receipt.exists()
+    assert "version.handover_failed" not in lifecycle.invoke("status", "--json").output
 
 
 @pytest.mark.parametrize("verb", ["install", "update"])

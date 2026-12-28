@@ -14,6 +14,7 @@ from cli_runner import run
 from legion.core._run import RunResult
 from legion.host._post_client import PostClient
 from legion.reports import _proofs
+from legion.services.installation._uv_tool import bootstrap_recovery
 from legion.services.post.letters import (
     InboxRequest,
     Mailbox,
@@ -205,7 +206,7 @@ def test_a_missing_uv_gives_the_install_line(monkeypatch: pytest.MonkeyPatch) ->
     proof = _proofs.hook_proof("legion")
     assert (proof.works, proof.problem) == (False, "uv was not found")
     assert proof.fix is not None
-    assert proof.fix.startswith("Run the install line `")
+    assert proof.fix + "." == bootstrap_recovery(updating=False)
     assert ("install.ps1" if sys.platform == "win32" else "install.sh") in proof.fix
 
 
@@ -228,7 +229,7 @@ def test_no_installed_command_in_uvs_folder_is_said_so(tmp_path: Path, monkeypat
     proof = _proofs.tools_proof("legion")
     assert (proof.works, proof.problem) == (False, "No installed Legion command was found in uv's tool folder, so its tools were not tested")
     assert proof.fix is not None
-    assert proof.fix.startswith("Run the install line `")
+    assert proof.fix + "." == bootstrap_recovery(updating=False)
 
 
 def test_status_shows_one_line_for_each_proof(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
