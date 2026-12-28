@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from typing import Any, Literal
 
@@ -16,7 +17,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from container_fakes import Containers
-from filelock import FileLock
+from filelock import AcquireReturnProxy, FileLock
 from launch_fakes import fixture_caller
 from legion.cli import main
 from legion.core import _home, _stop_event
@@ -445,32 +446,43 @@ def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: 
 
 
 @pytest.mark.parametrize("release", [True, False], ids=["released", "busy"])
-def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, release: bool) -> None:
+def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, release: bool) -> None:
     finish_for_resume(dispatch, cleanup=False)
     command = ["--home", str(dispatch.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]
     if release:
+        close_waiting = Event()
+        acquire = FileLock.acquire
+
+        def signal_acquire(lock: FileLock, *args: Any, **kwargs: Any) -> AcquireReturnProxy:
+            if lock.lock_file == str(_guard.guard_path(dispatch.repo)):
+                close_waiting.set()
+            return acquire(lock, *args, **kwargs)
+
         with ThreadPoolExecutor() as executor:
             with _guard.guard(dispatch.repo):
+                monkeypatch.setattr(FileLock, "acquire", signal_acquire)
                 closed = executor.submit(CliRunner().invoke, main, command)
+                eventually(close_waiting.is_set, "close to attempt the repository guard")
                 with pytest.raises(TimeoutError):  # wait-ok: close must wait while the guard is held
-                    closed.result(timeout=0.5)
+                    closed.result(timeout=6)
                 assert not closed.done()
             result = closed.result(timeout=30)
             assert result.exit_code == 0, result.output
             assert json.loads(result.stdout)["data"].startswith("closed: dispatch run-1")
+            assert result.stderr.splitlines().count("Waiting for the repository...") == 1
     else:
         with _guard.guard(dispatch.repo):
             started = monotonic()
             result = CliRunner().invoke(main, command)
             assert result.exit_code == 1
             assert json.loads(result.stdout)["error"] == {"code": "failed", "message": "repository is busy in another session; try again"}
-            assert monotonic() - started >= 5
+            assert monotonic() - started >= 15
 
 
 def test_close_reports_repository_guard_io_failure(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     finish_for_resume(dispatch, cleanup=False)
 
-    def denied(lock: FileLock) -> None:
+    def denied(lock: FileLock, **_kwargs: Any) -> None:
         raise PermissionError(errno.EACCES, "fixture cannot open the repository guard", lock.lock_file)
 
     monkeypatch.setattr(FileLock, "acquire", denied)

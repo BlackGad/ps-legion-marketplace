@@ -70,6 +70,7 @@ from legion.services.limits import (
     configured_accounts,
     limit_reached_line,
 )
+from legion.services.repository import _guard
 from legion.services.stores import Stores
 from legion.services.strategy import goals_list
 from mcp_protocol_fake import Connection
@@ -626,6 +627,18 @@ def test_mcp_close_refuses_starting_then_reconciles_an_expired_claim(dispatch: D
     result = dispatch.wait("first")
     assert result.returncode == 1
     assert "runner did not claim in time" in result.stdout
+
+
+def test_mcp_close_reports_the_repository_wait_before_closing(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    with dispatch.connect() as connection:
+        with _guard.guard(dispatch.repo):
+            connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": "run-1"}, "_meta": {"progressToken": 3}}, 3)
+            notice = connection.messages.get(timeout=10)
+            assert notice["method"] == "notifications/progress"
+            assert notice["params"]["message"] == "Waiting for the repository..."
+        assert not connection.receive(3)["result"]["isError"]
+        assert sum(b"Waiting for the repository..." in line for line in connection.output) == 1
 
 
 def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBench) -> None:
@@ -1216,7 +1229,7 @@ def test_dispatch_collects_report_from_staged_brief(dispatch: DispatchBench, too
 
 @pytest.mark.parametrize(("mode", "tool"), [("build", "claude"), ("review", "copilot")])
 def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_path: Path, mode: str, tool: str) -> None:
-    binary = tmp_path / "binary.dat"
+    binary = tmp_path / "_binary.dat"
     spaced = tmp_path / "with spaces.txt"
     original = b"\x00\xff\x01private attachment sentinel"
     binary.write_bytes(original)
@@ -1233,7 +1246,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert record["task"] == str(dispatch.private / "brief.md")
     if mode == "build":
         assert record["stdin"].endswith(BRIEF_TEXT)
-        assert "Attached files are `binary.dat`, `with spaces.txt`." in record["stdin"]
+        assert "Attached files are `_binary.dat`, `with spaces.txt`." in record["stdin"]
     else:
         assert record["stdin"] == ""
     inbox = Path(record["inbox"])
@@ -1241,7 +1254,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert inbox.parent == dispatch.private
     assert not inbox.is_relative_to(dispatch.worktree)
     assert not inbox.is_relative_to(dispatch.repo)
-    assert record["inbox_files"] == {"binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
+    assert record["inbox_files"] == {"_binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
     if os.name != "nt":
         assert record["inbox_mode"] == 0o555
     assert binary.read_bytes() == b"changed"
@@ -1251,7 +1264,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert row is not None
     for output in (receipt.model_dump_json(), row["request"], row["launch"]):
         assert binary.name not in output
-        assert str(tmp_path / "binary.dat") not in output
+        assert str(binary) not in output
         assert "private attachment sentinel" not in output
     assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
@@ -2799,27 +2812,92 @@ def test_local_admission_refuses_a_linked_run_base(dispatch: DispatchBench, tmp_
     assert list(sentinel.iterdir()) == []
 
 
-@pytest.mark.parametrize("prior", ["orphan", "open", "kept"])
-def test_local_admission_backs_up_only_an_unowned_run(dispatch: DispatchBench, prior: str) -> None:
+@pytest.mark.parametrize("prior", ["orphan", "open", "kept", "closed-result", "closed-kept", "closed-abandoned"])
+def test_local_admission_backs_up_only_an_unowned_or_closed_run(dispatch: DispatchBench, prior: str) -> None:
     directory = dispatch.private
+    if prior.startswith("closed"):
+        if prior == "closed-abandoned":
+            admit_without_running(dispatch, "run-1")
+            pid = os.getpid()
+            assert _journal.claim(dispatch.home, "run-1", pid, psutil.Process().create_time())
+            assert _journal.finish(dispatch.home, "run-1", pid, "lost", exit_code=None)
+            assert _journal.abandon_result(dispatch.home, "run-1", "local cleanup not confirmed")
+        else:
+            finish_for_resume(dispatch, cleanup=False)
+        assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
     directory.mkdir(parents=True)
     (directory / "evidence").write_bytes(b"preserve the earlier copy")
     if prior == "open":
         assert reserve(dispatch.home, "earlier", launch={"worker": "local", "run_token": directory.name})
-    elif prior == "kept":
+    elif prior in ("kept", "closed-kept"):
         (directory / "keep-checkout").touch()
+    elif prior in ("closed-result", "closed-abandoned"):
+        (directory / "started").touch()
     backup = dispatch.home / ".legion" / "backup"
 
-    if prior == "orphan":
+    if prior in ("orphan", "closed-result", "closed-kept"):
         dispatch.admit("first")
         assert dispatch.wait("first").returncode == 0
         [moved] = backup.glob(f"*-{directory.name}")
         assert (moved / "evidence").read_bytes() == b"preserve the earlier copy"
     else:
-        with pytest.raises(DispatchError, match="is left from an earlier run"):
+        with pytest.raises(DispatchError, match="may hold work or be open in a program") as refused:
             dispatch.admit("first")
+        assert str(directory) in str(refused.value)
         assert (directory / "evidence").read_bytes() == b"preserve the earlier copy"
         assert not backup.exists()
+
+
+@pytest.mark.parametrize("worker", ["local", "build-box", "container:build"])
+def test_closed_kept_checkout_after_abandonment_moves_with_a_receipt_warning(dispatch: DispatchBench, worker: str) -> None:
+    admit_without_running(dispatch, "abandoned")
+    pid = os.getpid()
+    assert _journal.claim(dispatch.home, "abandoned", pid, psutil.Process().create_time())
+    assert _journal.finish(dispatch.home, "abandoned", pid, "lost", exit_code=None)
+    assert _journal.abandon_result(dispatch.home, "abandoned", "cleanup not confirmed")
+    if worker == "local":
+        assert _journal.confirm_abandon_cleanup(dispatch.home, "abandoned", "abandoned by the owner")
+    else:
+        with closing(sqlite3.connect(_home.dispatch_journal(dispatch.home))) as db, db:
+            db.execute("UPDATE dispatches SET launch = json_set(launch, '$.worker', ?) WHERE id = 'abandoned'", (worker,))
+    assert close_run(Stores(dispatch.home), "abandoned", fixture_caller(dispatch.home)).startswith("closed:")
+
+    finish_for_resume(dispatch, cleanup=False)
+    assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
+    directory = dispatch.private
+    directory.mkdir(parents=True)
+    (directory / "keep-checkout").touch()
+    (directory / "evidence").write_bytes(b"kept work")
+
+    with dispatch.connect() as connection:
+        receipt = dispatch.start("next", connection=connection)
+        repeated = dispatch.start("next", connection=connection)
+    assert dispatch.wait("next").returncode == 0
+    [moved] = (dispatch.home / ".legion" / "backup").glob(f"*-{directory.name}")
+    assert (moved / "evidence").read_bytes() == b"kept work"
+    assert receipt["warning"] == f"Moved the earlier run folder {directory} to {moved}."
+    assert repeated["skip"]
+    assert repeated["warning"] == receipt["warning"]
+
+
+def test_admission_names_the_kept_folder_if_backup_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
+    directory = dispatch.private
+    directory.mkdir(parents=True)
+    (directory / "keep-checkout").touch()
+    rename = Path.rename
+
+    def in_use(path: Path, target: str | os.PathLike[str]) -> Path:
+        if path == directory:
+            raise PermissionError("folder is open in a program")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", in_use)
+    with pytest.raises(DispatchError, match="may hold work or be open in a program") as refused:
+        dispatch.admit("next")
+    assert str(directory) in str(refused.value)
+    assert (directory / "keep-checkout").is_file()
 
 
 @pytest.mark.parametrize("tool", ["claude", "copilot"])

@@ -299,17 +299,28 @@ def worktree_conflict(home: Path, key: str) -> tuple[str, str] | None:
     return (row["id"], row["conflict"]) if row else None
 
 
-def has_run_owner(home: Path, token: str) -> bool:
+def run_folder_protected(home: Path, token: str, *, marked: bool) -> bool:
     with _transaction(home, create=False) as connection:
         if connection is None:
-            return False
-        row = connection.execute(
-            """SELECT json_extract(launch, '$.run_token') AS token FROM dispatches
-               WHERE closed_at IS NULL OR state IN ('starting', 'running')
-                  OR json_extract(launch, '$.remote') IS NOT NULL
-                  OR json_extract(launch, '$.remote_outcome') = 'abandoned'"""
+            return marked
+        rows = connection.execute(
+            """SELECT json_extract(launch, '$.run_token') AS run_token,
+                      json_extract(launch, '$.worker') AS worker,
+                      CASE WHEN state IN ('starting', 'running') OR json_extract(launch, '$.remote') IS NOT NULL THEN 1
+                           WHEN json_extract(launch, '$.remote_outcome') = 'abandoned'
+                             THEN COALESCE(json_extract(launch, '$.worker'), 'local') = 'local'
+                                  AND json_extract(launch, '$.abandon_cleanup_confirmed') IS NOT 1
+                           ELSE closed_at IS NULL END AS protected
+               FROM dispatches WHERE protected OR (worker = 'local' AND run_token = ? AND closed_at IS NOT NULL)""",
+            (token,),
         )
-        return any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value) or value == token for (value,) in row)
+        for value, worker, protected in rows:
+            if protected and (not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value) or value == token):
+                return True
+            if worker == "local" and value == token:
+                # The journal accounts for the recovery markers left by this closed run.
+                marked = False
+        return marked
 
 
 def task_dispatch(home: Path, repo: Path, key: str, *, skip: str | None) -> str | None:
@@ -540,7 +551,11 @@ def confirm_abandon_cleanup(home: Path, id: str, reason: str) -> bool:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return False
-        confirmed = connection.execute("UPDATE dispatches SET reason = ? WHERE id = ? AND json_extract(launch, '$.remote_outcome') = 'abandoned'", (reason, id))
+        confirmed = connection.execute(
+            """UPDATE dispatches SET reason = ?, launch = json_set(launch, '$.abandon_cleanup_confirmed', json('true'))
+               WHERE id = ? AND json_extract(launch, '$.remote_outcome') = 'abandoned'""",
+            (reason, id),
+        )
     return confirmed.rowcount == 1
 
 
