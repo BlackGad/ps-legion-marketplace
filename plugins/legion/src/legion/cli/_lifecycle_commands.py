@@ -1,5 +1,6 @@
 from contextlib import nullcontext
-from typing import Literal
+from functools import partial
+from typing import TYPE_CHECKING, Literal
 
 import click
 
@@ -7,6 +8,9 @@ from legion.cli._command_context import owner_hint, select_home
 from legion.core import _plugin
 from legion.core._output import error_line
 from legion.core._plugin import DEFAULT_SOURCE
+
+if TYPE_CHECKING:
+    from legion.core._apply import Results
 
 
 @click.command("update", help="Check for updates, or update legion to the newest version of its track", short_help="Check for updates or update Legion")
@@ -60,6 +64,7 @@ def _run_lifecycle(
 ) -> None:
     from legion.core._apply import apply
     from legion.core._run import bound_commands
+
     from legion.core._settings_io import load_or_empty
     from legion.services.installation import _tool_install, _uv_tool
     from legion.services.lifecycle import _install_plan, _plugins, _uninstall
@@ -89,8 +94,10 @@ def _run_lifecycle(
                 knowledge=knowledge,
                 yes=yes,
             )
-            results = apply(changes, yes=yes, errors=errors)
+            results = apply(changes, yes=yes, errors=errors, check_update=partial(_name_self_test, context))
             code = results.exit_code
+            if intent == "install" and code == 0 and not (dry_run or results.declined):
+                _name_self_test(context, results)
             if intent == "install" and code == 0 and COMMAND_TARGET in results.ready_targets:
                 if any(step.target == COMMAND_TARGET for step in changes.steps):
                     VersionStamp(home).record_installed()
@@ -112,6 +119,11 @@ def _run_lifecycle(
         click.echo(error_line(f"Update failed. Unexpected error ({type(error).__name__})."), err=True)
         context.exit(1)
     context.exit(code)
+
+
+def _name_self_test(context: click.Context, results: "Results") -> None:
+    purpose = "check the new release once it is in place" if results.replacement_scheduled else "test that Legion works"
+    click.echo(f"Run `{owner_hint(context)} status --test` to {purpose}.")
 
 
 @click.command("install", help="Install or repair Legion and its local accounts")

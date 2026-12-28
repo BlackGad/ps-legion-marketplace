@@ -103,6 +103,7 @@ from legion.services.post.channels import (
 from legion.services.post.channels import (
     Result as DeliveryResult,
 )
+from legion.reports import _proofs
 from legion.services.post.letters import (
     STORE_FORMAT,
     Mailbox,
@@ -243,6 +244,20 @@ def lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lifecycle:
         shutil.copyfile(REPO / relative, target)
     version = read_json(source / "plugins/legion/plugin.json")["version"]
     return Lifecycle(home, bin_dir, source, uv, version)
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_and_update_name_the_self_test_and_run_none(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_proofs, "run_proofs", lambda *_: pytest.fail("a proof ran"))
+    hint = f"Run `{lifecycle.legion} status --test` to test that Legion works."
+    lifecycle.enable("claude")
+    for args in (("install", "--dry-run"), ("install",)):
+        assert hint not in lifecycle.invoke(*args, "--source", str(lifecycle.source), answer="n\n").output
+    ordered(lifecycle.install().output, hint, INSTALL_DONE)
+    ordered(lifecycle.install().output, hint, INSTALL_CURRENT)
+    lifecycle.publish_update()
+    assert hint not in lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
+    ordered(lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes").output, hint, "Legion updated.")
 
 
 @pytest.mark.integration
@@ -1203,7 +1218,7 @@ def test_declined_install_without_a_cli_omits_guardian_hint(lifecycle: Lifecycle
 def test_scheduled_replacement_omits_guardian_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_uv_tool, "_replace", Mock(return_value="Replacement pending."))
     output = lifecycle.install().output
-    ordered(output, "replacement scheduled", "Replacement pending.")
+    ordered(output, "replacement scheduled", f"Run `{lifecycle.legion} status --test` to check the new release once it is in place.", "Replacement pending.")
     assert FIRST_ACCOUNT not in output
 
 
@@ -3362,7 +3377,7 @@ def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
         (["updated", OSError("boom")], "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again.", RELAUNCH_UPDATED),
         ([OSError("boom")], "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again.", None),
         (["already done", "off", "skipped (no successful plugin copy)"], "Legion is already up to date.", None),
-        ([StepResult("scheduled", "Legion command replacement scheduled.")], "Legion command replacement scheduled.", RELAUNCH_SCHEDULED),
+        ([StepResult("scheduled", "Legion command replacement scheduled.", scheduled=True)], "Legion command replacement scheduled.", RELAUNCH_SCHEDULED),
     ],
     ids=["changed", "partial", "failed", "no-change", "scheduled"],
 )

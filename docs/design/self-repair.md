@@ -156,14 +156,24 @@ A check reads files and states. A proof uses the function and looks at the resul
 
 | Proof | What it does | When | State |
 | --- | --- | --- | --- |
-| Post | Sends a letter to a reserved mailbox, reads it and removes it | After install and update, on request | **Not built** |
-| Start hook | Runs the packaged hook and compares its answer | After install and update, on request | **Not built** |
-| Legion's tools | Starts `legion mcp`, lists the tools and calls `status` | After install and update, on request | **Not built** |
+| Post | Writes a letter, reads it back and takes the write back | On request | **Built** |
+| Start hook | Runs the packaged hook for a Guardian session in an empty home and expects that session's call ID | On request | **Built** |
+| Legion's tools | Starts the installed `legion mcp` on an empty home, lists the tools and calls `status` | On request | **Built** |
 | Channel message | Sends one visible test message | On request | **Built** on the channel's page |
 | Live sign-in | Reads the account's quota. An unknown reading or a local provider leaves the sign-in unverified | On request | **Built** as a quota reading, `legion limits` |
 | Member run | Gives one tiny task to a member of each chosen account | On request | **Not built** |
 
-The first three stay on this computer, use no quota and send nothing to anyone. They run as the last step of `legion install` and `legion update`, and on request with `legion status --test`. The result is shown there. Nothing runs in the background and nothing is stored. A proof uses a launch of its own and touches no real session.
+The first three stay on this computer, use no quota and send nothing to anyone. They run only on request, with `legion status --test`; `legion install` and `legion update` run none and end with a line that names it. The result is shown there. Nothing runs in the background and nothing is stored. A proof uses a launch of its own, touches no real session and leaves no trace that a person, a Guardian or a channel can see, also when it is interrupted. It starts no container engine.
+
+**Built.** `reports/_proofs.py` holds the three proofs, and `mcp/proof.py` the client for the tools server. The tools are those of the launcher in uv's tool folder. Another `legion` that comes first on PATH is named in the line.
+
+- **Post** is proved inside the running service (`Letters.prove`), on the real index, in a transaction that is always rolled back; the pack is read outside it. A killed proof leaves at most a pack without a letter, which the next start removes. A service that is starting gets up to ten seconds. A stopped or silent service is a failed proof, and a running service without the test must be restarted.
+- **The hook and the tools** use a temporary home that is removed afterwards. A killed proof can leave that folder among the system's temporary files.
+- A failed proof shows a fixed sentence and the step that helps, never the text of an error.
+
+The proofs do not show that a letter reaches a session, that each account's own plugin copy starts, or that the tools work with the owner's settings.
+
+A test in `tests/python/legion/` walks an older home through install, Start, New session and Status. `older_home.py` holds what older releases left, and a later release adds its own there.
 
 The others send a message, contact a provider or use quota, so only the owner starts them.
 

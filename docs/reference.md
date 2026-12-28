@@ -252,6 +252,18 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 
 Start and Status show one **Repair** row when Status finds issues that need install approval. Press Enter on it to leave the page and open the install plan. On Windows, the plan can fix the saved PATH as its only step. In Status, press F5 or choose Refresh to read again. Press Enter on another issue to see its details or follow its fix. **Restart** asks before restarting an older running service when login start is available. Otherwise Status explains how to restart it by hand. **Check again** retries removal of a retired setting if it is still present. Status reads again when you return from an issue. The page stays usable and keeps the last successful report visible while it reads and if the read fails. Text prints the command or repair instructions under the affected item and gives first-account guidance in a fresh home.
 
+#### Check that Legion works
+
+`legion status --test` uses three parts of Legion and shows one line for each: it works, or what is wrong and what to do.
+
+- **Post.** The running service writes a letter, reads it back and takes the write back. Nobody sees it. A service that is starting gets up to ten seconds. A running service from an earlier build needs a restart, and the line says how.
+- **Start hook.** Legion runs its packaged session-start hook with `uv` for a Guardian session in a temporary empty home, and expects that session's call ID. `uv` must find Python 3.12 or newer without downloading it.
+- **Legion's tools.** Legion starts `legion mcp` from uv's tool folder on a temporary empty home, lists its tools and calls `status`. If another `legion` comes first on PATH, the line says so.
+
+The tests stay on this computer, use no quota, send nothing to anyone, start no container engine and touch no session. Each has a time limit. They do not show that a letter reaches a session, that each account's plugin starts, or that the tools work with your settings.
+
+The tests run only when you ask. `legion install` and `legion update` end with a line that names the command. When the command replaces itself after it ends, as it can on Windows, run it once the replacement is done.
+
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
 On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Use Delete waiting messages to clear the outgoing messages shown on the page. Channel commands stay in the queue. A message the channel already picked up is marked unconfirmed and may still arrive. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read.
@@ -365,7 +377,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion dashboard` | Open the live dashboard in your default browser. All work groups cards by project. Add `--by guardian` for Guardian cards or `--project <folder>` to open a project. Choose any project or Guardian in the list. Use arrows or Tab to move, Enter or a click for details and Esc to go back. A click outside closes the panel. A project without a roadmap still shows its work and Inbox. Read letters in the terminal Inbox. The page warns if a read fails or takes longer than 15 seconds. Run the command again after reloading the page or restarting the service. If the service is stopped, the command shows how to start it. Use `legion dashboard --text` to read the dashboard without the service or a browser. |
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
-| `legion status [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. JSON puts the status report in `data`. |
+| `legion status [--test] [--json]` | Show Legion health, accounts, channel connections, the container engine, workers and issues with fixes. `--test` also [shows that Legion works](#check-that-legion-works). JSON puts the status report in `data`. |
 | `legion inbox list [--json]` | List letters that need the owner with their reasons. JSON puts the letters in `data.letters`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.

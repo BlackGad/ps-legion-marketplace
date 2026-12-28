@@ -2,6 +2,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from legion.reports._name_cells import account_cell, account_tools
+from legion.reports._proofs import proof_line
 from legion.console import (
     Cell,
     Lines,
@@ -185,6 +186,8 @@ def status_view(report: StatusReport, *, legion: str) -> View:
     pieces: list[Piece] = [Section(status_title(report))]
     for group in status_groups(report):
         pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row) for row in group.rows], group.empty)])
+    if report.proofs:
+        pieces.extend([Section("Tests"), Lines([proof_line(proof) for proof in report.proofs])])
     if report.show_setup:
         pieces.extend(_setup(report, legion))
     return View(pieces)

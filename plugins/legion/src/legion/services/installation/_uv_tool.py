@@ -300,9 +300,12 @@ def record_install_complete(home: Path) -> None:
 
 
 def descriptor_recovery() -> str:
+    return f"Legion could not read its tool descriptions and needs the install line `{install_line()}`."
+
+
+def install_line() -> str:
     source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
-    line = f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
-    return f"Legion could not read its tool descriptions and needs the install line `{line}`."
+    return f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
 
 
 def _has_bootstrap_path() -> bool:
