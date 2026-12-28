@@ -304,6 +304,25 @@ def test_status_check_again_retries_retired_settings_repair(tmp_path: Path, monk
     assert page.report.read().data.issues == []
 
 
+@pytest.mark.parametrize(
+    ("document", "explanation"),
+    [
+        ('{"schemaVersion":99,"agents":[]}', "Update Legion"),
+        ('{"schemaVersion":1,"agents":[{"id":"codex-a","tool":"codex","worker":"ssh:missing"}]}', "uses an unknown worker"),
+    ],
+)
+def test_status_shows_manual_settings_explanation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: str, explanation: str) -> None:
+    path = tmp_path / ".legion/configuration/personalisation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(document, encoding="utf-8")
+    page = StatusPage(StatusReport(Stores(tmp_path)), lambda _: pytest.fail("no repair expected"), color=False)
+    output = read_status_screen(page, monkeypatch, columns=160)
+    assert explanation in output
+    assert "Damaged" not in output
+    assert "Repair" not in output
+    assert path.read_text(encoding="utf-8") == document
+
+
 def test_status_install_keeps_no_color(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     invoke = Mock(return_value=0)
     monkeypatch.setattr(main, "main", invoke)

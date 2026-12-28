@@ -38,6 +38,7 @@ class SettingsRepair:
     reason: str
     kind: Literal["unknown", "copy", "defaults"]
     copy_date: date | None = None
+    damaged_copy: bytes | None = None
 
 
 def missing_settings_message(path: Path | str) -> str:
@@ -124,14 +125,20 @@ def repairable(home: Path, problems: list[_validate.Problem]) -> bool:
     return not _validate.newer_settings(problems) and owner_file(settings_path(home), home)
 
 
-def _keep_last_good(home: Path, data: bytes, *, preserve_existing: bool = False) -> None:
+def _keep_last_good(home: Path, data: bytes, *, preserve_existing: bool = False, damaged_copy: bytes | None = None) -> None:
     with suppress(OSError):
         if owner_file(settings_path(home), home):
             destination = backup_folder(home) / LAST_GOOD
-            if preserve_existing and os.path.lexists(destination):
+
+            def unchanged() -> bool:
+                if damaged_copy is None:
+                    return not os.path.lexists(destination)
+                return owner_file(destination, home) and destination.read_bytes() == damaged_copy
+
+            if preserve_existing and not unchanged():
                 return
             if owner_path_safe(destination, home) and (not destination.is_file() or destination.read_bytes() != data):
-                atomic_write_bytes(destination, data, keep_mode=False)
+                atomic_write_bytes(destination, data, keep_mode=False, verify=unchanged if preserve_existing else None)
 
 
 def _remove_unknown(data: object, unknown: list[list[str | int]]) -> bytes | None:
@@ -179,18 +186,24 @@ def read_repair(home: Path) -> SettingsRepair | None:
                     names = [_validate.unknown_name(path[-1]) or "a setting that Legion does not know" for path in unknown]
                     return SettingsRepair(original, replacement, settings, ", ".join(names), "unknown")
     copy = home / ".legion" / "backup" / LAST_GOOD
+    damaged_copy = None
     with suppress(OSError, ValueError):
         if owner_file(copy, home):
             with copy.open("rb") as stream:
                 data = stream.read()
                 copied = datetime.fromtimestamp(os.fstat(stream.fileno()).st_mtime, UTC).astimezone().date()
-            text = decode_text(data)[0]
+            try:
+                text = decode_text(data)[0]
+            except UnicodeError:
+                text = ""  # An unreadable encoding cannot be a usable settings copy.
             settings, problems = _validate.check_text(PersonalisationSettings, text)
             if settings is not None and not problems:
                 return SettingsRepair(original, data, settings, reason, "copy", copied)
+            if settings is None and not _validate.newer_settings(problems):
+                damaged_copy = data
     if original is None:
         return None
-    return SettingsRepair(original, (EMPTY + "\n").encode(), PersonalisationSettings.model_validate_json(EMPTY), reason, "defaults")
+    return SettingsRepair(original, (EMPTY + "\n").encode(), PersonalisationSettings.model_validate_json(EMPTY), reason, "defaults", damaged_copy=damaged_copy)
 
 
 def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | None = None) -> str:
@@ -210,7 +223,7 @@ def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | Non
             raise SettingsError("Could not keep a copy of the damaged settings in ~/.legion/backup.")
         _replace(path, data, unchanged, backup=backup)
         if repair.kind != "unknown" or not _validate.settings_issues(repair.settings):
-            _keep_last_good(home, data, preserve_existing=repair.kind == "defaults")
+            _keep_last_good(home, data, preserve_existing=repair.kind == "defaults", damaged_copy=repair.damaged_copy)
     result = {"unknown": "removed unknown settings", "copy": "restored the last good settings", "defaults": "started with new default settings"}[repair.kind]
     return result if repair.original is None else f"{result} and kept the damaged file"
 
