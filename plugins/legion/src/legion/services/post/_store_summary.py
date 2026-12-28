@@ -33,15 +33,17 @@ class StoreSummary:
         return bool(self.letters or self.outgoing)
 
     @classmethod
-    def read(cls, db: sqlite3.Connection, version: int, *, has_packs: bool) -> "StoreSummary | None":
+    def read(cls, db: sqlite3.Connection, version: int, *, packs: set[str]) -> "StoreSummary | None":
         if not db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'view' AND name IN ('post_update_letters', 'post_update_outgoing', 'post_update_channels')").fetchone():
-            # Format 2 (Legion 0.54.0) has no update views and no outgoing messages. It saves a letter's
-            # row before its pack and calls a finished letter 'handled'. Anything else falls through and keeps the store.
-            if version == 2 and db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'letters'").fetchone():
-                if not db.execute("SELECT 1 FROM letters WHERE state IS NOT 'handled' LIMIT 1").fetchone():
-                    has_finished = db.execute("SELECT 1 FROM letters LIMIT 1").fetchone()
-                    return cls({}, 0, []) if has_finished or has_packs else None
-            elif not has_packs:
+            # Format 2 (Legion 0.54.0) has no update views, only the letters table, and calls a
+            # finished letter 'handled'. A store that is not surely finished falls through and is kept.
+            tables = [name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'")]
+            if version == 2 and tables:
+                if tables == ["letters"]:
+                    states = dict(db.execute("SELECT letter_id, state FROM letters"))
+                    if set(states.values()) <= {"handled"} and packs <= states.keys():
+                        return cls({}, 0, []) if states else None
+            elif not packs:
                 return None
         letters: dict[str, int] = {}
         for destination, holder, count in db.execute("SELECT destination, taken_guardian, count(*) FROM post_update_letters GROUP BY destination, taken_guardian"):
@@ -79,9 +81,9 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if formats == {version}:
                 return None
-            if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("Post index failed its check")
-            summary = StoreSummary.read(db, version, has_packs=PackFiles.has_packs(index.parent))
+            summary = StoreSummary.read(db, version, packs=PackFiles.packs(index.parent))
             # These formats record a skill binding in channel data. The update view has only names and program flags.
             skill_channels = bool(
                 summary
