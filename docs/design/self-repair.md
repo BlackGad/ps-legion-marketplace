@@ -1,0 +1,200 @@
+# Checks and repairs
+
+A person who has never seen Legion's files gets through an update and the first start without opening a file or typing a repair command. Legion repairs what it safely can, asks one question for the rest and opens the right page when only a person can help.
+
+This document is for people who build a feature that can break. It says how Legion notices a problem, who repairs it and what the owner sees. [Commands and answers](commands.md) owns the commands, and [Console output](console.md) owns how a page is drawn.
+
+**Built** means the code does this. **Not built** is approved design.
+
+## Who repairs what
+
+Every problem belongs to one of three classes. Take the first class whose conditions are all true.
+
+| Class | Conditions | Example |
+| --- | --- | --- |
+| **Just do it** | Legion wrote the thing itself. The owner loses nothing they typed or still need, or a copy is kept. Nothing is installed or sent, and no quota is used | A setting that Legion has retired stands in the settings |
+| **Ask once** | The repair installs or replaces a program, gives up letters or run records, or replaces damaged settings. All waiting repairs share one question | The settings file is damaged |
+| **Only a person** | It needs a sign-in, a key, an approval, a security decision or words that only the owner knows. A link that Legion refuses on purpose belongs here too | An account is signed out |
+
+If you are unsure between two classes, take the later one. Two parts of the first class exist today: missing notes are written again, and a missing [tag record](coordination.md#head-log-and-file-table) is rebuilt when the roadmap files are committed.
+
+## From a problem to its repair
+
+```mermaid
+flowchart TD
+    C["A command starts"] --> H["Repair the home:<br/>just do it"]
+    H --> L["One line for each repair"]
+    H --> W["The command works with the home"]
+    W --> S["Status checks each part"]
+    S --> Q{"What is left?"}
+    Q -->|"Nothing"| N["No extra line"]
+    Q -->|"Ask once"| R["Repair row"]
+    R --> I["legion install:<br/>one plan, one question"]
+    Q -->|"Only a person"| P["Opens the page or question<br/>that solves it"]
+    P --> S
+```
+
+- `legion status` is the one check. `legion install` is the one repair command. There is no third command to know.
+- The check itself only reads. The repair of the home runs before it, as before every other command. A dry run repairs nothing.
+- No repair adds a new refusal. If a repair is not possible, the rest of Legion works as far as it can.
+
+**Built.** The checks of Status and the plan of `legion install`. **Not built.** The repair of the home before a command and the Repair row.
+
+### An update from an older home
+
+The old release runs the update. It knows nothing about the rules of the new one, so the new release does the repair when it first meets the home.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner
+    participant A as Old release
+    participant N as New release
+    participant H as Legion home
+    O->>A: legion update
+    A->>N: puts the new command in place
+    O->>N: legion
+    N->>H: finds a retired setting
+    N->>H: copies the file, then removes the setting
+    N-->>O: Start, with one line about it
+    O->>N: New session
+    N-->>O: the session opens
+```
+
+**Not built.** Today the new release only reports the retired setting, and New session, install and update stop on it.
+
+If the installed release cannot read the home at all, its own `legion update` cannot help. The [install line](../reference.md#install) downloads the new release and runs that release's `legion install`, so the repair must work there too.
+
+## Where the code lives
+
+### Checks
+
+**Built.** A check is a small function in `services/status/`. It reads local facts and adds an `Issue` with a `code`, the `item` it stands at and a `message`. It has a `fix` only when Legion knows one. The page, the text, JSON and Legion's tools use the same [list of issues](console.md#problems-and-their-fixes).
+
+- `Checks.repair` adds a problem with a command that fixes it. `Checks.manual` adds one that needs a person.
+- A check that fails becomes a problem without a `fix`, and Enter checks again. It does not stop the other checks.
+- A check starts no coding CLI and contacts no worker.
+- **Not built.** No problem sends the owner to a file. Today some open a page that only says which file to change.
+
+### Repairs
+
+| Class | Where it lives | State |
+| --- | --- | --- |
+| Just do it, for the home | One function that `select_home` in `cli/_command_context.py` calls, because every command that uses the home passes there | **Not built** |
+| Just do it, for one session, run or repository | Where that file is read. The roadmap tag record in `services/strategy/_activity.py` is the example | **Built** for that record |
+| Ask once | A `Step` in the plan of `legion install`, in `services/lifecycle/`. It shares the plan, the question, the dry run and the result line | **Built** for plugins, settings that are missing, account profiles, knowledge and the command. **Not built** for damaged settings, the letter store, the run history and an old `~/.legion/channels` |
+| Only a person | The action of its issue on the Status page | **Built** for sign-in and channels. **Not built** for a Guardian without a record: Status asks for its name and duty |
+
+The repair of the home is quick. It opens no connection, starts no tool and makes no install plan. A second run finds nothing to do and prints nothing. It does nothing in a member session.
+
+**Not built.** `install` and `uninstall` choose the home after they have read their flags, as `update` does. Otherwise the repair would run before Legion knows that it is a dry run.
+
+### Tools and channels
+
+Legion's own code names no single tool or channel. A skill brings the facts, and Legion checks, asks and draws.
+
+| Skill | What it gives | State |
+| --- | --- | --- |
+| Tool | `tool.json` names the sign-in file, the plugin listing and the words for approving hooks. `account.py` describes the entries that an account profile needs, and install repairs them | **Built** |
+| Channel | The program reports a lost connection with [`problem`](skill-programs.md#the-contract-through-the-pipe). The channel's own page shows its reason | **Built** |
+| Channel | Status shows that reason too. Today it says only "The channel could not connect. Try again." for a reason it does not know | **Not built** |
+
+The reason that a skill gives is one plain sentence without keys or raw answers from the provider.
+
+## What the owner sees
+
+**Not built.** The line after a repair, the Repair row and the text about an old setting.
+
+**After a repair**, one line says what was wrong, what Legion did and what is left to do. It stands on Start. Other commands print it to standard error, so an answer in JSON stays whole.
+
+```text
+Removed an old channel list from your settings. If you used Telegram, connect it again in Channels.
+```
+
+**When something needs a yes**, Start and Status show one Repair row for all of it. Enter leaves the page and then runs `legion install`, which shows one plan and asks once. So replacing the command never waits for the page.
+
+```text
+❯ Repair      2 things need your yes
+```
+
+**When something needs a person**, Status shows it at its item with the word for what Enter does.
+
+```text
+❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
+```
+
+**When a repair of the home fails**, nothing changes and the other repairs go on. The next command tries it again. Status says only what it can see itself, not why another command failed.
+
+```text
+  Settings    An old setting is still in the file
+```
+
+When nothing is wrong, none of these lines appear. [Status](visual-identity.md#status) shows the health of Legion. The [dashboard](dashboard.md) shows the work: it can say that something is not known, but it shows no raw repair text.
+
+## Copies
+
+**Not built.** Copies and everything that is given up go to `~/.legion/backup`. There is no repair log: the line and the copy are enough. Copies have no limit, and `legion uninstall --purge` removes the folder with the rest of the home.
+
+**Settings.** Every write of the settings first keeps the file that it replaces, if that file was valid. When the file is damaged, `legion install` offers the last good copy. Without one it offers new defaults and keeps the damaged file.
+
+- A copy is the whole file, with the same rights as the settings file.
+- If the settings path is a link, Legion repairs nothing.
+
+**Letter store and run history.** Moving one aside is a step of `legion install`, for a store that is confirmed damaged or has another format. A busy store is neither.
+
+- The question says what is given up, for example "12 open letters", if Legion can count it.
+- Install stops the service, checks again and moves the whole store. If a member still runs or the state is unclear, it moves nothing and says so.
+- A store of another format without waiting letters needs no repair. **Built.** Post [starts fresh](post.md#saving-a-letter) by itself and keeps no copy.
+
+**Keys.** Sign-in files, the system safe and the key of the service are never copied. An old `~/.legion/channels` folder may hold keys, so Legion does not read, copy or move it. It offers to delete it with the other repairs that need a yes.
+
+## Proofs that use a function
+
+A check reads files and states. A proof uses the function and looks at the result. For example, Post can be ready while no letter arrives.
+
+| Proof | What it does | When | State |
+| --- | --- | --- | --- |
+| Post | Sends a letter to a reserved mailbox, reads it and removes it | After install and update, on request | **Not built** |
+| Start hook | Runs the packaged hook and compares its answer | After install and update, on request | **Not built** |
+| Legion's tools | Starts `legion mcp`, lists the tools and calls `status` | After install and update, on request | **Not built** |
+| Channel message | Sends one visible test message | On request | **Built** on the channel's page |
+| Live sign-in | Reads the account's quota. An unknown reading or a local provider leaves the sign-in unverified | On request | **Built** as a quota reading, `legion limits` |
+| Member run | Gives one tiny task to a member of each chosen account | On request | **Not built** |
+
+The first three stay on this computer, use no quota and send nothing to anyone. They run as the last step of `legion install` and `legion update`, and on request with `legion status --test`. The result is shown there. Nothing runs in the background and nothing is stored. A proof uses a launch of its own and touches no real session.
+
+The others send a message, contact a provider or use quota, so only the owner starts them.
+
+## Retired settings
+
+A setting is retired when a release no longer has it. Older homes still hold it.
+
+| Setting in the file | What Legion does |
+| --- | --- |
+| On Legion's retired list | **Not built.** Works as if the setting were not there, keeps a copy, removes the setting from the file and says so in one line |
+| Unknown | Leaves it, and Status reports it. It can be a typing mistake or a secret in the wrong place |
+
+- **The list** stands beside the settings rules in `core/_validate.py`. Today that file knows one retired name, `channels`, and only reports it. **Not built.** An entry holds the full path of the setting, such as `channels` or `workers[].old`, and its sentence for the owner. The sentence says what is left to do, not which file to edit.
+- **Reading. Not built.** The retired settings are left out in one place, before the settings are checked. Every reader gets its text from there. So nothing stops while the setting is still in the file: a dry run, the service and a failed repair included.
+- **Removing. Not built.** The copy, the removal and the line are one operation of the settings writer in `core/_settings_io.py`, under its lock. Every write of the settings goes through it. If the copy fails, the setting stays in the file, also after an ordinary save.
+- A key that stands twice in the file is still an error. Legion never repairs it away.
+
+**Not built.** A test in `tests/python/repository/` holds the full path of every personal setting that a release has shipped. If a path leaves the schema and is not on the retired list, the test fails. A new setting joins the test's list in the same change.
+
+## Checklist for a new feature
+
+1. Write down what can break: a file, a program, a connection, an approval.
+2. For each, choose the [class](#who-repairs-what).
+3. Add a check in `services/status/` with a `code`, and describe the code in [AI.md](../../AI.md#status-issues).
+4. Give the problem an action. If its text names a file to edit, look for a repair or a page instead.
+5. Put the repair [where its class lives](#repairs). Keep a copy first, and make a second run do nothing.
+6. If the feature belongs to a tool or channel, put its words and steps in that skill.
+7. If files can look right while the function fails, add a proof. Install and update run it only if it is local, sends nothing and uses no quota.
+8. If you remove a setting, add its full path to the retired list with its sentence.
+9. Test the broken state, the repair, the second run and a repair that fails. Assert what the owner sees.
+
+## What stays out
+
+- Legion converts no old data.
+- Legion never removes an unknown setting silently.
+- Legion installs nothing without a yes.
+- Legion does not sign in, approve, or choose between two versions of the owner's words.

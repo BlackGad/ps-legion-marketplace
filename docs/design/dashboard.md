@@ -218,7 +218,7 @@ flowchart LR
 - The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. When the selected row is gone, the pointer returns to its widget.
 - For the rows of projects it reads only the order and headings of goals and milestones. Tasks and backlog are read on the page of one project.
 - The terminal and browser wait up to one second for a busy dispatch journal. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.
-- If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
+- If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. **Not built.** The page names the problem without repair text, because [Status](self-repair.md#what-the-owner-sees) holds the repair. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms
 
@@ -310,7 +310,7 @@ sequenceDiagram
 | No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
 | The service is stopped | The console page works. Inbox shows "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
-| The journal cannot be read | The current reading's problem and its fix stand on top. Nothing is called [Quiet](#quiet-or-not-known) |
+| The journal cannot be read | The current reading's problem stands on top. Today its fix stands there too. Nothing is called [Quiet](#quiet-or-not-known) |
 | The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Esc stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | One roadmap is damaged | The problem stands at that project. The rest is shown |
