@@ -531,7 +531,7 @@ Run `legion mcp activity -p since hp5ydxf1da` with a tag from a roadmap read to 
 
 The MCP read tools `goals` and `backlog` return the same result as `data` from the corresponding commands when the answer fits on one page. Native MCP defaults to 20,000 tokens per page for `goals`, `backlog`, `activity` and both `status` views. The shell bridge defaults to the whole answer, and either route accepts `max_tokens: 0` for the whole answer. For a split answer, follow `next` and join the page text before parsing the JSON. [Paging details](design/paged-answers.md)
 
-Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds closed items. Each entry's `file` names its history file under `.legion/state/`, which tells the whole story. Finished milestones show task counts in the list. Use `goals show <milestone-id>` for its tasks. Use `show <id> --all` for a filed item.
+Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds closed items. Each entry's `file` names its history file under `.legion/state/`, which tells the whole story. Finished milestones show task counts in the list when all their tasks have ended. Use `goals show <milestone-id>` for its tasks. Use `show <id> --all` for a filed item.
 
 ##### Track or park a request
 

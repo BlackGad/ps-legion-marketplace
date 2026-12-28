@@ -92,7 +92,7 @@ Pickup copies the source Markdown into the new item's companion and adds the bac
 
 ## History files
 
-`move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store both the outcome and `finishedAt` and clear waiting and stage fields. `set` cannot change the result or time. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
+`move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store the outcome and `finishedAt` and keep any waiting reason for history. Finishing clears the milestone stage. Roadmap and dashboard views display the reason as a blocker only while the item waits. `set` cannot change the result or time. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
 
 Finishing a goal or backlog item creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
 

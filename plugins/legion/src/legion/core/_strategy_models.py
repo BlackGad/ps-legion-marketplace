@@ -97,16 +97,15 @@ class _Item(_Model):
     title: Title
     revision: Revision
 
-    # Position is kept in the status; the reason exists exactly while the item waits.
+    # A waiting item needs a reason. A finished item can keep its last reason for history.
     @model_validator(mode="after")
     def _waiting_reason(self) -> "_Item":
-        waiting = getattr(self, "status", None) == "waiting"
+        status = getattr(self, "status", None)
         reason = getattr(self, "waiting_on", None)
-        if waiting and not (reason and reason.strip()):
+        if status == "waiting" and not (reason and reason.strip()):
             raise ValueError("waitingOn is required while waiting")
-        # Older dropped tasks can still carry the reason. History keeps it.
-        if not waiting and reason is not None and not (isinstance(self, Task) and self.status == "dropped"):
-            raise ValueError("waitingOn is only allowed while waiting")
+        if reason is not None and status not in ("waiting", "done", "dropped"):
+            raise ValueError("waitingOn is only allowed on waiting or finished work")
         return self
 
 

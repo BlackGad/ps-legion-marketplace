@@ -57,19 +57,14 @@ def _words(content: Content) -> str:
 # Hand-built, reason: the names depend on the item's kind and state.
 def _facts(content: Content, outcome: Optional[str] = None, why: Optional[str] = None, finished: Optional[str] = None) -> dict[str, Any]:
     place, item = content.place, content.item
-    outcome = outcome or (item.status if item.status in ("done", "dropped") else None)
+    outcome = outcome or item.status
     # Hand-built, reason: JSON values of several types.
     facts: dict[str, Any] = {"id": f"{place.milestone}/{item.id}" if place.kind == "task" else item.id, "title": item.title}
-    if outcome:
-        facts["outcome"] = outcome
-        facts["finished"] = finished or getattr(item, "finished_at", None)
-    else:
-        facts["status"] = item.status
+    facts["outcome"] = outcome
+    facts["finished"] = finished or getattr(item, "finished_at", None)
     facts["waitingOn"] = getattr(item, "waiting_on", None)
     facts["description"] = getattr(item, "description", None)
-    if outcome:
-        facts["result" if outcome == "done" else "reason"] = why or getattr(item, "result", None) or NOT_RECORDED
-    facts["stage"] = getattr(item, "stage", None)
+    facts["result" if outcome == "done" else "reason"] = why or getattr(item, "result", None) or NOT_RECORDED
     external = getattr(item, "external", None)
     facts["tracker"] = external.model_dump(mode="json", exclude_none=True) if external else None
     facts["fromBacklog"] = getattr(item, "from_backlog", None)

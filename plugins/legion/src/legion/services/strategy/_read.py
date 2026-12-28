@@ -397,18 +397,18 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     if exact_milestone:
         milestones = [milestone for milestone in milestones if milestone.id == reference]
         goal = goal.model_copy(update={"milestone_order": [mid for mid in goal.milestone_order or [] if mid == reference]})
-    shown = [
-        (milestone if exact_milestone or milestone is now else count_finished_tasks(milestone).model_copy(update={"tasks": None, "task_order": None})).model_copy(
-            update={"queue": queues[milestone.id]}
-        )
-        for milestone in milestones
-    ]
+    shown = []
+    for milestone in milestones:
+        detail = milestone
+        if not exact_milestone and milestone is not now:
+            detail = count_finished_tasks(milestone) if milestone.status in ("done", "dropped") else milestone.model_copy(update={"tasks": None, "task_order": None})
+        shown.append(detail.model_copy(update={"queue": queues[milestone.id]}))
     counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
     return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
 
 
 def count_finished_tasks(milestone: Milestone) -> Milestone:
-    if milestone.status not in ("done", "dropped"):
+    if milestone.status not in ("done", "dropped") or any(task.status not in ("done", "dropped") for task in milestone.tasks or []):
         return milestone
     counts = Counter(task.status for task in milestone.tasks or [])
     return milestone.model_copy(update={"tasks": None, "task_order": None, "task_counts": {"done": counts["done"], "dropped": counts["dropped"]}})

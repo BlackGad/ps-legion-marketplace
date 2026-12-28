@@ -240,13 +240,9 @@ class ChangePlanner:
             return Outcome({"id": old.id, "outcome": outcome}, subject, change=self._change)
         data = {**_dict(old), "status": outcome, "result": result, "finishedAt": finished, "revision": old.revision + 1}
         data.pop("stage", None)
-        data.pop("waitingOn", None)
         updated = _dict(_parse(place.kind, data))
         self._change.writes[place.file] = _bytes(updated)
-        why = result if outcome == "dropped" else ""
-        if why and old.waiting_on:
-            why += f"\n\nWas waiting on: {old.waiting_on}"
-        return Outcome({"item": updated}, subject, why=why, change=self._change)
+        return Outcome({"item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
 
     def _reorder(self, group: str, kind: str, target: Target) -> Outcome:
         self._places.check_parents(kind, target.goal_id, target.milestone_id)

@@ -235,7 +235,7 @@ def test_refusal_names_open_work_at_every_depth(plain: Path, status: str, source
     write_json(plain / ".legion/state" / where, current)
     before = snapshot(plain)
     with pytest.raises(StrategyError) as error:
-        plan(plain, "goals_write", action="move", item=move_item(current, status), why="No longer needed.")
+        plan(plain, "goals_write", action="move", item=move_item(current, status), why="No longer needed." if status == "dropped" else None)
     refusal = json.loads(str(error.value))
     assert any(entry["kind"] == "milestone" for entry in refusal["open"])
     assert any(entry["kind"] == "task" for entry in refusal["open"])
@@ -246,7 +246,7 @@ def test_refusal_names_open_work_at_every_depth(plain: Path, status: str, source
 @pytest.mark.parametrize("status", ["done", "dropped"])
 def test_a_backlog_item_finishes_in_one_step(plain: Path, status: str) -> None:
     current = stored(plain, f"backlog/{ITEM_ONE}.json")
-    result = write(plain, "backlog_write", action="move", item=move_item(current, status), why="No longer needed.")
+    result = write(plain, "backlog_write", action="move", item=move_item(current, status), why="No longer needed." if status == "dropped" else None)
     assert result["outcome"] == status
     assert not (plain / ".legion/state/backlog" / f"{ITEM_ONE}.json").exists()
     history_item = backlog_show(plain, ITEM_ONE, True).closed[0]
@@ -584,7 +584,7 @@ def test_milestone_stage_on_move(plain: Path, status: str) -> None:
     moving = move_item(staged, status)
     if status == "waiting":
         moving["waitingOn"] = "Owner approval"
-    receipt = write(plain, tool, action="move", item=moving, why="Scope settled", target=target)
+    receipt = write(plain, tool, action="move", item=moving, why="Scope settled" if status == "dropped" else None, target=target)
     report = goals_list(plain, all_items=True)
     assert report.problems == []
     resident = next((m for m in report.goals[0].milestones or [] if m.id == current["id"]), None)
@@ -606,6 +606,8 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
     arguments: dict[str, Any] = {"action": "move", "item": desired}
     if target:
         arguments["target"] = target
+    if destination == "done":
+        refuse(plain, tool, "why: not used with done; put it into item.result", **arguments, why="Extra context.")
     if destination == "dropped":
         refuse(plain, tool, "a reason is required", **arguments)
         arguments["why"] = "not needed"
@@ -618,7 +620,8 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
         assert not (folder / (NEW_GOAL if kind == "goal" else f"{current['id']}.json")).exists()
     else:
         expected = {**current, "status": destination, "revision": 2}
-        expected.pop("waitingOn", None)
+        if destination not in ("done", "dropped"):
+            expected.pop("waitingOn", None)
         if destination == "waiting":
             expected["waitingOn"] = "the owner"
         if destination in ("done", "dropped"):
@@ -1064,17 +1067,17 @@ def test_an_item_with_a_parent_stays_marked(plain: Path, status: str) -> None:
     (state / f"{folder}/notes.md").write_text("Additional evidence.\n", encoding="utf-8")
     order = (state / f"{folder}/tasks/order.json").read_bytes()
     task = stored(plain, f"{folder}/tasks/1.json")
-    finished = write(plain, "goals_write", action="move", item={**move_item(task, status), "goalId": GOAL, "milestoneId": REVIEW}, why="Settled.")["item"]
+    finished = write(plain, "goals_write", action="move", item={**move_item(task, status), "goalId": GOAL, "milestoneId": REVIEW}, why="Settled." if status == "dropped" else None)["item"]
     assert finished["status"] == status
     assert (state / f"{folder}/tasks/order.json").read_bytes() == order
     assert (state / f"{folder}/tasks/1.md").read_text(encoding="utf-8") == "> Owner's words.\n"
     milestone = stored(plain, f"{folder}/milestone.json")
-    updated = write(plain, "goals_write", action="move", item=move_item(milestone, status), why="Settled.")["item"]
+    updated = write(plain, "goals_write", action="move", item=move_item(milestone, status), why="Settled." if status == "dropped" else None)["item"]
     assert updated["status"] == status
     assert stored(plain, f"goals/{GOAL}/milestones/order.json") == [DOCS, REVIEW]
     assert (state / f"{folder}/notes.md").is_file()
     future = "dropped" if status == "done" else "done"
-    refuse(plain, "goals_write", "the outcome of finished work cannot change", action="move", item=move_item(updated, future), why="Changed mind.")
+    refuse(plain, "goals_write", "the outcome of finished work cannot change", action="move", item=move_item(updated, future), why="Changed mind." if future == "dropped" else None)
 
 
 @pytest.mark.integration
@@ -1089,7 +1092,9 @@ def test_a_goal_goes_to_the_history_in_one_commit(repo: Path, mode: Mode, status
     before = commits(owner_of(repo, mode))
     old_history = (state / "history/goals-2026.md").read_bytes()
     current = stored(repo, f"goals/{GOAL}/goal.json")
-    receipt = mcp_write(repo, "goals_write", action="move", item=move_item(current, status), why="Settled.", tags=goals_show(repo, GOAL).tags | goals_list(repo).tags)
+    tags = goals_show(repo, GOAL).tags | goals_list(repo).tags
+    reason = {"why": "Settled."} if status == "dropped" else {}
+    receipt = mcp_write(repo, "goals_write", action="move", item=move_item(current, status), tags=tags, **reason)
     assert receipt["outcome"] == status
     assert commits(owner_of(repo, mode)) == before + 1
     assert not (state / "goals" / GOAL).exists()

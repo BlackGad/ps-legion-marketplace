@@ -386,7 +386,7 @@ function milestonePanel(goal, {milestone, done, total, tally}) {
   description(details, milestone.description);
   split(element("div", details, null, "label"), "Goal · " + goal.intro[0].text, tally.text, tally.role);
   progress(details, done, total);
-  if (milestone.waitingOn) element("div", details, milestone.waitingOn, "owner");
+  if (milestone.status === "waiting" && milestone.waitingOn) element("div", details, milestone.waitingOn, "owner");
   for (const task of milestone.tasks || []) taskRow(details, task);
 }
 

@@ -189,21 +189,24 @@ def test_old_rows_and_new_files_read_together(plain: Path) -> None:
     assert goals_list(plain).closed == []
 
 
-def test_history_keeps_waiting_reasons_from_removed_and_old_dropped_items(plain: Path) -> None:
+@pytest.mark.parametrize("status", ["done", "dropped"])
+def test_history_keeps_waiting_reasons_after_finish(plain: Path, status: str) -> None:
     goal = add(plain, "goal", "Waiting goal", "Wait for it.")
     goal = move(plain, move(plain, goal, "active")["item"], "waiting", waitingOn="CI of the goal")["item"]
     milestone = add(plain, "milestone", "Waiting milestone", "Wait for it.", goalId=goal["id"])
-    task = add(plain, "task", "Worked earlier", number="1", goalId=goal["id"], milestoneId=milestone["id"])
-    folder = plain / ".legion/state/goals" / goal["id"] / "milestones" / milestone["id"]
-    write_json(folder / "tasks/1.json", {**task, "status": "dropped", "waitingOn": "CI of the task", "result": "No longer needed."})
-    move(plain, milestone, "dropped", why="stop")
-    move(plain, goal, "dropped", why="stop")
+    milestone = move(plain, move(plain, milestone, "active")["item"], "waiting", waitingOn="CI of the milestone")["item"]
+    task = add(plain, "task", "Waiting task", number="1", goalId=goal["id"], milestoneId=milestone["id"])
+    task = move(plain, move(plain, task, "active")["item"], "waiting", waitingOn="CI of the task")["item"]
+    finish = {"result": "Checked."} if status == "done" else {"why": "No longer needed."}
+    move(plain, task, status, **finish)
+    move(plain, milestone, status, **finish)
+    move(plain, goal, status, **finish)
 
     text = only_file(plain)
     assert 'waitingOn: "CI of the goal"' in text
+    assert '- waitingOn: "CI of the milestone"' in text
     assert '- waitingOn: "CI of the task"' in text
-    assert 'reason: "stop"' in text
-    assert '- reason: "No longer needed."' in text
+    assert f'outcome: "{status}"' in text
 
 
 @pytest.mark.parametrize(

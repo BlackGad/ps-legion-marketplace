@@ -669,6 +669,25 @@ def test_lists_count_the_tasks_of_finished_milestones(local: Path) -> None:
     assert f"{folder}/tasks/1.md" in exact.tags
 
 
+def test_open_tasks_in_a_finished_milestone_remain_visible(local: Path) -> None:
+    seeded(local)
+    folder = f"goals/{GOAL}/milestones/{REVIEW}"
+    write_json(local / STATE / folder / "milestone.json", item(REVIEW, "Review", "done", goalId=GOAL))
+
+    listed = goals_list(local)
+    shown = goals_show(local, GOAL)
+    assert shown.goal
+    for goal in (listed.goals[0], shown.goal):
+        milestone = next(entry for entry in goal.milestones or [] if entry.id == REVIEW)
+        [task] = milestone.tasks or []
+        assert (task.id, task.status) == ("1", "planned")
+        assert milestone.task_counts is None
+    assert f"{folder}/tasks/1.json" in listed.tags
+    summary, _, tags, _ = activity.strategy_brief(local)
+    assert f"{folder}/tasks/1.json" in tags
+    assert summary.waiting == ["CI"]
+
+
 def test_goals_list_tags_cover_items_and_orders(local: Path) -> None:
     seeded(local)
     tag = tag_of(local)

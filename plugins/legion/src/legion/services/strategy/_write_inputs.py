@@ -203,6 +203,8 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
                 problems.append(f"item.status: send one of {', '.join(get_args(statuses))}")
             if action == "move" and status == "dropped" and not str(arguments.get("why") or "").strip():
                 problems.append("a reason is required; send nonblank why when dropping")
+            if action == "move" and status == "done" and arguments.get("why") is not None:
+                problems.append("why: not used with done; put it into item.result")
     else:
         problems.append(f"action: send one of {', '.join(actions)}")
     target = _model(Target, {} if raw_target is None else raw_target, "target", problems)
