@@ -322,6 +322,20 @@ def _keep_uncommitted(root: Path, reason: str) -> str:
     return f"Could not commit the member's changes. {reason}\nCopy the files out of {root / 'repo'} without running Git there."
 
 
+def _linked_staged_path(repo: Path, changes: bytes) -> str | None:
+    fields = changes.removesuffix(b"\0").split(b"\0")
+    for metadata, name in zip(fields[::2], fields[1::2], strict=True):
+        mode = metadata.split(b" ", 2)[1]
+        if mode == b"000000":
+            continue
+        relative = os.fsdecode(name)
+        path = repo / relative
+        # A staged symlink records the link itself, but its parent must be inside the checkout.
+        if not _home.owner_path_safe(path.parent if mode == b"120000" else path, repo):
+            return relative
+    return None
+
+
 def commit_changes(root: Path, launch: Launch, private: Path | None) -> str | None:
     if launch.commit_title is None or launch.mode != "build":
         return None
@@ -346,7 +360,7 @@ def commit_changes(root: Path, launch: Launch, private: Path | None) -> str | No
                 continue
             # Some Git versions complain about ignored paths even in an exclusion pathspec.
             try:
-                git("check-ignore", "--quiet", "--", entry.name)
+                git("check-ignore", "--quiet", "--no-index", "--", entry.name)
             except subprocess.CalledProcessError as error:
                 if error.returncode != 1:
                     raise
@@ -356,8 +370,11 @@ def commit_changes(root: Path, launch: Launch, private: Path | None) -> str | No
         if any(entry.startswith(b"160000 ") for entry in entries.split(b"\0")):
             return _keep_uncommitted(root, "The changes add a nested Git repository.")
         git("reset", "--quiet", "--", ":(top,icase).legion")
-        if not git("diff", "--cached", "--name-only", "--no-ext-diff", "--no-textconv", "-z", stdout=subprocess.PIPE).stdout:
+        changes = git("diff", "--cached", "--raw", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", stdout=subprocess.PIPE).stdout
+        if not changes:
             return None
+        if linked := _linked_staged_path(repo, changes):
+            return _keep_uncommitted(root, f"The staged path {linked!r} goes through a filesystem link.")
         message = root / "out" / "commit.md"
         data = message.read_bytes() if _regular(root, message) else b""
         has_message = b"\0" not in data and not data.startswith((b"\xff\xfe", b"\xfe\xff")) and data.decode("utf-8-sig", errors="replace").strip()

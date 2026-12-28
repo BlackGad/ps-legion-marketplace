@@ -185,6 +185,53 @@ def copy_git(repo: Path) -> Path:
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(os.name != "nt", reason="Windows junction")
+def test_limited_commit_refuses_a_file_through_a_junction(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    repo = root / "repo"
+    init_repo(repo)
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Initial")
+    private = copy_git(repo)
+    outside = tmp_path / "fixture"
+    outside.mkdir()
+    (outside / "empty.txt").touch()
+    make_link(repo / "junction", outside)
+    (repo / "result.txt").touch()
+    launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
+
+    reason = commit_changes(root, launch, private)
+
+    assert reason is not None
+    assert "junction/empty.txt" in reason
+    assert "filesystem link" in reason
+    assert (root / "keep-checkout").is_file()
+    assert (repo / "result.txt").is_file()
+    assert git(private, "log", "-1", "--format=%s", stdout=subprocess.PIPE).stdout.strip() == b"Initial"
+
+
+@pytest.mark.integration
+def test_limited_commit_skips_ignored_legion_with_tracked_files(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    repo = root / "repo"
+    init_repo(repo)
+    (repo / ".gitignore").write_bytes(b".legion/\n")
+    tracked = repo / ".legion" / "tracked.txt"
+    tracked.parent.mkdir()
+    tracked.write_bytes(b"admitted\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "add", "--force", ".legion/tracked.txt")
+    git(repo, "commit", "--quiet", "-m", "Initial")
+    private = copy_git(repo)
+    tracked.write_bytes(b"local change\n")
+    (repo / "result.txt").write_bytes(b"work\n")
+    launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
+
+    assert commit_changes(root, launch, private) is None
+    assert git(private, "show", "HEAD:result.txt", stdout=subprocess.PIPE).stdout == b"work\n"
+    assert git(private, "show", "HEAD:.legion/tracked.txt", stdout=subprocess.PIPE).stdout == b"admitted\n"
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("ignored", ["ignored.txt\n", "ignored.txt\n.legion/\n"])
 @pytest.mark.parametrize(
     ("mode", "changed", "message", "expected"),
@@ -368,13 +415,17 @@ def test_limited_commit_stages_the_final_files(tmp_path: Path) -> None:
     executable.write_bytes(b"second\r\n")
     (repo / ".gitattributes").write_bytes(b"*.bin filter=fixture\n")
     (repo / "raw.bin").write_bytes(b"\x00fixture\xff")
+    expected_modes = {b".gitattributes": b"100644", b"raw.bin": b"100644", b"tool.sh": b"100755", os.fsencode(odd_name): b"100644"}
+    if os.name != "nt":
+        (repo / "link").symlink_to("raw.bin")
+        expected_modes[b"link"] = b"120000"
     launch = Launch(args=[], stdin=True, mode="build", author=("Fixture", "fixture@example.invalid"), commit_title="Fixture task")
 
     assert commit_changes(root, launch, private) is None
 
     entries = git(private, "ls-tree", "-z", "HEAD", stdout=subprocess.PIPE).stdout.split(b"\0")
     modes = {entry.split(b"\t", 1)[1]: entry.split(b" ", 1)[0] for entry in entries if entry}
-    assert modes == {b".gitattributes": b"100644", b"raw.bin": b"100644", b"tool.sh": b"100755", os.fsencode(odd_name): b"100644"}
+    assert modes == expected_modes
     assert git(private, "show", f"HEAD:{odd_name}", stdout=subprocess.PIPE).stdout == b"keep this\n"
     assert git(private, "show", "HEAD:tool.sh", stdout=subprocess.PIPE).stdout == b"second\n"
     assert git(private, "show", "HEAD:raw.bin", stdout=subprocess.PIPE).stdout == b"\x00fixture\xff"
