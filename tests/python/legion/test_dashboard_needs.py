@@ -1,4 +1,4 @@
-# What waits for the owner: the lines of saved handoffs, beside letters, in every form of the dashboard.
+# What waits for the owner: the requests in saved handoffs, in every form of the dashboard.
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -65,7 +65,7 @@ def shop_with_two_sessions(place: DashboardHome) -> Path:
     return shop
 
 
-def test_lines_and_letters_wait_for_the_owner_newest_first(place: DashboardHome) -> None:
+def test_only_guardian_requests_wait_for_the_owner_newest_first(place: DashboardHome) -> None:
     shop = shop_with_two_sessions(place)
 
     data = read(place)
@@ -76,20 +76,21 @@ def test_lines_and_letters_wait_for_the_owner_newest_first(place: DashboardHome)
     assert [(chat.title, chat.window) for chat in data.guardians[0].conversations] == [("Hosts", True)]
 
     everything = boxes(place, "all")
-    assert rows(everything["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form", "Letter in shop"]
-    assert everything["needs-you"].badge.text == "3"
-    assert everything["needs"].rows[0].label.text == "3"
+    assert rows(everything["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
+    assert everything["needs-you"].badge.text == "2"
+    assert everything["needs"].rows[0].label.text == "2"
+    assert rows(everything["inbox"]) == ["Letter in shop"]
+    assert everything["inbox"].badge.text == "1"
     assert "open chats" not in everything
     page = boxes(place, f"project:{repo_key(shop)}", repo_key(shop))
-    assert rows(page["needs-you"]) == ["Merge pull request 612, the card form", "Letter in shop"]
+    assert rows(page["needs-you"]) == ["Merge pull request 612, the card form"]
+    assert rows(page["inbox"]) == ["Letter in shop"]
     assert ["".join(part.text for part in row.label.parts).strip() for row in page["now"].rows] == ["Hosts · River"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert "Open chat · " in drawn_view(book(place).view("guardian:river"))
     text = drawn_view(book(place).view(f"project:{repo_key(shop)}"))
-    assert "2 need you" in text
-    assert "1 needs you" not in text
-    assert "Inbox" not in text
+    assert "1 needs you" in text
     assert LINK not in text
 
 

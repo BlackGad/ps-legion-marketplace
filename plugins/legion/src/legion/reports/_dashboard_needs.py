@@ -1,11 +1,9 @@
-# The "Needs you" box: the lines that Guardians saved and the letters, in every form that the terminal draws.
-from datetime import UTC, datetime
-
+# The "Needs you" box: the requests that Guardians saved, in every form that the terminal draws.
 from legion.console import Cell, Lines, View
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
 from legion.reports._dashboard_work import WorkCells, age_text, count
-from legion.services.dashboard._models import DashboardLetter, DashboardNeed
+from legion.services.dashboard._models import DashboardNeed
 from legion.services.sessions._session import activity_text
 
 # Narrower than this, a line keeps its age beside the text and says "chat closed" below it.
@@ -17,15 +15,15 @@ def needs_text(amount: int) -> str:
 
 
 def _panel(blocks: list[list[str | Cell]]) -> View:
-    # One heading, then each line or letter with a space between them.
+    # One heading, then each request with a space between them.
     lines: list[str | Cell] = [Cell("Needs you", role="muted")]
     for index, block in enumerate(blocks):
         lines.extend([*([""] if index else []), *block])
     return View([Lines(lines)])
 
 
-def total(needs: list[DashboardNeed], letters: list[DashboardLetter] | None) -> int:
-    return sum(not need.older for need in needs) + len(letters or [])
+def total(needs: list[DashboardNeed]) -> int:
+    return sum(not need.older for need in needs)
 
 
 class _Needs:
@@ -81,41 +79,16 @@ class _Needs:
             compact_below=_WIDE,
         )
 
-    def letter_detail(self, letter: DashboardLetter) -> list[str | Cell]:
-        data = self.cells.data
-        to = self.cells.names.get(letter.guardian, letter.guardian) if letter.guardian else self.projects.get(letter.project or "", "Unassigned")
-        lines: list[str | Cell] = [
-            Cell(self.title(letter), role="strong"),
-            Cell(f"{letter.sender or 'Unknown sender'} → {to}", role="guardian"),
-            Cell("Written " + activity_text(datetime.fromtimestamp(letter.saved_at, UTC), data.read_at, clock=True), role="muted"),
-            Cell(letter.reason, role="owner"),
-        ]
-        if preview := data.letter_previews.get(letter.id):
-            lines.append(Cell(preview))
-        return lines
 
-    def title(self, letter: DashboardLetter) -> str:
-        if not self.show_project and letter.guardian:
-            return f"Letter to {self.cells.names.get(letter.guardian, letter.guardian)}"
-        where = self.projects.get(letter.project or "")
-        return f"Letter in {where}" if where else "Letter"
-
-    def letter(self, letter: DashboardLetter, detail: list[str | Cell]) -> BoxRow:
-        return BoxRow(Cell(self.title(letter), mark="bullet"), Cell(letter.reason, role="owner"), id=f"letter:{letter.id}", detail=_panel([detail]))
-
-
-def needs_box(
-    cells: WorkCells, needs: list[DashboardNeed], letters: list[DashboardLetter] | None, *, show_project: bool = True, show_guardian: bool = True, overview: bool = False, printed: bool = False
-) -> Box:
+def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, show_project: bool = True, show_guardian: bool = True, overview: bool = False, printed: bool = False) -> Box:
     drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, overview=overview, printed=printed)
     current = [need for need in needs if not need.older]
     lines = [drawn.detail(need) for need in current]
-    mail = [drawn.letter_detail(letter) for letter in letters or []]
-    rows = [*map(drawn.row, current, lines), *map(drawn.letter, letters or [], mail)]
-    detail = _panel([*lines, *mail])
+    rows = list(map(drawn.row, current, lines))
+    detail = _panel(lines)
     amount = len(rows)
     if not rows:
-        rows = [BoxRow(Cell("Nothing needs you" if letters is not None else "Not known", role="muted"))]
+        rows = [BoxRow(Cell("Nothing needs you", role="muted"))]
     footer = None
     if older := [need for need in needs if need.older]:
         footer = BoxRow(Cell(count(len(older), "older line"), role="muted"), id="older", detail=_panel([drawn.detail(need) for need in older]))

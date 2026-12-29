@@ -112,7 +112,7 @@ function inProject(item, p) {
   return p ? item.projects.includes(p.path) : !item.projects.length;
 }
 
-// The lines or the letters that belong to one page.
+// The requests or letters that belong to one page.
 const itemsOf = (items, group) => group ? items.filter(item => group.path ? item.project === group.id : item.guardian === group.id) : items;
 const lettersFor = group => data.letters ? itemsOf(data.letters, group) : null;
 
@@ -127,7 +127,7 @@ function shownFor(group) {
 }
 
 function waiting(group) {
-  return itemsOf(data.needs, group).filter(need => !need.older).length + (lettersFor(group)?.length ?? 0);
+  return itemsOf(data.needs, group).filter(need => !need.older).length;
 }
 
 const needsText = n => n + (n === 1 ? " needs you" : " need you");
@@ -145,12 +145,11 @@ function choose(id) {
 }
 
 function navigation(group) {
-  const id = groupId(group), n = shownFor(group).length, letters = lettersFor(group), amountWaiting = waiting(group);
+  const id = groupId(group), n = shownFor(group).length, amountWaiting = waiting(group);
   const node = button(nav, id, group ? groupName(group) : "All work", () => choose(id), "split");
   if (id === selection) node.setAttribute("aria-current", "page");
   const amount = known || n ? String(n) : "Not known";
   if (amountWaiting) element("small", node, amount + " · " + needsText(amountWaiting), "owner");
-  else if (!letters) element("small", node, amount + " · Inbox unknown", "low");
   else if (n || !known) element("small", node, amount, underWork(group, workFor(group)) ? "running" : "muted");
   else if (!underWork(group, workFor(group))) node.classList.add("quiet");
 }
@@ -394,44 +393,56 @@ function needTile(parent, need) {
   }
 }
 
-function letterTitle(letter, group) {
-  const where = projectById(letter.project);
-  return group?.path && letter.guardian ? "Letter to " + guardian(letter.guardian) : where ? "Letter in " + where.name : "Letter";
+function letterCount(n) {
+  return count(n, "letter") + (n === 1 ? " needs you" : " need you");
 }
 
-function letterTile(parent, letter) {
-  const to = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
-  element("b", parent, (letter.sender || "Unknown sender") + " → " + to, "guardian");
-  element("div", parent, "Written " + date(letter.saved_at * 1000), "meta");
-  element("div", parent, letter.reason, "owner");
-  element("div", parent, "Read, give or delete it in legion, page Inbox", "reason");
+function inboxPanel(name, letters) {
+  title("Inbox" + (name ? " · " + name : ""), letters ? letterCount(letters.length) : "Not known");
+  for (const letter of letters || []) {
+    const card = element("div", details, null, "tile");
+    const to = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
+    element("b", card, (letter.sender || "Unknown sender") + " → " + to, "guardian");
+    element("div", card, "Written " + date(letter.saved_at * 1000), "meta");
+    element("div", card, letter.reason, "owner");
+  }
+  element("div", details, "Read, give or delete a letter", "label");
+  element("div", details, "In legion, page Inbox", "reason");
 }
 
-function needsPanel(heading, needs, letters) {
+function inboxWidget(parent, group = null) {
+  const letters = lettersFor(group);
+  const render = () => inboxPanel(group?.name, letters);
+  const card = widget(parent, "inbox", "Inbox", render);
+  if (letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
+  for (const letter of letters || []) {
+    const where = projectById(letter.project);
+    const label = group?.path && letter.guardian ? "Letter to " + guardian(letter.guardian) : where ? "Letter in " + where.name : "Letter";
+    split(opener(card, "letter:" + letter.id, null, render, "row"), label, "needs you", "owner");
+  }
+  if (!letters?.length) element("div", card, letters ? "No letters need you" : "Not known", "muted");
+}
+
+function needsPanel(heading, needs) {
   title("Needs you", heading);
   for (const need of needs) needTile(element("div", details, null, "tile"), need);
-  for (const letter of letters) letterTile(element("div", details, null, "tile"), letter);
 }
 
 function needsWidget(parent, group, overview = false) {
   const all = itemsOf(data.needs, group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
-  const letters = lettersFor(group), amount = waiting(group);
-  const card = widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs, letters || []));
+  const amount = needs.length;
+  const card = widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs));
   if (amount) element("span", card.querySelector("h2"), amount, "owner");
   for (const need of needs) {
-    const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need], []), "row");
+    const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need]), "row");
     const age = display["need:" + need.id].age;
     split(row, need.text, overview && need.chat_closed ? "chat closed · " + age : age, "muted");
     element("span", row, needWhere(need, !group?.path, !group || !!group.path, !overview), "meta");
   }
-  for (const letter of letters || []) {
-    const row = opener(card, "letter:" + letter.id, null, () => needsPanel(letterTitle(letter, group), [], [letter]), "row");
-    split(row, letterTitle(letter, group), letter.reason, "owner");
-  }
-  if (!needs.length && !letters?.length) element("div", card, letters ? "Nothing needs you" : "Not known", "muted");
+  if (!needs.length) element("div", card, "Nothing needs you", "muted");
   if (older.length) {
     const text = count(older.length, "older line");
-    opener(card, "older", text, () => needsPanel(text, older, []), "row muted");
+    opener(card, "older", text, () => needsPanel(text, older), "row muted");
   }
 }
 
@@ -568,7 +579,8 @@ function focusView(group) {
   const head = element("header", view);
   const name = element("div", head);
   element("b", name, group.name, group.path ? "project" : "guardian");
-  if (waiting(group)) element("span", name, needsText(waiting(group)), "pill owner");
+  const amountWaiting = waiting(group);
+  if (amountWaiting) element("span", name, needsText(amountWaiting), "pill owner");
   if (group.path) {
     const projectDetails = data.project?.id === group.id && projectView;
     if (projectDetails) {
@@ -578,6 +590,7 @@ function focusView(group) {
     const {left, right} = columns();
     needsWidget(left, group);
     nowWidget(left, items);
+    inboxWidget(left, group);
     if (!projectDetails) return void element("div", right, roadmapStatus(group.id), "muted");
     const {goal, steps, current_index, milestone, backlog} = projectDetails;
     projectCard(left, "backlog", backlog, () => backlogPanel(backlog.detail.pieces));
@@ -598,6 +611,7 @@ function focusView(group) {
       if (p && heading(p)) open.append(" · " + heading(p));
       workRows(card, rows, id, true);
     }
+    inboxWidget(right, group);
     accountWidget(right, items);
   }
 }
@@ -679,7 +693,7 @@ function drawLimits(counts) {
 function allWork() {
   const counts = element("div", view, null, "counts");
   const amount = waiting(null);
-  const needs = () => needsPanel(needsText(amount), data.needs.filter(need => !need.older), data.letters || []);
+  const needs = () => needsPanel(needsText(amount), data.needs.filter(need => !need.older));
   const first = opener(counts, "needs", null, needs, amount ? "attention" : "");
   element("b", first, amount);
   first.append("needs you");
@@ -691,7 +705,8 @@ function allWork() {
   counter("running", work.filter(active));
   counter("to close", work.filter(toClose));
   drawLimits(counts);
-  if (amount || !data.letters || data.needs.length) needsWidget(view, null, true);
+  if (data.needs.length) needsWidget(view, null, true);
+  if (!data.letters || data.letters.length) inboxWidget(view);
   const {left, right} = columns(true);
   let index = 0;
   for (const group of by === "project" ? data.projects : data.guardians) {

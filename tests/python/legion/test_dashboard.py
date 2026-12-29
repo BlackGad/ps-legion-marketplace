@@ -238,8 +238,8 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
                         output = StringIO()
                         Renderer(width=46).write(box.detail, output)
                         panels[box.title.text] = output.getvalue()
-    assert "Which card brands do we accept?" in panels["Needs you"]
-    assert "Waiting 2 days" in panels["Needs you"]
+    assert "Which card brands do we accept?" in panels["Inbox"]
+    assert "Waiting 2 days" in panels["Inbox"]
     assert "7 open items" in panels["Backlog"]
     assert panels["Backlog"].index("Coupons") < panels["Backlog"].index("Gift cards")
     assert re.search(r"^Goal +0 of 1 milestones done$", panels["Goal"], re.MULTILINE)
@@ -373,7 +373,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯2 Card form")
                 pipe.send_text("\x1b[A")
-                pipe.send_text("\x1b[D\x1b[B\x1b[B\x1b[B")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")
@@ -619,6 +619,8 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
     place.guardian("River")
     shop = place.project("shop")
     first = place.launch("river", "Payment page", shop)
+    question = place.chat("river", "Release page", shop, minutes=2)
+    place.handoff(question.id, "- shop: Which cards should we accept?")
     place.letter(shop, "A question for you")
     calls = []
     unavailable = Event()
@@ -644,11 +646,11 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
 
     page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
     try:
-        with terminal(monkeypatch, None, columns=100, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        with terminal(monkeypatch, None, columns=100, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
             pipe = cast(PipeInput, get_app_session().input)
 
             def current() -> str:
-                return "\n".join(shown(screen.getvalue(), 100, 24))
+                return "\n".join(shown(screen.getvalue(), 100, 34))
 
             def visit() -> None:
                 try:
@@ -669,7 +671,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     pipe.send_text("x")
                     eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
                     unavailable.set()
-                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 needs you" not in current(), "partial failure", timeout=5)
+                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 needs you" in current(), "partial failure", timeout=5)
                     assert "Read failed." not in current()
                     unavailable.clear()
                     eventually(lambda: "1 needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
@@ -1196,7 +1198,8 @@ def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, wor
     assert words in drawn(DashboardReport(place.stores, stopped, by="project"))
     page = DashboardReport(place.stores, stopped, project=shop)
     text = drawn(page)
-    assert "╭─ Needs you" in text
+    assert "╭─ Inbox" in text
+    assert "Nothing needs you" in text
     assert "Not known" in text
     assert words in text
     data = page.read().data
