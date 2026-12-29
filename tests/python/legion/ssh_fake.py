@@ -11,13 +11,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import pytest
-from fake_cli import write_shim
 from fake_log import append_json_line
 
-from legion.core import _validate
+if TYPE_CHECKING:
+    import pytest
 
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
@@ -106,7 +105,9 @@ CONTACT_OPTIONS = [
 ]
 
 
-def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
+def proven_copilot_plugin(home: Path, monkeypatch: "pytest.MonkeyPatch", *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
+    from legion.core import _validate  # noqa: PLC0415 - the fake SSH executable does not build a plugin fixture
+
     source = _validate.PLUGIN_ROOT
     plugin = home / "proven-plugin"
     shutil.copytree(source / "skills", plugin / "skills")
@@ -119,6 +120,8 @@ def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, system
 
 
 def write_copilot_shim(folder: Path) -> None:
+    from fake_cli import write_shim  # noqa: PLC0415 - needed only to build the Copilot fixture
+
     script = folder / "copilot.py"
     script.write_text(_COPILOT, encoding="utf-8")
     write_shim(folder / "bin", "copilot", script)
@@ -422,7 +425,7 @@ except Exception:
     def remote_calls(self) -> list[list[str]]:
         return [call["argv"] for call in self.calls() if "-G" not in call["argv"]]
 
-    def on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def on_path(self, monkeypatch: "pytest.MonkeyPatch") -> None:
         monkeypatch.setenv("PATH", str(self.bin))
         if sys.platform == "win32":
             monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
