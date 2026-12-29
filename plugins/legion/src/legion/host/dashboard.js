@@ -179,14 +179,14 @@ function showPanel(node) {
   panel.scrollTop = scroll;
 }
 
-function closePanel() {
+function closePanel(refresh = true) {
   const before = readPlace();
   if (panel.open) panel.close();
   (find(returnTo) || find(opened) || find(selection))?.focus({preventScroll:true});
   opened = openedProject = returnTo = null;
   panelPath.length = 0;
   details.replaceChildren();
-  if (readPlace() !== before) navigate();
+  if (refresh && readPlace() !== before) navigate();
 }
 
 function backPanel() {
@@ -258,7 +258,7 @@ function widget(parent, id, text, render, context) {
   const card = element("section", parent);
   const header = element("h2", card);
   const open = opener(header, id, text, render, undefined, context);
-  card.onclick = event => { if (!event.target.closest("button, hr") && getSelection()?.isCollapsed) open.click(); };
+  card.onclick = event => { if (!event.target.closest("button, hr, .story-preview") && getSelection()?.isCollapsed) open.click(); };
   return card;
 }
 
@@ -299,12 +299,12 @@ function storyCard(parent, item) {
 }
 
 // A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
-function nowBlocks(parent, items, box) {
+function nowBlocks(parent, items, box, storyClass = "work story-preview") {
   const windows = items.filter(item => item.session);
   // The times are UTC text to the microsecond. Without the Z they sort as text. Equal times keep their order, as in the terminal.
   const told = windows.filter(item => item.story).sort((a, b) => { const x = a.story_at.slice(0, -1), y = b.story_at.slice(0, -1); return x < y ? 1 : x > y ? -1 : 0; })[0];
   const blocks = [
-    told ? [() => storyCard(box("story:" + told.uid, told, "work"), told)] : [],
+    told ? [() => storyCard(element("div", parent, null, storyClass), told)] : [],
     windows.map(item => () => windowCard(box(item.uid, item, "work window"), item)),
     items.filter(item => !item.session).map(item => () => workCard(box(item.uid, item, "work"), item)),
   ];
@@ -318,7 +318,7 @@ function nowBlocks(parent, items, box) {
 function nowWidget(parent, items) {
   const card = widget(parent, "now", "Now", () => {
     title("Now", known || items.length ? count(items.length, "item") : "Not known");
-    nowBlocks(details, items, () => element("div", details, null, "tile"));
+    nowBlocks(details, items, () => element("div", details, null, "tile"), "tile");
   });
   card.className = "now";
   if (items.length || known) element("span", card.querySelector("h2"), String(items.length), "muted");
@@ -521,8 +521,9 @@ function showWorkPanel(root) {
     showPanel({render});
     return true;
   }
-  closePanel();
-  $("#notice").textContent = "That item is no longer available.";
+  const history = opened?.startsWith("history:");
+  closePanel(!history);
+  $("#notice").textContent = history ? "The item is no longer shown." : "That item is no longer available.";
   return false;
 }
 
@@ -630,11 +631,11 @@ const pageNames = {goals:"Goals", backlog:"Backlog", history:"History"};
 function historyPanel(row) {
   const openedFile = historyPage?.opened;
   const loaded = openedFile && openedFile.address === openedProject;
-  title(row ? row.kind[0].toUpperCase() + row.kind.slice(1) : "History", row?.title ?? openedFile?.name);
-  if (row) element("div", details, row.outcome + " · " + row.when, "muted");
-  if (row?.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
+  title(row.kind[0].toUpperCase() + row.kind.slice(1), row.title);
+  element("div", details, row.outcome + " · " + row.when, "muted");
+  if (row.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
   if (!loaded) {
-    if (row?.address) element("div", details, "Loading…", "muted");
+    if (row.address) element("div", details, "Loading…", "muted");
     return;
   }
   const block = element("pre", details, null, "history-text");
@@ -655,7 +656,9 @@ function historyView() {
     const card = element("section", view, null, "project-box");
     element("h2", card, month);
     for (const row of rows) {
-      const node = opener(card, "history:" + month + ":" + row.id, null, () => historyPanel(row), "row", row.address);
+      const node = row.address && row.address === historyPage?.unavailable
+        ? element("div", card, null, "row")
+        : opener(card, "history:" + month + ":" + row.id, null, () => historyPanel(row), "row", row.address);
       split(node, row.day + "  " + row.kind + "  " + row.title, row.outcome === "done" ? "" : row.outcome, "low");
       if (row.inside) element("div", node, row.inside, "description muted");
     }
@@ -906,13 +909,7 @@ function draw() {
   if (group?.path && page) pageView(group, page);
   else if (group) focusView(group);
   else allWork();
-  // A story can give way to its window.
-  const kept = id => id && !find(id) ? id.replace(/^now\/story:/, "now/") : id;
-  opened = kept(opened);
-  focus = kept(focus);
-  // An opened history file can stay when its row goes.
-  const file = page === "history" && openedProject && historyPage?.opened?.address === openedProject && {render: () => historyPanel()};
-  if (opened && !showWorkPanel(find(opened) || file)) focus = selection;
+  if (opened && !showWorkPanel(find(opened))) focus = selection;
   if (focus) (find(focus) || find(selection)).focus({preventScroll:true});
   main.scrollTop = top;
   nav.scrollTop = offset;

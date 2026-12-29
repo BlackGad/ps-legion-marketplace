@@ -190,8 +190,10 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     assert "<img>" in json.dumps(detail)
     assert "Private words" not in json.dumps(detail)
     detail_book = DashboardPage(source, color=False).read(entry)
-    assert detail_book.open_detail is not None
-    assert "## Old note\n\n<img> https://example.invalid" in drawn_view(detail_book.open_detail)
+    grid = next(piece for piece in detail_book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid))
+    note = next(row.detail for column in grid.columns for box in column for row in box.rows if row.context == entry)
+    assert note is not None
+    assert "## Old note\n\n<img> https://example.invalid" in drawn_view(note)
     assert "This file is no longer in the history." in json.dumps(browser_read(place, f"{address}/invented.md"))
     (folder / modern).write_text("---\nlegion-history: bad\n", encoding="utf-8")
     damaged = browser_read(place, f"{address}/{modern}")
@@ -201,6 +203,8 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     missing = browser_read(place, entry)
     assert "the file is missing" in json.dumps(missing)
     assert "Winter shop" in json.dumps(missing)
+    show_missing = DashboardPage(source, color=False).read(entry).view(f"project:{address}")
+    assert "This old note cannot be opened here." in drawn_view(show_missing, 160)
 
 
 def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
@@ -253,7 +257,7 @@ def test_history_text_changed_by_hand_is_still_shown() -> None:
 
 
 @pytest.mark.integration
-def test_live_history_keeps_an_open_panel_when_its_file_is_damaged(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop")
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
@@ -292,8 +296,8 @@ def test_live_history_keeps_an_open_panel_when_its_file_is_damaged(place: Dashbo
                 pipe.send_text("\x1b[C\x1b[C\r")
                 see("Prices are up to date.")
                 file.write_text("---\nlegion-history: broken\n", encoding="utf-8")
+                see("The item is no longer shown.")
                 see("not a history header")
-                pipe.send_text("\x1b")
                 see("Receipts")
                 pipe.send_text("\x1b[C\x1b[B\x1b[B\r")
                 see("Signed at the end")
@@ -1800,9 +1804,11 @@ def damaged_roadmap(place: DashboardHome, amount: int, mixed: bool) -> tuple[Pat
         history = state / "history/20260502-1100-goal-old.md"
         history.parent.mkdir()
         history.write_text("---\nlegion-history: bad\n", encoding="utf-8")
-    write_json(state / "goals/order.json", broken_ids)
+        write_json(state / "goals/order.json", broken_ids)
     for name in files:
         write_json(state / name, {})
+    if mixed:
+        write_json(state / files[1], item(GOAL, "A mismatched goal", "planned"))
     return shop, files
 
 
@@ -1813,30 +1819,32 @@ def test_dashboard_counts_unreadable_roadmap_files(place: DashboardHome, amount:
     stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
     history = "history/20260502-1100-goal-old.md: not a history header"
     for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
-        amount = len(files) - (2 if mixed and not address else 0)
-        summary = f"shop · {amount} roadmap {'file' if amount == 1 else 'files'} cannot be read. Ask your Guardian."
+        amount = len(files) + int(mixed) - (2 if mixed and not address else 0)
+        summary = f"shop · {amount} roadmap {'file is' if amount == 1 else 'files are'} damaged. Ask your Guardian."
         book = DashboardPage(report(place), color=False).read(address)
         text = drawn_view(book.view(f"project:{address}" if address else "all"), 180)
         assert text.count(summary) == 1
         assert all(name not in text for name in files)
         assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
-        assert (stale in text) is mixed
+        assert stale not in text
         assert (history in text) is (mixed and address.endswith("/history"))
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
-    summary = f"shop · {len(files)} roadmap {'file' if len(files) == 1 else 'files'} cannot be read. Ask your Guardian."
+    amount = len(files) + int(mixed)
+    summary = f"shop · {amount} roadmap {'file is' if amount == 1 else 'files are'} damaged. Ask your Guardian."
     for form in ("--text", "--html"):
         assert run([*command, form, "--width", "180"]) == 0
         printed = capsys.readouterr().out
         assert printed.count(summary) == 1
         assert all(name not in printed for name in files)
-        assert (stale in printed) is mixed
+        assert stale not in printed
     assert run([*command, "--json"]) == 0
     raw = answer(capsys.readouterr().out)
     for name in files:
         assert any(problem["message"].startswith(f"{name}: ") for problem in raw["problems"])
     assert any(problem["message"] == f"{files[0]}: title: Field required" for problem in raw["problems"])
-    assert any(problem["message"].endswith(f"the order names {Path(files[0]).parent.name}, which is not an open item") for problem in raw["problems"])
+    assert any("the id does not match the folder" in problem["message"] for problem in raw["problems"]) is mixed
+    assert any(problem["message"].endswith(f"the order names {Path(files[0]).parent.name}, which is not an open item") for problem in raw["problems"]) is mixed
     assert any(problem["message"] == stale for problem in raw["problems"]) is mixed
 
 
@@ -1848,7 +1856,8 @@ def test_a_linked_roadmap_folder_stands_at_its_project(place: DashboardHome) -> 
     make_link(goals, place.root / "elsewhere")
 
     text = drawn(report(place), 160)
-    assert "blog · goals: links are not followed" in text
+    assert {problem.message for problem in read(place).problems} == {"goals: links are not followed", "goals/order.json: links are not followed"}
+    assert "blog · 2 roadmap files are damaged. Ask your Guardian." in text
     assert "outside" not in text
     assert "Quiet" in text
 

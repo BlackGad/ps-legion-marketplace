@@ -72,7 +72,7 @@ class DashboardProblem(BaseModel):
     id: str | None = None  # The Guardian or the project it stands at.
     message: str
     fix: str | None = None
-    unreadable_roadmap_file: Path | None = Field(default=None, exclude=True)
+    roadmap: bool = Field(default=False, exclude=True)
 
 
 class DashboardLetter(BaseModel):
@@ -136,18 +136,18 @@ class Dashboard(BaseModel):
 
     @property
     def work_problems(self) -> list[DashboardProblem]:
-        unreadable: dict[str | None, set[Path]] = defaultdict(set)
+        damaged: dict[str | None, set[str]] = defaultdict(set)
         for problem in self.problems:
-            if problem.unreadable_roadmap_file is not None:
-                unreadable[problem.id].add(problem.unreadable_roadmap_file)
+            if problem.roadmap:
+                damaged[problem.id].add(problem.message.partition(": ")[0])
         shown = []
         for problem in self.problems:
             if problem.about == "guardian":
                 continue
-            if problem.unreadable_roadmap_file is None:
+            if not problem.roadmap:
                 shown.append(problem)
-            elif files := unreadable.pop(problem.id, None):
+            elif files := damaged.pop(problem.id, None):
                 amount = len(files)
-                noun = "file" if amount == 1 else "files"
-                shown.append(DashboardProblem(about="project", id=problem.id, message=f"{amount} roadmap {noun} cannot be read. Ask your Guardian."))
+                noun = "file is" if amount == 1 else "files are"
+                shown.append(DashboardProblem(about="project", id=problem.id, message=f"{amount} roadmap {noun} damaged. Ask your Guardian."))
         return shown

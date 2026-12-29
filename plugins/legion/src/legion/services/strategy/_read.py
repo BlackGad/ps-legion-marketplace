@@ -149,10 +149,9 @@ class StateFiles:
 class _Reader:
     # With `state`, reads exactly those bytes, so a tag is never paired with bytes the reader did not get.
     # Without it, reads from disk.
-    def __init__(self, repo: Path, state: StateFiles | None = None, *, unreadable: dict[str, Path] | None = None) -> None:
+    def __init__(self, repo: Path, state: StateFiles | None = None) -> None:
         self.root = state_folder(repo)
         self.problems: list[str] = []
-        self.unreadable = unreadable
         self.snapshot = state is not None
         self.children: dict[str, set[str]] = {}  # A folder to the names directly inside it.
         self.read: dict[Path, bytes] = {}  # History files already read.
@@ -167,15 +166,15 @@ class _Reader:
         return os.path.normcase(path.relative_to(self.root).as_posix())
 
     def _is_file(self, path: Path) -> bool:
-        return self._key(path) in self.data if self.snapshot else not self._linked(path, unreadable=True) and path.is_file()
+        return self._key(path) in self.data if self.snapshot else not self._linked(path) and path.is_file()
 
     def _is_dir(self, path: Path) -> bool:
         return self._key(path) in self.dirs if self.snapshot else not self._linked(path) and path.is_dir()
 
-    def _linked(self, path: Path, *, unreadable: bool = False) -> bool:
+    def _linked(self, path: Path) -> bool:
         linked = not owner_path_safe(path, self.root.parent.parent)
         if linked:
-            self._problem(path, "links are not followed", unreadable_file=path if unreadable else None)
+            self._problem(path, "links are not followed")
         return linked
 
     def _names(self, folder: Path) -> list[str]:
@@ -205,22 +204,20 @@ class _Reader:
         if not path.is_file():
             raise ValueError("the file is missing or is not a regular file")
 
-    def _problem(self, path: Path, text: str, *, unreadable_file: Path | None = None) -> None:
+    def _problem(self, path: Path, text: str) -> None:
         problem = f"{path.relative_to(self.root).as_posix()}: {text}"
         if problem not in self.problems:
             self.problems.append(problem)
-        if unreadable_file is not None and self.unreadable is not None:
-            self.unreadable[problem] = unreadable_file
 
     def _load(self, path: Path, model: type[Item]) -> Optional[Item]:
-        if not self.snapshot and self._linked(path, unreadable=True):
+        if not self.snapshot and self._linked(path):
             return None
         try:
             if not self._is_file(path):
                 raise ValueError("the file is missing")
             return model.model_validate_json(self._text(path), context="stored")
         except (OSError, ValueError) as error:
-            self._problem(path, _first_line(error), unreadable_file=path)
+            self._problem(path, _first_line(error))
             return None
 
     def _files(self, folder: Path, start: str, end: str) -> list[Path]:
@@ -232,10 +229,10 @@ class _Reader:
         try:
             value = json.loads(self._text(path))
         except (OSError, ValueError) as error:
-            self._problem(path, _first_line(error), unreadable_file=path)
+            self._problem(path, _first_line(error))
             return []
         if not is_order(value):
-            self._problem(path, "the order must be a list of unique ids", unreadable_file=path)
+            self._problem(path, "the order must be a list of unique ids")
             return []
         return value
 
@@ -243,20 +240,12 @@ class _Reader:
     def _arrange(self, items: dict[str, Item], order_file: Path, key: Callable[[str], Any], *, complete: bool = False) -> tuple[list[Item], list[str]]:
         order = self._order(order_file)
         known = [identifier for identifier in order if identifier in items]
-        unreadable = {}
-        folder = order_file.parent
-        unreadable_files = set((self.unreadable or {}).values())
-        for path in unreadable_files:
-            if path.parent == folder and path != order_file:
-                unreadable[path.stem] = path
-            elif path.parent.parent == folder:
-                unreadable[path.parent.name] = path
         for identifier in order:
             if identifier not in items:
-                self._problem(order_file, f"the order names {identifier}, which is not an open item", unreadable_file=unreadable.get(identifier))
+                self._problem(order_file, f"the order names {identifier}, which is not an open item")
         tail = sorted((identifier for identifier in items if identifier not in known), key=key)
         if complete and tail and self._is_file(order_file):
-            self._problem(order_file, f"the order does not list {', '.join(tail)}", unreadable_file=order_file if order_file in unreadable_files else None)
+            self._problem(order_file, f"the order does not list {', '.join(tail)}")
         return [items[identifier] for identifier in [*known, *tail]], known
 
     def _folders(self, folder: Path, filename: str, model: type[Item]) -> dict[str, Item]:
@@ -470,8 +459,8 @@ def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> Histor
         return HistoryFile(name, problem=message)
 
 
-def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None, *, unreadable: dict[str, Path] | None = None) -> GoalList:
-    reader = _Reader(repo, state, unreadable=unreadable)
+def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
+    reader = _Reader(repo, state)
     heads, order = reader.goals()
     loaded = [reader.with_children(goal) for goal in heads]
     goals = [goal for goal in loaded if goal.id != NO_GOAL]
@@ -562,8 +551,8 @@ def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool)
     raise StrategyError(f"item {reference} not found" + ("" if all_items else "; try --all"))
 
 
-def backlog_list(repo: Path, all_items: bool = False, state: StateFiles | None = None, *, unreadable: dict[str, Path] | None = None) -> BacklogList:
-    reader = _Reader(repo, state, unreadable=unreadable)
+def backlog_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> BacklogList:
+    reader = _Reader(repo, state)
     items, order = reader.backlog()
     closed = reader.closed("backlog") if all_items else []
     return BacklogList(tags={}, interrupted=None, items=items, order=order, counts={"backlog": len(items)}, closed=closed, problems=reader.problems)
@@ -710,6 +699,6 @@ class StrategyHeadings:
     problems: list[str]
 
 
-def headings(repo: Path, *, unreadable: dict[str, Path] | None = None) -> StrategyHeadings:
-    reader = _Reader(repo, unreadable=unreadable)
+def headings(repo: Path) -> StrategyHeadings:
+    reader = _Reader(repo)
     return StrategyHeadings([reader.with_children(goal, tasks=False) for goal in reader.goals()[0] if goal.id != NO_GOAL], reader.problems)

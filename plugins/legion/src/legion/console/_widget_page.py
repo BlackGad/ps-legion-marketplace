@@ -1,6 +1,5 @@
 import webbrowser
 from collections.abc import Callable
-from dataclasses import replace
 from functools import partial
 from typing import Literal
 
@@ -190,13 +189,13 @@ class WidgetPage:
         context = self._panel()[1]
         return context or (entry.context if entry else "")
 
-    def _refresh(self) -> None:
+    def _refresh(self, *, immediate: bool = True) -> None:
         context = self._context()
         self.reading.load = partial(self.load, context)
-        if context != self.book.context:
+        if immediate and context != self.book.context:
             self.reading.request()
 
-    def _locate_panel(self, previous: Box | BoxRow, identity: str) -> Box | BoxRow | None:
+    def _locate_panel(self, identity: str) -> Box | BoxRow | None:
         for candidate in sorted(self._boxes(), key=lambda item: item.id != self.box):
             openers = [item for item in (*candidate.rows, candidate.footer, candidate) if item is not None and item.detail is not None]
             for opener in sorted(openers, key=lambda item: item.id != identity):
@@ -209,8 +208,6 @@ class WidgetPage:
                 elif candidate.id != self.box or found is not opener:
                     self._focus_box(candidate.id)
                 return found
-        if previous.context == self.book.context and self.book.open_detail is not None:
-            return replace(previous, detail=self.book.open_detail)
         return None
 
     def _publish(self, book: WidgetBook) -> None:
@@ -218,7 +215,6 @@ class WidgetPage:
         if book.context != wanted:
             self._refresh()
             return
-        row = self._row()
         ids = [entry.id for entry in book.entries if entry.id]
         self.book = book
         if self.nav not in ids:
@@ -227,19 +223,14 @@ class WidgetPage:
             self._choose(book.entries[0].id)
             self.notice = "The entry is no longer shown."
             return
-        identity = self.opener.id if self.opener else ""
         self.view = book.view(self.entry)
-        if row and row.fallback and self._row() is None:
-            self.row = row.fallback
-            if identity == row.id:
-                identity = row.fallback
         if self.opener:
-            self.opener = self._locate_panel(self.opener, identity)
+            self.opener = self._locate_panel(self.opener.id)
             if self._details() is None:
                 self._close_details()
                 self.notice = "The item is no longer shown."
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            if row and self.opener is None:
+            if self.row and self.opener is None:
                 self.notice = "The item is no longer shown."
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
@@ -247,7 +238,7 @@ class WidgetPage:
             if self.focus == "row":
                 self.focus = "box"
             self.follow = True
-        self._refresh()
+        self._refresh(immediate=False)
 
     def _choose(self, identity: str) -> None:
         self.entry = self.nav = identity

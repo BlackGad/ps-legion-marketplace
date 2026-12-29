@@ -185,15 +185,14 @@ class DashboardDoor:
             }
             if details.history is not None:
                 opened = details.history.opened
-                content = history_detail(details)
                 display["history"] = {
                     "months": history_months(details),
+                    "unavailable": place if opened and opened.problem else None,
                     "opened": {
                         "address": place,
-                        "name": opened.name,
-                        "lines": [{"text": line.text, "role": line.role} for line in content or []],
+                        "lines": history_detail(details),
                     }
-                    if opened
+                    if opened and not opened.problem
                     else None,
                 }
         return JSONResponse(

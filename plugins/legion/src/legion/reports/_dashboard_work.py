@@ -269,16 +269,12 @@ class WorkCells:
             lines.extend(["", heading_cell, *waiting])
         return lines
 
-    # The story on a project's Now. It opens the details of the window that told it.
-    def story_row(self, chat: DashboardConversation, window: BoxRow) -> BoxRow:
+    def story_row(self, chat: DashboardConversation) -> BoxRow:
         guardian = Cell(self.names.get(self.guardian(chat), self.guardian(chat)), role="guardian")
         return BoxRow(
             Cell(parts=[Cell("Story · ", role="muted"), guardian]),
             Cell(self.chat_age(chat), role="muted"),
             [Cell(line) for line in (chat.story or "").split("\n")],
-            f"story:{chat.id}",
-            window.detail,
-            fallback=window.id,
         )
 
     # On a project's Now a window says who it is, its state and what it waits for. The story stands above.

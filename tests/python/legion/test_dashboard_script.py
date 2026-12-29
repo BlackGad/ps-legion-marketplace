@@ -261,8 +261,8 @@ def test_the_browser_counts_unreadable_roadmap_files(tmp_path: Path, monkeypatch
     stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
     history = "history/20260502-1100-goal-old.md: not a history header"
     for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
-        amount = len(files) - (2 if mixed and not address else 0)
-        summary = f"shop · {amount} roadmap {'file' if amount == 1 else 'files'} cannot be read. Ask your Guardian."
+        amount = len(files) + int(mixed) - (2 if mixed and not address else 0)
+        summary = f"shop · {amount} roadmap {'file is' if amount == 1 else 'files are'} damaged. Ask your Guardian."
         selection = f"project:{address}" if address else "all"
         reading = browser_read(place, address)
         result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading)
@@ -271,7 +271,7 @@ def test_the_browser_counts_unreadable_roadmap_files(tmp_path: Path, monkeypatch
         assert text.count(summary) == 1
         assert all(name not in json.dumps(reading) for name in files)
         assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
-        assert (stale in text) is mixed
+        assert stale not in text
         assert (history in text) is (mixed and address.endswith("/history"))
 
 
@@ -345,7 +345,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["show", "damaged", "close", "other"])
+@pytest.mark.parametrize("change", ["show", "damaged", "lost", "close", "other"])
 def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -364,13 +364,20 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     file = f"{address}/first/d001.md"
     by_title = {row["title"]: f"history:February 2026:{row['id']}" for row in listing["display"]["history"]["months"]["February 2026"]}
     first, second = by_title["First"], by_title["Second"]
-    if change == "damaged":
+    detail = browser_read(place, file)
+    after = None
+    if change in ("damaged", "lost"):
         (folder / "first/d001.md").unlink()
+        if change == "damaged":
+            detail = browser_read(place, file)
+        else:
+            after = browser_read(place, file)
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
         answer=listing,
-        detailAnswer=browser_read(place, file),
+        detailAnswer=detail,
+        then=after,
         click=(first, second) if change == "other" else (first,),
         close=change == "close",
     )
@@ -383,13 +390,14 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
         assert "## First" in result["texts"]
         assert "<img> https://example.invalid" in result["texts"]
         assert "https://example.invalid" not in result["links"]
-    else:
+    elif change in ("close", "other"):
         assert "<img> https://example.invalid" not in result["texts"]
-        assert result["opened"] == {"close": None, "other": second, "damaged": first}[change]
-        if change == "damaged":
-            assert any("the file is missing" in line for line in result["texts"])
-            assert any("This old note cannot be opened here." in line for line in result["texts"])
-            assert result["texts"].count("result") == 2
+        assert result["opened"] == (second if change == "other" else None)
+    else:
+        assert result["opened"] is None
+        assert result["detailTitle"] is None
+        assert result["notice"] == "The item is no longer shown."
+        assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
 
 
 @pytest.mark.integration
@@ -754,24 +762,16 @@ def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, st
 
 
 @pytest.mark.integration
-def test_a_newer_story_keeps_the_open_details_of_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_window_details_keep_its_story_when_now_shows_a_newer_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     _, kept, uids, readings = two_stories(tmp_path)
 
-    result = opened(tmp_path, stored=kept, click=(f"now/story:{uids[0]}",), **readings)
+    result = opened(tmp_path, stored=kept, click=(f"now/{uids[0]}",), **readings)
 
     assert "Told later." in result["texts"]
+    assert result["detailTitle"] == "Requests"
+    assert "Told first." in result["texts"]
     assert (result["opened"], result["notice"]) == (f"now/{uids[0]}", "")
-
-
-@pytest.mark.integration
-def test_a_newer_story_moves_the_focus_to_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path))
-    _, kept, uids, readings = two_stories(tmp_path)
-
-    result = opened(tmp_path, stored=kept, focus=f"now/story:{uids[0]}", **readings)
-
-    assert result["focused"] == f"now/{uids[0]}"
 
 
 @pytest.mark.integration
@@ -795,18 +795,16 @@ def test_the_browser_and_the_terminal_take_the_same_of_two_stories_of_one_moment
     monkeypatch.setenv("PATH", str(tmp_path))
     place, kept, _, readings = two_stories(tmp_path, apart=0)
     selection = json.loads(kept)["selection"]
-    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0].id
-    chats = readings["then"]["data"]["guardians"][0]["conversations"]
-    told = next(chat["story"] for chat in chats if terminal_story == f"story:{chat['id']}")
+    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0]
 
     result = opened(tmp_path, stored=kept, answer=readings["then"])
 
-    assert {"Told first.", "Told later."} & set(result["texts"]) == {told}
+    assert {"Told first.", "Told later."} & set(result["texts"]) == {terminal_story.notes[0].text}
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("tag", "opens"), [("hr", []), ("div", ["now"])])
-def test_a_tap_on_the_line_does_not_open_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: str, opens: list[str]) -> None:
+@pytest.mark.parametrize(("tag", "opens"), [("hr", []), (".story-preview", []), ("div", ["now"])])
+def test_only_a_tap_outside_the_story_or_line_opens_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: str, opens: list[str]) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     _, kept, _, readings = two_stories(tmp_path)
 

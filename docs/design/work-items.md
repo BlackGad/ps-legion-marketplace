@@ -191,7 +191,7 @@ The project's own page shows the first three active or waiting goals as timeline
 
 **Now** has three blocks with a line between them:
 
-1. **The story**, shown in full, from the Guardian that told one last. It opens the window’s details. This block appears when a window has a story.
+1. **The story**, shown in full, from the Guardian that told one last. Read it in place. This block appears when a window has a story.
 2. **The state** of each open window: Working or Stand by, and what it waits for.
 3. **The tasks** that members work on.
 
@@ -282,7 +282,7 @@ The packs stand on the left. The files of the chosen pack stand on the right, ab
 
 ### History
 
-What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. A legacy row keeps its stored result above its note, even if the note cannot open. Old notes keep their original text. History shows the exact count of the rows it could read.
+What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
 
 ```text
  Legion            │ shop › History                                   ┃ Milestone

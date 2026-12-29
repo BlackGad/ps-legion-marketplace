@@ -157,17 +157,14 @@ def history_lines(text: str) -> list[Cell]:
     return shown
 
 
-def history_detail(details: ProjectDetails) -> list[Cell] | None:
+def history_detail(details: ProjectDetails) -> list[Cell]:
     opened = details.history.opened if details.history else None
-    if opened is None:
-        return None
-    if opened.problem is not None:
-        return [Cell(opened.problem, role="low")]
-    return history_lines(opened.text or "")
+    return history_lines(opened.text) if opened and opened.text is not None else []
 
 
-def history_boxes(details: ProjectDetails, content: list[Cell] | None) -> list[Box]:
+def history_boxes(details: ProjectDetails) -> list[Box]:
     opened = details.history.opened if details.history else None
+    content = history_detail(details)
     boxes = []
     for month, rows in history_months(details).items():
         entries = []
@@ -176,9 +173,12 @@ def history_boxes(details: ProjectDetails, content: list[Cell] | None) -> list[B
             state = Cell(item.outcome, role="low") if item.outcome != "done" else Cell()
             notes = [Cell(item.inside, role="muted")] if item.inside else []
             loaded = opened is not None and item.address == f"{details.id}/history/{opened.name}"
+            if loaded and opened and opened.problem:
+                entries.append(BoxRow(Cell(title), state, notes, id=item.id))
+                continue
             body = [Cell(item.why)] if item.why and (item.legacy or not loaded) else []
             if loaded:
-                body.extend(content or [])
+                body.extend(content)
             elif item.address:
                 body.append(Cell("Loading…"))
             panel = View(

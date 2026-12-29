@@ -15,7 +15,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
-from legion.reports._dashboard_history import history_boxes, history_detail
+from legion.reports._dashboard_history import history_boxes
 from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_work import (
@@ -144,12 +144,12 @@ def _newest_story(items: list[Work]) -> DashboardConversation | None:
 
 # A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
 def _now_rows(cells: WorkCells, items: list[Work]) -> list[BoxRow]:
-    windows = {item.id: cells.row(item, now=True) for item in items if isinstance(item, DashboardConversation)}
+    windows = [cells.row(item, now=True) for item in items if isinstance(item, DashboardConversation)]
     told = _newest_story(items)
-    story = [cells.story_row(told, windows[told.id])] if told else []
+    story = [cells.story_row(told)] if told else []
     runs = [cells.row(item) for item in items if isinstance(item, DashboardRun)]
     rows: list[BoxRow] = []
-    for block in filter(None, [story, list(windows.values()), runs]):
+    for block in filter(None, [story, windows, runs]):
         rows.extend([replace(block[0], above="line") if rows else block[0], *block[1:]])
     return rows
 
@@ -330,9 +330,9 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
-def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, content: list[Cell] | None) -> View:
+def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails) -> View:
     if page == "history":
-        boxes = history_boxes(details, content)
+        boxes = history_boxes(details)
         body = BoxGrid([boxes]) if boxes else Lines(["No closed items."] if details.history is not None else ["Loading…"])
     else:
         display = project_display(details)
@@ -349,7 +349,6 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     groups: dict[str, Group] = {}
     pages: dict[str, tuple[DashboardProject, str]] = {}
     details = data.project
-    content = history_detail(details) if details else None
     sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
     for label, group_list in sections.items():
         if group_list:
@@ -385,7 +384,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     def view(selected: str) -> View:
         if details and selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, details, content)
+            return _page(cells, project, page, details)
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
 
-    return WidgetBook(entries, view, open_detail=View([Lines(content, compact=True)]) if content is not None else None)
+    return WidgetBook(entries, view)
