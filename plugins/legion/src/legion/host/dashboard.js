@@ -795,7 +795,11 @@ function draw() {
   const kept = id => {
     if (!id || find(id)) return id;
     const goal = id.startsWith("goal:") && id.split(":milestone:")[0];
-    return goal && find(goal) ? goal : id.replace(/^now\/story:/, "now/");
+    if (goal && find(goal) && !projectView?.top.some(box => box.id === goal)) {
+      const display = projectView?.goals.find(item => item.row.id === goal);
+      if (display?.steps.some(step => goal + ":" + step.id === id)) return goal;
+    }
+    return id.replace(/^now\/story:/, "now/");
   };
   opened = kept(opened);
   focus = kept(focus);

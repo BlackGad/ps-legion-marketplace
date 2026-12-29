@@ -1731,10 +1731,7 @@ def test_a_damaged_entry_of_the_list_is_named_inside_the_home(place: DashboardHo
     assert problem.fix == "Look at it"
     assert str(place.home) not in problem.message
     assert [item.name for item in data.projects] == ([] if damage == "list link" else ["blog"])
-    browser_read(place, f"{repo_key(shop)}/goals", status=500)
-    browser_read(place, f"{repo_key(shop)}/unknown", status=404)
-    if damage != "list link":
-        browser_read(place, "unknown/goals", status=404)
+    browser_read(place, f"{repo_key(shop)}/goals", status=404)
 
 
 @pytest.mark.parametrize("page", ["goals", "backlog"])

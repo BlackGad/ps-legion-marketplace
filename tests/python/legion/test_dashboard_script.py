@@ -243,6 +243,26 @@ def test_closing_a_project_run_panel_ignores_its_late_read(tmp_path: Path) -> No
 
 
 @pytest.mark.integration
+def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    key = repo_key(shop)
+    before = browser_read(place, key)
+    milestone = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
+    write_json(milestone, item(MILESTONE, "Payment", "dropped", goalId=GOAL))
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=before,
+        then=browser_read(place, key),
+        click=(f"goal:{GOAL}:milestone:{GOAL}/{MILESTONE}",),
+    )
+    assert result["opened"] is None
+    assert result["panelTitles"] == ["Payment"]
+    assert result["notice"] == "That item is no longer available."
+
+
+@pytest.mark.integration
 def test_milestones_with_the_same_id_open_under_their_own_goal(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")

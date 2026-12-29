@@ -61,7 +61,6 @@ class DashboardReader:
         self.now = datetime.now(UTC)
         self.problems: list[DashboardProblem] = []
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
-        self.unreadable_projects: set[str | None] = set()
 
     def read(self, selected: Path | None = None, *, place: str = "") -> Dashboard:
         self.launched: dict[str, str] = {}  # The launch ID of each run; it stays private.
@@ -154,11 +153,7 @@ class DashboardReader:
         return runs
 
     def _find_projects(self, runs: list[DashboardRun], conversations: list[DashboardConversation]) -> None:
-        def warn(key: str | None, message: str) -> None:
-            self.unreadable_projects.add(key)
-            self._error("projects", message)
-
-        listed = ProjectList(self.stores.home).paths(warn)
+        listed = ProjectList(self.stores.home).paths(lambda message: self._error("projects", message))
         for path in [*listed, *(path for item in conversations for path in item.projects)]:
             if self._sealed(path):
                 self.paths.setdefault(repo_key(path), path)
@@ -368,8 +363,6 @@ class DashboardReader:
         path = self.paths.get(key)
         if page and (len(page) != 1 or page[0] not in PROJECT_PAGES):
             raise UnknownDashboardPageError("This page is no longer available.")
-        if path is None and (key in self.unreadable_projects or None in self.unreadable_projects):
-            raise OSError("The project record could not be read.")
         if path is not None:
             if self._sealed(path):
                 return key
