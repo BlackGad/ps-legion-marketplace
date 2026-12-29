@@ -130,28 +130,28 @@ A file saved by hand under the same name during an add stays in place when the l
 
 ## On the dashboard
 
-**Built.** The selected project opens its Goals, Backlog and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note. The pack and document views below are planned.
+The selected project opens its Goals, Backlog, Artifacts and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note.
 
-- Goals, Backlog and History are entries below the selected project in the list on the left. **Not built:** Artifacts stands between Backlog and History, and below the selected Guardian as well.
+- Artifacts stands between Backlog and History below the selected project and shows its pack count. **Not built.** Artifacts also stands below the selected Guardian.
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - **Not built.** A work item shows its packs. A pack's name there opens it on the Artifacts page. A closed item shows them in its history entry, and a closed milestone also those of its tasks. A closed goal shows only its own. All others stay on the Artifacts page.
-- **Not built.** All packs of one place stand in one list: pinned by name, then the others by name, with their date.
+- All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
 - **Not built.** The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
 - **Not built.** Search works while you type. Plain words look at title and description, `#research` looks at tags.
 - **Not built.** The documents in `docs/` have their own list with their folders. They have no tags and no pins.
 
-**What can be shown (Not built):**
+**What can be shown**
 
 | Kind | Browser | Terminal |
 | --- | --- | --- |
 | Markdown | Formatted | As plain text |
 | Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Coloured when Pygments knows the file name, otherwise plain. Logs and CSV are plain today | As plain text |
-| Pictures, SVG | Shown | Enter opens the browser at the file |
-| Sound, video | A player that waits for play | Enter opens the browser at the file |
-| HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |
+| **Not built.** Pictures, SVG | Shown | Enter opens the browser at the file |
+| **Not built.** Sound, video | A player that waits for play | Enter opens the browser at the file |
+| **Not built.** HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |
 | Anything else, or too large | Name, size and the reason | The same |
 
-**Not built. Nothing is loaded before the owner opens a file.** The list and an opened pack show names and sizes only. There are no preview pictures and nothing is loaded ahead.
+Files are read when the owner opens them. The pack details list file names and sizes.
 
 **Not built.** An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet. [Dashboard](dashboard.md#files) says what the box keeps out and what it cannot.
 
@@ -161,7 +161,7 @@ The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it i
 
 ### The menu
 
-The chosen project unfolds **Goals**, **Backlog** and **History** in the list on the left. History shows its count of readable rows, including zero, once the page loads. The number stays blank when History has problems and no readable row. The other projects stay one line each, so the list stays short.
+The chosen project unfolds **Goals**, **Backlog**, **Artifacts** and **History** in the list on the left. History shows its count of readable rows, including zero, once the page loads. The number stays blank when History has problems and no readable row. The other projects stay one line each, so the list stays short.
 
 ### A project
 
@@ -271,7 +271,9 @@ The full list in the owner's order, with a date and up to two lines of the reaso
 
 ### Artifacts
 
-**Not built.** The packs stand in one list with the project's documents beside it. Enter or a click opens a pack in the details panel, with its description, work item and files. Enter on a file opens it in the same panel, and Esc steps back. `[/]` starts the search and `[P]` switches the pin. In the browser the tags can also be clicked. A Guardian's Artifacts page looks the same, without project documents and work items.
+Enter or a click opens a pack in the side panel with its description, tags, open work item if known and files. Enter or a click on a file opens it in the same panel. Esc steps back to the pack. The panel starts closed.
+
+**Not built.** The project's documents have a separate list. `[/]` starts the search and `[P]` switches the pin. In the browser the tags can also be clicked. A Guardian's Artifacts page has no project documents or work items. The drawing includes these planned controls.
 
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag

@@ -6,7 +6,7 @@ from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 from pydantic import JsonValue
 from pygments.lexer import Lexer
-from pygments.lexers import get_lexer_by_name
+from pygments.lexers import get_lexer_by_name, get_lexer_for_filename
 from pygments.token import (
     Comment,
     Generic,
@@ -57,6 +57,17 @@ def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
         if monotonic() >= deadline:
             parts = [text]
     return [["pre", None, ["code", None, *parts]]]
+
+
+def file_parts(name: str, text: str, *, markdown: bool) -> list[JsonValue]:
+    if markdown:
+        return markdown_parts(text)
+    try:
+        # A short sample is enough to choose between lexers with the same suffix.
+        lexer = get_lexer_for_filename(name, text[:1000])
+    except ClassNotFound:
+        lexer = None
+    return code_parts(text, lexer)
 
 
 def _lexer(info: str) -> Lexer | None:

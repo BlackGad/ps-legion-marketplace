@@ -59,6 +59,7 @@ from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._dashboard_history import history_lines
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
+from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject
 from legion.services.dispatch import read_dispatches
@@ -136,7 +137,7 @@ def drawn_view(view: View, width: int = 104) -> str:
 
 def browser_read(place: DashboardHome, address: str = "", *, status: int = 200) -> dict:
     with ThreadPoolExecutor() as worker:
-        response = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker).render(address)
+        response = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker).render(address)
     assert response.status_code == status
     return json.loads(bytes(response.body)) if status == 200 else {}
 
@@ -294,7 +295,7 @@ def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: Dashb
                 see("Quiet shop")
                 pipe.send_text("\x1b[B\r")
                 see("History")
-                pipe.send_text("\x1b[D\x1b[B\x1b[B\x1b[B\r")
+                pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")
                 see("March 2026")
                 pipe.send_text("\x1b[C\x1b[C\r")
                 see("Prices are up to date.")
@@ -337,7 +338,7 @@ def test_dashboard_places_distinguish_an_unavailable_project_from_a_read_error(p
         raise OSError("Fixture reading failed")
 
     with ThreadPoolExecutor() as worker:
-        door = DashboardDoor(place.stores, unavailable, worker, monotonic, limits_worker=worker)
+        door = DashboardDoor(place.stores, unavailable, worker, monotonic, limits_worker=worker, file_worker=worker)
         assert door.render(f"{key}/goals").status_code == 500
         assert door.render(f"{key}/goals/extra").status_code == 404
         assert door.render(f"{key}/backlog/extra").status_code == 404
@@ -720,7 +721,7 @@ def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHom
 
 @pytest.mark.parametrize("gone", ["task", "milestone", "goal"])
 @pytest.mark.parametrize("via_milestone", [False, True])
-def test_terminal_closes_a_nested_task_when_it_or_its_parent_disappears(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, gone: str, via_milestone: bool) -> None:
+def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, gone: str, via_milestone: bool) -> None:
     shop = place.project("shop", "Spring shop", "Payment")
     goal = shop / f".legion/state/goals/{GOAL}"
     milestone = goal / f"milestones/{MILESTONE}"
@@ -757,7 +758,12 @@ def test_terminal_closes_a_nested_task_when_it_or_its_parent_disappears(place: D
                 else:
                     write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
                 see("The item is no longer shown.")
-                assert "┃" not in current()
+                if gone == "goal":
+                    assert "┃" not in current()
+                elif via_milestone and gone == "task":
+                    see("┃ Milestone")
+                else:
+                    see("┃ Spring shop")
             finally:
                 pipe.send_text("\x03")
 
@@ -1175,7 +1181,7 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 see("◉  Sensors")
                 pipe.send_text("\x1b")
                 see("❯ Goal")
-                pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")  # Goals, Backlog, History, then River.
+                pipe.send_text("\x1b[D" + "\x1b[B" * 5 + "\r")  # Goals, Backlog, Artifacts, History, then River.
                 see("Accounts at work")
                 # Block the overview read after the project has loaded, then reopen the same project.
                 pipe.send_text("\x1b")
@@ -2491,3 +2497,74 @@ def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
     [panel] = [row.detail for column in grid.columns for box in column for row in box.rows]
     assert panel is not None
     assert "Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This" in drawn_view(panel)
+
+
+PACK = "20260501-100200-a001"
+ARTIFACT_NAME = "Notes #+%& é.md"
+
+
+def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, **fields: object) -> Path:
+    pack = folder / ".legion/docs" / identifier
+    write_json(pack / "index.json", {"title": title, **fields})
+    return pack
+
+
+def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    (artifact(shop) / "note.txt").write_bytes(b"Private fixture")
+    address = f"{repo_key(shop)}/artifacts"
+    read_file = Mock(side_effect=AssertionError("The file was not opened"))
+    monkeypatch.setattr(Packs, "read_file", read_file, raising=False)
+    display = browser_read(place, address)["display"]["artifacts"]
+    assert display["packs"][0]["files"][0]["size"] == 15
+    view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
+    (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
+    detail = grid.columns[0][0].rows[0].detail
+    assert detail is not None
+    assert "note.txt" in drawn_view(detail)
+    assert "15" in drawn_view(detail)
+    assert "Private fixture" not in drawn_view(detail)
+    read_file.assert_not_called()
+
+
+def test_the_json_answer_does_not_list_packs(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    before = report(place, project=shop).read().data.model_dump(exclude={"read_at"})
+    artifact(shop)
+    after = report(place, project=shop).read().data.model_dump(exclude={"read_at"})
+    assert before == after
+    assert browser_read(place, repo_key(shop))["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+
+
+def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    source = artifact(shop, description="Pack details") / "notes.md"
+    source.write_bytes(b"# Opened fixture")
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(words: str) -> None:
+            eventually(lambda: words in "\n".join(shown(screen.getvalue(), 116, 36)), words, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("History")
+                pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
+                see("shop › Artifacts")
+                pipe.send_text("\x1b[C\x1b[C\r")
+                see("notes.md")
+                pipe.send_text("\x1b[B\r")
+                see("# Opened fixture")
+                retry_busy(source.unlink)
+                see("The item is no longer shown.")
+                see("┃ Evidence")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()

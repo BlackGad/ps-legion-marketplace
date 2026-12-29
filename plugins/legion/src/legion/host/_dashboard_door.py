@@ -18,9 +18,10 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
-from legion.host._text_parts import markdown_parts
+from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
+from legion.reports._dashboard_artifacts import artifact_rows
 from legion.reports._dashboard_history import MarkdownText, history_detail, history_months
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
@@ -38,7 +39,9 @@ from legion.reports._limits_view import (
     browser_limits,
 )
 from legion.reports._report import ReportError
-from legion.services.dashboard._reader import UnknownDashboardPageError
+from legion.services.artifacts._address import artifact_address
+from legion.services.artifacts._file_kinds import READ_FAILED, file_kind
+from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
 
@@ -81,14 +84,15 @@ PAGE = (
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
-VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits"})
+VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
 
 
 class DashboardDoor:
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor, file_worker: Executor) -> None:
         self.stores = stores
         self.letters = letters
         self.worker = worker
+        self.file_worker = file_worker
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
         self.codes: dict[str, float] = {}
@@ -107,6 +111,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/key", self.exchange, methods=["GET"])
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -176,7 +181,29 @@ class DashboardDoor:
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
+    async def file(self, request: Request) -> Response:
+        fields = request.query_params.multi_items()
+        if len(fields) != 1 or fields[0][0] != "place":
+            return Response(status_code=404, headers=NO_STORE)
+        address = artifact_address(fields[0][1])
+        if not address or not address[2]:
+            return Response(status_code=404, headers=NO_STORE)
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
+
+    def render_file(self, owner: str, pack: str, name: str) -> Response:
+        try:
+            packs = DashboardReader(self.stores, self.letters).packs_of(owner)
+            text, problem = packs.read_file(pack, name)
+        except (UnknownDashboardPageError, FileNotFoundError):
+            return Response(status_code=404, headers=NO_STORE)
+        except OSError:
+            text, problem = None, READ_FAILED
+        body = {"problem": problem} if text is None else {"parts": file_parts(name, text, markdown=file_kind(name) == "markdown")}
+        return JSONResponse(body, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})
+
     def render(self, place: str = "") -> Response:
+        if (address := artifact_address(place)) and address[1]:
+            place = f"{address[0]}/artifacts"
         report = DashboardReport(self.stores, self.letters)
         try:
             reading = report.read(place=place)
@@ -189,6 +216,8 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
+            artifacts = artifact_rows(reading.data)
+            display["artifacts"] = {"packs": artifacts.packs, "count": str(len(artifacts.packs)), "problems": artifacts.problems}
             project = project_display(details, terminal=False)
             words: dict[str, str | MarkdownText] = dict(details.opened_words)
             if (text := details.opened_words.get("text")) is not None:

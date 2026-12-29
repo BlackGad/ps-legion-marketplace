@@ -15,13 +15,18 @@ from dashboard_home import (
     DashboardHome,
     drawn_home,
 )
+from legion.console import ListPiece
+from legion.console._box_grid import BoxGrid
 from legion.cli._dashboard_page import DashboardPage
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from strategy_fixtures import item, write_json, write_tasks
 from test_dashboard import (
+    ARTIFACT_NAME,
+    PACK,
     ROADMAP_DAMAGE_CASES,
+    artifact,
     browser_read,
     damaged_roadmap,
     drawn,
@@ -80,10 +85,15 @@ globalThis.localStorage = anything();
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
 globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
+let releaseFile;
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
+  if (path.startsWith("/dashboard/file")) {
+    if (scenario.holdFile) await new Promise(resolve => { releaseFile = resolve; });
+    return {ok: true, status: 200, json: async () => ({parts: [["p", null, "Opened fixture"]]})};
+  }
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
   return {ok: false, status: scenario.service, headers: {get: () => "1"}};
@@ -123,6 +133,7 @@ process.once("beforeExit", async () => {
     scenario.answer = scenario.after;
     await read();
   }
+  releaseFile?.();
   if (scenario.flush) setImmediate(() => read());
 });
 process.on("exit", () => {
@@ -270,7 +281,7 @@ def test_the_browser_summarizes_damaged_roadmaps(tmp_path: Path, monkeypatch: py
     stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
     history = "history/20260502-1100-goal-old.md: not a history header"
     summary = "shop · The roadmap has damaged files. Ask your Guardian."
-    for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
+    for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/artifacts", f"{key}/history"):
         selection = f"project:{address}" if address else "all"
         reading = browser_read(place, address)
         result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading)
@@ -390,13 +401,13 @@ def test_read_zero_counts_are_shown_beside_project_pages(tmp_path: Path) -> None
     for address, count in ((key, ""), (f"{key}/history", "0")):
         book = page.read(address)
         badges = {entry.id.rsplit("/", 1)[-1]: entry.badge.text for entry in book.entries if entry.parent == f"project:{key}"}
-        assert badges == {"goals": "0", "backlog": "0", "history": count}
+        assert badges == {"goals": "0", "backlog": "0", "artifacts": "0", "history": count}
         selection = f"project:{address}"
         result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
         assert result["status"] == ""
         texts = result["texts"]
         start = texts.index("Goals")
-        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "History", *([count] if count else [])]
+        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "Artifacts", "0", "History", *([count] if count else [])]
 
 
 @pytest.mark.integration
@@ -975,3 +986,86 @@ def test_the_browser_heading_of_now_counts_windows_and_runs(tmp_path: Path, monk
     texts = opened(tmp_path, stored=kept, answer=browser_read(place, repo_key(place.root / "shop")))["texts"]
 
     assert texts[texts.index("Now") + 1] == "3"
+
+
+@pytest.mark.integration
+def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop")
+    pack = artifact(shop, "Winter evidence", pinned=True, description="Test results", tags=["review"], workItem=GOAL)
+    (pack / "note.txt").write_bytes(b"Fixture")
+    artifact(shop, "Summer evidence", identifier="20260502-100200-a002", pinned=True)
+    artifact(shop, "Autumn evidence", identifier="20260503-100200-a003")
+    address = f"{repo_key(shop)}/artifacts"
+    selection = f"project:{address}"
+    reading = browser_read(place, address)
+    assert [row["title"] for row in reading["display"]["artifacts"]["packs"]] == ["Summer evidence", "Winter evidence", "Autumn evidence"]
+    book = DashboardPage(report(place), color=False).read(address)
+    printed = drawn_view(book.view(selection))
+    assert printed.index("Summer evidence") < printed.index("Winter evidence") < printed.index("Autumn evidence")
+    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == "3"
+    kept = json.dumps({"key": "k", "selection": selection})
+    initial = opened(tmp_path, answer=reading, stored=kept)
+    assert initial["detailTitle"] is None
+    assert "note.txt" not in initial["texts"]
+    result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
+    assert result["detailTitle"] == "Winter evidence"
+    assert all(word in result["texts"] for word in ("note.txt", "Test results", "Spring shop"))
+    assert any("review" in word for word in result["texts"])
+    assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+
+
+def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    source = artifact(shop) / ARTIFACT_NAME
+    source.write_bytes(b"# Opened fixture")
+    address = f"{repo_key(shop)}/artifacts"
+    file = f"{address}/{PACK}/{ARTIFACT_NAME}"
+    kept = json.dumps({"key": "k", "selection": f"project:{address}"})
+    return place, source, address, file, {"stored": kept, "click": (f"pack:{address}/{PACK}", f"detail:file:{file}")}
+
+
+@pytest.mark.integration
+def test_both_views_read_the_same_file(tmp_path: Path) -> None:
+    place, _, address, file, steps = artifact_page(tmp_path)
+    result = opened(tmp_path, answer=browser_read(place, address), **steps)
+    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
+    assert "Opened fixture" in result["texts"]
+    view = DashboardPage(report(place), color=False).read(file).view(f"project:{address}")
+    (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
+    pack = grid.columns[0][0].rows[0].detail
+    assert pack is not None
+    (row,) = (piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
+    assert row.detail is not None
+    assert "# Opened fixture" in drawn_view(row.detail)
+
+
+@pytest.mark.integration
+def test_an_open_file_is_fetched_again_only_after_a_change(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    source.write_bytes(b"# New fixture with a different size")
+    after = browser_read(place, address)
+    unchanged = {**before, "display": {**before["display"], "known": False}}
+    result = opened(tmp_path, answer=before, then=unchanged, after=after, **steps)
+    assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), "Bearer k"]) == 2
+
+
+@pytest.mark.integration
+def test_a_late_file_reply_is_dropped(tmp_path: Path) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    result = opened(tmp_path, answer=browser_read(place, address), holdFile=True, actions=["Escape"], **steps)
+    assert result["detailTitle"] == "Evidence"
+    assert "Opened fixture" not in result["texts"]
+    assert len([path for path, _ in result["requests"] if path.startswith("/dashboard/file")]) == 1
+
+
+@pytest.mark.integration
+def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    source.unlink()
+    result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
+    assert result["detailTitle"] == "Evidence"
+    assert result["notice"] == "The item is no longer shown."

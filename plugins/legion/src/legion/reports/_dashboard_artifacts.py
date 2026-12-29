@@ -1,0 +1,63 @@
+from dataclasses import dataclass
+from typing import cast
+
+from legion.console import (
+    Cell,
+    Lines,
+    ListPiece,
+    Piece,
+    View,
+)
+from legion.console._box import Box
+from legion.console._box_grid import BoxGrid
+from legion.console._box_row import BoxRow
+from legion.services.artifacts._file_kinds import file_kind
+from legion.services.dashboard._models import Dashboard
+
+
+@dataclass
+class ArtifactRows:
+    packs: list[dict]
+    problems: list[dict[str, str]]
+
+
+def artifact_rows(data: Dashboard) -> ArtifactRows:
+    if (project := data.project) is None:
+        return ArtifactRows([], [])
+    roadmap = project.roadmap
+    goals = [goal for goal in roadmap.goals if goal.status not in {"done", "dropped"}]
+    milestones = [*roadmap.milestones, *(item for goal in goals for item in goal.milestones or [])]
+    milestones = [item for item in milestones if item.status not in {"done", "dropped"}]
+    tasks = [*roadmap.tasks, *(task for item in milestones for task in item.tasks or [])]
+    titles = {item.id: item.title for item in [*project.backlog_items, *goals, *milestones]}
+    titles.update({f"{task.milestone_id}/{task.id}": task.title for task in tasks if task.status not in {"done", "dropped"}})
+    rows = []
+    for pack in cast(list[dict], data.artifacts.get("packs", [])):
+        identifier = pack["id"]
+        address = f"{project.id}/artifacts/{identifier}"
+        files = [{**file, "kind": file_kind(file["name"]), "address": f"{address}/{file['name']}"} for file in pack["files"]]
+        rows.append({**pack, "date": f"{identifier[:4]}-{identifier[4:6]}-{identifier[6:8]}", "address": address, "files": files, "workTitle": titles.get(pack.get("workItem", ""))})
+    return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
+
+
+def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
+    rows = []
+    for pack in reading.packs:
+        notes = [Cell(pack.get("description", ""), role="muted"), Cell(" ".join("#" + tag for tag in pack["tags"]), role="muted")]
+        title = Cell(pack["title"], role="title", mark="current" if pack["pinned"] else None)
+        lines: list[str | Cell] = [title, pack["date"], *(note for note in notes if note.text)]
+        if work := pack["workTitle"]:
+            lines.append(work)
+        detail: list[Piece] = [Lines(lines)]
+        for file in pack["files"]:
+            address = file["address"]
+            label, size = Cell(file["name"]), Cell(f"{file['size']} B", role="muted")
+            opened = data.artifact_file
+            content = Cell(opened[2] or opened[1] or "") if opened and address == opened[0] else Cell("Loading…", role="muted")
+            row = BoxRow(label, size, id=address, detail=View([Lines([label, size, content])]), context=address)
+            detail.append(ListPiece([], [[label, size]], right_state=True, opener=row))
+        rows.append(BoxRow(title, Cell(pack["date"], role="muted"), id=pack["address"], notes=[note for note in notes if note.text], detail=View(detail)))
+    pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
+    if rows:
+        pieces.append(BoxGrid([[Box("artifacts", Cell("All"), rows)]]))
+    return pieces
