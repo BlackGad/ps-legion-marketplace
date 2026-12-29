@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import replace
@@ -2555,6 +2555,48 @@ def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, *
     pack = folder / ".legion/docs" / identifier
     write_json(pack / "index.json", {"title": title, **fields})
     return pack
+
+
+def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None]) -> None:
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(words: str) -> list[str]:
+            def lines() -> list[str]:
+                visible = shown(screen.getvalue(), 116, 36)
+                return visible if any(words in line for line in visible) else []
+
+            return eventually(lines, words, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet")
+                pipe.send_text("\x1b[B\r")
+                see("│ " + owner)
+                see("Artifacts")
+                pipe.send_text("\x1b[D" + "\x1b[B" * (3 if owner == "shop" else 1) + "\r")
+                see(f"{owner} › Artifacts")
+                check(pipe, see)
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_typing_p_in_a_search_does_not_pin(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    pack = artifact(place.project("shop"), "Pack evidence") / "index.json"
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[C\x1b[C/P")
+        see("/P")
+        pipe.send_text("\r")
+        assert json.loads(pack.read_bytes()) == {"title": "Pack evidence"}
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
 
 
 def test_a_guardian_that_needs_repair_still_shows_its_packs(place: DashboardHome) -> None:

@@ -10,6 +10,7 @@ const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, historyPage, artifacts, activeFile, roles, guardianRepairs, quietIds, previous;
 const panelPath = [];
+let packQuery = "", packSearch, packRows = [];
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -171,6 +172,7 @@ function groupId(group) {
 
 function choose(id) {
   if (opened) closePanel();
+  if (id !== selection) packQuery = "";
   selection = id;
   setNotice("");
   main.scrollTop = 0;
@@ -224,11 +226,13 @@ function showPanel(node) {
 function closePanel(refresh = true) {
   const before = readPlace();
   if (panel.open) panel.close();
-  (find(returnTo) || find(opened) || find(selection))?.focus({preventScroll:true});
+  const focus = find(returnTo) || find(opened) || find(selection);
   releaseFileCopy(activeFile);
   opened = openedProject = returnTo = activeFile = null;
   panelPath.length = 0;
   details.replaceChildren();
+  filterPacks();
+  (focus?.closest(".pack-row")?.hidden === true ? packSearch : focus)?.focus({preventScroll:true});
   if (refresh && readPlace() !== before) navigate();
 }
 
@@ -685,7 +689,25 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id)) {
 const pageNames = {goals:"Goals", backlog:"Backlog", artifacts:"Artifacts", history:"History"};
 const tagsText = pack => (pack.tags || []).map(tag => "#" + tag).join(" ");
 
+function filterPacks() {
+  const words = packQuery.toLowerCase().split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
+  for (const [pack, row] of packRows) {
+    const text = (pack.title + " " + (pack.description || "")).toLowerCase();
+    row.hidden = opened !== "pack:" + pack.address && !words.every(word =>
+      word.startsWith("#") ? (pack.tags || []).some(tag => tag.startsWith(word.slice(1))) : text.includes(word));
+  }
+}
+
 function artifactsView() {
+  packSearch = element("input", view, null, "pack-search");
+  packSearch.dataset.id = "pack-search";
+  packSearch.setAttribute("aria-label", "Search");
+  packSearch.placeholder = "Search";
+  packSearch.value = packQuery;
+  packSearch.oninput = () => {
+    packQuery = packSearch.value;
+    filterPacks();
+  };
   for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
   if (!artifacts?.packs?.length) {
     if (artifacts?.count === "0") element("p", view, "No artifacts yet.", "muted");
@@ -702,8 +724,17 @@ function artifactsView() {
     node.pack = pack;
     split(node, pack.title, pack.date, "muted");
     description(node, pack.description);
-    description(node, tagsText(pack));
+    if (pack.tags?.length) {
+      const tags = element("div", row, null, "pack-tags");
+      for (const tag of pack.tags) button(tags, "tag:" + pack.address + ":" + tag, "#" + tag, () => {
+        packSearch.value = "#" + tag;
+        packSearch.focus();
+        packSearch.oninput();
+      }, "pack-tag");
+    }
+    packRows.push([pack, row]);
   }
+  filterPacks();
 }
 
 async function pinPack(pack) {
@@ -1051,6 +1082,7 @@ function childNavigation(id, page, amount) {
 
 function draw() {
   let focus = document.activeElement.dataset.id;
+  const caret = focus === "pack-search" ? [packSearch.selectionStart, packSearch.selectionEnd] : null;
   const top = main.scrollTop, offset = nav.scrollTop;
   const [groupKey, page] = selection.split("/");
   const group = [...data.projects, ...data.guardians].find(g => groupId(g) === groupKey);
@@ -1080,6 +1112,8 @@ function draw() {
     if (id === groupKey && id === artifacts?.owner) childNavigation(id, "artifacts", artifacts.count);
   }
   view.replaceChildren();
+  packSearch = null;
+  packRows = [];
   for (const issue of data.problems) {
     const target = projectById(issue.id)?.name || (issue.id && guardian(issue.id));
     element("div", view, [target, issue.message, issue.fix].filter(Boolean).join(" · "), "low");
@@ -1088,7 +1122,11 @@ function draw() {
   else if (group) focusView(group);
   else allWork();
   if (opened && !showWorkPanel(find(opened))) focus = selection;
-  if (focus) (find(focus) || find(selection)).focus({preventScroll:true});
+  if (focus) {
+    const node = find(focus) || find(selection);
+    (node.closest(".pack-row")?.hidden === true ? packSearch : node).focus({preventScroll:true});
+    if (caret && packSearch) packSearch.setSelectionRange(...caret);
+  }
   main.scrollTop = top;
   nav.scrollTop = offset;
 }
@@ -1106,6 +1144,20 @@ document.addEventListener("keydown", event => {
     }
     return;
   }
+  if (packSearch) {
+    if (key === "Escape" && packQuery) {
+      event.preventDefault();
+      packSearch.value = "";
+      packSearch.oninput();
+      return;
+    }
+    if (key !== "Escape" && document.activeElement === packSearch) return;
+    if (key === "/") {
+      event.preventDefault();
+      packSearch.focus();
+      return;
+    }
+  }
   if (key === "Escape" && selection !== "all") {
     choose(selection.includes("/") ? selection.split("/")[0] : "all");
     find(selection).focus();
@@ -1114,7 +1166,7 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
   const active = document.activeElement;
   const current = active.closest(".pack-row")?.querySelector(".row") || active;
-  const openButton = "button:not(.pack-pin)";
+  const openButton = "button:not(.pack-pin, .pack-tag, [hidden] *)";
   const buttons = [...document.querySelectorAll(`nav button, main ${openButton}`)];
   const index = buttons.indexOf(current);
   const column = current.closest(".grid > div");
@@ -1259,6 +1311,7 @@ async function openView() {
   history.replaceState(null, "", location.pathname);
   const code = opening.get("code"), current = ++attempt;
   key = null;
+  packQuery = "";
   quota = null;
   quotaDue = 0;
   quotaFailed = false;

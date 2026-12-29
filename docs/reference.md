@@ -417,6 +417,8 @@ Ask a Guardian to keep related reports, notes and links in a pack. Project packs
 
 Choose a project or Guardian in the live dashboard, then open Artifacts for its pack count and list. Press `P` on a pack in the terminal or use its star in the browser. A pinned star stays visible. An unpinned star appears on row hover or keyboard focus, and stays visible on touch screens. Pinned packs come first, with both groups sorted by name. Open a pack for its description, tags and file sizes. Project packs can also show a work item. Open a file to read up to 256 KiB of text. The browser formats Markdown and colours code when it recognizes the file name. The terminal shows plain text. Pictures, sound and video up to 100 MiB open in the browser, and players wait for you to press play. HTML and SVG up to 5 MiB open in a closed box that runs no scripts. Press Enter on any of these files in the terminal to open it in your browser. Esc returns from the file to the pack.
 
+Press `/` to search the packs while you type. Every word must match. Plain words look in titles and descriptions, and `#res` finds tags that start with `res`. In the browser you can also click a tag to search for it. In the terminal, Enter keeps the filter. Esc clears the search before leaving Artifacts.
+
 Deleting a Guardian counts and deletes its own packs. If a new pack appears after the question, Legion stops so you can review the updated count. Ask the Guardian to copy the files you want to keep into a project first. [Pack details](design/work-items.md#artifacts)
 
 #### Start or reopen a Guardian session

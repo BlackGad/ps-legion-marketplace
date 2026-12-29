@@ -137,7 +137,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - **Not built.** A work item shows its packs. A pack's name there opens it on the Artifacts page. A closed item shows them in its history entry, and a closed milestone also those of its tasks. A closed goal shows only its own. All others stay on the Artifacts page.
 - All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
 - The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
-- **Not built.** Search works while you type. Plain words look at title and description, `#research` looks at tags.
+- Search works while you type. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open pack stays visible until you close it.
 - **Not built.** The documents in `docs/` have their own list with their folders. They have no tags and no pins.
 
 **What can be shown**
@@ -277,7 +277,9 @@ The Guardian page shows the same pack list and file details. Work item titles ap
 
 `[P]` switches the pin of the selected pack. In the browser, click its star.
 
-**Not built.** The project's documents have a separate list. `[/]` starts the search. In the browser the tags can also be clicked. The drawing includes these planned controls.
+Press `/` to start a search. In the browser you can also click a tag to search for it.
+
+**Not built.** The project's documents have a separate list.
 
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag
