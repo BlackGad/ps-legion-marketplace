@@ -20,9 +20,8 @@ from legion.services.post._channel_overview import (
     ChannelOverview,
     channel_health,
 )
-from legion.services.post._channel_save import ChannelSave
 from legion.services.post._channel_setup import ChannelSetup
-from legion.services.post._channels import OTHER_ACCOUNT, Channels
+from legion.services.post._channels import OTHER_ACCOUNT, ChannelSave, Channels
 from legion.services.post._delivery import Delivery
 from legion.services.post._history import History
 from legion.services.post._mail_index import offline_channels
