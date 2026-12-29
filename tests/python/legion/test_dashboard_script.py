@@ -8,13 +8,23 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from dashboard_home import GOAL, MILESTONE, DashboardHome, drawn_home
+from dashboard_home import (
+    GOAL,
+    MILESTONE,
+    DashboardHome,
+    drawn_home,
+)
+from legion.cli._dashboard_page import DashboardPage
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from strategy_fixtures import item, write_json
-from test_dashboard import browser_read, drawn, drawn_view, report
-from legion.cli._dashboard_page import DashboardPage
+from test_dashboard import (
+    browser_read,
+    drawn,
+    drawn_view,
+    report,
+)
 from test_dashboard_needs import boxes
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
