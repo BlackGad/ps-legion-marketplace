@@ -3,7 +3,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from legion.services.post._emoji_notice import EmojiNotice
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 
@@ -56,6 +55,11 @@ class Envelope(LetterSummary):
     @property
     def revision(self) -> str:
         return inbox_revision(self.state, self.taken_at, self.destination.key)
+
+
+class EmojiNotice(BaseModel):
+    emoji: str
+    message: str
 
 
 class Letter(BaseModel):

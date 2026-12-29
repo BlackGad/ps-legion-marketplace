@@ -13,6 +13,7 @@ from legion.services.post.channels import (
     MenuChange,
     OutsideMessage,
     Pick,
+    Result,
     Topic,
     TopicChange,
 )
@@ -28,10 +29,12 @@ from post_fixtures import (
     set_test_topic,
     skill_source,
 )
+from test_post import part
 from test_post_topics import (
     Clock,
     TestChannel,
     add_channel,
+    submit,
 )
 from test_repository import git
 
@@ -153,6 +156,7 @@ def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, c
     result = post.orders.check(_RIVER, letter, None)
     assert not result.allowed
     assert "a newer version" in (result.answer or "")
+    assert "Post may not have kept it" in (result.answer or "")
     if text == "/status":
         assert receipt.action == "status"
     else:
@@ -160,17 +164,200 @@ def test_edit_ends_the_order_that_a_guardian_already_holds(post: PostServices, c
         assert orders.level(receipt.letter_id) == ("order" if text == "Do not merge" else "information")
 
 
-def test_an_unchanged_edit_does_not_need_room_in_the_inbox(post: PostServices, clock: Clock) -> None:
+def test_an_edit_ends_an_order_even_when_the_inbox_is_full(post: PostServices, clock: Clock) -> None:
     orders = Orders(post, clock)
     post.channel.waiting_per_topic = 1
     orders.allow()
     original = orders.message()
     letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+    with pytest.raises(PostError, match="Wait for existing messages"):
+        orders.write()
 
-    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Merge it"))
+    with pytest.raises(PostError, match="Wait for existing messages") as refused:
+        orders.write("Do not merge", edits=original.id)
+
+    assert refused.value.code == "backlog"
+    assert not orders.allowed(letter)
+
+
+def test_edits_respect_the_topic_limit_even_without_originals(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.waiting_per_topic = 3
+    for index in range(3):
+        orders.write(edits=f"missing-{index}")
+
+    with pytest.raises(PostError, match="Wait for existing messages") as refused:
+        orders.write(edits="another-missing")
+
+    assert refused.value.code == "backlog"
+
+
+@pytest.mark.parametrize("own_program", [False, True])
+@pytest.mark.parametrize("at_rate_limit", [False, True])
+def test_an_unchanged_edit_keeps_the_order_and_letter(post: PostServices, clock: Clock, own_program: bool, at_rate_limit: bool) -> None:
+    orders = Orders(post, clock, own_program=own_program)
+    post.channel.waiting_per_topic = 1
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original, "Fix the page")
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+    before = post.inbox.letter(letter)
+    if at_rate_limit:
+        post.channel.messages_per_minute = 1
+
+    edit = orders.message(edits=original.id)
+    receipt = orders.channel.bring(edit, Manifest(text="Fix the page"))
 
     assert receipt.status == "dropped"
-    assert orders.level(letter) == "order"
+    assert receipt.answer is None
+    assert orders.channel.bring(edit, Manifest(text="Fix the page")) == receipt
+    assert orders.allowed(letter)
+    assert post.inbox.letter(letter) == before
+    assert post.inbox.envelopes() == [before.envelope]
+
+
+def test_an_edit_with_an_unverified_file_ends_the_order_and_saves_the_edit(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    orders.allow()
+    original = orders.message()
+    source = skill_source(post, orders.id)
+    data = b"the same file"
+    manifest = Manifest(text="Fix the page", parts=[part(data)])
+    with post.channel.bring(source, original, manifest) as first:
+        first.upload.start("file")
+        first.upload.write(data)
+        first.upload.end()
+    assert first.receipt is not None
+    assert first.receipt.letter_id is not None
+    letter = first.receipt.letter_id
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    with post.channel.bring(source, orders.message(edits=original.id), manifest) as second:
+        assert not orders.allowed(letter)
+        second.upload.start("file")
+        second.upload.write(data)
+        second.upload.end()
+
+    assert second.receipt is not None
+    assert second.receipt.letter_id is not None
+    replacement = second.receipt.letter_id
+    assert post.letters.take(_RIVER, replacement).manifest == manifest
+    assert orders.allowed(replacement)
+    assert not orders.allowed(letter)
+
+
+def test_an_edit_matching_a_late_original_ends_the_other_order(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock, own_program=True)
+    post.channel.messages_per_minute = 1
+    orders.allow()
+    orders.write("Check the build")
+    original = orders.message()
+    with pytest.raises(PostError, match="Wait before sending more messages") as refused:
+        orders.bring(original, "Do not merge")
+    assert refused.value.code == "rate"
+
+    clock.now += 61
+    edit = orders.write("Merge it", edits=original.id)
+    post.letters.take(_RIVER, edit)
+    assert orders.allowed(edit)
+
+    clock.now += 61
+    letter = orders.bring(original, "Do not merge")
+    post.letters.take(_RIVER, letter)
+
+    assert not orders.allowed(letter)
+    assert orders.allowed(edit)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id), Manifest(text="Do not merge"))
+
+    assert receipt.status == "dropped"
+    assert receipt.answer is None
+    assert not orders.allowed(edit)
+    assert orders.level(letter) == "owner_word"
+
+
+def test_a_same_text_edit_with_another_quote_ends_the_order(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock, own_program=True)
+    for question in ("first", "second"):
+        assert submit(post, _RIVER, question).status == "accepted"
+        [entry] = post.queue.ready(orders.id)
+        post.delivery.record(orders.id, entry.id, Result(status="arrived", message_ids=[f"remote-{question}"]))
+    orders.allow()
+    original = orders.message(answers="remote-first")
+    letter = orders.bring(original)
+    assert post.letters.take(_RIVER, letter).envelope.reply_to == "first"
+    assert orders.allowed(letter)
+
+    replacement = orders.write(edits=original.id, answers="remote-second")
+
+    assert not orders.allowed(letter)
+    assert post.letters.take(_RIVER, replacement).envelope.reply_to == "second"
+    assert orders.allowed(replacement)
+
+
+@pytest.mark.parametrize("finished", [False, True], ids=["open", "finished"])
+@pytest.mark.parametrize("answers", ["remote-question", None], ids=["expired-quote", "no-quote"])
+def test_an_unchanged_edit_keeps_the_letter_after_its_quote_expires(post: PostServices, clock: Clock, finished: bool, answers: str | None) -> None:
+    orders = Orders(post, clock, own_program=True)
+    orders.allow()
+    assert submit(post, _RIVER, "question").status == "accepted"
+    [question] = post.queue.ready(orders.id)
+    post.delivery.record(orders.id, question.id, Result(status="arrived", message_ids=["remote-question"]))
+    original = orders.message(answers="remote-question")
+    letter = orders.bring(original)
+    assert post.letters.take(_RIVER, letter).envelope.reply_to == "question"
+    assert orders.allowed(letter)
+    if finished:
+        post.letters.finish(_RIVER, letter)
+
+    clock.now += 3 * _DAY + 1
+    post.queue.maintain()
+    assert not post.history.settled(orders.id)
+    before = post.inbox.letter(letter)
+
+    receipt = orders.channel.bring(orders.message(edits=original.id, answers=answers), Manifest(text="Merge it"))
+
+    assert receipt.status == "dropped"
+    assert receipt.answer is None
+    assert post.inbox.letter(letter) == before
+    assert post.inbox.envelopes() == ([] if finished else [before.envelope])
+    assert orders.allowed(letter) == (not finished)
+
+
+@pytest.mark.parametrize("fields", [{"sender": "Another person"}, {"forwarded": True}, {"informational": True}])
+def test_a_same_text_edit_without_the_owners_word_ends_the_order(post: PostServices, clock: Clock, fields: dict[str, Any]) -> None:
+    orders = Orders(post, clock, own_program=True)
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    replacement = orders.write(edits=original.id, **fields)
+
+    assert not orders.allowed(letter)
+    assert post.letters.take(_RIVER, replacement).envelope.authority == "information"
+    assert not orders.allowed(replacement)
+
+
+def test_an_edit_ends_an_order_even_when_the_minute_limit_refuses_it(post: PostServices, clock: Clock) -> None:
+    orders = Orders(post, clock)
+    post.channel.messages_per_minute = 1
+    orders.allow()
+    original = orders.message()
+    letter = orders.bring(original)
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+
+    with pytest.raises(PostError, match="Wait before sending more messages") as refused:
+        orders.write("Do not merge", edits=original.id)
+
+    assert refused.value.code == "rate"
+    assert not orders.allowed(letter)
 
 
 def test_a_topic_of_one_repository_covers_only_that_one(post: PostServices, clock: Clock, tmp_path: Path) -> None:
@@ -364,7 +551,14 @@ def test_a_prepared_text_of_the_menu_counts_as_typed_text(post: PostServices, cl
     post.channels.update_capabilities(config.id, capabilities)
     post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", add=True, command="merge", description="Merge", text="Merge it")))
     orders.allow()
-    assert orders.level(orders.write("/merge", menu="merge")) == "order"
+    original = orders.message(menu="merge")
+    letter = orders.bring(original, "/merge")
+    post.letters.take(_RIVER, letter)
+    assert orders.allowed(letter)
+    receipt = orders.channel.bring(orders.message(edits=original.id, menu="merge"), Manifest(text="/merge"))
+    assert receipt.status == "dropped"
+    assert receipt.answer is None
+    assert orders.allowed(letter)
     assert orders.level(orders.write("/merge", menu="merge", sender="Another person")) == "information"
     post.channels.change_channel("example", ChannelChange(menu=MenuChange(id="merge", text="Release it")))
     clock.now += 60

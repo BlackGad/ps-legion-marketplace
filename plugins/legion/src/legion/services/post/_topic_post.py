@@ -94,6 +94,7 @@ class TopicPost:
                 return prior
         repository = self.topics.repository(message.repository)
         addresses = self.topics.addresses()
+        needs_text, needs_files = bool(manifest.text), bool(manifest.parts)
         with self.index.transaction() as db:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
@@ -123,11 +124,15 @@ class TopicPost:
                 route = self.topics.way_back(db, original, reader.guardian, addresses)
                 if route is None:
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="This letter has no way back through a topic.", **counts)
-                if not carries(route.channel.capabilities.outgoing, manifest):
+                if not carries(route.channel.capabilities.outgoing, needs_text=needs_text, needs_files=needs_files):
                     return SendReceipt(message_id=message.id, status="no_way_back", answer="The reply topic cannot carry this message.", **counts)
                 targets = [route]
-            skipped = [SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.") for item in targets if not carries(item.channel.capabilities.outgoing, manifest)]
-            targets = [item for item in targets if carries(item.channel.capabilities.outgoing, manifest)]
+            skipped = [
+                SkippedTopic(**item.ref.model_dump(), reason="The channel cannot carry this message.")
+                for item in targets
+                if not carries(item.channel.capabilities.outgoing, needs_text=needs_text, needs_files=needs_files)
+            ]
+            targets = [item for item in targets if carries(item.channel.capabilities.outgoing, needs_text=needs_text, needs_files=needs_files)]
             receipt = SendReceipt(message_id=message.id, status="accepted" if targets else "nobody", topics=[item.ref for item in targets], skipped=[*skipped, *resting], **counts)
             if not targets and skipped:
                 return receipt
@@ -153,8 +158,8 @@ class TopicPost:
                             message_id=message.id,
                             provider_id=(original["reply_to"] or original["message_id"]) if original is not None else None,
                             epoch=item.epoch,
-                            needs_text=bool(manifest.text),
-                            needs_files=bool(manifest.parts),
+                            needs_text=needs_text,
+                            needs_files=needs_files,
                             at=at,
                         ),
                     )
