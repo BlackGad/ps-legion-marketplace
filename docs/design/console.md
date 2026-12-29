@@ -53,6 +53,8 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. **Check again** retries that repair. Start and Status show one **Repair** row when local checks find changes that need install approval. Enter leaves the page and runs the install plan so command replacement can finish. [Checks and repairs](self-repair.md#what-the-owner-sees)
 
+On Start, Repair appears under **Legion views**. Up from **New session** still selects **Exit** after the Status read completes.
+
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
 **Built.** Channels, one channel and one topic read their data again every two seconds and keep the pointer on its row. When a reading fails, the last view stays with `Read failed.` until the next success.

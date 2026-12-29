@@ -1,5 +1,5 @@
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from threading import Lock
 
@@ -113,7 +113,8 @@ class StartPage:
         count = len(issues)
         self.previews.values["Status"] = Cell(f"{count} {'problem' if count == 1 else 'problems'}" if count else "", role="low")
         if repairs := install_issues(issues, self.command):
-            groups = [ActionGroup([repair_row(repairs, self.install)]), *groups]
+            views = groups[-1]
+            groups = [*groups[:-1], replace(views, actions=[repair_row(repairs, self.install), *views.actions])]
         return Page(view, groups, color=self.color)
 
     def _run_session(self, identity: str | None, account: Agent | None = None) -> None:

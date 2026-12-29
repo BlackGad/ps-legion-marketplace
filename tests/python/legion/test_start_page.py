@@ -96,6 +96,49 @@ def test_opening_legion_keeps_other_settings_problems(monkeypatch: pytest.Monkey
     assert copy.read_bytes() == original
 
 
+def test_start_page_can_exit_after_repair_appears(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"schemaVersion":1,"agents":false}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr("legion.services.installation._user_path.persistent_folders", list)
+    started = Event()
+    release = Event()
+
+    def read_service(home: Path) -> ServiceReading:
+        if home == tmp_path:
+            started.set()
+            release.wait()
+        return ServiceReading(service=ServiceStatus(state="unavailable"))
+
+    monkeypatch.setattr("legion.host._host_client.read_service", read_service)
+    argv = ["--home", str(tmp_path)]
+    with terminal(monkeypatch, None, answers="n\n", columns=130, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def leave() -> None:
+            try:
+                eventually(started.is_set, "background Status read started", timeout=5)
+                assert "❯ + New session" in screen.getvalue()
+                assert "1 thing needs your yes" not in screen.getvalue()
+                release.set()
+                eventually(lambda: "1 thing needs your yes" in screen.getvalue(), "Repair row appeared", timeout=5)
+            finally:
+                release.set()
+                pipe.send_text("\x1b[A\r\x03")
+
+        leaving = driver.submit(leave)
+        assert run(argv) == 0
+        leaving.result()
+
+    start_output = capsys.readouterr().out
+    assert run([*argv, "status", "--json"]) == 0
+    [issue] = json.loads(capsys.readouterr().out)["data"]["issues"]
+    assert issue["code"] == "settings.invalid"
+    assert start_output == ""
+
+
 def test_failed_channels_removal_is_visible_in_status_and_retried(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
     path = settings_path(tmp_path)
@@ -207,7 +250,7 @@ def test_start_lists_waiting_repairs_and_opens_install(monkeypatch: pytest.Monke
             try:
                 if repair:
                     eventually(lambda: "1 thing needs your yes" in screen.getvalue(), "Start has the background Status result")
-                    pipe.send_text("\x1b[A\r")
+                    pipe.send_text("\x1b[B\r")
                     return
                 eventually(lambda: "New session" in screen.getvalue(), "Start is drawn")
             finally:
