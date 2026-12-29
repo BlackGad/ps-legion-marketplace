@@ -14,6 +14,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
+from legion.reports._dashboard_history import history_detail, history_months
 from legion.reports._dashboard_roadmap import ROLES, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -158,4 +159,17 @@ class DashboardDoor:
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
             display["project"] = jsonable_encoder(project_display(details, terminal=False))
+            if details.history is not None:
+                opened = details.history.opened
+                content = history_detail(details)
+                display["history"] = {
+                    "months": jsonable_encoder(history_months(details)),
+                    "opened": {
+                        "address": place,
+                        "name": opened.name,
+                        "lines": [{"text": line.text, "role": line.role} for line in content or []],
+                    }
+                    if opened
+                    else None,
+                }
         return JSONResponse({**answer.model_dump(), "display": display}, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})

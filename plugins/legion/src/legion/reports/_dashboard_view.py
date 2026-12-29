@@ -15,8 +15,9 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
+from legion.reports._dashboard_history import history_boxes, history_detail
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import ProjectDisplay, list_badge, project_display
+from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Work,
@@ -37,6 +38,7 @@ from legion.services.dashboard._models import (
     DashboardProblem,
     DashboardProject,
     DashboardRun,
+    ProjectDetails,
 )
 from legion.services.dashboard._reader import PROJECT_PAGES
 from legion.services.dispatch._run_state import UNDER_WORK
@@ -329,10 +331,15 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
-def _page(cells: WorkCells, project: DashboardProject, page: str, display: ProjectDisplay) -> View:
-    grid = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
+def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, content: list[Cell] | None) -> View:
+    if page == "history":
+        boxes = history_boxes(details, content)
+        body = BoxGrid([boxes]) if boxes else Lines(["No closed items."] if details.history is not None else ["Loading…"])
+    else:
+        display = project_display(details)
+        body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
     problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
-    return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, grid])
+    return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body])
 
 
 def dashboard_book(data: Dashboard) -> WidgetBook:
@@ -343,6 +350,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     groups: dict[str, Group] = {}
     pages: dict[str, tuple[DashboardProject, str]] = {}
     details = data.project
+    content = history_detail(details) if details else None
     sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
     for label, group_list in sections.items():
         if group_list:
@@ -364,7 +372,11 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
             entries.append(PageEntry(key, name, badge, context=group.id if project else "", compact_label=compact))
             if isinstance(group, DashboardProject) and details and details.id == group.id:
-                badges = (list_badge(len(details.milestone_history), details.roadmap.problems), list_badge(details.backlog, details.backlog_problems))
+                badges = (
+                    list_badge(len(details.milestone_history), details.roadmap.problems),
+                    list_badge(details.backlog, details.backlog_problems),
+                    Cell(str(details.history_count or ""), role="muted"),
+                )
                 for page, badge in zip(PROJECT_PAGES, badges, strict=True):
                     address = f"{group.id}/{page}"
                     identity = f"project:{address}"
@@ -374,7 +386,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     def view(selected: str) -> View:
         if details and selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, project_display(details))
+            return _page(cells, project, page, details, content)
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
 
-    return WidgetBook(entries, view)
+    return WidgetBook(entries, view, open_detail=View([Lines(content, compact=True)]) if content is not None else None)

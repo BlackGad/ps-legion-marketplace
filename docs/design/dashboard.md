@@ -170,7 +170,7 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Printed once
 
-`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page with the first three backlog items and the total. Saved HTML includes the same preview. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog.
+`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page with the first three backlog items and the total. Saved HTML includes the same preview. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog. Add `--all` to include closed work.
 
 ## Needs you
 
@@ -309,6 +309,8 @@ flowchart LR
 | Live in a browser | `legion dashboard`. Add `--by guardian` or `--project <folder>` to choose the opening view |
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
+
+The live History page sits below Backlog. Its read gets the closed rows, exact count, and earlier milestones in one pass. A project, Goals or Backlog read opens files named as closed goals or with no recognizable kind only if it needs to resolve a parent's title in an old table. The browser gets row facts and the opened entry's readable text. Old table rows keep their saved result alongside any note. Its request names the whole path relative to the history folder, including any legacy subfolder. If an open file goes missing or is damaged, the list stays and the panel shows the reason.
 
 JSON has the same data for both views. `--by` does not change it. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `goals_in_work` gives the IDs of goals in work in display order. `milestone_history` holds the `done` titles and any `problems` for each open goal by ID, from one history read. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
