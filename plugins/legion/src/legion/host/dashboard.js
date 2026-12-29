@@ -487,10 +487,11 @@ function milestoneKey(item) {
 }
 
 function showWorkPanel(root) {
-  while (panelPath.length) {
+  if (panelPath.length) {
     const id = panelPath.at(-1), roadmap = data.project?.roadmap;
-    for (const goal of [null, ...(roadmap?.goals || [])]) {
+    for (const goal of [null, ...(projectView?.goals || []).map(item => item.goal)]) {
       for (const milestone of (goal ? goal.milestones : roadmap?.milestones) || []) {
+        if (milestone.status === "dropped") continue;
         if (milestoneKey(milestone) === id) return showPanel({render: () => milestonePanel(goal, milestone)});
         const task = milestone.tasks?.find(task => taskKey(task) === id);
         if (task) return showPanel({render: () => taskPanel(task)});
@@ -498,9 +499,9 @@ function showWorkPanel(root) {
     }
     const task = roadmap?.tasks.find(task => taskKey(task) === id);
     if (task) return showPanel({render: () => taskPanel(task)});
-    panelPath.pop();
+    closePanel();
     $("#notice").textContent = "That item is no longer available.";
-    navigate();
+    return;
   }
   showPanel(root);
 }
@@ -548,7 +549,7 @@ function goalPanel({goal, steps, notes, badge}) {
   for (const {id, label, value, notes, stage} of steps) {
     const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
     const row = milestone ? element("li", line, null, stage) : timeline(line, label.text, value.text, stage, value.role);
-    if (milestone) split(childOpener(row, id, null), label.text, value.text, value.role);
+    if (milestone) split(milestone.status === "dropped" ? row : childOpener(row, id, null), label.text, value.text, value.role);
     for (const note of notes) element("div", row, note.text, note.role);
     if (milestone?.status === "dropped") continue;
     for (const task of milestone?.tasks || []) taskRow(row, task);
@@ -885,7 +886,7 @@ function draw() {
     const goal = id.startsWith("goal:") && id.split(":milestone:")[0];
     if (goal && find(goal) && !projectView?.top.some(box => box.id === goal)) {
       const display = projectView?.goals.find(item => item.row.id === goal);
-      if (display?.steps.some(step => goal + ":" + step.id === id)) return goal;
+      if (display?.steps.some(step => goal + ":" + step.id === id && step.value.text !== "dropped")) return goal;
     }
     return id.replace(/^now\/story:/, "now/");
   };

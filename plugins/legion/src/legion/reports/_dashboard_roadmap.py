@@ -137,8 +137,6 @@ def _detail_rows(rows: list[BoxRow]) -> list[ListPiece | Lines]:
 def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: MilestoneStep, closing: list[BoxRow]) -> View:
     milestone = step.milestone
     assert milestone is not None
-    if milestone.status == "dropped":
-        return View([Lines([Cell("Milestone · dropped", role="muted"), Cell(milestone.title, role="strong"), *_description(milestone.result)]), _words(details, step.id)])
     return View(
         [
             Lines(
@@ -225,7 +223,7 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
             total=len(tasks),
             tally=tally,
         )
-        steps.append(replace(step, detail=_milestone_detail(details, goal, step, closing[key])) if terminal else replace(step, milestone=None))
+        steps.append(replace(step, detail=_milestone_detail(details, goal, step, closing[key])) if terminal and state != "dropped" else replace(step, milestone=None))
     steps.sort(key=lambda step: ("past", "current", "").index(step.stage))
     timeline = [step for step in steps if step.value.text != "dropped"]
     done = sum(step.stage == "past" for step in timeline)

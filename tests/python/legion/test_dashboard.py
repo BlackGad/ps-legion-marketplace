@@ -533,6 +533,55 @@ def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHom
         visiting.result()
 
 
+@pytest.mark.parametrize("gone", ["task", "milestone", "goal"])
+@pytest.mark.parametrize("via_milestone", [False, True])
+def test_terminal_closes_a_nested_task_when_it_or_its_parent_disappears(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, gone: str, via_milestone: bool) -> None:
+    shop = place.project("shop", "Spring shop", "Payment")
+    goal = shop / f".legion/state/goals/{GOAL}"
+    milestone = goal / f"milestones/{MILESTONE}"
+    write_tasks(milestone, GOAL, MILESTONE, [("1", "Refund form", "active", None), ("2", "Other task", "active", None)])
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> str:
+            return "\n".join(shown(screen.getvalue(), 116, 36))
+
+        def see(word: str) -> None:
+            eventually(lambda: word in current(), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("❯ Goal")
+                see("Payment")
+                pipe.send_text("\r")
+                see("┃ Spring shop")
+                if via_milestone:
+                    pipe.send_text("\x1b[B\r")
+                    see("┃ Milestone")
+                else:
+                    pipe.send_text("\x1b[B")
+                pipe.send_text("\x1b[B\r")
+                see("┃ Refund form")
+                if gone == "task":
+                    (milestone / "tasks/1.json").unlink()
+                elif gone == "milestone":
+                    write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
+                else:
+                    write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
+                see("The item is no longer shown.")
+                assert "┃" not in current()
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
 def test_the_goal_footer_opens_the_goals_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop", "Open the spring shop", "Payment")
     assert "more goal" not in drawn(report(place, project=shop))

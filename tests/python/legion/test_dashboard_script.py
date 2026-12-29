@@ -43,6 +43,11 @@ shell.querySelector = () => null;
 const notice = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [];
+let detailsStart = 0;
+const detailsNode = anything();
+detailsNode.replaceChildren = () => { detailsStart = made.length; };
+const findPageNode = page.querySelector;
+page.querySelector = selector => selector === "#details" ? detailsNode : findPageNode(selector);
 // Only what was made since the page was last emptied is on it.
 let shown = 0;
 shell.replaceChildren = () => { shown = made.length; };
@@ -89,6 +94,8 @@ process.once("beforeExit", async () => {
     made.findLast(node => node.className === "now").onclick({target: {closest: tags => tags.split(", ").includes(scenario.tap) ? {} : null}});
   }
   if (scenario.then) {
+    // Opening details can start its own read. Deliver that before the next polling reply.
+    await new Promise(resolve => setImmediate(resolve));
     scenario.answer = scenario.then;
     await read();
   }
@@ -102,6 +109,7 @@ process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
+    detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
     notice: notice.textContent, clicked, focused: focused.at(-1) ?? null};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
@@ -150,6 +158,8 @@ def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path) -> N
     )
     assert result["opened"] == f"goal:{goal}"
     assert result["panelTitles"] == ["Third goal"] * 3
+    assert result["detailTitle"] == "Third goal"
+    assert result["requests"].count([f"/dashboard/view?place={quote_plus(f'{key}/goals/goal:{goal}')}", "Bearer k"]) == 3
     assert result["notice"] == ""
 
 
@@ -245,22 +255,60 @@ def test_closing_a_project_run_panel_ignores_its_late_read(tmp_path: Path) -> No
 
 
 @pytest.mark.integration
-def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path) -> None:
+@pytest.mark.parametrize("moves", [False, True])
+def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path, moves: bool) -> None:
     place = DashboardHome(tmp_path)
-    shop = place.project("shop", "Spring shop", "Payment")
+    shop, goal = moving_goals(place) if moves else (place.project("shop", "Spring shop"), GOAL)
     key = repo_key(shop)
+    milestone_id = "20260501-100200-b002"
+    milestone = shop / f".legion/state/goals/{goal}/milestones/{milestone_id}/milestone.json"
+    write_json(milestone, item(milestone_id, "Payment", "active", goalId=goal))
     before = browser_read(place, key)
-    milestone = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
-    write_json(milestone, item(MILESTONE, "Payment", "dropped", goalId=GOAL))
+    write_json(milestone, item(milestone_id, "Payment", "dropped", goalId=goal))
+    if moves:
+        place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
         answer=before,
         then=browser_read(place, key),
-        click=(f"goal:{GOAL}:milestone:{GOAL}/{MILESTONE}",),
+        click=(f"goal:{goal}:milestone:{goal}/{milestone_id}",),
     )
     assert result["opened"] is None
     assert result["panelTitles"] == ["Payment"]
+    assert result["detailTitle"] is None
+    assert result["notice"] == "That item is no longer available."
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("gone", ["task", "milestone", "goal"])
+@pytest.mark.parametrize("via_milestone", [False, True])
+def test_a_nested_task_closes_when_it_or_its_parent_disappears(tmp_path: Path, gone: str, via_milestone: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    goal = shop / f".legion/state/goals/{GOAL}"
+    milestone = goal / f"milestones/{MILESTONE}"
+    write_tasks(milestone, GOAL, MILESTONE, [("1", "Refund form", "active", None), ("2", "Other task", "active", None)])
+    key = repo_key(shop)
+    before = browser_read(place, key)
+    if gone == "task":
+        (milestone / "tasks/1.json").unlink()
+    elif gone == "milestone":
+        write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
+    else:
+        write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
+    root = f"goal:{GOAL}:milestone:{GOAL}/{MILESTONE}" if via_milestone else f"goal:{GOAL}"
+    task = f"task:{GOAL}/{MILESTONE}/1"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=before,
+        then=browser_read(place, f"{key}/goals/{task}"),
+        click=(root, f"detail:{task}"),
+    )
+    assert result["panelTitles"] == ["Payment" if via_milestone else "Spring shop", "Refund form"]
+    assert result["opened"] is None
+    assert result["detailTitle"] is None
     assert result["notice"] == "That item is no longer available."
 
 

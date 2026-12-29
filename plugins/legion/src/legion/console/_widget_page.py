@@ -219,15 +219,15 @@ class WidgetPage:
             self.notice = "The entry is no longer shown."
             return
         self.view = book.view(self.entry)
-        # The opened row can disappear during a read. Return to its parent panel.
-        if self.panel_path and (depth := self._panel()[2]) < len(self.panel_path):
-            del self.panel_path[depth:]
-            self.panel_row = ""
-            self.notice = "The item is no longer shown."
         if row and row.fallback and self._row() is None:
             self.row = row.fallback
         if self.opened and had_details and (self._box() is None or (row and self._row() is None)):
-            self._follow_opener(row.id if row and row.detail else "", self.box if self._box() is None else "")
+            self._follow_opener(row.id if row and row.detail else self.box)
+        if self.panel_path and self._panel()[2] < len(self.panel_path):
+            self.opened = False
+            self.panel_path.clear()
+            self.panel_row = ""
+            self.notice = "The item is no longer shown."
         if (self.box and self._box() is None) or (self.row and self._row() is None):
             if not (self.opened and row and row.detail is None and self._details() is not None):
                 if row or had_details:
