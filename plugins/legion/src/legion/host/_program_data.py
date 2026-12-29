@@ -26,6 +26,11 @@ class SkillMessage(ProgramMessage):
     place: str
 
 
+class OptionEdit(PostData):
+    field: str
+    value: SecretStr
+
+
 class NewProgram(PostData):
     name: channels.ChannelName
     mode: channels.Mode

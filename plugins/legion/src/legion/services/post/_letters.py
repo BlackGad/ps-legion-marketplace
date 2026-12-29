@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._home import resolve_directory
-from legion.services.post._emoji_notice import EmojiNotice
-from legion.services.post._envelope import Envelope, Letter, MailView
+from legion.services.post._envelope import (
+    EmojiNotice,
+    Envelope,
+    Letter,
+    MailView,
+)
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import (
     MailIndex,
