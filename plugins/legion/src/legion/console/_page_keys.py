@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import ANSI
-from prompt_toolkit.input.typeahead import clear_typeahead, store_typeahead
+from prompt_toolkit.input.typeahead import clear_typeahead, get_typeahead, store_typeahead
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.layout import FormattedTextControl, Layout, Window
 from prompt_toolkit.output import ColorDepth
@@ -43,8 +43,8 @@ def run_application[R](app: Application[R], start: Callable[[], None] | None = N
         clear_typeahead(app.input)
         app.input.flush_keys()
         raise
-    # Prompt Toolkit saves parsed typeahead, but closing cancels the parser's flush timer.
-    store_typeahead(app.input, app.input.flush_keys())
+    # Keep the keys still being matched, the saved queue, and the parser's pending keys in order.
+    store_typeahead(app.input, app.key_processor.key_buffer + get_typeahead(app.input) + app.input.flush_keys())
     return result
 
 

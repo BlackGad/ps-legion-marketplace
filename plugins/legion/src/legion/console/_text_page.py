@@ -4,6 +4,7 @@ from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.filters import Always, Condition
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.formatted_text.utils import fragment_list_width
+from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyPressEvent
 from prompt_toolkit.layout import (
     ConditionalContainer,
@@ -30,10 +31,6 @@ from legion.console._page_keys import (
 _CHOICES = [Cell("Save", role="hint"), Cell("Discard", role="danger"), Cell("Continue editing", role="hint")]
 
 
-class _EditCancelledError(Exception):
-    pass
-
-
 class TextPage:
     def __init__(self, title: str | list[Cell], explanation: str, text: str, *, limit: int | None = None, color: bool = False) -> None:
         self.title = [Cell(title, role=_style.SECTION)] if isinstance(title, str) else title
@@ -50,14 +47,15 @@ class TextPage:
         selected = 0
         limit_message = ""
         save_message = ""
+        interrupted = False
 
         def finish(event: KeyPressEvent) -> None:
-            nonlocal selected
+            nonlocal selected, interrupted
+            if event.app.is_done:
+                return
             if area.text == self.text and not save_message:
-                if event.key_sequence[0].key == "c-c":
-                    event.app.exit(exception=_EditCancelledError())
-                else:
-                    event.app.exit()
+                interrupted = event.key_sequence[0].key == "c-c"
+                event.app.exit()
                 return
             selected = 0
             event.app.layout.focus(choices)
@@ -117,10 +115,10 @@ class TextPage:
         )
         app.ttimeoutlen = 0.1
         app.timeoutlen = 0.1
-        try:
-            return run_application(app)
-        except _EditCancelledError:
-            return None
+        result = run_application(app)
+        if interrupted:
+            clear_typeahead(app.input)
+        return result
 
     def _layout(self, area: TextArea, choices: Window, status: Window, editor_keys: PageKeys, choice_keys: PageKeys) -> Layout:
         choosing = Condition(lambda: get_app().layout.has_focus(choices))
