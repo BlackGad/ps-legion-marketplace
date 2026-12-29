@@ -29,3 +29,5 @@ Owner messages from talk topics arrive as [letters](inbox.md). Check Inbox at ta
 ## Owner questions
 
 Record the exact decision needed under Open decisions and follow the [handoff save rule](takeover.md#save-the-handoff). Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+
+Before asking to [finish with open work](roadmap.md#finish-with-open-work), settle the running members. Show the whole list and give all three choices in one question. Ask again if the list has changed.

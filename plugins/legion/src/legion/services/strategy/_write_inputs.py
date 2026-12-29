@@ -29,6 +29,8 @@ from legion.core._strategy_models import (
 )
 from legion.services.strategy._read import StrategyError
 
+DONE_WHY = "why: not used with done; put it into item.result"
+
 Group = Literal["goals", "backlog"]
 Kind = Literal["goal", "milestone", "task"]
 ItemId = TimestampId | TaskNumber
@@ -104,8 +106,8 @@ _WRITE_FIELDS = {
         },
         "set": {"": (f"id revision status? {WORK}", SOURCE, "")},
         "move": {
-            "": (f"id revision status {WORK}", "kind?", "why?"),
-            "reparent": (f"id revision status? {WORK}", "kind? goalId", "why?"),
+            "": (f"id revision status {WORK}", "kind?", "why? force?"),
+            "reparent": (f"id revision status? {WORK}", "kind? goalId", "why? force?"),
         },
         "reorder": {
             "goal": ("", "kind order", ""),
@@ -168,6 +170,21 @@ class WriteInput:
     kind: str | None
     fields: dict[str, object]
     target: Target
+    force: bool = False
+
+
+def _move_details(group: Group, arguments: dict[str, object], status: object, problems: list[str]) -> None:
+    force, why = arguments.get("force"), arguments.get("why")
+    if group == "goals" and "force" in arguments:
+        if type(force) is not bool:
+            problems.append("force: send a boolean")
+        if status not in ("done", "dropped"):
+            problems.append("force: only accepted with done or dropped")
+    confirmed = group == "goals" and force is True
+    if (status == "dropped" or confirmed) and (not isinstance(why, str) or not why.strip()):
+        problems.append("a reason is required; send nonblank why when dropping")
+    if status == "done" and why is not None and not confirmed:
+        problems.append(DONE_WHY)
 
 
 def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
@@ -201,10 +218,8 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
             statuses = (BacklogMoveStatus if action == "move" else BacklogStatus) if group == "backlog" else WorkStatus
             if item_keys and isinstance(status, str) and status not in get_args(statuses):
                 problems.append(f"item.status: send one of {', '.join(get_args(statuses))}")
-            if action == "move" and status == "dropped" and not str(arguments.get("why") or "").strip():
-                problems.append("a reason is required; send nonblank why when dropping")
-            if action == "move" and status == "done" and arguments.get("why") is not None:
-                problems.append("why: not used with done; put it into item.result")
+            if action == "move":
+                _move_details(group, arguments, status, problems)
     else:
         problems.append(f"action: send one of {', '.join(actions)}")
     target = _model(Target, {} if raw_target is None else raw_target, "target", problems)
@@ -219,7 +234,7 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
             problems.append(f"{name}: send nonblank text")
     if problems:
         raise StrategyError("Input validation error:\n" + "\n".join(problems))
-    return WriteInput(kind, fields, target)
+    return WriteInput(kind, fields, target, arguments.get("force") is True)
 
 
 def _compact(node: Any, definitions: Schema) -> Any:
@@ -287,13 +302,14 @@ def input_schema(group: Group) -> Schema:
     fields["id"] = time_ref.copy()
     target["order"]["items"] = time_ref
     if group == "goals":
+        properties["force"] = {"type": "boolean", "description": "Done or dropped only. After the owner approves dropping the open descendants, send true with why and fresh tags."}
         definitions["itemId"] = {"anyOf": [time_ref, task_ref]}
         fields["id"] = {"$ref": "#/$defs/itemId", "description": "Kind is inferred from id and parent IDs. If ambiguous, send item.goalId, item.milestoneId or target.kind."}
         target["order"]["items"] = {"$ref": "#/$defs/itemId"}
         target["order"]["description"] += " Include every task number."
         for name in ("goalId", "milestoneId", "fromBacklog"):
             fields[name] = time_ref
-        fields["status"]["description"] += " Optional for reparent. Tasks cannot pause. Done and dropped require finished descendants. Waiting needs waitingOn unless kept."
+        fields["status"]["description"] += " Optional for reparent. Tasks cannot pause. Done and dropped with open descendants need force. Waiting needs waitingOn unless kept."
         fields["result"]["description"] = "Move to done: what came out and how it was checked."
         fields["finishedAt"]["description"] = "Set by Legion."
         fields["stage"]["description"] = "Active, waiting or paused milestones. Null clears."

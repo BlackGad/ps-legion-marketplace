@@ -82,11 +82,12 @@ Legion checks the item's `revision` as well as file tags. If the revision is sta
 | Reorder | The order file (or `none`) |
 | Finish a goal | Every file under its folder, and `goals/order.json` if it lists the goal |
 | Finish a task or milestone | The item file |
+| Confirm a finish with open work | Every existing file under the goal or milestone, plus the goal's order tag if that order is rewritten |
 | Finish a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
 | Move a milestone to another goal | Every file under its folder, and the old goal's `milestones/order.json` if it lists the milestone. The new goal's order file is not rewritten |
 | Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the milestone's `tasks/order.json` (or `none`) |
 
-A companion's tag is needed only where the companion exists, and an order file's tag only where the write changes that order file.
+For a normal write the order tag is needed when the write changes that order file. A confirmed finish checks the entire folder in both directions before the revision, including companions and orders. A file missing from either the current folder or the confirmed map, or a file with a changed tag, invalidates the confirmation. Extra tags outside the folder and `none` for still-absent files are ignored.
 
 Pickup copies the source Markdown into the new item's companion and adds the backlog item's title, origin, reason and tracker, and `why` when given. It writes no history file: the work tells the story.
 
@@ -125,6 +126,8 @@ Legion does not roll back. The overseer follows the [stopped write rule](../../p
 A clean state checkout can rebuild a missing head automatically from the log, file table and `Legion-Tag` commit trailers. With an intact or missing log, it also rebuilds a damaged head on the next guarded strategy call, using the head file's modification time plus one second as another lower bound. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. If the checkout has changes, reconcile them before repairing the head. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 
 ## Refusals
+
+An open-work refusal gives the whole list and current revision. If the full JSON would exceed 40,000 characters, it omits the tags and names the exact `goals show` read for them. When the confirmed folder changed and still contains open work, Legion returns this refusal again. When nothing inside remains open, usual tag refusals apply.
 
 ```text
 changed since you read it:

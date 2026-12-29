@@ -270,7 +270,10 @@ class StrategySession:
         assert self.activity is not None
         hashes = {path.relative_to(self.state).as_posix(): bytes_digest(data) for path, data in (change.companions | change.writes).items()}
         removed = snapshot.files.removed
-        for path in sorted(snapshot.files.rewritten | removed):
+        checked = snapshot.files.rewritten | removed
+        if change.seen is not None:
+            checked.update(path.relative_to(self.state) for path in change.folder_files)
+        for path in sorted(checked):
             name = path.as_posix()
             digest = snapshot.hashes[self.state / path]
             row = self.activity.files.get(name)
@@ -540,6 +543,8 @@ def goal_show_files(current: StrategySession, report: GoalShow, reference: str) 
     files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
     if exact:
         files.append(f"{base}/goal.json")
+    else:
+        files.append("goals/order.json")
     files.append(f"{base}/milestones/order.json")
     files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
     return files

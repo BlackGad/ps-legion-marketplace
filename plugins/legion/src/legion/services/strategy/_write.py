@@ -11,8 +11,10 @@ from legion.services.strategy import _activity
 from legion.services.strategy._places import Places
 from legion.services.strategy._planned_change import ChangePlanner, RevisionChangedError
 from legion.services.strategy._publishing import publish
+from legion.services.strategy._read import FinishRefusalError
 from legion.services.strategy._safe_files import SafeFiles, tag_refusal
 from legion.services.strategy._write_inputs import Group, validate_write
+from legion.services.strategy._write_models import Change
 
 
 def write_request(group: Group, arguments: dict[str, object], stores: Stores, caller: GuardianLaunch | None) -> dict[str, object]:
@@ -23,8 +25,14 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
     why, intent = cast(str | None, arguments.get("why")), cast(str | None, arguments.get("intent"))
     with _activity.session(repo, stores, operation="write", caller=caller) as current:
         state = current.state
+
+        def check_seen(change: Change, require_all: bool) -> None:
+            SafeFiles(state, change).check_tags(current, tags, require_all=require_all)
+
         try:
-            outcome = ChangePlanner(Places(state)).plan(group, action, item, why, intent)
+            outcome = ChangePlanner(Places(state), check_seen).plan(group, action, item, why, intent)
+        except FinishRefusalError as error:
+            raise error.with_tags(current.tags_for(error.paths)) from None
         except RevisionChangedError as error:
             seen = tags.get(error.file)
             if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:
@@ -34,7 +42,7 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
         if outcome.subject:
             files = SafeFiles(state, change)
             snapshot = files.take_snapshot()
-            files.check_tags(current, snapshot, tags)
+            files.check_tags(current, tags, snapshot)
             files.check_saved(snapshot.files)
             pending = current.begin_write(outcome.subject, change, snapshot)
             files.apply(snapshot)

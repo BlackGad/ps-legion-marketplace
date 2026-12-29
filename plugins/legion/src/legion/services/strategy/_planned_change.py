@@ -5,6 +5,8 @@
 
 import json
 import os
+from collections.abc import Callable, Collection
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -24,6 +26,7 @@ from legion.services.strategy._places import (
 )
 from legion.services.strategy._read import FinishRefusalError, StrategyError, task_key
 from legion.services.strategy._write_inputs import (
+    DONE_WHY,
     FIXED,
     MOVES,
     Group,
@@ -62,6 +65,13 @@ def _utc_text(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _finished(item: Any, outcome: str, result: str, finished: str | None) -> Any:
+    updated = {"status": outcome, "result": result, "finished_at": finished, "revision": item.revision + 1}
+    if hasattr(item, "stage"):
+        updated["stage"] = None
+    return item.model_copy(update=updated)
+
+
 def _parse(kind: str, raw: dict[str, object]) -> Any:
     try:
         return MODELS[kind].model_validate(raw)
@@ -82,8 +92,9 @@ def _move_status_problem(kind: str, old_status: str, desired: object) -> str | N
 
 
 class ChangePlanner:
-    def __init__(self, places: Places) -> None:
+    def __init__(self, places: Places, check_seen: Callable[[Change, bool], None] | None = None) -> None:
         self._places = places
+        self._check_seen = check_seen
 
     def plan(self, group: Group, action: str, item: WriteInput, why: str | None, intent: str | None) -> Outcome:
         kind, raw, target = item.kind, item.fields, item.target
@@ -97,14 +108,14 @@ class ChangePlanner:
         places = self._places
         place = places.find(kind, raw, target, action) if group == "goals" else places.place("backlog", text_value(raw.get("id")))
         old = places.stored(place, missing=RevisionChangedError(place, f"item {place.id} not found"))
-        if raw["revision"] != old.revision:
+        if not item.force and raw["revision"] != old.revision:
             raise RevisionChangedError(place)
         if (place.kind in ("task", "milestone") and old.goal_id != place.goal) or (place.kind == "task" and old.milestone_id != place.milestone):
             raise StrategyError("the stored item's parent IDs do not match its location; read it again and check its state")
         if action == "set":
             return self._set(place, group, raw, old)
         if action == "move":
-            return self._move(place, group, raw, why, target, old)
+            return self._move(place, group, item, why, old)
         problems = _echo_problems(raw, _dict(old), set(raw), action)
         if problems:
             raise StrategyError("\n".join(problems))
@@ -167,7 +178,8 @@ class ChangePlanner:
         self._change.writes[place.file] = _bytes(after)
         return Outcome({"item": after}, f'{group}: set "{after["title"]}"', change=self._change)
 
-    def _move(self, place: Place, group: str, raw: dict[str, object], why: Optional[str], target: Target, old: Any) -> Outcome:
+    def _move(self, place: Place, group: str, item: WriteInput, why: Optional[str], old: Any) -> Outcome:
+        raw, target = item.fields, item.target
         kind = place.kind
         desired = raw.get("status", old.status)
         update_waiting = desired == "waiting" and "waitingOn" in raw
@@ -179,7 +191,7 @@ class ChangePlanner:
             changing.add("result")
         goal_id = target.goal_id if kind == "milestone" and target.goal_id != place.goal else None
         keeping_status = desired == old.status and ((kind == "milestone" and target.goal_id is not None) or update_waiting or filing_done_goal)
-        problems = _echo_problems(raw, _dict(old), raw.keys() - changing, "move")
+        problems = _echo_problems(raw, _dict(old), raw.keys() - changing - {"revision"}, "move")
         if not keeping_status and (problem := _move_status_problem(kind, old.status, desired)):
             problems.append(problem)
         if desired == "waiting" and (desired != old.status or update_waiting) and not (text_value(raw.get("waitingOn")) or "").strip():
@@ -194,12 +206,11 @@ class ChangePlanner:
             assert result is not None
             if goal_id is not None:
                 raise StrategyError("a milestone cannot move to another goal and finish in the same write")
-            if desired == "dropped":
-                try:
-                    TypeAdapter(Result).validate_python(result)
-                except ValidationError as error:
-                    raise StrategyError(f"why: {invalid_text(error)}") from None
-            return self._finish(place, group, old, desired, result)
+            return self._finish(place, group, old, desired, result, item, why)
+        if raw["revision"] != old.revision:
+            raise RevisionChangedError(place)
+        if item.force and desired == "done":
+            raise StrategyError(DONE_WHY)
         if goal_id is None and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
             return Outcome({"skip": "already done", "item": _dict(old)})
         data = {**_dict(old), "status": desired, "revision": old.revision + 1}
@@ -214,35 +225,66 @@ class ChangePlanner:
         self._change.writes[place.file] = _bytes(updated)
         return Outcome({"item": updated}, f'{group}: move "{old.title}"', change=self._change)
 
-    def _finish(self, place: Place, group: str, old: Any, outcome: str, result: str) -> Outcome:
-        contents, unexpected = self._places.contents(place, old)
-        opened = [
-            {"key": f"{entry.place.milestone}/{entry.place.id}" if entry.place.kind == "task" else entry.place.id, "kind": entry.place.kind, "title": entry.item.title, "status": entry.item.status}
-            for entry in contents[1:]
-            if entry.item.status not in ("done", "dropped")
-        ]
-        if opened:
-            count = len(opened)
-            noun = "work item" if count == 1 else "work items"
-            raise FinishRefusalError(
-                json.dumps(
-                    {"refused": f'"{old.title}" still has {count} open {noun} inside. Nothing was changed.', "open": opened, "ask": "Finish or drop each one first."},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
+    def _finish(self, place: Place, group: str, old: Any, outcome: str, result: str, item: WriteInput, why: str | None) -> Outcome:
+        if outcome == "dropped" or item.force:
+            try:
+                TypeAdapter(Result).validate_python(why)
+            except ValidationError as error:
+                raise StrategyError(f"why: {invalid_text(error)}") from None
+        contents, paths, unexpected = self._places.contents(place, old)
+        self._change.folder_files = paths
+        opened = {index: entry for index, entry in enumerate(contents[1:], 1) if entry.item.status not in ("done", "dropped")}
+        keys = self._confirm_finish(place, old, item, opened.values())
+        if not keys and outcome == "done" and why is not None:
+            raise StrategyError(DONE_WHY)
         now = datetime.now(UTC)
-        finished = old.finished_at if place.kind == "goal" and old.status == "done" else _utc_text(now)
+        stamp = _utc_text(now)
+        finished = old.finished_at if place.kind == "goal" and old.status == "done" else stamp
         verb = "finish" if outcome == "done" else "drop"
         subject = f'{group}: {verb} "{old.title}"'
+        answer: dict[str, object] = {}
+        if keys:
+            assert why is not None
+            answer.update(id=old.id, outcome=outcome, dropped=keys)
+            for index, entry in opened.items():
+                dropped = _finished(entry.item, "dropped", why, stamp)
+                contents[index] = replace(entry, item=dropped)
+                if place.kind == "milestone":
+                    self._change.writes[entry.place.file] = _bytes(_dict(dropped))
         if place.kind in ("goal", "backlog"):
-            self._file_history(place, contents, unexpected, outcome, result, now, finished)
-            return Outcome({"id": old.id, "outcome": outcome}, subject, change=self._change)
-        data = {**_dict(old), "status": outcome, "result": result, "finishedAt": finished, "revision": old.revision + 1}
-        data.pop("stage", None)
-        updated = _dict(_parse(place.kind, data))
+            path = self._file_history(place, contents, unexpected, outcome, result, now, finished)
+            if keys:
+                answer["history"] = path.relative_to(place.state).as_posix()
+            return Outcome({**answer, "id": old.id, "outcome": outcome}, subject, change=self._change)
+        updated = _dict(_finished(old, outcome, result, finished))
         self._change.writes[place.file] = _bytes(updated)
-        return Outcome({"item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
+        return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
+
+    def _confirm_finish(self, place: Place, old: Any, item: WriteInput, opened: Collection[Content]) -> list[str]:
+        refusal = None
+        listed: list[dict[str, str]] = []
+        if opened:
+            for entry in opened:
+                child = entry.place
+                key = f"{child.milestone}/{child.id}" if child.kind == "task" else child.id
+                listed.append({"key": key, "kind": child.kind, "title": entry.item.title, "status": entry.item.status})
+            required = self._change.folder_files | ({place.order} if place.kind == "goal" and place.id in self._places.order(place) else set())
+            refusal = FinishRefusalError(old.title, place.id, listed, old.revision, sorted(path.relative_to(place.state).as_posix() for path in required))
+            if not item.force or self._check_seen is None:
+                raise refusal
+        if item.force and place.children is not None and self._check_seen is not None:
+            self._change.seen = place.folder
+            try:
+                self._check_seen(self._change, bool(opened))
+            except StrategyError:
+                if refusal is not None:
+                    raise refusal from None
+                raise
+            if not opened:
+                self._change.seen = None
+        if item.fields["revision"] != old.revision:
+            raise RevisionChangedError(place)
+        return [entry["key"] for entry in listed]
 
     def _reorder(self, group: str, kind: str, target: Target) -> Outcome:
         self._places.check_parents(kind, target.goal_id, target.milestone_id)
@@ -302,7 +344,7 @@ class ChangePlanner:
         if place.id in order:
             self._change.writes[place.order] = _order_bytes([entry for entry in order if entry != place.id])
 
-    def _file_history(self, place: Place, contents: list[Content], unexpected: list[Path], outcome: str, result: str, now: datetime, finished: str | None) -> None:
+    def _file_history(self, place: Place, contents: list[Content], unexpected: list[Path], outcome: str, result: str, now: datetime, finished: str | None) -> Path:
         if unexpected:
             name, companion = (path.relative_to(place.state).as_posix() for path in (unexpected[0], place.companion))
             raise StrategyError(f"unexpected file {name}; move it out of the folder, or put its text into {companion}, commit, then retry")
@@ -311,6 +353,7 @@ class ChangePlanner:
         self._change.writes[path] = _history.text(contents, outcome, result, _utc_text(now), finished=finished)
         self._change.created.add(path)
         self._remove(place)
+        return path
 
     def _remove(self, place: Place) -> None:
         # A companion that is absent stays listed, so the Git check notices one that was only deleted.

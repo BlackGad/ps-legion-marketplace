@@ -44,7 +44,10 @@ class SafeFiles:
         # Call right after planning, inside the guard: what is hashed here is what each later step must still find.
         files = self._change_files()
         self._refuse_links(files)
-        hashes = {self._state / name: _activity.file_digest(self._state, self._state / name) for name in files.rewritten | files.removed}
+        checked = {self._state / name for name in files.rewritten | files.removed}
+        if self._change.seen is not None:
+            checked.update(self._change.folder_files)
+        hashes = {path: _activity.file_digest(self._state, path) for path in checked}
         for name in sorted(files.created):
             if os.path.lexists(self._state / name):
                 raise StrategyError(f"{name.as_posix()} already exists; read it first")
@@ -54,19 +57,30 @@ class SafeFiles:
                     hashes[path] = hashes.get(move.source / path.relative_to(move.destination))
         return Snapshot(files, hashes)
 
-    def check_tags(self, current: _activity.StrategySession, snapshot: Snapshot, tags: dict[str, str]) -> None:
-        files = snapshot.files
-        existing = {path for path in files.rewritten | files.removed if snapshot.hashes[self._state / path] is not None}
-        orders = {path for path in files.created | files.rewritten if path.name == "order.json"}
+    def check_tags(self, current: _activity.StrategySession, tags: dict[str, str], snapshot: Snapshot | None = None, *, require_all: bool = True) -> None:
+        folder = self._change.seen
+        if snapshot is None:
+            assert folder is not None
+            existing = {path.relative_to(self._state) for path in self._change.folder_files}
+            orders = set()
+        else:
+            files = snapshot.files
+            existing = {path for path in files.rewritten | files.removed if snapshot.hashes[self._state / path] is not None}
+            orders = {path for path in files.created | files.rewritten if path.name == "order.json"}
+            if folder is not None:
+                existing = {path for path in existing if not (self._state / path).is_relative_to(folder)}
+                orders = {path for path in orders if not (self._state / path).is_relative_to(folder)}
         guarded = {path for path in existing | orders if not path.is_relative_to("history")}
         current_tags = current.tags_for(path.as_posix() for path in guarded)
-        roots = self._change.trees
+        roots = [folder] if snapshot is None and folder is not None else self._change.trees
         conflicts: dict[str, str | None] = {}
         missing: list[str] = []
         for path in sorted(guarded):
             name = path.as_posix()
             seen = tags.get(name)
             if seen is None:
+                if not require_all:
+                    continue
                 absolute = self._state / path
                 if any(root != absolute and absolute.is_relative_to(root) for root in roots):
                     conflicts[name] = None
@@ -77,6 +91,9 @@ class SafeFiles:
                     conflicts[name] = seen
             elif seen != "none":
                 conflicts[name] = seen
+        if snapshot is None:
+            prefix = roots[0].relative_to(self._state).as_posix() + "/"
+            conflicts.update({name: tag for name, tag in tags.items() if name.startswith(prefix) and tag != "none" and name not in current_tags})
         if conflicts:
             raise tag_refusal(conflicts, missing)
         if missing:
@@ -164,7 +181,10 @@ class SafeFiles:
         removed: set[Path] = set()
         for tree in self._change.trees:
             # An absent file has nothing to delete; `check_saved` still asks Git about its name.
-            removed.update(self._walk(tree) if tree.is_dir() else [tree] if os.path.lexists(tree) else [])
+            if tree.is_dir():
+                removed.update(self._change.folder_files or self._walk(tree))
+            elif os.path.lexists(tree):
+                removed.add(tree)
         return Files(*({path.relative_to(self._state) for path in paths} for paths in (created, rewritten, removed)))
 
     def _refuse_links(self, files: Files) -> None:
