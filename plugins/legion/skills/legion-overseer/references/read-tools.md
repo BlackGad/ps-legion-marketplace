@@ -12,7 +12,7 @@ Read `dispatches.items` in the takeover brief for active runs and finished runs 
 
 ## Shell answers
 
-Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, use the [strategy example](strategy-writes.md#add).
+Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, [send a file](strategy-writes.md#add).
 
 ## Paged reads
 

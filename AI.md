@@ -322,7 +322,7 @@ A successful finish returns `next`, also available as `strategy.next` in takeove
 
 Work without a parent uses fixed storage IDs. Small request dispatch keys are `20000101-000001-0000/<n>`. To move an open milestone out of its goal, use `target.goalId: "20000101-000000-0000"`. Exact `goals show 20000101-000000-0000` reads the fixed goal. The fixed parents cannot be set, moved or put in an order.
 
-Every write must send `tags`. Copy the whole tag map from the latest reads, including any order-file tags. One goals list read supplies the counter and order tags for adding a small request, including `none` if either file is absent. It also supplies the task and companion tags for each listed request. A missing counter or order does not block filing a request you already read. Extra entries are ignored. Use `{}` when no tags are needed. See the [tags needed for each write](docs/design/coordination.md#writes).
+Every write must send `tags`. Copy the whole tag map from the latest reads, including any order-file tags. One goals list read supplies the counter and order tags for adding or picking up a small request, including `none` if either file is absent. It also supplies the task and companion tags for each listed request. A missing counter or order does not block filing a request you already read. Extra entries are ignored. Use `{}` when no tags are needed. See the [tags needed for each write](docs/design/coordination.md#writes).
 
 ## Configuration and guarantees
 

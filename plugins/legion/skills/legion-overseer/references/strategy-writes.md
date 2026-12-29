@@ -6,21 +6,7 @@ Use the [strategy tag and recovery rules](read-tools.md#strategy) before writing
 
 Send `item.title` and `item.description` for a goal, milestone or task. Write one nonblank line of 1 to 200 characters on what the item brings for someone reading the dashboard. For backlog, send `item.title`, `item.origin` and `item.reason`. For a backlog item, goal or milestone, send the [owner's shaped words](read-tools.md#owner-intent) in `intent`. Omit the ID, status, revision and parent IDs from `item`. Check the returned item and its `markdown` companion. For a task in a milestone, `intent` is optional and keeps the owner's words in `tasks/<n>.md`; send it when the owner asked for the task. Legion places a new task in the order by its number. Use top-level `why` for an operation such as a drop.
 
-To add a small request, save the following as `.legion/temp/task.json`. Replace the example tags with the whole tag map from a fresh `goals list`. From the main checkout in the Guardian session, call `legion mcp goals_write --input .legion/temp/task.json`.
-
-```json
-{
-  "action": "add",
-  "item": {"title": "Fix links", "description": "Help readers reach the setup guides."},
-  "target": {"kind": "task"},
-  "intent": "Please fix the broken links to the setup guides.",
-  "tags": {
-    "goals/order.json": "none",
-    "goals/20000101-000000-0000/milestones/20000101-000001-0000/milestone.json": "none",
-    "goals/20000101-000000-0000/milestones/20000101-000001-0000/tasks/order.json": "none"
-  }
-}
-```
+From the shell, save the call in a file under `.legion/temp/` and run `legion mcp <tool> --input <file>` from the main checkout.
 
 Use `set` to add or change a description. For a move or a change of parent, omit it or echo the value from the read.
 
@@ -32,7 +18,7 @@ Move an active goal, milestone or task to `paused` and send `item.pauseNote` wit
 
 Use `goals_write` or `backlog_write` with `action: move`, the item's ID and read revision, and `item.status` set to `done` or `dropped`. For a task, include its source `item.goalId` and `item.milestoneId`. For a milestone include its source `item.goalId`. For `done`, send `item.result` with what came out and how it was checked. For `dropped`, send top-level `why`. Each takes up to 1000 characters. After the owner's yes, a built backlog item takes `done` with where it was built. Dropping an obsolete backlog item records why it leaves now, alongside its original parking reason.
 
-Use fresh [read tags](read-tools.md#strategy). For a retained task, retained milestone or small request, use fresh tags from the list or your last write. Before filing a milestone on its own, use its exact show to include its companion and everything inside. For a goal, use the whole map from its exact show. For a large goal, save the call in a file and use `legion mcp goals_write --input <file>`. Build the file with a script from the reads' `tags` maps instead of retyping them. For a backlog item, merge its show and list tags.
+Use fresh [read tags](read-tools.md#strategy). For a retained task, retained milestone or small request, use fresh tags from the list or your last write. Before filing a milestone on its own, use its exact show to include its companion and everything inside. For a goal, use the whole map from its exact show. For a large goal, build the [call file](#add) with a script from the reads' `tags` maps instead of retyping them. For a backlog item, merge its show and list tags.
 
 If the refusal points to `goals show <ID>`, read all its pages before asking the owner. For a goal show, read milestones with `tasks: null` by exact ID. Compare their folder tags with the goal read in both directions, ignoring `none` entries for absent orders. If they differ, start with a new goal read. Show the owner the open work from the matching readings.
 
@@ -48,4 +34,4 @@ Send the collection scope in `target` (`kind` and parent IDs) and the full repla
 
 ## Pick up
 
-Follow the [pickup decision and receipt checks](roadmap.md#pick-up-and-extract-scope). Use `backlog_write` with the source item's ID and read revision, `target` for kind and parents, and a short `target.description` for the new work. Send the `backlog show` tags for the source item and companion, the `backlog list` tag for `backlog/order.json`, and for a task destination the `tasks/order.json` tag from `goals list`. For a small request, send the owner's words in `intent` and omit both parents and the number. The new companion keeps the parked text, any new intent and the item's title, origin, reason, tracker and your `why`.
+Follow the [pickup decision and receipt checks](roadmap.md#pick-up-and-extract-scope). Use `backlog_write` with the source item's ID and read revision, `target` for kind and parents, and a short `target.description` for the new work. Merge the whole tag maps of a fresh `backlog show` for the item and `backlog list`. For a task or small request, add the whole map of a fresh `goals list`: it holds the task order and the small request counter. For a small request, send the owner's words in `intent` and omit both parents and the number. The new companion keeps the parked text, any new intent and the item's title, origin, reason, tracker and your `why`.

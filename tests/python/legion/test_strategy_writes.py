@@ -2159,6 +2159,9 @@ def closing_repo(shared_repo: Path) -> Path:
     return shared_repo
 
 
+SMALL_PICK_UP = {"kind": "task", "description": "Deliver the parked request."}
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("group", "action", "source", "fields", "target", "needed"),
@@ -2188,6 +2191,7 @@ def closing_repo(shared_repo: Path) -> Path:
         pytest.param(
             "backlog", "pick_up", BACKLOG_ITEM, {}, {**TASK_TARGET, "description": "Deliver the parked request."}, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER, REVIEW_ORDER), id="pick-up-task"
         ),
+        pytest.param("backlog", "pick_up", BACKLOG_ITEM, {}, SMALL_PICK_UP, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER, SMALL_ORDER, SMALL_COUNTER), id="pick-up-small-request"),
     ],
 )
 def test_tags_needed_per_write(
@@ -2210,10 +2214,12 @@ def test_tags_needed_per_write(
         task = f"{MILESTONES}/{REVIEW}/tasks/1.json"
         write_json(repo / ".legion/state" / task, {**stored(repo, task), "status": "done"})
         git(repo, "commit", "--quiet", "-am", "Finish the milestone's task")
+    if target == SMALL_PICK_UP:
+        force_write(repo, {**SMALL_INPUT, "tags": goals_list(repo).tags})
     read_tags = goals_show(repo, GOAL).tags | goals_show(repo, NEW_GOAL).tags | goals_list(repo).tags | backlog_list(repo).tags | backlog_show(repo, ITEM_TWO).tags
     tags = {path: read_tags[path] for path in needed}
     why = "Owner chose it" if action == "pick_up" or fields.get("status") == "dropped" else None
-    intent = "Owner wants this." if action == "add" and target.get("kind") != "task" else None
+    intent = "Owner wants this." if target == SMALL_PICK_UP or (action == "add" and target.get("kind") != "task") else None
 
     def run(tags: dict[str, str]) -> dict[str, object]:
         return write_strategy(
