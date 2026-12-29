@@ -408,7 +408,7 @@ sequenceDiagram
 
 The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
 
-Pygments can colour Diff, INI, JSON, SQL and TOML through 262,144 characters in files and Markdown code blocks. Other languages are coloured through 4,000 characters. Longer text in those languages stays plain. The renderer checks a 0.3-second colouring budget between tokens and shows the whole text as plain code when the budget runs out. Before colouring, it uses LF line endings and supplies a final line break.
+In files and Markdown code blocks, Pygments can colour Diff, INI, JSON, SQL and TOML up to 262,144 characters, YAML, Bash and PowerShell up to 32,768 characters, and other languages up to 4,000 characters. Text above its language's limit stays plain. The renderer checks a 0.3-second colouring budget between tokens and shows the whole text as plain code when the budget runs out. Before colouring, it uses LF line endings and supplies a final line break.
 
 | Shown as Markdown | Always plain |
 | --- | --- |

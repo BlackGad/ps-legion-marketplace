@@ -2456,6 +2456,21 @@ def test_common_language_is_coloured_in_long_markdown_code_blocks(place: Dashboa
     }
 
 
+@pytest.mark.parametrize("markdown", [False, True], ids=["file", "markdown-fence"])
+def test_yaml_colouring_stops_at_the_common_language_limit(markdown: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
+    limit = 32 * 1024
+    comment = "# " + "a" * (limit - 4)
+    below = f"{comment}\n"
+    above = f"{comment}aa\n"
+    name = "sample.md" if markdown else "sample.yaml"
+    below_source = f"```yaml\n{below}```" if markdown else below
+    above_source = f"```yaml\n{above}```" if markdown else above
+
+    assert _text_parts.file_parts(name, below_source, markdown=markdown) == [["pre", None, ["code", None, ["span", "comment", comment], "\n"]]]
+    assert _text_parts.file_parts(name, above_source, markdown=markdown) == [["pre", None, ["code", None, above]]]
+
+
 def test_unknown_lexer_budget_keeps_long_markdown_code_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     lexer_type = type(get_lexer_by_name("mako"))
     monkeypatch.setattr(lexer_type, "get_tokens_unprocessed", lambda *_: pytest.fail("The lexer should not be entered"))
