@@ -386,7 +386,7 @@ class DashboardReader:
         backlog = backlog_list(path)
         for problem in backlog.problems:
             self._problem("project", problem, key)
-        history = history_outline(path, roadmap).milestones
+        history = history_outline(path, roadmap)
         goal, milestone = work[0] if work else current_roadmap(roadmap.goals)
         return ProjectDetails(
             id=key,

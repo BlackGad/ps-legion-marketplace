@@ -122,8 +122,15 @@ def closed_kind(name: str) -> Optional[Kind]:
 
 # What lay inside, by the headings `text` wrote. The owner's words stand behind `>`, so none of them count.
 def _inside(body: list[bytes]) -> str:
-    counted = [("milestone", b"### Milestone: "), ("task", b"#### Task ")]
-    found = [(word, sum(line.startswith(heading) for line in body)) for word, heading in counted]
+    if b"## Inside" not in body:
+        return ""
+    milestones = tasks = 0
+    for line in body[body.index(b"## Inside") + 1 :]:
+        if line.startswith((b"## ", b"# ")):
+            break
+        milestones += bool(re.fullmatch(rb"### Milestone: .+", line))
+        tasks += bool(re.fullmatch(rb"#### Task [1-9][0-9]*(?:\.[1-9][0-9]*)*: .+", line))
+    found = [("milestone", milestones), ("task", tasks)]
     return " · ".join(f"{number} {word}{'' if number == 1 else 's'}" for word, number in found if number)
 
 

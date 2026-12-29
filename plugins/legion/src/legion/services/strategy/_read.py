@@ -193,8 +193,16 @@ class _Reader:
 
     def _bytes(self, path: Path) -> bytes:
         if path not in self.read:
+            if not self.snapshot:
+                self.check_history_file(path)
             self.read[path] = self.data[self._key(path)] if self.snapshot else path.read_bytes()
         return self.read[path]
+
+    def check_history_file(self, path: Path) -> None:
+        if self._linked(path):
+            raise ValueError("links are not followed")
+        if not path.is_file():
+            raise ValueError("the file is missing or is not a regular file")
 
     def _problem(self, path: Path, text: str) -> None:
         problem = f"{path.relative_to(self.root).as_posix()}: {text}"
@@ -362,16 +370,6 @@ class _Reader:
         files = [item for item in self.file_items(self.history_files()) if (item.kind == "backlog") == (prefix == "backlog")]
         return [*self.table_rows(prefix), *files]
 
-    # The text of one file a closed item names, by the same rules as every other read.
-    def closed_text(self, file: str) -> str:
-        path = self.root / file
-        if not self._is_file(path):
-            raise StrategyError(self.problems[0] if self.problems else f"{file}: the file is missing")
-        try:
-            return self._text(path)
-        except (OSError, ValueError) as error:
-            raise StrategyError(f"{file}: {_first_line(error)}") from None
-
 
 @dataclass(frozen=True)
 class MilestoneHistory:
@@ -380,15 +378,18 @@ class MilestoneHistory:
 
 
 @dataclass(frozen=True)
-class HistoryOutline:
-    count: int
-    milestones: dict[str, MilestoneHistory]
+class HistoryFile:
+    name: str
+    text: str | None = None
+    problem: str | None = None
 
 
 @dataclass(frozen=True)
 class ClosedList:
     items: list[ClosedItem]
     problems: list[str]
+    milestones: dict[str, MilestoneHistory]
+    opened: HistoryFile | None
 
 
 def _age(row: ClosedItem) -> tuple[str, str]:
@@ -396,49 +397,73 @@ def _age(row: ClosedItem) -> tuple[str, str]:
     return row.date, row.closed or ""
 
 
-# What a project read needs from history: how many items are closed, and the finished milestones of each open goal.
-def history_outline(repo: Path, roadmap: GoalList) -> HistoryOutline:
+def history_outline(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
     reader = _Reader(repo)
     rows = reader.table_rows("goals")
-    files = [path for path in reader.history_files() if _history.closed_kind(path.name)]
-    count = len(rows) + len(_Reader(repo).table_rows("backlog")) + len(files)
-    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
-    # History keeps the parent title, without its ID. Only a table row names a parent, and then a closed goal of the
-    # same title could be the one it means.
+    # Only legacy rows name parents. Read closed goals when their titles could make those rows ambiguous.
     parents = {row.parent for row in rows if row.kind == "milestone"}
-    if any(goal.title in parents for goal in goals):
-        rows += reader.file_items(path for path in files if _history.closed_kind(path.name) == "goal")
+    if any(goal.title in parents and goal.status not in ("done", "dropped") for goal in roadmap.goals):
+        rows += reader.file_items(path for path in reader.history_files() if _history.closed_kind(path.name) == "goal")
+    return _milestone_history(roadmap, rows, reader.problems)
+
+
+def _milestone_history(roadmap: GoalList, rows: list[ClosedItem], problems: list[str]) -> dict[str, MilestoneHistory]:
     titles = Counter(goal.title for goal in roadmap.goals)
     titles.update(row.title for row in rows if row.kind == "goal")
     done: dict[str, list[str]] = defaultdict(list)
     for row in rows:
         if row.kind == "milestone" and row.outcome == "done":
             done[row.parent].append(row.title)
-    milestones = {
-        goal.id: MilestoneHistory(done[goal.title], reader.problems)
+    return {
+        goal.id: MilestoneHistory(done[goal.title] if not problems else [], problems)
         if titles[goal.title] == 1
-        else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *reader.problems])
-        for goal in goals
+        else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *problems])
+        for goal in roadmap.goals
+        if goal.status not in ("done", "dropped")
     }
-    return HistoryOutline(count, milestones)
 
 
 # Every closed item, the newest first.
-def closed_list(repo: Path) -> ClosedList:
+def closed_list(repo: Path, roadmap: GoalList | None = None, *, name: str | None = None) -> ClosedList:
     reader = _Reader(repo)
     items = [*reader.table_rows("goals"), *reader.table_rows("backlog"), *reader.file_items(reader.history_files())]
+    milestones = _milestone_history(roadmap, items, reader.problems) if roadmap is not None else {}
     # Reversed first: of two rows of one day, the later line is the newer.
-    items.reverse()
-    return ClosedList(sorted(items, key=_age, reverse=True), reader.problems)
+    items = sorted(reversed(items), key=_age, reverse=True)
+    opened = _open_history(reader, items, name) if name is not None else None
+    return ClosedList(items, reader.problems, milestones, opened)
 
 
-# `name` is the file's path inside history/. Only a file an item in `closed` names is opened.
-def history_text(repo: Path, closed: ClosedList, name: str) -> str:
+def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> HistoryFile:
     file = f"history/{name}"
-    # An old table row holds its link as written, so a step out of history/ is refused too.
-    if ".." in Path(file).parts or all(item.file != file for item in closed.items):
-        raise StrategyError(f"{file}: no closed item names this file")
-    return _Reader(repo).closed_text(file)
+    missing = f"{file}: no closed item names this file"
+    if not name.endswith(".md") or re.search(r"[:\\\x00-\x1f]", name) or any(not part or part.endswith((".", " ")) for part in name.split("/")):
+        return HistoryFile(name, problem=missing)
+    if not any(item.file == file for item in items):
+        problem = next((problem for problem in reader.problems if problem.startswith(file + ": ")), missing)
+        return HistoryFile(name, problem=problem)
+    path = reader.root / file
+    try:
+        if path in reader.read:
+            reader.check_history_file(path)
+        data = reader._bytes(path)
+        # Files found in the scan were already parsed, including any problems with a marked file.
+        if problem := next((problem for problem in reader.problems if problem.startswith(file + ": ")), None):
+            return HistoryFile(name, problem=problem)
+        if "/" in name:
+            _history.read(path.name, data)
+        return HistoryFile(name, text=data.decode("utf-8"))
+    except (OSError, ValueError) as error:
+        return HistoryFile(name, problem=f"{file}: {_first_line(error)}")
+
+
+def history_text(repo: Path, name: str) -> str:
+    opened = closed_list(repo, name=name).opened
+    assert opened is not None
+    if opened.problem is not None:
+        raise StrategyError(opened.problem)
+    assert opened.text is not None
+    return opened.text
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:

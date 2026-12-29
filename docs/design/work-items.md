@@ -70,7 +70,7 @@ A backlog item that is dropped gets its own file too, with the owner's words and
 
 No new lines go into the yearly history tables. The old tables and files stay as they are, and Legion reads both.
 
-A project read counts the old table rows and the history file names. It opens history files only when an old row names an open goal as parent: then the files of closed goals show whether another goal had that title. A damaged file is named where the list of closed items is read.
+A project read opens history files only when an old row names an open goal as parent. The files of closed goals show whether another goal had that title. A full history read counts the closed items it can verify, names damaged files and finds earlier milestones in the same pass. A file opens only when the project's current list names its full path inside the history folder. Links are refused.
 
 ## What comes next
 
