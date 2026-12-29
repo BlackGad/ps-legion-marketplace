@@ -86,9 +86,8 @@ class WidgetPage:
         self.entry = self.nav = book.entries[0].id
         self.focus: Literal["list", "box", "row"] = "list"
         self.box = self.row = ""
-        self.opened = False
+        self.opener: Box | BoxRow | None = None
         self.panel_path: list[str] = []
-        self.followed = 0  # The first steps of the path that following an item added. Back does not stop there.
         self.panel_row = ""
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
@@ -107,8 +106,8 @@ class WidgetPage:
         def hints() -> list[Cell]:
             if not self.reading.attempted:
                 text = "[Esc] Back"
-            elif self.opened:
-                escape = "Back" if len(self.panel_path) > self.followed else "Close"
+            elif self.opener:
+                escape = "Back" if self.panel_path else "Close"
                 if _panel_rows(self._details()):
                     text = f"[Enter] Open  [↑↓] Move  [PgUp/PgDn] Scroll  [Esc] {escape}"
                 else:
@@ -133,9 +132,8 @@ class WidgetPage:
         self.notice = ""
 
     def _close_details(self) -> None:
-        self.opened = False
+        self.opener = None
         self.panel_path.clear()
-        self.followed = 0
         self.panel_row = ""
 
     def _boxes(self) -> list[Box]:
@@ -152,11 +150,9 @@ class WidgetPage:
         return next((row for row in self._rows() if row.id == self.row), None)
 
     def _panel(self) -> tuple[View | None, str]:
-        box, row = self._box(), self._row()
-        if row is None and self.opened and self.book.open_detail is not None:
-            return self.book.open_detail, self.book.context
-        detail = (row.detail if row else None) or (box.detail if box else None)
-        context = (row.context if row else "") or (box.context if box else "")
+        if self.opener is None:
+            return None, ""
+        detail, context = self.opener.detail, self.opener.context
         for key in self.panel_path:
             child = next((child for child in _panel_rows(detail) if child.id == key), None)
             if child is None:
@@ -190,35 +186,35 @@ class WidgetPage:
 
     def _context(self) -> str:
         entry = self._entry()
-        context = self._panel()[1] if self.opened else ""
+        context = self._panel()[1]
         return context or (entry.context if entry else "")
 
-    def _refresh(self) -> None:
+    def _refresh(self, *, immediate: bool = True) -> None:
         context = self._context()
         self.reading.load = partial(self.load, context)
-        if context != self.book.context:
+        if immediate and context != self.book.context:
             self.reading.request()
 
-    def _follow_opener(self, identity: str) -> None:
-        for box in self._boxes():
-            for opener in (box, *box.rows):
-                nested = opener.id != identity
-                if opener.detail and (not nested or any(row.id == identity for row in _panel_rows(opener.detail))):
-                    self._focus_box(box.id)
-                    if isinstance(opener, BoxRow):
-                        self.row, self.focus = opener.id, "row"
-                    if nested:
-                        self.panel_path.insert(0, identity)
-                        self.followed += 1
-                    return
+    def _locate_panel(self, identity: str) -> Box | BoxRow | None:
+        for candidate in sorted(self._boxes(), key=lambda item: item.id != self.box):
+            openers = [item for item in (*candidate.rows, candidate.footer, candidate) if item is not None and item.detail is not None]
+            for opener in sorted(openers, key=lambda item: item.id != identity):
+                # Goal and milestone details list their tasks directly.
+                found = opener if opener.id == identity else next((row for row in _panel_rows(opener.detail) if row.id == identity), None)
+                if found is None:
+                    continue
+                if isinstance(opener, BoxRow):
+                    self.box, self.row, self.focus = candidate.id, opener.id, "row"
+                elif candidate.id != self.box or found is not opener:
+                    self._focus_box(candidate.id)
+                return found
+        return None
 
     def _publish(self, book: WidgetBook) -> None:
         wanted = self._context()
         if book.context != wanted:
             self._refresh()
             return
-        row = self._row()
-        had_details = self._details() is not None
         ids = [entry.id for entry in book.entries if entry.id]
         self.book = book
         if self.nav not in ids:
@@ -228,26 +224,21 @@ class WidgetPage:
             self.notice = "The entry is no longer shown."
             return
         self.view = book.view(self.entry)
-        if row and row.fallback and self._row() is None:
-            self.row = row.fallback
-        if self.opened and had_details and (self._box() is None or (row and self._row() is None)):
-            self._follow_opener(row.id if row and row.detail else self.box)
-        if self.panel_path and self._details() is None:
-            self._close_details()
-            self.notice = "The item is no longer shown."
-        if (self.box and self._box() is None) or (self.row and self._row() is None):
-            detached = self.opened and book.open_detail is not None
-            if not detached and not (self.opened and row and row.detail is None and self._details() is not None):
-                if row or had_details:
-                    self.notice = "The item is no longer shown."
+        if self.opener:
+            self.opener = self._locate_panel(self.opener.id)
+            if self._details() is None:
                 self._close_details()
+                self.notice = "The item is no longer shown."
+        if (self.box and self._box() is None) or (self.row and self._row() is None):
+            if self.row and self.opener is None:
+                self.notice = "The item is no longer shown."
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""
             if self.focus == "row":
                 self.focus = "box"
             self.follow = True
-        self._refresh()
+        self._refresh(immediate=False)
 
     def _choose(self, identity: str) -> None:
         self.entry = self.nav = identity
@@ -305,7 +296,7 @@ class WidgetPage:
     def _arrow(self, event: KeyPressEvent) -> None:
         key = event.key_sequence[0].key
         step = -1 if key == "up" else 1
-        if self.opened:
+        if self.opener:
             if key in ("up", "down"):
                 if rows := _panel_rows(self._details()):
                     keys = [row.id for row in rows]
@@ -341,7 +332,7 @@ class WidgetPage:
     def _page(self, event: KeyPressEvent) -> None:
         distance = max(1, event.app.output.get_size().rows - 5)
         step = -distance if event.key_sequence[0].key == "pageup" else distance
-        if self.opened:
+        if self.opener:
             self.panel_row = ""
             self.panel_offset += step
         elif self.focus == "list":
@@ -353,7 +344,7 @@ class WidgetPage:
             self.follow = False
 
     def _open(self, _event: KeyPressEvent) -> None:
-        if self.opened:
+        if self.opener:
             if self.panel_row and any(row.id == self.panel_row for row in _panel_rows(self._details())):
                 self.panel_path.append(self.panel_row)
                 self.panel_row = ""
@@ -366,15 +357,17 @@ class WidgetPage:
             self._choose(self.nav)
         elif target := (row.target if (row := self._row()) else box.target if (box := self._box()) else ""):
             self._choose(target)
-        elif self._details() is not None:
-            self.opened = True
+        elif opener := row if row and row.detail is not None else self._box():
+            if opener.detail is None:
+                return
+            self.opener = opener
             self.panel_offset = 0
             self.notice = ""
             self._refresh()
 
     def _back(self, event: KeyPressEvent) -> None:
-        if self.opened:
-            if len(self.panel_path) > self.followed:
+        if self.opener:
+            if self.panel_path:
                 self.panel_row = self.panel_path.pop()
                 self.panel_offset = 0
             else:
@@ -394,7 +387,7 @@ class WidgetPage:
         chosen = self.nav if self.focus == "list" else self.entry
         for entry in entries:
             label, badge = renderer.screen_cell(entry.label), renderer.screen_cell(entry.badge)
-            pointer = self.focus == "list" and entry.id == chosen and not self.opened
+            pointer = self.focus == "list" and entry.id == chosen and not self.opener
             prefix = Text().append(_style.POINTER, _style.POINTER_ROLE) if pointer else Text("  ")
             badge_room = badge.cell_len + 1 if badge.plain else 0
             if entry.compact_label is not None and prefix.cell_len + label.cell_len + badge_room > width - 1:
@@ -425,7 +418,7 @@ class WidgetPage:
         else:
             sidebar.append(Text(_style.RULE * width, _style.BORDER))
             height = max(1, height - len(sidebar))
-        detail = self._details() if self.opened else None
+        detail = self._details()
         panel = width * 2 // 5 if detail is not None and width >= 100 else 0
         content = width - (side + 2 if wide else 0)
         selected = self.box if self.focus == "box" else f"{self.box}/{self.row}" if self.focus == "row" else ""

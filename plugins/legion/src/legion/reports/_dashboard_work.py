@@ -13,6 +13,7 @@ from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
 from legion.core._strategy_models import NO_MILESTONE, Milestone
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
+from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardConversation,
@@ -126,7 +127,9 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             labels.update(endLabel=short.text, endColor=short.role)
         if run.task_key:
             label, milestone = _task_detail(data, run.task_key, projects.get(run.project) if run.project else None)
-            labels.update(taskLabel=label.text, taskMilestone=milestone.model_dump(mode="json", by_alias=True) if milestone else None)
+            labels["taskLabel"] = label.text
+            if milestone:
+                labels["taskMilestone"] = work_key(milestone)
         display[f"run:{run.id}"] = labels
     for need in data.needs:
         display[f"need:{need.id}"] = {"age": age_text(need.confirmed, data.read_at)}
@@ -144,7 +147,6 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
                 "age": cells.chat_age(chat),
                 "waits": plain_label(waiting) if waiting else "",
                 "waitsColor": waiting.role if waiting else None,
-                "story": [*chat.story.split("\n")] if chat.story else [],
                 "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
                 "reasons": [{"title": title.text, "color": title.role, "items": [*items]} for title, items in cells.reasons(chat)],
             }
@@ -267,16 +269,12 @@ class WorkCells:
             lines.extend(["", heading_cell, *waiting])
         return lines
 
-    # The story on a project's Now. It opens the details of the window that told it.
-    def story_row(self, chat: DashboardConversation, window: BoxRow) -> BoxRow:
+    def story_row(self, chat: DashboardConversation) -> BoxRow:
         guardian = Cell(self.names.get(self.guardian(chat), self.guardian(chat)), role="guardian")
         return BoxRow(
             Cell(parts=[Cell("Story · ", role="muted"), guardian]),
             Cell(self.chat_age(chat), role="muted"),
             [Cell(line) for line in (chat.story or "").split("\n")],
-            f"story:{chat.id}",
-            window.detail,
-            fallback=window.id,
         )
 
     # On a project's Now a window says who it is, its state and what it waits for. The story stands above.
